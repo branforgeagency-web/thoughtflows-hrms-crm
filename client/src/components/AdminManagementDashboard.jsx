@@ -306,7 +306,7 @@ export default function AdminManagementDashboard({
       });
   }, []);
 
-  const hrUsers = users.filter((u) => dashboardOfUser(u) === 'hr' && !/inactive|disabled|suspended/i.test(u.status || ''));
+  const hrUsers = users.filter((u) => dashboardOfUser(u) === 'hr' && !/inactive|disabled|suspended|relieved/i.test(u.status || ''));
   const [courseRates, setCourseRates] = useState([]);
   const [loadingRates, setLoadingRates] = useState(false);
 
@@ -1678,8 +1678,20 @@ export default function AdminManagementDashboard({
                             </td>
 
                             <td className="p-4">
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                              <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                                /relieved/i.test(u.status || '')
+                                  ? 'bg-slate-100 text-slate-700 border-slate-300'
+                                  : /inactive|disabled|suspended/i.test(u.status || '')
+                                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              }`}>
+                                <span className={`w-1.5 h-1.5 rounded-full ${
+                                  /relieved/i.test(u.status || '')
+                                    ? 'bg-slate-500'
+                                    : /inactive|disabled|suspended/i.test(u.status || '')
+                                      ? 'bg-rose-500'
+                                      : 'bg-emerald-500 animate-pulse'
+                                }`} />
                                 {u.status}
                               </span>
                             </td>
@@ -1825,7 +1837,7 @@ export default function AdminManagementDashboard({
             members: staffUsers
               .filter((u) => dashboardOfUser(u) === group.key)
               .filter((u) => !query || [u.name, u.role, u.branch, u.email].some((v) => String(v || '').toLowerCase().includes(query)))
-              .map((u) => ({ id: u.id || u._id, email: u.email, password: u.password, name: u.name, role: u.role, empId: [u.branch, u.email].filter(Boolean).join(' · '), initials: initialsOf(u.name), inactive: /inactive|disabled|suspended/i.test(u.status || '') }))
+              .map((u) => ({ id: u.id || u._id, email: u.email, password: u.password, name: u.name, role: u.role, empId: [u.branch, u.email].filter(Boolean).join(' · '), initials: initialsOf(u.name), inactive: /inactive|disabled|suspended|relieved/i.test(u.status || '') }))
           })).filter((group) => group.members.length > 0);
 
           return (
@@ -3162,6 +3174,7 @@ export default function AdminManagementDashboard({
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-[#2563eb] text-xs font-medium text-slate-800 focus:outline-none transition-colors bg-white"
                   >
                     <option value="Active">Active</option>
+                    <option value="Relieved">Relieved</option>
                     <option value="Inactive">Inactive</option>
                     <option value="Suspended">Suspended</option>
                   </select>

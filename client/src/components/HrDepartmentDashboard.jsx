@@ -1438,12 +1438,12 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
     return [
       { name: 'Home', badge: null, icon: Home, iconBg: 'bg-[#0e6977]', color: 'teal' },
       { name: 'Scoreboard', badge: null, icon: Trophy, iconBg: 'bg-amber-500', color: 'amber' },
-      // Team Lead / Branch Head / Department Head: HR-wise data + HR Attendance & Leaves + HR Roster
+      // Team Lead / Branch Head / Business Lead / Department Head: HR-wise data + HR Attendance & Leaves + HR Roster
       ...(scopeKind ? [
         { name: 'HR-wise Data', badge: null, icon: Users, iconBg: 'bg-indigo-600', color: 'indigo' },
         { name: 'HR Attendance', badge: null, icon: Clock, iconBg: 'bg-emerald-600', color: 'emerald' },
+        { name: 'HR Roster', badge: null, icon: Calendar, iconBg: 'bg-purple-600', color: 'purple' },
         ...((scopeKind === 'all' || scopeKind === 'branch') ? [
-          { name: 'HR Roster', badge: null, icon: Calendar, iconBg: 'bg-purple-600', color: 'purple' },
           { name: 'Payroll', badge: null, icon: Wallet, iconBg: 'bg-emerald-700', color: 'emerald' }
         ] : [])
       ] : []),
@@ -2164,12 +2164,14 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             scopeKind={scopeKind}
             scopeLabel={viewScope?.label || ''}
             branch={viewScope?.branch || ''}
-            canDecideLeaves={scopeKind === 'all' || scopeKind === 'branch'}
+            canDecideLeaves={Boolean(scopeKind)}
+            canRelieve={scopeKind === 'all' || scopeKind === 'branch'}
           />
-        ) : (scopeKind === 'all' || scopeKind === 'branch') && activeTab === 'HR Roster' ? (
+        ) : scopeKind && activeTab === 'HR Roster' ? (
           <HrWeeklyRoster
             canEdit
             scopeKind={scopeKind}
+            scopeNames={teamNames}
             branch={viewScope?.branch || currentUser?.branch || ''}
           />
         ) : activeTab === 'My Schedule' ? (
@@ -2182,11 +2184,12 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             handleToggleBreak={handleToggleBreak} 
             currentUser={currentUser} 
           />
-          {(scopeKind === 'all' || scopeKind === 'branch') && (
+          {scopeKind && (
             <HrWeeklyRoster
               canEdit
               scopeKind={scopeKind}
-              branch={viewScope?.branch || ''}
+              scopeNames={teamNames}
+              branch={viewScope?.branch || currentUser?.branch || ''}
             />
           )}
           </div>

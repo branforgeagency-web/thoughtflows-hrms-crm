@@ -1525,6 +1525,14 @@ export const getHrStaffAttendance = async (params = {}) => {
   return res.data;
 };
 
+export const updateHrStaffLeave = async (payload) => {
+  const res = await api.post('/hr/staff-leave', payload);
+  notifyDataUpdate('attendance');
+  notifyDataUpdate('approvals');
+  notifyDataUpdate('team');
+  return res.data;
+};
+
 export const getTeam = async (params) => {
   const res = await api.get('/leadership/team', { params });
   return res.data;

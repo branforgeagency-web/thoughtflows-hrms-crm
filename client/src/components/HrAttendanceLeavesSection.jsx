@@ -10,9 +10,12 @@ import {
   LogIn,
   LogOut,
   Users,
-  MapPin
+  MapPin,
+  CalendarOff,
+  Edit3,
+  X
 } from 'lucide-react';
-import { decideApproval, getHrStaffAttendance, onDataUpdate } from '../services/api';
+import { decideApproval, getHrStaffAttendance, onDataUpdate, updateHrStaffLeave } from '../services/api';
 import { localDateKey } from '../utils/dateUtils';
 import { HR_BRANCH_FILTERS } from '../constants/branches';
 
@@ -85,7 +88,8 @@ export default function HrAttendanceLeavesSection({
   scopeKind = 'all',
   scopeLabel = '',
   branch = '',
-  canDecideLeaves = false
+  canDecideLeaves = false,
+  canRelieve = false
 }) {
   const today = localDateKey();
   const [range, setRange] = useState('today'); // 'today' | '7' | '30' | 'date'
@@ -96,7 +100,10 @@ export default function HrAttendanceLeavesSection({
   const [data, setData] = useState({ attendance: [], leaves: [], branches: [], summary: {} });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [decidingId, setDecidingId] = useState('');
+  const [leaveModal, setLeaveModal] = useState(null);
+  const [savingLeave, setSavingLeave] = useState(false);
 
   const queryParams = useMemo(() => {
     const base = range === 'today'
@@ -159,6 +166,64 @@ export default function HrAttendanceLeavesSection({
         .some((v) => String(v || '').toLowerCase().includes(q));
     })
   ), [data.leaves, leaveFilter, q]);
+
+  const staffOptions = useMemo(() => {
+    const map = new Map();
+    data.attendance.forEach((r) => {
+      const name = String(r.employeeName || '').trim();
+      if (!name) return;
+      const key = name.toLowerCase();
+      if (!map.has(key)) {
+        map.set(key, { name, role: r.staffRole || 'HR', branchName: r.branchName || '' });
+      }
+    });
+    return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }, [data.attendance]);
+
+  const openLeaveModal = (row = null) => {
+    const defaultDate = row?.date || (range === 'date' ? pickDate : today);
+    const isCurrentlyOnLeave = row?.sessionStatus === 'On Leave' || row?.leaveInfo?.status === 'approved';
+    setError('');
+    setNotice('');
+    setLeaveModal({
+      employeeName: row?.employeeName || (staffOptions[0]?.name || ''),
+      status: isCurrentlyOnLeave ? 'working' : 'on_leave',
+      from: row?.leaveInfo?.leaveFrom || defaultDate,
+      to: row?.leaveInfo?.leaveTo || row?.leaveInfo?.leaveFrom || defaultDate,
+      leaveType: row?.leaveInfo?.leaveType || 'Marked On Leave',
+      reason: row?.leaveInfo?.description || ''
+    });
+  };
+
+  const handleSaveStaffLeave = async (e) => {
+    e.preventDefault();
+    if (!leaveModal?.employeeName) return;
+    setSavingLeave(true);
+    setError('');
+    try {
+      await updateHrStaffLeave({
+        employeeName: leaveModal.employeeName,
+        status: leaveModal.status,
+        from: leaveModal.from,
+        to: leaveModal.to || leaveModal.from,
+        leaveType: leaveModal.leaveType,
+        reason: leaveModal.reason
+      });
+      setNotice(
+        leaveModal.status === 'relieved'
+          ? `${leaveModal.employeeName} marked as Relieved.`
+          : leaveModal.status === 'on_leave'
+            ? `${leaveModal.employeeName} marked On Leave (${leaveModal.from}${leaveModal.to && leaveModal.to !== leaveModal.from ? ` to ${leaveModal.to}` : ''}).`
+            : `Leave cleared — ${leaveModal.employeeName} marked as Working.`
+      );
+      setLeaveModal(null);
+      load();
+    } catch (err) {
+      setError(err?.response?.data?.error || err.message || 'Could not update HR leave status');
+    } finally {
+      setSavingLeave(false);
+    }
+  };
 
   const handleLeaveDecision = async (id, action) => {
     setDecidingId(`${id}-${action}`);
@@ -225,6 +290,16 @@ export default function HrAttendanceLeavesSection({
               <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
               Refresh
             </button>
+            {canDecideLeaves && (
+              <button
+                type="button"
+                onClick={() => openLeaveModal(null)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-600 text-white font-bold hover:bg-violet-700 shadow-xs"
+              >
+                <CalendarOff size={13} />
+                Mark / Update HR Leave
+              </button>
+            )}
           </div>
         </div>
 
@@ -299,6 +374,15 @@ export default function HrAttendanceLeavesSection({
             </select>
           )}
         </div>
+
+        {notice && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 flex items-center justify-between">
+            <span>{notice}</span>
+            <button type="button" onClick={() => setNotice('')} className="text-emerald-600 hover:text-emerald-900">
+              <X size={13} />
+            </button>
+          </div>
+        )}
 
         {error && (
           <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
@@ -407,6 +491,21 @@ export default function HrAttendanceLeavesSection({
                           >
                             {row.leaveInfo.leaveType} ({row.leaveInfo.status})
                           </span>
+                        )}
+                        {canDecideLeaves && (
+                          <button
+                            type="button"
+                            onClick={() => openLeaveModal(row)}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold border transition-colors ${
+                              row.sessionStatus === 'On Leave'
+                                ? 'border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100'
+                                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                            }`}
+                            title={row.sessionStatus === 'On Leave' ? 'Update or clear leave status' : 'Mark this HR on leave'}
+                          >
+                            <Edit3 size={10} />
+                            {row.sessionStatus === 'On Leave' ? 'Update Leave' : 'Mark Leave'}
+                          </button>
                         )}
                       </div>
                     </td>
@@ -544,6 +643,171 @@ export default function HrAttendanceLeavesSection({
           </table>
         </div>
       </div>
+
+      {/* Mark / Update HR Leave Modal */}
+      {leaveModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveStaffLeave}
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-sm font-black text-slate-900">Mark / Update HR Leave</h3>
+                <p className="text-[11px] text-slate-500">
+                  Update which HR is on leave or mark them back as working.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLeaveModal(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">HR Staff</label>
+                <select
+                  required
+                  value={leaveModal.employeeName}
+                  onChange={(e) => setLeaveModal((prev) => ({ ...prev, employeeName: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 font-semibold text-slate-800 bg-white"
+                >
+                  <option value="" disabled>Select HR staff</option>
+                  {staffOptions.map((s) => (
+                    <option key={s.name} value={s.name}>
+                      {s.name}{s.branchName ? ` · ${s.branchName}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Status</label>
+                <div className={`grid gap-2 ${canRelieve ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                  <button
+                    type="button"
+                    onClick={() => setLeaveModal((prev) => ({ ...prev, status: 'on_leave' }))}
+                    className={`px-3 py-2 rounded-xl font-bold border text-center transition-colors ${
+                      leaveModal.status === 'on_leave'
+                        ? 'bg-violet-600 text-white border-violet-600'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    Mark On Leave
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLeaveModal((prev) => ({ ...prev, status: 'working' }))}
+                    className={`px-3 py-2 rounded-xl font-bold border text-center transition-colors ${
+                      leaveModal.status === 'working'
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    Mark Working
+                  </button>
+                  {canRelieve && (
+                    <button
+                      type="button"
+                      onClick={() => setLeaveModal((prev) => ({ ...prev, status: 'relieved' }))}
+                      className={`px-3 py-2 rounded-xl font-bold border text-center transition-colors ${
+                        leaveModal.status === 'relieved'
+                          ? 'bg-slate-800 text-white border-slate-800'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      Mark Relieved
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {leaveModal.status !== 'relieved' && (
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">From Date</label>
+                  <input
+                    type="date"
+                    required
+                    value={leaveModal.from}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setLeaveModal((prev) => ({
+                        ...prev,
+                        from: val,
+                        to: prev.to && prev.to < val ? val : prev.to
+                      }));
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 font-semibold text-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">To Date</label>
+                  <input
+                    type="date"
+                    required
+                    min={leaveModal.from}
+                    value={leaveModal.to}
+                    onChange={(e) => setLeaveModal((prev) => ({ ...prev, to: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 font-semibold text-slate-800"
+                  />
+                </div>
+              </div>
+              )}
+
+              {leaveModal.status === 'on_leave' && (
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Leave Type</label>
+                  <select
+                    value={leaveModal.leaveType}
+                    onChange={(e) => setLeaveModal((prev) => ({ ...prev, leaveType: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 font-semibold text-slate-800 bg-white"
+                  >
+                    <option value="Marked On Leave">Marked On Leave</option>
+                    <option value="Casual Leave (CL)">Casual Leave (CL)</option>
+                    <option value="Sick Leave (SL)">Sick Leave (SL)</option>
+                    <option value="Earned Leave (EL)">Earned Leave (EL)</option>
+                    <option value="Half Day Leave">Half Day Leave</option>
+                    <option value="Emergency Leave">Emergency Leave</option>
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Reason / Note (optional)</label>
+                <textarea
+                  rows={2}
+                  value={leaveModal.reason}
+                  onChange={(e) => setLeaveModal((prev) => ({ ...prev, reason: e.target.value }))}
+                  placeholder={leaveModal.status === 'on_leave' ? 'e.g. Informed on call, medical leave...' : 'e.g. Joined back on duty'}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 font-medium text-slate-800 resize-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setLeaveModal(null)}
+                className="px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingLeave || !leaveModal.employeeName}
+                className="px-4 py-2 rounded-xl bg-violet-600 text-white text-xs font-bold hover:bg-violet-700 disabled:opacity-50"
+              >
+                {savingLeave ? 'Saving...' : 'Save Leave Status'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

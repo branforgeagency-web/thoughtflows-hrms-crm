@@ -257,7 +257,7 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
       staffCache.pending = User.find({ department: { $not: /student|scholar/i } }).select('name email role department branch status active').lean()
         .then((users) => {
           staffCache.list = users
-            .filter((u) => u.email && deptOf(u) !== 'student' && !/inactive|disabled|left|resigned/i.test(u.status || '') && u.active !== false)
+            .filter((u) => u.email && deptOf(u) !== 'student' && !/inactive|disabled|left|resigned|relieved/i.test(u.status || '') && u.active !== false)
             .map((u) => ({ email: norm(u.email), name: u.name || u.email, role: u.role || '', dept: deptOf(u), branch: u.branch || '', id: String(u._id) }));
           staffCache.at = Date.now();
           return staffCache.list;

@@ -1803,7 +1803,7 @@ const monthStartIST = () => {
 };
 const LEAD_FUNNEL = ['new', 'contacted', 'demo_booked', 'demo_attended', 'fee_followup', 'admitted'];
 const funnelIdx = (stage) => LEAD_FUNNEL.indexOf(stage);
-const isStaffUser = (u) => u && !/inactive|disabled|suspended/i.test(u.status || '') && dashboardOf(u) !== 'student';
+const isStaffUser = (u) => u && !/inactive|disabled|suspended|relieved/i.test(u.status || '') && dashboardOf(u) !== 'student';
 const dashboardOf = (u) => mapRoleOrDeptToDashboard(u?.role, u?.department).department;
 
 // Master data is inserted once (tracked in AppSetting) — after that Admin owns
@@ -2986,13 +2986,15 @@ router.get('/hr/staff-attendance', async (req, res) => {
     const effectiveBranch = isBM ? req.user.branch : (branchParam && branchParam !== 'all' ? branchParam : '');
     const branchFilterKey = effectiveBranch ? branchShort(effectiveBranch).toLowerCase() : '';
 
-    const [teamDocs, hrUsers] = await Promise.all([
-      TeamMember.find(deptCodeQuery('DEP-HR-001')).select('name role branchName email').lean(),
-      User.find({ $and: [HR_STAFF, ACTIVE_USER] }).select('name role branch email').lean()
+    const [teamDocs, hrUsers, inactiveHrUsers] = await Promise.all([
+      TeamMember.find(deptCodeQuery('DEP-HR-001')).select('name role branchName email available weeklySchedule monthlySchedule').lean(),
+      User.find({ $and: [HR_STAFF, ACTIVE_USER] }).select('name role branch email').lean(),
+      User.find({ $and: [HR_STAFF, { status: /inactive|disabled|suspended|relieved/i }] }).select('name').lean()
     ]);
+    const inactiveHrNames = new Set(inactiveHrUsers.map((u) => normName(u.name)).filter(Boolean));
 
     const rosterMap = new Map();
-    const addRoster = (name, role, branchName, email) => {
+    const addRoster = (name, role, branchName, email, extra = {}) => {
       const cleanName = String(name || '').trim();
       const key = normName(cleanName);
       if (!cleanName || !key) return;
@@ -3001,11 +3003,33 @@ router.get('/hr/staff-attendance', async (req, res) => {
         name: prev.name || cleanName,
         role: role || prev.role || 'HR',
         branchName: branchName || prev.branchName || '',
-        email: email || prev.email || ''
+        email: email || prev.email || '',
+        available: extra.available !== undefined ? extra.available : prev.available,
+        weeklySchedule: extra.weeklySchedule || prev.weeklySchedule || null,
+        monthlySchedule: extra.monthlySchedule || prev.monthlySchedule || null
       });
     };
-    teamDocs.forEach((m) => addRoster(m.name, m.role, m.branchName, m.email));
+    teamDocs.forEach((m) => addRoster(m.name, m.role, m.branchName, m.email, {
+      available: m.available,
+      weeklySchedule: m.weeklySchedule,
+      monthlySchedule: m.monthlySchedule
+    }));
     hrUsers.forEach((u) => addRoster(u.name, u.role, u.branch, u.email));
+
+    const isRosterLeaveOnDate = (meta, dateStr) => {
+      if (!meta || !dateStr) return false;
+      if (dateStr === today && meta.available === false) return true;
+      const mDays = meta.monthlySchedule?.[dateStr.slice(0, 7)];
+      if (Array.isArray(mDays)) {
+        const hit = mDays.find((d) => d?.fullDate === dateStr);
+        if (hit?.timing === 'On Leave') return true;
+      }
+      if (Array.isArray(meta.weeklySchedule)) {
+        const hit = meta.weeklySchedule.find((d) => d?.fullDate === dateStr);
+        if (hit?.timing === 'On Leave') return true;
+      }
+      return false;
+    };
 
     const allowedNameSet = isSelfOnly
       ? new Set([normName(req.user?.name)])
@@ -3014,6 +3038,7 @@ router.get('/hr/staff-attendance', async (req, res) => {
     const hiddenHeads = isBM ? await deptHeadNameSet() : null;
     const matchesScope = (name, branchName) => {
       const nKey = normName(name);
+      if (inactiveHrNames.has(nKey)) return false;
       if (allowedNameSet && !allowedNameSet.has(nKey)) return false;
       if (hiddenHeads && (hiddenHeads.has(nKey) || isDeptHeadRole(rosterMap.get(nKey)?.role))) return false;
       if (branchFilterKey) {
@@ -3065,12 +3090,16 @@ router.get('/hr/staff-attendance', async (req, res) => {
       const meta = rosterMap.get(normName(v.employeeName));
       const leaveForDay = findLeaveFor(v.employeeName, v.date);
       const isLogoutMissing = v.date < today && !v.workEndTime && v.workStartTime;
+      const rosterLeave = isRosterLeaveOnDate(meta, v.date);
+      const derivedStatus = isLogoutMissing
+        ? 'Logout missing'
+        : (v.sessionStatus === 'Not Started' && (leaveForDay?.status === 'approved' || rosterLeave) ? 'On Leave' : v.sessionStatus);
       presentKeys.add(`${v.date}::${normName(v.employeeName)}`);
       attendance.push({
         ...v,
         staffRole: v.staffRole || meta?.role || 'HR',
         branchName: v.branchName || meta?.branchName || '',
-        sessionStatus: isLogoutMissing ? 'Logout missing' : v.sessionStatus,
+        sessionStatus: derivedStatus,
         calculatedWorkingMinutes: isLogoutMissing ? 0 : v.calculatedWorkingMinutes,
         durationText: isLogoutMissing ? '—' : v.durationText,
         leaveInfo: leaveForDay
@@ -3084,6 +3113,7 @@ router.get('/hr/staff-attendance', async (req, res) => {
         if (presentKeys.has(key)) continue;
         const leaveForDay = findLeaveFor(m.name, from);
         const approvedLeave = leaveForDay?.status === 'approved' ? leaveForDay : null;
+        const rosterLeave = isRosterLeaveOnDate(m, from);
         attendance.push({
           _id: `roster-${from}-${normName(m.name)}`,
           employeeName: m.name,
@@ -3104,7 +3134,7 @@ router.get('/hr/staff-attendance', async (req, res) => {
           breakMinutesTotal: 0,
           calculatedWorkingMinutes: 0,
           durationText: '—',
-          sessionStatus: approvedLeave ? 'On Leave' : 'Not Started',
+          sessionStatus: (approvedLeave || rosterLeave) ? 'On Leave' : 'Not Started',
           leaveInfo: leaveForDay
         });
       }
@@ -3112,11 +3142,14 @@ router.get('/hr/staff-attendance', async (req, res) => {
 
     const refDate = from === to ? from : today;
     const refRows = attendance.filter((r) => r.date === refDate);
-    const onLeaveNames = new Set(
-      leaves
+    const onLeaveNames = new Set([
+      ...leaves
         .filter((l) => l.status === 'approved' && l.leaveFrom && l.leaveFrom <= refDate && refDate <= (l.leaveTo || l.leaveFrom))
-        .map((l) => normName(l.requestedBy))
-    );
+        .map((l) => normName(l.requestedBy)),
+      ...refRows
+        .filter((r) => r.sessionStatus === 'On Leave')
+        .map((r) => normName(r.employeeName))
+    ]);
     const branches = [...new Set([
       ...scopedRoster.map((m) => m.branchName),
       ...attendance.map((r) => r.branchName),
@@ -3142,6 +3175,180 @@ router.get('/hr/staff-attendance', async (req, res) => {
     });
   } catch (e) {
     res.status(500).json({ error: e.message });
+  }
+});
+
+// Mark or update an HR staff member's leave status (HR TL for own team, Branch Head / Business Lead for own branch, Department Head / Admin for all)
+router.post('/hr/staff-leave', async (req, res) => {
+  try {
+    const role = String(req.user?.role || '');
+    const dept = String(req.user?.department || '').toLowerCase();
+    const isHead = /\b(head|hod|director|founder|chief|admin)\b/i.test(role) || /admin|leadership/i.test(dept);
+    const isBranchHead = isScopedBranchManager(req) || /branch\s*(manager|head)|business\s*lead/i.test(role) || Boolean(req.user?.isBranchManager);
+    const isHrTl = isHrTeamLeadUser(req);
+
+    if (isScopedHr(req) || (!isHead && !isBranchHead && !isHrTl)) {
+      return res.status(403).json({ error: 'Only HR Team Lead, Branch Head, Business Lead, or Department Head can update HR leave status.' });
+    }
+
+    const {
+      employeeName,
+      status = 'on_leave',
+      from,
+      to,
+      leaveType = 'Marked On Leave',
+      reason = ''
+    } = req.body || {};
+
+    const cleanTargetName = String(employeeName || '').trim();
+    if (!cleanTargetName) {
+      return res.status(400).json({ error: 'Please select an HR staff member.' });
+    }
+    if (!['on_leave', 'working', 'relieved'].includes(status)) {
+      return res.status(400).json({ error: 'Status must be on_leave, working, or relieved.' });
+    }
+    if (status === 'relieved' && !isHead && !isBranchHead) {
+      return res.status(403).json({ error: 'Only a Department Head, Branch Head, Business Lead, or Admin can mark an HR as Relieved.' });
+    }
+
+    const today = todayStr();
+    const leaveFrom = /^\d{4}-\d{2}-\d{2}$/.test(String(from || '')) ? String(from) : today;
+    const leaveTo = /^\d{4}-\d{2}-\d{2}$/.test(String(to || '')) ? String(to) : leaveFrom;
+    if (leaveTo < leaveFrom) {
+      return res.status(400).json({ error: 'End date cannot be earlier than start date.' });
+    }
+
+    const [teamDoc, hrUser] = await Promise.all([
+      TeamMember.findOne({ $and: [deptCodeQuery('DEP-HR-001'), { name: exactNameRx(cleanTargetName) }] }),
+      User.findOne({ $and: [HR_STAFF, ACTIVE_USER, { name: exactNameRx(cleanTargetName) }] }).select('name role branch').lean()
+    ]);
+
+    if (!teamDoc && !hrUser) {
+      return res.status(404).json({ error: 'HR staff member not found.' });
+    }
+
+    const targetName = teamDoc?.name || hrUser?.name || cleanTargetName;
+    const targetRole = teamDoc?.role || hrUser?.role || 'HR';
+    const targetBranch = teamDoc?.branchName || hrUser?.branch || '';
+
+    if (!isHead) {
+      if (isDeptHeadRole(targetRole)) {
+        return res.status(403).json({ error: 'You cannot update a Department Head\'s leave status.' });
+      }
+      if (isBranchHead) {
+        const mine = bClean(getBranchManagerBranch(req) || req.user?.branch || '');
+        const theirs = bClean(targetBranch);
+        if (mine && theirs && !(theirs.includes(mine) || mine.includes(theirs))) {
+          return res.status(403).json({ error: 'Branch Heads and Business Leads can only update leave status for their own branch.' });
+        }
+      } else if (isHrTl) {
+        const tlNames = await hrTeamScopeNames(req);
+        const allow = new Set((tlNames || []).map(normName).filter(Boolean));
+        if (!allow.has(normName(targetName))) {
+          return res.status(403).json({ error: 'HR Team Leads can only update leave status for their own team members.' });
+        }
+      }
+    }
+
+    const actorName = req.user?.name || 'HR Lead';
+    const includesToday = leaveFrom <= today && today <= leaveTo;
+
+    if (status === 'on_leave') {
+      const existing = await Approval.findOne({
+        $and: [
+          deptCodeQuery('DEP-HR-001'),
+          { $or: [{ kind: /leave/i }, { title: /leave/i }] },
+          { requestedBy: exactNameRx(targetName) },
+          { status: { $in: ['pending', 'approved'] } },
+          { leaveFrom: { $lte: leaveTo } },
+          { $or: [{ leaveTo: { $gte: leaveFrom } }, { leaveTo: '' }, { leaveTo: null }] }
+        ]
+      }).sort({ createdAt: -1 });
+
+      const cleanReason = String(reason || '').trim();
+      const cleanType = String(leaveType || '').trim() || 'Marked On Leave';
+      if (existing) {
+        existing.status = 'approved';
+        existing.leaveFrom = existing.leaveFrom && existing.leaveFrom < leaveFrom ? existing.leaveFrom : leaveFrom;
+        existing.leaveTo = existing.leaveTo && existing.leaveTo > leaveTo ? existing.leaveTo : leaveTo;
+        existing.leaveType = cleanType;
+        if (cleanReason) existing.description = cleanReason;
+        existing.decidedBy = actorName;
+        existing.decidedAt = new Date();
+        await existing.save();
+      } else {
+        await Approval.create({
+          title: `${cleanType} (${targetName})`,
+          description: cleanReason || `Marked on leave by ${actorName}`,
+          kind: 'Leave',
+          departmentCode: 'DEP-HR-001',
+          branchName: targetBranch,
+          requestedBy: targetName,
+          requesterRole: targetRole,
+          leaveFrom,
+          leaveTo,
+          leaveType: cleanType,
+          status: 'approved',
+          decidedBy: actorName,
+          decidedAt: new Date()
+        });
+      }
+
+      if (includesToday && teamDoc) {
+        teamDoc.available = false;
+        await teamDoc.save();
+      }
+
+      pushNotification({
+        audience: 'hr',
+        recipientName: targetName,
+        type: 'approval',
+        title: `Marked On Leave (${leaveFrom}${leaveTo !== leaveFrom ? ` → ${leaveTo}` : ''})`,
+        message: `${cleanType}${cleanReason ? ` · ${cleanReason}` : ''} — updated by ${actorName}`,
+        createdBy: actorName
+      }).catch(() => {});
+    } else if (status === 'relieved') {
+      await User.updateMany(
+        { $and: [HR_STAFF, { name: exactNameRx(targetName) }] },
+        { $set: { status: 'Relieved' } }
+      );
+      if (teamDoc) {
+        teamDoc.available = false;
+        await teamDoc.save();
+      }
+      invalidateStaffNames();
+      hrTeamCache.clear();
+    } else {
+      const overlapping = await Approval.find({
+        $and: [
+          deptCodeQuery('DEP-HR-001'),
+          { $or: [{ kind: /leave/i }, { title: /leave/i }] },
+          { requestedBy: exactNameRx(targetName) },
+          { status: { $in: ['pending', 'approved'] } },
+          { leaveFrom: { $lte: leaveTo } },
+          { $or: [{ leaveTo: { $gte: leaveFrom } }, { leaveTo: '' }, { leaveTo: null }] }
+        ]
+      });
+
+      const cleanReason = String(reason || '').trim();
+      for (const doc of overlapping) {
+        doc.status = 'rejected';
+        doc.decidedBy = actorName;
+        doc.decidedAt = new Date();
+        if (cleanReason) doc.description = cleanReason;
+        await doc.save();
+      }
+
+      if (includesToday && teamDoc && teamDoc.available === false) {
+        teamDoc.available = true;
+        await teamDoc.save();
+      }
+    }
+
+    clearHrDashboardCache();
+    res.json({ ok: true, employeeName: targetName, status, leaveFrom, leaveTo });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
   }
 });
 
@@ -3171,24 +3378,31 @@ router.patch('/leadership/team/:id/shift', async (req, res) => {
       updateData.monthlySchedule = monthlySchedule;
     }
 
-    // HR & managers' weekly/monthly roster is set by the HR Department Head, Branch Head / Branch Manager, or Admin / Leadership
+    // HR & managers' weekly/monthly roster is set by the HR Department Head, Branch Head / Business Lead, HR Team Lead, or Admin / Leadership
     if (/^(DEP-HR-001|HR|LEAD)?$/i.test(String(target.departmentCode || ''))) {
       const role = String(req.user?.role || '');
       const dept = String(req.user?.department || '').toLowerCase();
       const isHead = /\b(head|hod|director|founder|chief|admin)\b/i.test(role) || /admin|leadership/i.test(dept);
       const isBranchHead = isScopedBranchManager(req) || /branch\s*(manager|head)|business\s*lead/i.test(role) || Boolean(req.user?.isBranchManager);
+      const isHrTl = isHrTeamLeadUser(req);
 
-      if (!isHead && !isBranchHead) {
-        return res.status(403).json({ error: 'The roster can only be updated by the HR Department Head or your Branch Head.' });
+      if (!isHead && !isBranchHead && !isHrTl) {
+        return res.status(403).json({ error: 'The roster can only be updated by the HR Department Head, Branch Head, Business Lead, or HR Team Lead.' });
       }
-      if (isBranchHead && !isHead && isDeptHeadRole(target.role)) {
-        return res.status(403).json({ error: 'Branch Heads cannot update a Department Head\'s roster.' });
+      if (!isHead && isDeptHeadRole(target.role)) {
+        return res.status(403).json({ error: 'Only a Department Head or Admin can update a Department Head\'s roster.' });
       }
       if (isBranchHead && !isHead) {
         const mine = bClean(getBranchManagerBranch(req) || req.user?.branch || '');
         const theirs = bClean(target.branchName || '');
         if (mine && theirs && !(theirs.includes(mine) || mine.includes(theirs))) {
-          return res.status(403).json({ error: 'Branch Heads can only update the roster of their own branch.' });
+          return res.status(403).json({ error: 'Branch Heads and Business Leads can only update the roster of their own branch.' });
+        }
+      } else if (isHrTl && !isHead && !isBranchHead) {
+        const tlNames = await hrTeamScopeNames(req);
+        const allow = new Set((tlNames || []).map(normName).filter(Boolean));
+        if (!allow.has(normName(target.name))) {
+          return res.status(403).json({ error: 'HR Team Leads can only update the roster of their own team.' });
         }
       }
     }
@@ -3699,7 +3913,7 @@ router.post('/attendance/me', async (req, res) => {
 // (case / spacing ignored) so "Ram" never matches "Ramesh".
 const normName = (v) => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
 const exactNameRx = (v) => new RegExp(`^\\s*${escapeRegex(String(v || '').trim()).replace(/\s+/g, '\\s+')}\\s*$`, 'i');
-const ACTIVE_USER = { status: { $not: /inactive|disabled|suspended/i } };
+const ACTIVE_USER = { status: { $not: /inactive|disabled|suspended|relieved/i } };
 const HR_STAFF = { $or: [{ role: /\bhr\b|counsel/i }, { department: /counsel|admission|^hr$/i }] };
 const bClean = (v) => String(v || '').toLowerCase().replace(/\s*(branch|\(.*\)|hq)\b/gi, '').replace(/[^a-z0-9]/g, '');
 
@@ -5274,7 +5488,7 @@ async function admitStudentRecordNow(req, rawBody, opts = {}) {
       const hr = String(payload.hrName || '').trim();
       payload.hrName = '';
       if (hr) {
-        const hrUser = await User.findOne({ name: exactNameRx(hr), status: { $ne: 'Inactive' }, role: { $not: /student|scholar/i } }).select('name').lean();
+        const hrUser = await User.findOne({ name: exactNameRx(hr), status: { $nin: ['Inactive', 'Relieved'] }, role: { $not: /student|scholar/i } }).select('name').lean();
         if (hrUser) payload.hrName = hrUser.name;
       }
     }
@@ -8752,7 +8966,7 @@ router.post('/auth/login', async (req, res) => {
       }
     }
     if (dbUser) {
-      if (dbUser.status && /inactive|disabled|suspended/i.test(dbUser.status)) return deny('This account is disabled. Contact your admin.');
+      if (dbUser.status && /inactive|disabled|suspended|relieved/i.test(dbUser.status)) return deny('This account is disabled or relieved. Contact your admin.');
       const { ok } = await checkPassword(password, dbUser.password);
       if (ok) {
         dbUser.lastLogin = new Date().toLocaleString('en-IN');

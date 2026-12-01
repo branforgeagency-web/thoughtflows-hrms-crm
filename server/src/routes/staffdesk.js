@@ -126,7 +126,7 @@ export function registerStaffDeskRoutes(router, { pushNotification }) {
   // Active staff (not students), limited to what the viewer may see
   async function employeesFor(viewer) {
     const users = (await User.find().select('name email role department branch status').lean())
-      .filter((u) => u.email && deptOf(u) !== 'student' && !/inactive|disabled|left|resigned/i.test(u.status || ''));
+      .filter((u) => u.email && deptOf(u) !== 'student' && !/inactive|disabled|left|resigned|relieved/i.test(u.status || ''));
     const scope = viewScope(viewer);
     const list = scope === 'all' ? users : scope === 'department' ? users.filter((u) => deptOf(u) === viewer.dept) : users.filter((u) => norm(u.email) === viewer.email);
     return list.map((u) => ({ email: norm(u.email), name: u.name, role: u.role || '', dept: deptOf(u), branch: u.branch || '', id: String(u._id) }))

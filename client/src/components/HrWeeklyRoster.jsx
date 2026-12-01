@@ -54,13 +54,13 @@ export default function HrWeeklyRoster({ canEdit = false, scopeKind = 'all', sco
       customMembers={members}
       onRosterChange={load}
       departmentCode="DEP-HR-001"
-      managerLabel={scopeKind === 'branch' ? 'Branch Head' : 'HR Department Head'}
+      managerLabel={scopeKind === 'branch' ? 'Branch Head / Business Lead' : scopeKind === 'team' ? 'HR Team Lead' : 'HR Department Head'}
       readOnly={!canEdit}
       readOnlyTitle="HR Roster & Shifts"
-      readOnlyNotice="The HR roster is set by the HR Department Head and Branch Heads."
-      editorRole={scopeKind === 'branch' ? 'branch_head' : 'head'}
+      readOnlyNotice="The HR roster is set by the HR Department Head, Branch Head, Business Lead, and HR Team Lead."
+      editorRole={scopeKind === 'branch' ? 'branch_head' : scopeKind === 'team' ? 'hr_tl' : 'head'}
       staffLabel="HR Counsellors"
-      editorLabel="HR Department Head or Branch Head"
+      editorLabel="HR Department Head, Branch Head, Business Lead, or HR Team Lead"
       showRoleFilter
     />
   );
