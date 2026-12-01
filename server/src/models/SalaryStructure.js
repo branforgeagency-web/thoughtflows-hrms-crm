@@ -18,6 +18,7 @@ const salaryStructureSchema = new mongoose.Schema(
     branch: { type: String, default: '' },
     designation: { type: String, default: '' },
     joiningDate: { type: String, default: '' }, // YYYY-MM-DD
+    gender: { type: String, enum: ['', 'female', 'male', 'other'], default: '' }, // used for state PT rules (e.g. Maharashtra women)
     // monthly = fixed salary prorated by paid days · daily = rate × days worked
     // hourly = rate × hours logged (part-time trainers)
     payType: { type: String, enum: ['monthly', 'daily', 'hourly'], default: 'monthly' },

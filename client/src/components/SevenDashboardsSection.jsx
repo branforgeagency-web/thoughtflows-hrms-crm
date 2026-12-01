@@ -21,7 +21,7 @@ const DASHBOARD_CARDS = [
     statusColor: 'text-[#10b981]',
     statusDotBg: 'bg-[#10b981]',
     description: 'Academic counsellors who turn enquiries into futures · lead capture, calls, follow-ups & admissions',
-    tag: '487 ACTIVE LEADS',
+    tag: '— ACTIVE LEADS',
     tagStyle: 'bg-[#fee2e2]/70 text-[#ef4444] border-[#fecaca]',
     ctaText: 'ENTER DASHBOARD',
     ctaColor: 'text-[#ef4444] hover:text-[#dc2626]',
@@ -36,7 +36,7 @@ const DASHBOARD_CARDS = [
     status: '5 ROLES',
     statusColor: 'text-[#0284c7]',
     statusDotBg: 'bg-[#0284c7]',
-    description: 'Faculty command across 12 branches · Department Head of Training, Trainer Manager, Training Team Lead, Part Time & Faculty desks',
+    description: 'Faculty command across all branches · Department Head of Training, Trainer Manager, Training Team Lead, Part Time & Faculty desks',
     tag: '5 ROLES · DEPT HEAD · MANAGER · TEAM LEAD · TRAINER · PART TIME',
     tagStyle: 'bg-[#e0f2fe]/70 text-[#0284c7] border-[#bae6fd]',
     ctaText: 'OPEN TRAINERS HUB',
@@ -49,11 +49,11 @@ const DASHBOARD_CARDS = [
   {
     id: 'cccp',
     title: 'CCCP Dashboard',
-    status: '8 TODAY',
+    status: '— TODAY',
     statusColor: 'text-[#10b981]',
     statusDotBg: 'bg-[#10b981]',
     description: 'Placement Cell · Examination Cell · College & Company Cell — three cells, one career path',
-    tag: '156 JOB-READY',
+    tag: '— JOB-READY',
     tagStyle: 'bg-[#d1fae5]/70 text-[#059669] border-[#a7f3d0]',
     ctaText: 'OPEN 3 CELLS',
     ctaColor: 'text-[#059669] hover:text-[#047857]',
@@ -68,8 +68,8 @@ const DASHBOARD_CARDS = [
     status: 'ACTIVE',
     statusColor: 'text-[#10b981]',
     statusDotBg: 'bg-[#10b981]',
-    description: 'Digital, outdoor & campaigns driving 100+ lead sources every month across all branches',
-    tag: '377 LEADS · ₹174 CPL',
+    description: 'Digital, outdoor & campaigns driving lead sources every month across all branches',
+    tag: '— LEADS',
     tagStyle: 'bg-[#f3e8ff]/70 text-[#9333ea] border-[#e9d5ff]',
     ctaText: 'ENTER DASHBOARD',
     ctaColor: 'text-[#9333ea] hover:text-[#7e22ce]',
@@ -97,11 +97,11 @@ const DASHBOARD_CARDS = [
   {
     id: 'student',
     title: 'Student Dashboard',
-    status: '247 ONLINE',
+    status: '— ONLINE',
     statusColor: 'text-[#0d9488]',
     statusDotBg: 'bg-[#0d9488]',
     description: 'Students log in here to track attendance, syllabus, exam slot bookings, assignments & placement opportunities',
-    tag: '2,563 ENROLLED · 156 READY',
+    tag: '— ENROLLED · — READY',
     tagStyle: 'bg-[#ccfbf1]/70 text-[#0d9488] border-[#99f6e4]',
     ctaText: 'ENTER STUDENT PORTAL',
     ctaColor: 'text-[#0d9488] hover:text-[#0f766e]',
@@ -113,7 +113,7 @@ const DASHBOARD_CARDS = [
   {
     id: 'admin',
     title: 'Admin & Management',
-    status: '3 ALERTS',
+    status: '— ALERTS',
     statusColor: 'text-[#10b981]',
     statusDotBg: 'bg-[#10b981]',
     description: "Founders' command bridge · back-office operations · strategy, red-line alerts & administration",
@@ -153,17 +153,57 @@ export default function SevenDashboardsSection({ onSelectDashboard, currentUser,
     return () => unsub();
   }, []);
 
+  const getCardStatus = (c) => {
+    if (!stats) return c.status;
+    switch (c.id) {
+      case 'training':
+        return `${stats.trainerRolesCount ?? 5} ROLES`;
+      case 'cccp':
+        return `${(stats.cccpToday ?? 0).toLocaleString()} TODAY`;
+      case 'leadership':
+        return `${stats.leadershipRolesCount ?? 4} ROLES`;
+      case 'student':
+        return `${(stats.onlineStudents ?? 0).toLocaleString()} ONLINE`;
+      case 'admin': {
+        const alerts = stats.adminAlerts ?? 0;
+        return `${alerts.toLocaleString()} ${alerts === 1 ? 'ALERT' : 'ALERTS'}`;
+      }
+      default:
+        return c.status;
+    }
+  };
+
+  const getCardDescription = (c) => {
+    if (!stats) return c.description;
+    if (c.id === 'training' && stats.branchesCount != null) {
+      return `Faculty command across ${stats.branchesCount} ${stats.branchesCount === 1 ? 'branch' : 'branches'} · Department Head of Training, Trainer Manager, Training Team Lead, Part Time & Faculty desks`;
+    }
+    return c.description;
+  };
+
   const getCardTag = (c) => {
     if (!stats) return c.tag;
     switch (c.id) {
       case 'hr':
-        return `${stats.activeLeads || 487} ACTIVE LEADS`;
+        return `${(stats.activeLeads ?? 0).toLocaleString()} ACTIVE LEADS`;
+      case 'training':
+        return stats.activeTrainers != null
+          ? `${stats.trainerRolesCount ?? 5} ROLES · ${stats.activeTrainers.toLocaleString()} FACULTY · DEPT HEAD · MANAGER · TL`
+          : c.tag;
       case 'cccp':
-        return `${stats.placedStudents || 156} PLACED / READY`;
+        return `${(stats.jobReadyStudents ?? 0).toLocaleString()} JOB-READY`;
+      case 'marketing': {
+        const leads = (stats.marketingLeads ?? 0).toLocaleString();
+        return stats.marketingCpl != null
+          ? `${leads} LEADS · ₹${stats.marketingCpl.toLocaleString('en-IN')} CPL`
+          : `${leads} LEADS`;
+      }
       case 'student':
-        return `${(stats.activeStudents || 2563).toLocaleString()} ENROLLED · ${stats.placedStudents || 156} READY`;
+        return `${(stats.activeStudents ?? 0).toLocaleString()} ENROLLED · ${(stats.jobReadyStudents ?? 0).toLocaleString()} READY`;
       case 'admin':
-        return `MTD REVENUE · ${stats.placementRate || '98.4%'} PLACEMENT`;
+        return stats.mtdRevenue != null
+          ? `MTD ₹${Math.round(stats.mtdRevenue).toLocaleString('en-IN')} · ${stats.placementRate || '0.0%'} PLACEMENT`
+          : `${stats.placementRate || '0.0%'} PLACEMENT · ${(stats.branchesCount ?? 0).toLocaleString()} BRANCHES`;
       default:
         return c.tag;
     }
@@ -173,6 +213,8 @@ export default function SevenDashboardsSection({ onSelectDashboard, currentUser,
     const IconComponent = card.icon;
     const isAuthedForThisDept = currentUser && (currentUser.department === card.id || currentUser.department === 'admin');
     const clayDeptClass = CLAY_CARD_CLASSES[card.id] || 'clay-card-student';
+    const dynamicStatus = getCardStatus(card);
+    const dynamicDescription = getCardDescription(card);
     const dynamicTag = getCardTag(card);
 
     return (
@@ -223,7 +265,7 @@ export default function SevenDashboardsSection({ onSelectDashboard, currentUser,
               )}
               <div className={`flex items-center gap-1 text-[10px] font-extrabold tracking-wider ${card.statusColor} uppercase ml-1`}>
                 <span className={`w-2 h-2 rounded-full ${card.statusDotBg} shadow-sm animate-pulse`} />
-                <span>{card.status}</span>
+                <span>{dynamicStatus}</span>
               </div>
             </div>
           </div>
@@ -233,7 +275,7 @@ export default function SevenDashboardsSection({ onSelectDashboard, currentUser,
             {card.title}
           </h3>
           <p className="text-[12.5px] text-[#557b77] leading-[1.65] mb-5 line-clamp-3">
-            {card.description}
+            {dynamicDescription}
           </p>
         </div>
 

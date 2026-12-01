@@ -264,7 +264,7 @@ export default function DashboardModal({
                 <p className="text-xs text-rose-200/70">Tracking inbound student enquiries, daily counsellor calls & enrolments across 12 branches.</p>
               </div>
               <div className="text-right hidden sm:block">
-                <div className="text-xl font-bold text-rose-400">487</div>
+                <div className="text-xl font-bold text-rose-400">{pipeline.reduce((sum, s) => sum + (Number(s.count) || 0), 0)}</div>
                 <div className="text-[10px] text-slate-300">Active Leads Today</div>
               </div>
             </div>

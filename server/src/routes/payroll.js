@@ -42,6 +42,7 @@ export const DEFAULT_PAYROLL_SETTINGS = {
   edliRate: 0.5,
   pfAdminRate: 0.5,
   esiRate: 0.75,
+  esiEmployerRate: 3.25,
   esiGrossLimit: 21000,
   defaultState: 'Tamil Nadu',
   ptSlabs: {
@@ -49,7 +50,10 @@ export const DEFAULT_PAYROLL_SETTINGS = {
     Kerala: [{ upto: 1999, amount: 0 }, { upto: 2999, amount: 20 }, { upto: 4999, amount: 30 }, { upto: 7499, amount: 50 }, { upto: 9999, amount: 75 }, { upto: 12499, amount: 100 }, { upto: 16666, amount: 125 }, { upto: 20833, amount: 167 }, { upto: null, amount: 208 }],
     Telangana: [{ upto: 15000, amount: 0 }, { upto: 20000, amount: 150 }, { upto: null, amount: 200 }],
     'Andhra Pradesh': [{ upto: 15000, amount: 0 }, { upto: 20000, amount: 150 }, { upto: null, amount: 200 }],
-    Maharashtra: [{ upto: 7500, amount: 0 }, { upto: 10000, amount: 175 }, { upto: null, amount: 200 }]
+    // Maharashtra: ₹300 in February for the top slab (₹2,500 a year); women earning
+    // up to ₹25,000 a month pay nothing ("Maharashtra (women)" slabs).
+    Maharashtra: [{ upto: 7500, amount: 0 }, { upto: 10000, amount: 175 }, { upto: null, amount: 200, febAmount: 300 }],
+    'Maharashtra (women)': [{ upto: 25000, amount: 0 }, { upto: null, amount: 200, febAmount: 300 }]
   }
 };
 
@@ -88,7 +92,8 @@ export function payrollAccess(m = {}) {
   // Branch Head / Business Lead: every employee (all branches) — prepare, adjust and
   // submit; approval and marking paid stay with the Department Head / Admin.
   if (isBranchRole(m.role)) {
-    return { scope: 'org', branch: m.branch || '', canPrepare: true, canApprove: false, canEditSettings: false };
+    // Senior staff (Branch Heads, Business Leads, Department Heads, Admin / leadership) are hidden from them.
+    return { scope: 'org', branch: m.branch || '', canPrepare: true, canApprove: false, canEditSettings: false, hideSenior: true };
   }
   if (isOrgRole(m)) return { scope: 'org', branch: '', canPrepare: true, canApprove: true, canEditSettings: true };
   return { scope: 'self', branch: '', canPrepare: false, canApprove: false, canEditSettings: false };
@@ -105,10 +110,21 @@ export function stateOfBranch(branch, fallback) {
   return fallback;
 }
 
-export function ptFor(gross, slabs = []) {
+export const WOMEN_SUFFIX = ' (women)';
+// opts: { month: 'YYYY-MM', gender } — February amount and women's slabs where a state has them
+export function ptFor(gross, slabs = [], opts = {}) {
   const sorted = [...slabs].sort((a, b) => (a.upto === null ? 1 : b.upto === null ? -1 : a.upto - b.upto));
   const slab = sorted.find((s) => s.upto === null || gross <= s.upto);
-  return slab ? money(slab.amount) : 0;
+  if (!slab) return 0;
+  const isFeb = /-02$/.test(String(opts.month || ''));
+  const feb = slab.febAmount;
+  return money(isFeb && feb !== null && feb !== undefined && feb !== '' ? feb : slab.amount);
+}
+// The slab list for an employee: a state's women's slabs when the employee is a woman and they exist
+export function ptSlabsFor(settings, state, gender) {
+  const all = (settings && settings.ptSlabs) || {};
+  if (String(gender || '').toLowerCase() === 'female' && Array.isArray(all[`${state}${WOMEN_SUFFIX}`])) return all[`${state}${WOMEN_SUFFIX}`];
+  return all[state] || [];
 }
 
 // days: [{ code, late, minutes, leaveType, login, pendingLeave }] for each date of the month
@@ -141,7 +157,7 @@ export function summariseAttendance(days, settings) {
   return a;
 }
 
-export function computePay(structure, att, adjustments = {}, settings = DEFAULT_PAYROLL_SETTINGS, state = '') {
+export function computePay(structure, att, adjustments = {}, settings = DEFAULT_PAYROLL_SETTINGS, state = '', month = '') {
   const s = structure || {};
   const adj = adjustments || {};
   // LOP: per-day salary = monthly ÷ calendar days (or working days) — salary cut = per-day × LOP days
@@ -196,9 +212,12 @@ export function computePay(structure, att, adjustments = {}, settings = DEFAULT_
   if (s.esiApplicable && fullGross <= num(settings.esiGrossLimit)) {
     const esi = Math.ceil(gross * (num(settings.esiRate) / 100));
     if (esi) deductions.push({ code: 'ESI', label: `ESI (${settings.esiRate}%)`, amount: esi });
+    const erRate = settings.esiEmployerRate === undefined ? 3.25 : num(settings.esiEmployerRate);
+    const esiEr = Math.ceil(gross * (erRate / 100));
+    if (esiEr) employer.push({ code: 'ESI_ER', label: `Employer ESI (${erRate}%)`, amount: esiEr });
   }
   if (s.ptApplicable) {
-    const pt = ptFor(gross, (settings.ptSlabs || {})[state] || []);
+    const pt = ptFor(gross, ptSlabsFor(settings, state, s.gender), { month, gender: s.gender });
     if (pt) deductions.push({ code: 'PT', label: `Professional tax${state ? ` (${state})` : ''}`, amount: pt });
   }
   if (num(s.tdsMonthly)) deductions.push({ code: 'TDS', label: 'TDS', amount: money(s.tdsMonthly) });
@@ -221,7 +240,12 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
     if (settingsCache.value && Date.now() - settingsCache.at < 60000) return settingsCache.value;
     const doc = await AppSetting.findOne({ key: SETTINGS_KEY }).lean();
     const v = doc?.value || {};
-    settingsCache.value = { ...DEFAULT_PAYROLL_SETTINGS, ...v, ptSlabs: { ...DEFAULT_PAYROLL_SETTINGS.ptSlabs, ...(v.ptSlabs || {}) } };
+    const ptSlabs = { ...DEFAULT_PAYROLL_SETTINGS.ptSlabs, ...(v.ptSlabs || {}) };
+    // Settings saved before the Maharashtra February rule: add the ₹300 February amount to its top slab
+    if (Array.isArray(ptSlabs.Maharashtra) && !ptSlabs.Maharashtra.some((x) => x.febAmount !== undefined && x.febAmount !== null)) {
+      ptSlabs.Maharashtra = ptSlabs.Maharashtra.map((x) => (x.upto === null && Number(x.amount) === 200 ? { ...x, febAmount: 300 } : x));
+    }
+    settingsCache.value = { ...DEFAULT_PAYROLL_SETTINGS, ...v, ptSlabs };
     settingsCache.at = Date.now();
     return settingsCache.value;
   }
@@ -254,6 +278,7 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
     return (await activeStaff())
       .filter((e) => e.email !== v.email)
       .filter((e) => v.access.scope === 'org' || (sameBranch(e.branch, v.access.branch) && !isManagerial(e)))
+      .filter((e) => !v.access.hideSenior || !isManagerial(e))
       .filter((e) => !branchFilter || branchFilter === 'all' || (branchFilter === 'none' ? !e.branch : sameBranch(e.branch, branchFilter)))
       .map((e) => ({ ...e, deptLabel: DEPT_LABEL[e.dept] || e.dept }))
       .sort((a, b) => (a.branch || '').localeCompare(b.branch || '') || a.name.localeCompare(b.name));
@@ -308,14 +333,14 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
     att.beforeJoiningDays = days.filter((d) => d.beforeJoining).length;
     const state = stateOfBranch(emp.branch || structure.branch, settings.defaultState);
     const adjustments = existing?.adjustments ? (existing.adjustments.toObject ? existing.adjustments.toObject() : existing.adjustments) : {};
-    const pay = computePay(structure, att, adjustments, settings, state);
+    const pay = computePay(structure, att, adjustments, settings, state, month);
     const warnings = [];
     if (att.pendingDays > 0) warnings.push(`${att.pendingDays} day(s) not over yet — counted as paid. Recalculate after month end.`);
     if (sheet && !sheetCol) warnings.push('Not in the uploaded attendance sheet — the app login register was used.');
     if (att.blankDays > 0) warnings.push(`${att.blankDays} blank day(s) in the attendance sheet counted as ${sheet?.options?.blank === 'present' ? 'present' : 'absent (LOP)'}.`);
     if (sheetCol?.discontinued) warnings.push('Marked "Discontinued" in the attendance sheet — days after that are LOP.');
     if (att.pendingLeaveDays > 0) warnings.push(`${att.pendingLeaveDays} absent day(s) have a leave request still waiting for approval.`);
-    const snap = { payType: 'monthly', basic: structure.basic, da: structure.da || 0, hra: structure.hra, conveyance: structure.conveyance, special: structure.special, otherAllowance: structure.otherAllowance, rate: structure.rate, pfApplicable: structure.pfApplicable, esiApplicable: structure.esiApplicable, ptApplicable: structure.ptApplicable, tdsMonthly: structure.tdsMonthly, payMode: structure.payMode };
+    const snap = { payType: 'monthly', basic: structure.basic, da: structure.da || 0, hra: structure.hra, conveyance: structure.conveyance, special: structure.special, otherAllowance: structure.otherAllowance, rate: structure.rate, pfApplicable: structure.pfApplicable, esiApplicable: structure.esiApplicable, ptApplicable: structure.ptApplicable, tdsMonthly: structure.tdsMonthly, payMode: structure.payMode, gender: structure.gender || '' };
     return {
       month, email: emp.email, employeeName: emp.name, employeeCode: structure.employeeCode || '', department: emp.dept, role: emp.role,
       designation: structure.designation || emp.role, branch: emp.branch || structure.branch || '', payType: 'monthly',
@@ -326,7 +351,14 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
     };
   }
 
-  const canTouch = (v, slip) => v.access.scope === 'org' || (v.access.scope === 'branch' && sameBranch(slip.branch, v.access.branch) && !isManagerial({ role: slip.role, dept: slip.department }) && norm(slip.email) !== v.email);
+  // Nobody may prepare, adjust, approve, pay or delete their own payslip; Branch
+  // Heads / Business Leads also never touch senior staff payslips.
+  const canTouch = (v, slip) => {
+    if (!slip || norm(slip.email) === norm(v.email)) return false;
+    const senior = isManagerial({ role: slip.role, dept: slip.department });
+    if (v.access.hideSenior && senior) return false;
+    return v.access.scope === 'org' || (v.access.scope === 'branch' && sameBranch(slip.branch, v.access.branch) && !senior);
+  };
 
   // ---- who am I ----
   router.get('/payroll/me', async (req, res) => {
@@ -345,7 +377,11 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
       const slabs = {};
       for (const [state, list] of Object.entries(b.ptSlabs || {})) {
         if (!Array.isArray(list)) continue;
-        slabs[String(state).slice(0, 40)] = list.map((s) => ({ upto: s.upto === null || s.upto === '' || s.upto === undefined ? null : num(s.upto), amount: num(s.amount, 5000) })).slice(0, 20);
+        slabs[String(state).slice(0, 40)] = list.map((s) => {
+          const slab = { upto: s.upto === null || s.upto === '' || s.upto === undefined ? null : num(s.upto), amount: num(s.amount, 5000) };
+          if (s.febAmount !== null && s.febAmount !== '' && s.febAmount !== undefined) slab.febAmount = num(s.febAmount, 5000);
+          return slab;
+        }).slice(0, 20);
       }
       const value = {
         lopBasis: b.lopBasis === 'working' ? 'working' : 'calendar',
@@ -354,7 +390,7 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
         pfRate: num(b.pfRate, 30), pfWageCap: num(b.pfWageCap, 1e6),
         pfRestrictToCeiling: b.pfRestrictToCeiling !== false, pf50Rule: b.pf50Rule !== false,
         epsRate: num(b.epsRate, 30), edliRate: num(b.edliRate, 10), pfAdminRate: num(b.pfAdminRate, 10),
-        esiRate: num(b.esiRate, 10), esiGrossLimit: num(b.esiGrossLimit, 1e6),
+        esiRate: num(b.esiRate, 10), esiEmployerRate: b.esiEmployerRate === undefined || b.esiEmployerRate === '' ? 3.25 : num(b.esiEmployerRate, 10), esiGrossLimit: num(b.esiGrossLimit, 1e6),
         defaultState: String(b.defaultState || DEFAULT_PAYROLL_SETTINGS.defaultState).slice(0, 40),
         ptSlabs: Object.keys(slabs).length ? slabs : DEFAULT_PAYROLL_SETTINGS.ptSlabs
       };
@@ -387,6 +423,7 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
         employeeName: emp.name, department: emp.dept, role: emp.role, branch: emp.branch, payType,
         employeeCode: String(b.employeeCode || '').trim().slice(0, 30), designation: String(b.designation || '').trim().slice(0, 60),
         joiningDate: /^\d{4}-\d{2}-\d{2}$/.test(String(b.joiningDate || '')) ? b.joiningDate : '',
+        gender: ['female', 'male', 'other'].includes(String(b.gender || '').toLowerCase()) ? String(b.gender).toLowerCase() : '',
         basic: num(b.basic), da: num(b.da), hra: num(b.hra), conveyance: num(b.conveyance), special: num(b.special), otherAllowance: num(b.otherAllowance),
         rate: 0, pfApplicable: Boolean(b.pfApplicable), esiApplicable: Boolean(b.esiApplicable), ptApplicable: b.ptApplicable !== false,
         tdsMonthly: num(b.tdsMonthly), payMode: String(b.payMode || 'Bank transfer').slice(0, 40), active: b.active !== false, updatedBy: v.name
@@ -495,7 +532,7 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
         note: String(b.note || '').slice(0, 300)
       };
       const settings = await loadSettings();
-      const pay = computePay(p.structure, p.attendance, adj, settings, p.attendance?.state || '');
+      const pay = computePay(p.structure, p.attendance, adj, settings, p.attendance?.state || '', p.month);
       p.adjustments = adj;
       p.earnings = pay.earnings; p.deductions = pay.deductions; p.employer = pay.employer; p.employerTotal = pay.employerTotal; p.pf = pay.pf; p.lopAmount = pay.lopAmount; p.perDay = pay.perDay; p.ctc = pay.ctc; p.gross = pay.gross; p.totalDeductions = pay.totalDeductions; p.net = pay.net; p.fullGross = pay.fullGross;
       p.attendance = { ...p.attendance, lopDays: pay.lopDays, paidDays: pay.paidDays, basisDays: pay.basisDays };

@@ -208,7 +208,7 @@ function RunTab({ access, onOpenSheet }) {
             { label: 'Paid days', get: (s) => s.attendance?.paidDays }, { label: 'Monthly salary', key: 'fullGross' }, { label: 'LOP amount', key: 'lopAmount' }, ...['BASIC', 'DA', 'HRA', 'CONV', 'SPL', 'OTH', 'INC', 'BON', 'ARR', 'OE'].map((c) => ({ label: c, get: (s) => s.earnings.find((e) => e.code === c)?.amount || '' })),
             { label: 'Gross', key: 'gross' }, ...['PF', 'ESI', 'PT', 'TDS', 'ADV', 'OD'].map((c) => ({ label: c, get: (s) => s.deductions.find((d) => d.code === c)?.amount || '' })),
             { label: 'Total deductions', key: 'totalDeductions' }, { label: 'Net pay', key: 'net' }, { label: 'PF wage', get: (s) => s.pf?.wage || '' },
-            ...['EPF_ER', 'EPS', 'EDLI', 'PFADM'].map((c) => ({ label: `Employer ${c}`, get: (s) => (s.employer || []).find((e) => e.code === c)?.amount || '' })), { label: 'Pay mode', get: (s) => s.structure?.payMode }, { label: 'Status', key: 'status' }, { label: 'Paid on', key: 'paidOn' }, { label: 'Payment ref', key: 'paymentRef' }
+            ...['EPF_ER', 'EPS', 'EDLI', 'PFADM', 'ESI_ER'].map((c) => ({ label: `Employer ${c}`, get: (s) => (s.employer || []).find((e) => e.code === c)?.amount || '' })), { label: 'Pay mode', get: (s) => s.structure?.payMode }, { label: 'Status', key: 'status' }, { label: 'Paid on', key: 'paidOn' }, { label: 'Payment ref', key: 'paymentRef' }
           ], filtered)} className={`${inputCls} font-semibold flex items-center gap-1.5 cursor-pointer`}><Download className="w-4 h-4" />Excel</button>
         </div>
       </div>
@@ -403,7 +403,7 @@ function SlipPanel({ slip, access, onClose, onChanged }) {
 }
 
 // ---------------------------------------------------------------- Salary structures
-const EMPTY = { payType: 'monthly', employeeCode: '', designation: '', joiningDate: '', basic: 0, da: 0, hra: 0, conveyance: 0, special: 0, otherAllowance: 0, pfApplicable: true, esiApplicable: false, ptApplicable: true, tdsMonthly: 0, payMode: 'Bank transfer', active: true, note: '' };
+const EMPTY = { payType: 'monthly', employeeCode: '', designation: '', joiningDate: '', gender: '', basic: 0, da: 0, hra: 0, conveyance: 0, special: 0, otherAllowance: 0, pfApplicable: true, esiApplicable: false, ptApplicable: true, tdsMonthly: 0, payMode: 'Bank transfer', active: true, note: '' };
 
 function StructuresTab({ access }) {
   const [branch, setBranch] = useState('all');
@@ -525,6 +525,9 @@ function StructureForm({ row, settings, onClose, onSaved }) {
           <label className="text-xs font-bold text-slate-500">Employee code<input value={f.employeeCode} onChange={(e) => set('employeeCode', e.target.value)} className={`${inputCls} block mt-1 w-full`} /></label>
           <label className="text-xs font-bold text-slate-500">Designation<input value={f.designation} onChange={(e) => set('designation', e.target.value)} className={`${inputCls} block mt-1 w-full`} /></label>
           <label className="text-xs font-bold text-slate-500">Joining date<input type="date" value={f.joiningDate || ''} onChange={(e) => set('joiningDate', e.target.value)} className={`${inputCls} block mt-1 w-full`} /></label>
+          <label className="text-xs font-bold text-slate-500">Gender
+            <select value={f.gender || ''} onChange={(e) => set('gender', e.target.value)} className={`${inputCls} block mt-1 w-full`}><option value="">Not set</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option></select>
+          </label>
           <label className="text-xs font-bold text-slate-500">Pay mode
             <select value={f.payMode} onChange={(e) => set('payMode', e.target.value)} className={`${inputCls} block mt-1 w-full`}><option>Bank transfer</option><option>UPI</option><option>Cheque</option><option>Cash</option></select>
           </label>
@@ -610,14 +613,14 @@ function SettingsTab({ settings, onSaved }) {
       <Card className="p-4">
         <div className="text-sm font-bold text-slate-700 mb-3">ESI (only for employees ticked for ESI)</div>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          {n('esiRate', 'ESI %')}{n('esiGrossLimit', 'ESI applies up to salary (₹)')}
+          {n('esiRate', 'Employee ESI %')}{n('esiEmployerRate', 'Employer ESI %', 'not deducted — added to cost to company')}{n('esiGrossLimit', 'ESI applies up to salary (₹)')}
         </div>
       </Card>
       <Card className="p-4">
         <div className="flex items-center justify-between mb-2">
           <div className="text-sm font-bold text-slate-700">Professional tax (per month, on gross) — by branch state</div>
           <label className="text-xs font-bold text-slate-500 flex items-center gap-2">Online / no-branch staff use
-            <select value={f.defaultState} onChange={(e) => set('defaultState', e.target.value)} className={inputCls}>{states.map((s) => <option key={s}>{s}</option>)}</select>
+            <select value={f.defaultState} onChange={(e) => set('defaultState', e.target.value)} className={inputCls}>{states.filter((s) => !/\(women\)$/.test(s)).map((s) => <option key={s}>{s}</option>)}</select>
           </label>
         </div>
         <div className="text-xs text-amber-700 mb-3">These are starting values — please confirm the current slabs with your accountant before running payroll.</div>
@@ -625,12 +628,15 @@ function SettingsTab({ settings, onSaved }) {
           {states.map((st) => (
             <div key={st} className="rounded-xl border border-slate-200 p-3">
               <div className="font-bold text-sm text-slate-700 mb-1">{st}</div>
+              {/\(women\)$/.test(st) && <div className="text-[11px] text-slate-500 mb-1">Used for women employees (Gender = Female in their salary).</div>}
               {(f.ptSlabs[st] || []).map((s, i) => (
                 <div key={i} className="flex items-center gap-2 text-xs mb-1">
                   <span className="text-slate-500 w-16">Gross ≤</span>
                   <input type="number" value={s.upto ?? ''} placeholder="above" onChange={(e) => setSlab(st, i, 'upto', e.target.value)} className="px-2 py-1 rounded-lg border border-slate-200 w-24" />
                   <span className="text-slate-500">PT ₹</span>
                   <input type="number" value={s.amount} onChange={(e) => setSlab(st, i, 'amount', e.target.value)} className="px-2 py-1 rounded-lg border border-slate-200 w-20" />
+                  <span className="text-slate-500">Feb ₹</span>
+                  <input type="number" value={s.febAmount ?? ''} placeholder="same" title="Different amount in February (e.g. Maharashtra ₹300). Leave empty if the same." onChange={(e) => setSlab(st, i, 'febAmount', e.target.value === '' ? null : e.target.value)} className="px-2 py-1 rounded-lg border border-slate-200 w-16" />
                 </div>
               ))}
             </div>

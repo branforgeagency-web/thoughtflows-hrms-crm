@@ -59,6 +59,20 @@ function FilterSelect({ label, k, options, allLabel = 'All', value, onChange }) 
   );
 }
 
+// Month a student was admitted (IST) — same rule as the server:
+// registeredAt (bulk upload batch date), else admissionDate, else record creation
+function admittedMonthOf(s) {
+  const raw = s?.registeredAt || s?.admissionDate || s?.createdAt;
+  const d = raw ? new Date(raw) : null;
+  if (!d || isNaN(d.getTime())) return null;
+  const ist = new Date(d.getTime() + 330 * 60000);
+  return {
+    key: `${ist.getUTCFullYear()}-${String(ist.getUTCMonth() + 1).padStart(2, '0')}`,
+    label: ist.toLocaleString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' }),
+    day: ist.toLocaleString('en-GB', { day: '2-digit', month: 'short', timeZone: 'UTC' })
+  };
+}
+
 export default function HrAdmittedStudentsCrm({
   students: propStudents,
   onRefreshStudents,
@@ -115,7 +129,7 @@ export default function HrAdmittedStudentsCrm({
   // cover every page, not just the rows currently loaded
   const EMPTY_FILTERS = {
     branch: '', hrName: '', course: '', mode: '', batchTiming: '', source: '',
-    feeFilter: '', certified: '', placementStatus: '', examStatus: '', dateFrom: '', dateTo: ''
+    feeFilter: '', certified: '', placementStatus: '', examStatus: '', admittedMonth: '', dateFrom: '', dateTo: ''
   };
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [filterOptions, setFilterOptions] = useState(null);
@@ -256,12 +270,12 @@ export default function HrAdmittedStudentsCrm({
 
   const handleExportCsv = () => {
     const headers = [
-      'STUDENT ID', 'NAME', 'CONTACT', 'COURSE', 'BRANCH', 'HR NAME', 'BATCH TIMING',
+      'STUDENT ID', 'ADMITTED MONTH', 'NAME', 'CONTACT', 'COURSE', 'BRANCH', 'HR NAME', 'BATCH TIMING',
       'QUALIFICATION', 'COLLEGE/COMPANY', 'EMAIL', 'SOURCE', 'ONBOARD', 'SYLLABUS',
       'PLACED', 'FEE'
     ];
     const rows = students.map(s => [
-      s.id, s.name, s.phone, s.course, s.mode, s.hrName, s.batchTiming,
+      s.id, admittedMonthOf(s)?.label || '', s.name, s.phone, s.course, s.mode, s.hrName, s.batchTiming,
       s.qualification, s.collegeCompany, s.email, s.source, s.onboardStatus, s.syllabusModule,
       s.placementStatus, s.feeAmount
     ]);
@@ -297,6 +311,7 @@ export default function HrAdmittedStudentsCrm({
 
   // Filter students (Supports Name, ID, Phone, Course, Email, and Txn ID / Receipt No)
   const filteredStudents = serverFiltering ? students : students.filter(s => {
+    if (filters.admittedMonth && admittedMonthOf(s)?.key !== filters.admittedMonth) return false;
     // Filters from the overview cards
     if (activeTabFilter === 'admitted_month') {
       const created = s.createdAt ? new Date(s.createdAt) : null;
@@ -731,6 +746,7 @@ export default function HrAdmittedStudentsCrm({
               <FilterSelect value={filters.certified} onChange={setFilter} label="Certified" k="certified" options={o.certified} allLabel="All" />
               <FilterSelect value={filters.placementStatus} onChange={setFilter} label="Placement" k="placementStatus" options={o.placementStatus} allLabel="All" />
               <FilterSelect value={filters.examStatus} onChange={setFilter} label="Exam" k="examStatus" options={o.examStatus} allLabel="All" />
+              <FilterSelect value={filters.admittedMonth} onChange={setFilter} label="Admitted Month" k="admittedMonth" options={o.admittedMonths} allLabel="All months" />
               <label className="flex flex-col gap-1 min-w-0">
                 <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-500">Admitted from</span>
                 <input type="date" value={filters.dateFrom} max={filters.dateTo || undefined} onChange={(e) => setFilter('dateFrom', e.target.value)} className={selCls(Boolean(filters.dateFrom))} />
@@ -751,6 +767,7 @@ export default function HrAdmittedStudentsCrm({
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 whitespace-nowrap">
                 <th className="py-3 px-3">Student ID</th>
+                <th className="py-3 px-3">Admitted Month</th>
                 <th className="py-3 px-3">Name · Contact</th>
                 <th className="py-3 px-3">Course · Branch · Obj</th>
                 <th className="py-3 px-3">HR Name</th>
@@ -781,6 +798,19 @@ export default function HrAdmittedStudentsCrm({
                   {/* Student ID */}
                   <td className="py-3 px-3 font-mono font-bold text-[#00897b] whitespace-nowrap group-hover:underline">
                     {s.studentId || s.id}
+                  </td>
+
+                  {/* Admitted Month */}
+                  <td className="py-3 px-3 whitespace-nowrap">
+                    {(() => {
+                      const am = admittedMonthOf(s);
+                      return am ? (
+                        <>
+                          <div className="font-bold text-slate-800">{am.label}</div>
+                          <div className="text-[9.5px] text-slate-400">{am.day}</div>
+                        </>
+                      ) : <span className="text-slate-400">—</span>;
+                    })()}
                   </td>
 
                   {/* Name · Contact */}
@@ -1064,7 +1094,7 @@ export default function HrAdmittedStudentsCrm({
               ))}
               {filteredStudents.length === 0 && (
                 <tr>
-                  <td colSpan={18} className="py-10 text-center text-xs text-slate-500 font-semibold">
+                  <td colSpan={19} className="py-10 text-center text-xs text-slate-500 font-semibold">
                     {isLoading ? (
                       <span className="inline-flex items-center gap-2 text-[#00897b] font-bold">
                         <span className="w-4 h-4 border-2 border-[#00897b] border-t-transparent rounded-full animate-spin" />

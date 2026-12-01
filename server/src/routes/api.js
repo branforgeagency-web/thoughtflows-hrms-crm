@@ -1948,12 +1948,32 @@ async function departmentList() {
 // Head of a department = the staff account whose role says so
 const HEAD_ROLE_RX = /dept head|head of|department head|operational head|management|founder|director/i;
 
+const todayKeyIST = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+
 router.get('/stats', async (req, res) => {
   try {
     const cached = getHrCache('global-stats');
-    if (cached) return res.json(cached);
+    if (cached) {
+      if (!req.user) {
+        const { grossRevenue, mtdRevenue, ...pub } = cached;
+        return res.json(pub);
+      }
+      return res.json(cached);
+    }
     const monthStart = monthStartIST();
-    const [deptCount, branchCount, [stAgg], leadCount, users] = await Promise.all([
+    const todayKey = todayKeyIST();
+    const [
+      deptCount,
+      branchCount,
+      [stAgg],
+      allLeads,
+      users,
+      campaigns,
+      cccpToday,
+      liveSessions,
+      pendingApprovals,
+      openEscalations
+    ] = await Promise.all([
       Department.countDocuments(),
       Branch.countDocuments(),
       Student.aggregate([
@@ -1964,6 +1984,14 @@ router.get('/stats', async (req, res) => {
                 { $eq: ['$statusGroup', 'placed'] },
                 { $regexMatch: { input: { $ifNull: ['$placementStatus', ''] }, regex: /placed/i } },
                 { $gte: [{ $convert: { input: '$placementStage', to: 'double', onError: 0, onNull: 0 } }, 7] }
+              ]
+            },
+            isJobReady: {
+              $or: [
+                { $eq: ['$jobReadyStatus', 'Job Ready'] },
+                { $eq: ['$placementStatus', 'Ready'] },
+                { $eq: ['$isPlacementReady', true] },
+                { $eq: ['$syllabusCompleted', true] }
               ]
             },
             paid: { $convert: { input: '$paidAmount', to: 'double', onError: 0, onNull: 0 } },
@@ -1992,29 +2020,78 @@ router.get('/stats', async (req, res) => {
             _id: null,
             activeStudents: { $sum: 1 },
             placedStudents: { $sum: { $cond: ['$isPlaced', 1, 0] } },
+            jobReadyStudents: { $sum: { $cond: [{ $and: ['$isJobReady', { $not: '$isPlaced' }] }, 1, 0] } },
             grossRevenue: { $sum: '$paid' },
             mtdRevenue: { $sum: '$mtd' }
           }
         }
       ]),
-      StudentLead.countDocuments({ stage: { $nin: ['admitted', 'closed'] } }),
-      User.find().select('role department status').lean()
+      StudentLead.find().select('stage campaignCode sourceName').lean(),
+      User.find().select('role department status').lean(),
+      MarketingCampaign.find().select('code name spent').lean(),
+      CccpFollowUp.countDocuments({
+        status: { $ne: 'Done' },
+        $or: [{ date: { $lte: todayKey } }, { date: { $in: ['', null] } }]
+      }),
+      LiveClassSession.find({ isLive: true }).select('joins.studentId').lean(),
+      Approval.countDocuments({ status: 'pending' }),
+      Escalation.countDocuments({ status: { $nin: ['resolved', 'closed'] } })
     ]);
     const activeStudents = stAgg?.activeStudents || 0;
     const placedCount = stAgg?.placedStudents || 0;
+    const jobReadyStudents = stAgg?.jobReadyStudents || 0;
+    const activeLeads = allLeads.filter((l) => l.stage !== 'admitted' && l.stage !== 'closed').length;
+    const totalLeads = allLeads.length;
 
-    res.json(setHrCache('global-stats', {
+    const totalSpend = campaigns.reduce((s, c) => s + (Number(c.spent) || 0), 0);
+    const campaignLeads = campaigns.reduce((sum, c) => {
+      const matched = allLeads.filter(
+        (l) => (l.campaignCode && l.campaignCode === c.code) || (!l.campaignCode && l.sourceName && l.sourceName === c.name)
+      ).length;
+      return sum + matched;
+    }, 0);
+    const marketingLeads = campaignLeads > 0 ? campaignLeads : totalLeads;
+    const marketingCpl = totalSpend && marketingLeads ? Math.round(totalSpend / marketingLeads) : null;
+
+    const onlineSet = new Set();
+    let fallbackJoins = 0;
+    for (const sess of liveSessions) {
+      for (const j of sess.joins || []) {
+        if (j?.studentId) onlineSet.add(String(j.studentId));
+        else fallbackJoins += 1;
+      }
+    }
+    const onlineStudents = onlineSet.size + fallbackJoins;
+    const activeTrainers = users.filter((u) => isStaffUser(u) && dashboardOf(u) === 'training').length;
+
+    const payload = setHrCache('global-stats', {
       branchesCount: branchCount,
       teamsCount: deptCount,
       activeStudents,
-      activeLeads: leadCount,
+      activeLeads,
+      totalLeads,
       placedStudents: placedCount,
+      jobReadyStudents,
       placementRate: activeStudents > 0 ? `${((placedCount / activeStudents) * 100).toFixed(1)}%` : '0.0%',
       activeStaff: users.filter(isStaffUser).length,
+      activeTrainers,
+      trainerRolesCount: 5,
+      leadershipRolesCount: 4,
+      cccpToday,
+      marketingLeads,
+      marketingCpl,
+      onlineStudents,
+      adminAlerts: pendingApprovals + openEscalations,
       // Fees actually collected (sum of receipts), all-time and this month
       grossRevenue: stAgg?.grossRevenue || 0,
       mtdRevenue: stAgg?.mtdRevenue || 0
-    }));
+    });
+
+    if (!req.user) {
+      const { grossRevenue, mtdRevenue, ...pub } = payload;
+      return res.json(pub);
+    }
+    res.json(payload);
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -4466,6 +4543,9 @@ const istDayStart = (ymd) => {
   return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]) - 330 * 60000) : null;
 };
 
+// Admission date = registeredAt (bulk upload: batch date), else admissionDate / record creation
+const STUDENT_ADMISSION_DATE = { $ifNull: ['$registeredAt', { $ifNull: ['$admissionDate', '$createdAt'] }] };
+
 // Dropdown / date filters of the Admitted Students table (all optional)
 function studentTableFilters(q) {
   const conds = [];
@@ -4482,6 +4562,13 @@ function studentTableFilters(q) {
     if (from) range.$gte = from;
     if (to) range.$lt = new Date(to.getTime() + 86400000);
     conds.push({ createdAt: range });
+  }
+  // Admitted month (YYYY-MM, IST)
+  const am = /^(\d{4})-(\d{2})$/.exec(String(q.admittedMonth || ''));
+  if (am) {
+    const start = new Date(Date.UTC(+am[1], +am[2] - 1, 1) - 330 * 60000);
+    const end = new Date(Date.UTC(+am[1], +am[2], 1) - 330 * 60000);
+    conds.push({ $expr: { $and: [{ $gte: [STUDENT_ADMISSION_DATE, start] }, { $lt: [STUDENT_ADMISSION_DATE, end] }] } });
   }
   return conds;
 }
@@ -4649,7 +4736,8 @@ router.get('/students/filter-options', async (req, res) => {
           sources: { $addToSet: '$source' },
           certified: { $addToSet: '$certified' },
           examStatus: { $addToSet: '$examStatus' },
-          placementStatus: { $addToSet: '$placementStatus' }
+          placementStatus: { $addToSet: '$placementStatus' },
+          admittedMonths: { $addToSet: { $dateToString: { format: '%Y-%m', date: STUDENT_ADMISSION_DATE, timezone: 'Asia/Kolkata', onNull: '' } } }
         }
       }
     ]);
@@ -4684,7 +4772,11 @@ router.get('/students/filter-options', async (req, res) => {
       sources: clean(sources),
       certified: clean(certified),
       examStatus: clean(examStatus),
-      placementStatus: clean(placementStatus)
+      placementStatus: clean(placementStatus),
+      admittedMonths: (agg?.admittedMonths || [])
+        .filter((m) => /^\d{4}-\d{2}$/.test(m))
+        .sort((a, b) => b.localeCompare(a))
+        .map((m) => ({ value: m, label: new Date(`${m}-01T00:00:00Z`).toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' }) }))
     }));
   } catch (err) {
     res.status(500).json({ error: err.message });
