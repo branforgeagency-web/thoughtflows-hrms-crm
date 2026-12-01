@@ -5,7 +5,7 @@ import SevenDashboardsSection from './components/SevenDashboardsSection';
 import ConstellationCanvas from './components/ConstellationCanvas';
 import FloatingStaffDots from './components/FloatingStaffDots';
 import DepartmentsModal from './components/DepartmentsModal';
-import DashboardModal, { preloadDashboard } from './components/DashboardModal';
+import DashboardModal, { preloadDashboard, preloadAdminViewDesks } from './components/DashboardModal';
 import LoginModal from './components/LoginModal';
 import CourseCatalogWidget from './components/CourseCatalogWidget';
 import StudentRegistrationPage from './components/StudentRegistrationPage';
@@ -260,6 +260,19 @@ export default function App() {
       setIsLoginOpen(true);
     }
   };
+
+  // Admin dashboard open → quietly download the other dashboards' code for "View Dashboards"
+  const adminDashOpen = isDashboardOpen && (selectedDashboard?.id || selectedDashboard) === 'admin';
+  useEffect(() => {
+    if (!adminDashOpen) return undefined;
+    const run = () => preloadAdminViewDesks();
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(run, { timeout: 4000 });
+      return () => window.cancelIdleCallback && window.cancelIdleCallback(id);
+    }
+    const t = setTimeout(run, 2500);
+    return () => clearTimeout(t);
+  }, [adminDashOpen]);
 
   const adminCard = () => DEPT_CARDS.find(c => c.id === 'admin') || { id: 'admin', title: 'Admin & Management' };
 

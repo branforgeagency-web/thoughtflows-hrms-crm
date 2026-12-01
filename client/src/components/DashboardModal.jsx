@@ -75,6 +75,14 @@ const HrDeskDashboard = lazyDashboard(() => import('./HrDepartmentDashboard'), '
 const TrainerHeadDeskDashboard = lazyDashboard(() => import('./TrainerHeadDashboard'), 'Training Desk');
 const TrainerDeskDashboard = lazyDashboard(() => import('./TrainingDepartmentDashboard'), 'Trainer Desk');
 
+// Warm every dashboard / desk chunk in the background while Admin is on the
+// Admin dashboard, so "View Dashboards" opens without waiting for downloads.
+export const preloadAdminViewDesks = () => {
+  [HrDeskDashboard, TrainerHeadDeskDashboard, TrainerDeskDashboard, HrDepartmentHub, StudentPortalDashboard,
+    CccpDashboard, MarketingDepartmentDashboard, LeadershipHubDashboard, WiseAppDashboard]
+    .forEach((c) => { try { c.preload(); } catch (_) {} });
+};
+
 export const DASHBOARD_CHUNKS = {
   training: TrainersDepartmentHub,
   hr: HrDepartmentHub,
@@ -93,7 +101,29 @@ export const preloadDashboard = (deptId) => {
   if (target?.preload) { try { target.preload(); } catch (_) {} }
 };
 
-export default function DashboardModal({ 
+// Admin & Management stays mounted (just hidden) while Admin views another
+// dashboard from "View Dashboards", so "Back to Admin" is instant — no
+// re-download of users, stats, branches, audit logs and the student list.
+const ADMIN_SELECTION = { id: 'admin', title: 'Admin & Management' };
+
+export default function DashboardModal(props) {
+  const { isOpen, adminView, selectedDashboard, currentUser } = props;
+  if (!isOpen) return null;
+  let userDept = currentUser?.department;
+  if (!userDept || userDept === 'Medical Coding Faculty') userDept = 'training';
+  const deptId = selectedDashboard?.id || userDept || 'hr';
+  if (!adminView && deptId !== 'admin') return <DashboardModalInner {...props} />;
+  return (
+    <>
+      <div key="admin-keep-alive" style={{ display: adminView ? 'none' : 'contents' }} aria-hidden={adminView ? 'true' : undefined}>
+        <DashboardModalInner {...props} adminView={null} selectedDashboard={ADMIN_SELECTION} />
+      </div>
+      {adminView && <DashboardModalInner key="admin-viewing" {...props} />}
+    </>
+  );
+}
+
+function DashboardModalInner({ 
   isOpen, 
   onClose, 
   selectedDashboard, 
