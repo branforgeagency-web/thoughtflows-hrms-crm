@@ -3985,12 +3985,19 @@ function refreshStaffNames() {
     User.find({ $and: [ACTIVE_USER, { role: { $not: /student|scholar/i } }, { department: { $not: /student/i } }] }).select('name').lean()
   ])
     .then(([rows, branches, everyone]) => {
-      const people = { full: new Set(), first: new Set() };
+      // firstOwners: first name → whose first name it is (compact full names);
+      // names: every staff name's words (to spot "Priyanka" inside "Bhanu Priyanka")
+      const people = { full: new Set(), first: new Set(), firstOwners: new Map(), names: [] };
       (everyone || []).forEach((u) => {
         const n = normStaffName(u.name);
         if (!n) return;
-        people.full.add(n.replace(/\s+/g, ''));
-        people.first.add(n.split(' ')[0]);
+        const compact = n.replace(/\s+/g, '');
+        const words = n.split(' ').filter(Boolean);
+        people.full.add(compact);
+        people.first.add(words[0]);
+        if (!people.firstOwners.has(words[0])) people.firstOwners.set(words[0], new Set());
+        people.firstOwners.get(words[0]).add(compact);
+        people.names.push({ compact, words });
       });
       const branchDocs = Array.isArray(branches) && branches.length ? branches : BRANCH_MASTER;
       const seen = new Set();
@@ -4037,6 +4044,15 @@ function looseTokenScope(token, self, kind, selfBranch = '') {
   const effBranch = findSelfBranch(selfNorm, selfBranch);
   const myBranchKey = resolveStaffBranchKey(effBranch);
 
+  // One word of a longer name ("Priyanka" from "Bhanu Priyanka") is never borrowed
+  // when it is another staff member's own full name or first name ("Priyanka",
+  // "Priyanka S") — those records belong to that person, whatever the branch.
+  if (kind === 'word' && staffNameCache.people) {
+    const tc = t.replace(/\s+/g, '');
+    if (tc !== meCompact && staffNameCache.people.full.has(tc)) return 'taken';
+    const owners = staffNameCache.people.firstOwners?.get(t);
+    if (owners && [...owners].some((c) => c !== meCompact)) return 'taken';
+  }
   // A short form that is ANOTHER staff member's own name ("Sindhu", "Sindhu R"'s
   // first name) belongs to that person — never borrow it, whatever their role or branch.
   if (kind !== 'word' && staffNameCache.people) {
@@ -4117,7 +4133,21 @@ const analyzeCounselorNameNow = (name, branch = '') => {
 
   if (firstName.length >= 3) {
     const scope = looseTokenScope(firstName, clean, 'first', effBranch);
-    pushPart(`^\\s*${escapeRegex(firstName)}(\\s+.*)?$`, scope);
+    // "Priyanka <something>" is Priyanka's — unless the something is the rest of
+    // another staff member's name that also has "Priyanka" in it ("Priyanka Bhanu"
+    // = Bhanu Priyanka written the other way round).
+    const selfCompact = clean.toLowerCase().replace(/\s+/g, '');
+    const fLower = firstName.toLowerCase();
+    const selfWords = new Set(nameWords.map((w) => w.toLowerCase()));
+    const otherWords = new Set();
+    (staffNameCache.people?.names || []).forEach((p) => {
+      if (p.compact === selfCompact || p.words.length < 2 || !p.words.includes(fLower)) return;
+      p.words.forEach((w) => { if (w !== fLower && w.length >= 2 && !selfWords.has(w)) otherWords.add(w); });
+    });
+    const guard = otherWords.size
+      ? `(?![\\s\\S]*(^|[^a-z0-9])(${[...otherWords].map(escapeRegex).join('|')})([^a-z0-9]|$))`
+      : '';
+    pushPart(`^\\s*${escapeRegex(firstName)}${guard}(\\s+.*)?$`, scope);
   }
   if (nameWords.length === 1 && firstName.length > 4) {
     for (let len = firstName.length - 1; len >= 4; len--) {

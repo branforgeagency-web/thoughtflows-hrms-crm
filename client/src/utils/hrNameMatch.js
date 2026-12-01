@@ -53,10 +53,13 @@ export const matchesHrOwnerName = (
   let nameMatched = c === m || cNoSpace === mNoSpace;
   if (!nameMatched && c.length >= 4 && m.startsWith(c)) nameMatched = true;
   if (!nameMatched && m.length >= 4 && c.startsWith(m)) nameMatched = true;
-  if (!nameMatched && cWords.length === 1 && cWords[0].length >= 3 && mWords.includes(cWords[0])) {
+  // A one-word name only stands for the FIRST name of the longer one
+  // ("Pavithra" ↔ "Pavithra N"). It never matches a later word, so
+  // "Priyanka" and "Bhanu Priyanka" stay two different people.
+  if (!nameMatched && cWords.length === 1 && cWords[0].length >= 3 && mWords[0] === cWords[0]) {
     nameMatched = true;
   }
-  if (!nameMatched && mWords.length === 1 && mWords[0].length >= 3 && cWords.includes(mWords[0])) {
+  if (!nameMatched && mWords.length === 1 && mWords[0].length >= 3 && cWords[0] === mWords[0]) {
     nameMatched = true;
   }
   if (!nameMatched) return false;
