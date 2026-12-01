@@ -70,6 +70,10 @@ const CccpDashboard = lazyDashboard(() => import('./CccpDashboard'), 'CCCP');
 const MarketingDepartmentDashboard = lazyDashboard(() => import('./MarketingDepartmentDashboard'), 'Marketing');
 const LeadershipHubDashboard = lazyDashboard(() => import('./LeadershipHubDashboard'), 'Leadership Hub');
 const WiseAppDashboard = lazyDashboard(() => import('./WiseAppDashboard'), 'WiseApp');
+// Single role desks, used when Admin opens one directly from "View Dashboards"
+const HrDeskDashboard = lazyDashboard(() => import('./HrDepartmentDashboard'), 'HR Desk');
+const TrainerHeadDeskDashboard = lazyDashboard(() => import('./TrainerHeadDashboard'), 'Training Desk');
+const TrainerDeskDashboard = lazyDashboard(() => import('./TrainingDepartmentDashboard'), 'Trainer Desk');
 
 export const DASHBOARD_CHUNKS = {
   training: TrainersDepartmentHub,
@@ -99,6 +103,9 @@ export default function DashboardModal({
   onTrainerLogout,
   onHrAuth,
   onHrRoleChange,
+  adminView = null,
+  onExitAdminView,
+  onAdminView,
   theme = 'classic'
 }) {
   const isClay = theme === 'clay';
@@ -151,6 +158,65 @@ export default function DashboardModal({
     </>
   );
 
+  // ---- Admin "View Dashboards" mode: open the chosen desk directly, as a viewer.
+  // Admin stays signed in; Logout / Portal Home inside the desk return to Admin.
+  if (adminView) {
+    const back = onExitAdminView || onClose;
+    const as = adminView.as || currentUser;
+    if (adminView.dept === 'hr' && adminView.desk) {
+      return (
+        <HrDeskDashboard
+          key={`admin-view-${adminView.label}`}
+          onClose={back}
+          currentUser={as}
+          onLogout={back}
+          onSwitchDepartment={onSwitchDepartment}
+          theme={theme}
+          viewScope={{ ...(adminView.viewScope || {}), ...(adminView.desk === 'tl' ? { mode: 'team', names: adminView.teamNames || [], label: adminView.teamLabel || `${as?.name || 'Team Lead'}'s Team` } : {}), adminView: true }}
+        />
+      );
+    }
+    if (adminView.dept === 'training' && adminView.desk) {
+      if (adminView.desk === 'trainer') {
+        return (
+          <TrainerDeskDashboard
+            key={`admin-view-${adminView.label}`}
+            onClose={back}
+            currentUser={as}
+            onLogout={back}
+            onSwitchDepartment={onSwitchDepartment}
+            theme={theme}
+            onBackToRoles={null}
+          />
+        );
+      }
+      return (
+        <TrainerHeadDeskDashboard
+          key={`admin-view-${adminView.label}`}
+          roleType={adminView.desk}
+          initialLeaderId={adminView.leaderId || null}
+          onBack={null}
+          currentUser={as}
+          onLogout={back}
+          onSwitchDepartment={onSwitchDepartment}
+          onClose={back}
+        />
+      );
+    }
+    if (adminView.dept === 'student') {
+      return (
+        <StudentPortalDashboard
+          key={`admin-view-${adminView.label}`}
+          onClose={back}
+          currentUser={as}
+          onLogout={back}
+          onSwitchDepartment={onSwitchDepartment}
+          theme={theme}
+        />
+      );
+    }
+  }
+
   if (deptId === 'training') {
     return withDesk(
       <TrainersDepartmentHub
@@ -197,6 +263,7 @@ export default function DashboardModal({
         currentUser={currentUser}
         onLogout={handleSignOutAction}
         onSwitchDepartment={onSwitchDepartment}
+        onAdminView={onAdminView}
         theme={theme}
       />
     );

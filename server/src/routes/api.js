@@ -2930,6 +2930,11 @@ router.get('/hr/hub-summary', async (req, res) => {
 // of the Team Lead's branch so the dashboard is never empty.
 router.get('/hr/my-team', async (req, res) => {
   try {
+    // Admin / Leadership viewing a Team Lead's desk ("View Dashboards") may ask for that Team Lead's team
+    const callerDept = normalizeDept(req.user?.department, req.user?.role);
+    if (['admin', 'leadership'].includes(callerDept) && req.query.name) {
+      return res.json(await findHrTeam({ name: String(req.query.name), branch: String(req.query.branch || ''), id: req.query.id ? String(req.query.id) : undefined }));
+    }
     res.json(await findHrTeam(req.user || {}));
   } catch (e) {
     res.status(500).json({ error: e.message });

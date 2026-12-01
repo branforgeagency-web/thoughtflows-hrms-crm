@@ -1510,8 +1510,9 @@ export const updateEscalationStatus = async (id, action, response) => {
   return res.data;
 };
 
-export const getHrMyTeam = async () => {
-  const res = await api.get('/hr/my-team');
+// params ({ name, branch, id }) are only honoured for Admin / Leadership (Admin "View Dashboards")
+export const getHrMyTeam = async (params) => {
+  const res = await api.get('/hr/my-team', params ? { params } : undefined);
   return res.data;
 };
 

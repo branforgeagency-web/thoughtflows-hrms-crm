@@ -78,7 +78,10 @@ import { matchesHrOwnerName } from '../utils/hrNameMatch';
 export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, onSwitchDepartment, theme = 'classic', viewScope = null }) {
   // Department Head of HR desk (All Branches view): no work-session attendance —
   // no Start Work prompt, break timer, Close Work on logout or attendance card.
-  const isHrHeadDesk = viewScope?.mode === 'all';
+  // Admin viewing someone's desk from "View Dashboards" gets the same treatment:
+  // nothing is recorded against Admin or the person being viewed.
+  const isAdminViewing = Boolean(viewScope?.adminView);
+  const isHrHeadDesk = viewScope?.mode === 'all' || isAdminViewing;
   // Persist active tab across browser refresh within this session
   const [activeTab, setActiveTab] = useState(() => {
     try {
@@ -555,7 +558,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
   // Team Lead's team) — don't re-filter them with a weaker client-side match
   // (The server team-scopes only real HR Team Leads — an Admin opening the
   // Team Lead desk still gets everything, so that case filters here.)
-  const isRealTeamLead = !isElevatedUser && /\btl\b|team\s*lead/i.test(String(currentUser?.role || ''));
+  const isRealTeamLead = !isElevatedUser && !isAdminViewing && /\btl\b|team\s*lead/i.test(String(currentUser?.role || ''));
   const serverScoped = (scopeKind === 'team' && isRealTeamLead)
     || (!scopeKind && Boolean(currentUser?.name?.trim()) && (!isElevatedUser || scopeMode === 'mine'));
 

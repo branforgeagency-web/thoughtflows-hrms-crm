@@ -12,6 +12,7 @@ import StudentRegistrationPage from './components/StudentRegistrationPage';
 import ScreenGuard from './components/ScreenGuard';
 import HrTopperPopup from './components/HrTopperPopup';
 import GlobalApiLoader from './components/GlobalApiLoader';
+import { Eye, ArrowLeft } from 'lucide-react';
 import axios from 'axios';
 import { recordTrainingLogout, prewarmCommonData } from './services/api';
 
@@ -133,6 +134,10 @@ export default function App() {
     }
   });
 
+  // Admin "View Dashboards": which dashboard / desk Admin is viewing (null = not viewing).
+  // Kept in memory only — a refresh returns Admin to the Admin & Management dashboard.
+  const [adminView, setAdminView] = useState(null);
+
   // Which HR hub desk is open ('hr' | 'tl' | 'branch' (Branch Head / Business Lead) | 'head' | null)
   const [hrRole, setHrRole] = useState(() => {
     try { return sessionStorage.getItem('thoughtflows_hr_role') || null; } catch { return null; }
@@ -235,6 +240,7 @@ export default function App() {
     sessionStorage.removeItem('thoughtflows_hr_role');
     sessionStorage.removeItem('thoughtflows_hr_active_tab');
     setHrRole(null);
+    setAdminView(null);
     try {
       localStorage.removeItem('thoughtflows_user');
       localStorage.removeItem('thoughtflows_dashboard');
@@ -255,7 +261,44 @@ export default function App() {
     }
   };
 
+  const adminCard = () => DEPT_CARDS.find(c => c.id === 'admin') || { id: 'admin', title: 'Admin & Management' };
+
+  // Admin opens any dashboard / role desk to view & check it (stays signed in as Admin)
+  const handleAdminView = (view) => {
+    if (!view?.dept) return;
+    const card = DEPT_CARDS.find(c => c.id === view.dept) || { id: view.dept, title: view.label || view.dept };
+    preloadDashboard(view.dept);
+    setAdminView(view);
+    setSelectedDashboard(card);
+    setIsDashboardOpen(true);
+    window.scrollTo({ top: 0 });
+  };
+
+  const handleExitAdminView = () => {
+    setAdminView(null);
+    const card = adminCard();
+    setSelectedDashboard(card);
+    sessionStorage.setItem('thoughtflows_dashboard', JSON.stringify(card));
+    setIsDashboardOpen(true);
+  };
+
   const handleSwitchDepartment = (targetDeptId) => {
+    // While Admin is viewing, the dashboard switcher keeps Admin in view mode
+    if (adminView && targetDeptId) {
+      if (targetDeptId === 'admin') { handleExitAdminView(); return; }
+      if (targetDeptId === 'hr') {
+        handleAdminView({ dept: 'hr', desk: 'head', label: 'HR Department Head · All Branches', as: { name: 'Admin (viewing)', role: 'HR Department Head', department: 'hr' }, viewScope: { mode: 'all', label: 'All Branches · All HRs' } });
+        return;
+      }
+      if (targetDeptId === 'training') {
+        handleAdminView({ dept: 'training', desk: 'head', label: 'Department Head of Training', as: { name: 'Admin (viewing)', role: 'Department Head of Training', department: 'training', trainerRole: 'head' } });
+        return;
+      }
+      if (targetDeptId === 'student') { handleExitAdminView(); return; } // a student must be picked first
+      const card = DEPT_CARDS.find(c => c.id === targetDeptId);
+      handleAdminView({ dept: targetDeptId, label: card?.title || targetDeptId });
+      return;
+    }
     if (targetDeptId) {
       const matchedCard = DEPT_CARDS.find(c => c.id === targetDeptId) || { id: targetDeptId, title: targetDeptId };
       setSelectedDashboard(matchedCard);
@@ -333,6 +376,7 @@ export default function App() {
           onHomeClick={() => {
             setIsDepartmentsOpen(false);
             setIsDashboardOpen(false);
+            if (adminView) { setAdminView(null); setSelectedDashboard(adminCard()); }
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
           currentUser={currentUser}
@@ -403,11 +447,14 @@ export default function App() {
 
       <DashboardModal
         isOpen={isDashboardOpen}
-        onClose={handleSignOut}
+        onClose={adminView ? handleExitAdminView : handleSignOut}
         selectedDashboard={selectedDashboard}
         currentUser={currentUser}
         onSwitchDepartment={handleSwitchDepartment}
-        onSignOut={handleSignOut}
+        onSignOut={adminView ? handleExitAdminView : handleSignOut}
+        adminView={adminView}
+        onExitAdminView={handleExitAdminView}
+        onAdminView={handleAdminView}
         onTrainerLogout={() => setCurrentUser(null)}
         onHrAuth={(user, role) => {
           setCurrentUser(user || null);
@@ -427,6 +474,22 @@ export default function App() {
       />
 
       <ScreenGuard active={Boolean(currentUser && isDashboardOpen)} />
+
+      {/* Admin "View Dashboards" bar — always visible while Admin is viewing another dashboard */}
+      {adminView && isDashboardOpen && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[80] flex items-center gap-2 sm:gap-3 pl-3 pr-1.5 py-1.5 rounded-full bg-slate-900/95 text-white shadow-2xl border border-indigo-400/40 backdrop-blur-md max-w-[94vw]">
+          <Eye className="w-4 h-4 text-indigo-300 shrink-0" />
+          <span className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-200 hidden sm:inline">Admin view</span>
+          <span className="text-xs font-bold truncate max-w-[42vw] sm:max-w-[360px]" title={adminView.label}>{adminView.label}</span>
+          <button
+            type="button"
+            onClick={handleExitAdminView}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-extrabold transition-all cursor-pointer whitespace-nowrap"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" /> Back to Admin
+          </button>
+        </div>
+      )}
 
       {/* 🏆 Topper of the Day popup — every HR dashboard (HR, TL, Branch Head, Business Lead, HR Head), once per topper per day */}
       {currentUser && isDashboardOpen && (selectedDashboard?.id || selectedDashboard) === 'hr' && (

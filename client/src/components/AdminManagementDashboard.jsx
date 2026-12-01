@@ -58,6 +58,7 @@ import { onDataUpdate, notifyDataUpdate, getCompanies, getStats, getAuditLogs, c
 import { progressiveIncentive } from '../utils/incentive';
 import { COURSE_CATEGORIES, ALL_COURSES, TRAINER_COURSES } from '../constants/courses';
 import TrainerScheduleEditor from './TrainerScheduleEditor';
+import AdminDashboardViewer from './AdminDashboardViewer';
 
 // Exact Academy Roles matching User screenshot
 const ACADEMY_ROLES = [
@@ -185,6 +186,7 @@ export default function AdminManagementDashboard({
   currentUser, 
   onLogout, 
   onSwitchDepartment, 
+  onAdminView,
   theme = 'classic' 
 }) {
   // Active module view: 'overview' | 'users' | 'slabs' | 'directory' | 'branches' | 'catalog' | 'founders' | 'audit'
@@ -842,6 +844,19 @@ export default function AdminManagementDashboard({
             <Settings className="w-4 h-4" /> Overview Hub
           </button>
 
+          {onAdminView && (
+            <button
+              onClick={() => setActiveModule('view-dashboards')}
+              className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
+                activeModule === 'view-dashboards'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+              }`}
+            >
+              <Eye className="w-4 h-4" /> View Dashboards
+            </button>
+          )}
+
           <button
             onClick={() => setActiveModule('users')}
             className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
@@ -969,6 +984,33 @@ export default function AdminManagementDashboard({
               {/* Grid of the 7 Cards matching the screenshot */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
                 
+                {/* Card 0: View every dashboard (Admin view mode) */}
+                {onAdminView && (
+                <div 
+                  onClick={() => setActiveModule('view-dashboards')}
+                  className="group relative bg-white hover:bg-slate-50/70 rounded-2xl p-5 sm:p-6 border border-[#e2e8f0] shadow-[0_2px_8px_rgba(0,0,0,0.03)] hover:shadow-[0_12px_28px_rgba(0,0,0,0.08)] hover:-translate-y-1 transition-all duration-200 cursor-pointer flex flex-col justify-between"
+                >
+                  <div>
+                    <div className="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center text-xl mb-4 group-hover:scale-110 transition-transform">
+                      👁️
+                    </div>
+                    <h3 className="font-black text-[#1e293b] text-base leading-snug group-hover:text-indigo-700 transition-colors">
+                      View All Dashboards
+                    </h3>
+                    <p className="text-[12.5px] text-[#64748b] font-medium mt-1 leading-relaxed">
+                      Open & check every department and role desk
+                    </p>
+                  </div>
+                  <div className="mt-4 pt-2 flex items-center justify-between">
+                    <span className="flex items-center gap-1.5 text-xs font-extrabold text-[#10b981]">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#10b981] animate-pulse" />
+                      • LIVE
+                    </span>
+                    <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-indigo-600 transition-colors" />
+                  </div>
+                </div>
+                )}
+
                 {/* Card 1: Create User Accounts */}
                 <div 
                   onClick={() => {
@@ -2342,6 +2384,10 @@ export default function AdminManagementDashboard({
         {/* 6. COURSE CATALOG & FEE STRUCTURE */}
         {/* ========================================================================= */}
         {activeModule === 'schedules' && <TrainerScheduleEditor />}
+
+        {activeModule === 'view-dashboards' && onAdminView && (
+          <AdminDashboardViewer users={users} branches={branchesList} onOpenView={onAdminView} />
+        )}
 
         {activeModule === 'catalog' && (
           <div className="space-y-6">
