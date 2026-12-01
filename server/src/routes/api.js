@@ -4433,12 +4433,14 @@ async function studentOverviewStats(query) {
   if (cached) return cached;
   const ist = new Date(Date.now() + 330 * 60000);
   const monthStart = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), 1) - 330 * 60000);
+  const monthEnd = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth() + 1, 1) - 330 * 60000);
   const num = (f) => ({ $convert: { input: f, to: 'double', onError: null, onNull: null } });
   const [r] = await Student.aggregate([
     { $match: query },
     { $project: {
       statusGroup: 1,
-      thisMonth: { $gte: ['$createdAt', monthStart] },
+      // Same admission date as the "Admitted Month" column (registeredAt → admissionDate → createdAt)
+      thisMonth: { $and: [{ $gte: [STUDENT_ADMISSION_DATE, monthStart] }, { $lt: [STUDENT_ADMISSION_DATE, monthEnd] }] },
       ob: { $regexFind: { input: { $toString: { $ifNull: ['$onboardStatus', ''] } }, regex: /^(\d+)\s*\/\s*(\d+)/ } },
       interviewing: { $regexMatch: { input: { $toString: { $ifNull: ['$placementStatus', ''] } }, regex: /interview/i } },
       feeWord: { $regexMatch: { input: { $toString: { $ifNull: ['$feeStatus', ''] } }, regex: /pending/i } },
@@ -4583,7 +4585,10 @@ function studentViewFilter(view) {
   } } };
   switch (view) {
     case 'in_course': case 'placed': case 'on_hold': return { statusGroup: view };
-    case 'admitted_month': return { createdAt: { $gte: monthStart } };
+    case 'admitted_month': {
+      const monthEnd = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth() + 1, 1) - 330 * 60000);
+      return { $expr: { $and: [{ $gte: [STUDENT_ADMISSION_DATE, monthStart] }, { $lt: [STUDENT_ADMISSION_DATE, monthEnd] }] } };
+    }
     case 'onboarding_done': return obDone;
     case 'onboarding_progress': return { $nor: [obDone] };
     case 'interviewing': return { placementStatus: /interview/i };

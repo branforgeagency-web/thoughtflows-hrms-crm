@@ -73,6 +73,12 @@ function admittedMonthOf(s) {
   };
 }
 
+// Current IST month key (YYYY-MM) — compared against admittedMonthOf(s).key
+function currentAdmitKey() {
+  const ist = new Date(Date.now() + 330 * 60000);
+  return `${ist.getUTCFullYear()}-${String(ist.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
 export default function HrAdmittedStudentsCrm({
   students: propStudents,
   onRefreshStudents,
@@ -314,9 +320,7 @@ export default function HrAdmittedStudentsCrm({
     if (filters.admittedMonth && admittedMonthOf(s)?.key !== filters.admittedMonth) return false;
     // Filters from the overview cards
     if (activeTabFilter === 'admitted_month') {
-      const created = s.createdAt ? new Date(s.createdAt) : null;
-      const now = new Date();
-      if (!created || isNaN(created.getTime()) || created.getMonth() !== now.getMonth() || created.getFullYear() !== now.getFullYear()) return false;
+      if (admittedMonthOf(s)?.key !== currentAdmitKey()) return false;
     }
     if (activeTabFilter === 'onboarding_done' || activeTabFilter === 'onboarding_progress') {
       const m = /^(\d+)\s*\/\s*(\d+)/.exec(s.onboardStatus || '');
@@ -357,16 +361,7 @@ export default function HrAdmittedStudentsCrm({
   // Real, derived overview stats — every number below comes from the
   // actual students array, never a hardcoded placeholder.
   const stats = useMemo(() => {
-    const now = new Date();
-    const admittedThisMonth = students.filter((s) => {
-      const created = s.createdAt ? new Date(s.createdAt) : null;
-      return (
-        created &&
-        !isNaN(created.getTime()) &&
-        created.getMonth() === now.getMonth() &&
-        created.getFullYear() === now.getFullYear()
-      );
-    }).length;
+    const admittedThisMonth = students.filter((s) => admittedMonthOf(s)?.key === currentAdmitKey()).length;
 
     const onboardingDone = students.filter((s) => {
       const m = /^(\d+)\s*\/\s*(\d+)/.exec(s.onboardStatus || '');
