@@ -58,7 +58,9 @@ function CompleteRegistrationModalContent({
   const [courseType, setCourseType] = useState(initialData?.typeName || initialData?.mode || 'Online');
   const [batchTiming, setBatchTiming] = useState(initialData?.batchTiming || '');
   const [batchType, setBatchType] = useState(initialData?.batchType || 'Weekdays');
-  const [dateOfJoining, setDateOfJoining] = useState(initialData?.dateOfJoining || new Date().toISOString().split('T')[0]);
+  // Admission / joining date — must be picked every time (admissions are often entered a day or weeks later)
+  const todayLocal = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+  const [dateOfJoining, setDateOfJoining] = useState(initialData?.dateOfJoining || '');
 
   const availableSlots = useMemo(() => {
     return getAvailableTimingSlots({ course, mode: courseType, branch });
@@ -260,6 +262,14 @@ function CompleteRegistrationModalContent({
       showToast('Please enter full name and phone number');
       return;
     }
+    if (!dateOfJoining) {
+      showToast('Please select the admission / joining date');
+      return;
+    }
+    if (dateOfJoining > todayLocal) {
+      showToast('Joining date cannot be in the future');
+      return;
+    }
 
     setSubmitting(true);
     const counselorName = currentUser?.name || '';
@@ -313,7 +323,9 @@ function CompleteRegistrationModalContent({
       placementStatus: 'In course',
       statusGroup: 'in_course',
       handoverStatus: 'Ready',
-      registeredAt: new Date().toISOString()
+      // Counted on the day the student actually joined, not the day it was entered
+      registeredAt: dateOfJoining === todayLocal ? new Date().toISOString() : `${dateOfJoining}T12:00:00+05:30`,
+      admissionDate: dateOfJoining
     };
 
     try {
@@ -815,14 +827,21 @@ function CompleteRegistrationModalContent({
 
               <div>
                 <label className="block text-[10.5px] font-bold font-mono tracking-wider text-slate-500 uppercase mb-1">
-                  DATE OF JOINING
+                  ADMISSION / JOINING DATE *
                 </label>
                 <input
                   type="date"
+                  required
+                  max={todayLocal}
                   value={dateOfJoining}
                   onChange={(e) => setDateOfJoining(e.target.value)}
-                  className="w-full bg-slate-50/70 hover:bg-slate-50 focus:bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 outline-none focus:border-[#00897b] transition-all font-mono"
+                  className={`w-full bg-slate-50/70 hover:bg-slate-50 focus:bg-white border rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 outline-none focus:border-[#00897b] transition-all font-mono ${dateOfJoining ? 'border-slate-200' : 'border-amber-400 bg-amber-50/60'}`}
                 />
+                <p className={`text-[10px] mt-1 ${dateOfJoining ? 'text-slate-400' : 'text-amber-700 font-semibold'}`}>
+                  {dateOfJoining
+                    ? (dateOfJoining === todayLocal ? 'Joined today' : `Will be counted as an admission on ${new Date(`${dateOfJoining}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}`)
+                    : 'Required — pick the day the student actually joined (today, yesterday or an earlier date)'}
+                </p>
               </div>
             </div>
           </div>

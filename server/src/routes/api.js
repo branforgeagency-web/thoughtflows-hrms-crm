@@ -5680,6 +5680,19 @@ async function admitStudentRecordNow(req, rawBody, opts = {}) {
       const d = new Date(payload.registeredAt);
       payload.registeredAt = isNaN(d.getTime()) ? new Date() : d;
     }
+    // Admission form: the student's actual joining date (entries are often made a
+    // day or weeks later). Admission reports, targets and the opening receipt use it.
+    let admissionDay = '';
+    if (staff && !bulk) {
+      const want = String(body.admissionDate || '').slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(want)) {
+        const today = todayStr();
+        if (want > today) return __admitResult(400, { error: 'Joining date cannot be in the future.' });
+        admissionDay = want;
+        payload.registeredAt = want === today ? new Date() : new Date(`${want}T12:00:00+05:30`);
+      }
+    }
+    delete payload.admissionDate;
 
     // Check for duplicate registration by mobile number and/or email ID
     // Bulk upload: other open pipeline copies of the same enquiry (same
@@ -5835,7 +5848,7 @@ async function admitStudentRecordNow(req, rawBody, opts = {}) {
         amount: Number(payload.paidAmount),
         mode: payload.paymentMethod || '',
         reference: String(payload.paymentReference || payload.transactionId || ''),
-        date: todayStr(),
+        date: admissionDay || todayStr(),
         recordedBy: req.user?.name || '',
         at: new Date()
       }];
