@@ -22,6 +22,7 @@ import {
 import { getRecordings, deleteRecording, onDataUpdate, recordingUrl, downloadRecordingAudio, syncEdesyRecordings, getStudents, getLeads, analyseRecordingAi } from '../services/api';
 import CallAiReportModal, { AiScoreBadge } from './CallAiReportModal';
 import CallQualityReport from './CallQualityReport';
+import CallAuditModal, { AuditBadge } from './CallAuditModal';
 import RecordingAudio from './RecordingAudio';
 import PhoneRecordingSync from './PhoneRecordingSync';
 import UploadStudentRecordingModal from './UploadStudentRecordingModal';
@@ -42,6 +43,10 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
   const [internalStudents, setInternalStudents] = useState([]);
   const [internalLeads, setInternalLeads] = useState([]);
   const [downloadingId, setDownloadingId] = useState(null);
+  // Manual audit by Team Lead / Branch Head / Business Lead
+  const [auditRec, setAuditRec] = useState(null);
+  const sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+  const isLeaderDesk = aiReportMode === 'team';
   // AI call analysis
   const [aiReportId, setAiReportId] = useState(null);
   const [analysingId, setAnalysingId] = useState(null);
@@ -433,6 +438,7 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
                   <th className="py-3 px-4">DURATION</th>
                   <th className="py-3 px-4">OUTCOME</th>
                   <th className="py-3 px-4">AI REVIEW</th>
+                  <th className="py-3 px-4">AUDIT</th>
                   <th className="py-3 px-4 min-w-[280px]">AUDIO RECORDING (PLAY)</th>
                   <th className="py-3 px-4 text-center">ACTIONS</th>
                 </tr>
@@ -508,6 +514,16 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
                         analysing={analysingId === rec._id}
                         onClick={() => setAiReportId(rec._id)}
                         onAnalyse={(rec.audioUrl || rec.storageKey) ? () => runAnalysis(rec) : null}
+                      />
+                    </td>
+
+                    {/* Manual audit */}
+                    <td className="py-3.5 px-4 whitespace-nowrap">
+                      <AuditBadge
+                        audit={rec.audit}
+                        canAudit={isLeaderDesk && !sameName(rec.counselorName, currentUser?.name)}
+                        isOwner={sameName(rec.counselorName, currentUser?.name)}
+                        onOpen={() => setAuditRec(rec)}
                       />
                     </td>
 
@@ -589,6 +605,15 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
         onPageChange={(nextPage) => setPage(nextPage)}
         onLimitChange={(n) => { setPage(1); setPageLimit(n); }}
       />
+      {auditRec && (
+        <CallAuditModal
+          recording={auditRec}
+          canAudit={isLeaderDesk && !sameName(auditRec.counselorName, currentUser?.name)}
+          isOwner={sameName(auditRec.counselorName, currentUser?.name)}
+          onClose={() => setAuditRec(null)}
+          onSaved={(audit) => setRecordings((prev) => prev.map((r) => (r._id === auditRec._id ? { ...r, audit } : r)))}
+        />
+      )}
       {aiReportId && (
         <CallAiReportModal
           recordingId={aiReportId}

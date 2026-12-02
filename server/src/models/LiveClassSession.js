@@ -39,12 +39,24 @@ const liveClassSessionSchema = new mongoose.Schema(
     attendanceSaved: { type: Boolean, default: false },
     // Zoom cloud / Drive recording link the trainer adds after class
     recordingUrl: { type: String, default: '' },
-    recordingAddedAt: { type: Date, default: null }
+    recordingAddedAt: { type: Date, default: null },
+    // Automatic full-class recording (LiveKit → S3): status recording → processing → ready / failed
+    classRecording: {
+      status: { type: String, default: '' },
+      egressId: { type: String, default: '' },
+      key: { type: String, default: '' },
+      startedAt: { type: Date, default: null },
+      stoppedAt: { type: Date, default: null },
+      readyAt: { type: Date, default: null },
+      sizeBytes: { type: Number, default: 0 },
+      error: { type: String, default: '' }
+    }
   },
   { timestamps: true }
 );
 
 liveClassSessionSchema.index({ trainerId: 1, isLive: 1 });
 liveClassSessionSchema.index({ batch: 1, isLive: 1, startedAt: -1 });
+liveClassSessionSchema.index({ 'classRecording.status': 1, startedAt: -1 });
 
 export default mongoose.models.LiveClassSession || mongoose.model('LiveClassSession', liveClassSessionSchema);

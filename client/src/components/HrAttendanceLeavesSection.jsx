@@ -56,9 +56,25 @@ const leaveDateRangeText = (leave) => {
   return `${fmtDateLabel(from)} → ${fmtDateLabel(to)}`;
 };
 
+// Which kind of leave → short label + colour (shown instead of a plain "On Leave")
+export const leaveKind = (leaveType = '') => {
+  const t = String(leaveType || '').toLowerCase();
+  if (/week\s*-?\s*off/.test(t)) return { label: 'Week Off', cls: 'bg-sky-100 text-sky-800' };
+  if (/sick|\bsl\b|medical/.test(t)) return { label: 'Sick Leave', cls: 'bg-rose-100 text-rose-800' };
+  if (/casual|\bcl\b/.test(t)) return { label: 'Casual Leave', cls: 'bg-violet-100 text-violet-800' };
+  if (/earned|\bel\b|privilege/.test(t)) return { label: 'Earned Leave', cls: 'bg-indigo-100 text-indigo-800' };
+  if (/half/.test(t)) return { label: 'Half Day Leave', cls: 'bg-amber-100 text-amber-800' };
+  if (/emergency/.test(t)) return { label: 'Emergency Leave', cls: 'bg-orange-100 text-orange-800' };
+  if (/comp/.test(t)) return { label: 'Comp Off', cls: 'bg-teal-100 text-teal-800' };
+  if (/lop|loss of pay|unpaid/.test(t)) return { label: 'Loss of Pay', cls: 'bg-red-100 text-red-800' };
+  if (!t || /marked on leave|^leave$/.test(t)) return { label: 'On Leave', cls: 'bg-violet-100 text-violet-800' };
+  return { label: String(leaveType).replace(/\s*\([A-Z]{1,4}\)\s*$/, '').trim(), cls: 'bg-violet-100 text-violet-800' };
+};
+
 const statusBadge = (sessionStatus, leaveType = '') => {
-  if (sessionStatus === 'On Leave' && /week\s*-?\s*off/i.test(leaveType || '')) {
-    return <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-sky-100 text-sky-800">Week Off</span>;
+  if (sessionStatus === 'On Leave') {
+    const k = leaveKind(leaveType);
+    return <span title={leaveType || 'On Leave'} className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${k.cls}`}>{k.label}</span>;
   }
   if (sessionStatus === 'In Progress') {
     return <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">Logged in</span>;
@@ -164,6 +180,16 @@ export default function HrAttendanceLeavesSection({
     })
   ), [data.attendance, q]);
 
+  // "2 Week Off · 1 Sick Leave" under the On Leave count
+  const leaveBreakdown = useMemo(() => {
+    const m = new Map();
+    (data.attendance || []).filter((r) => r.sessionStatus === 'On Leave').forEach((r) => {
+      const k = leaveKind(r.leaveInfo?.leaveType).label;
+      m.set(k, (m.get(k) || 0) + 1);
+    });
+    return [...m.entries()].sort((a, b) => b[1] - a[1]);
+  }, [data.attendance]);
+
   const visibleLeaves = useMemo(() => (
     data.leaves.filter((l) => {
       if (leaveFilter !== 'all' && l.status !== leaveFilter) return false;
@@ -196,7 +222,8 @@ export default function HrAttendanceLeavesSection({
       status: isCurrentlyOnLeave ? 'working' : 'on_leave',
       from: row?.leaveInfo?.leaveFrom || defaultDate,
       to: row?.leaveInfo?.leaveTo || row?.leaveInfo?.leaveFrom || defaultDate,
-      leaveType: row?.leaveInfo?.leaveType || 'Marked On Leave',
+      // Old "Marked On Leave" entries (option removed) open as Casual Leave
+      leaveType: (row?.leaveInfo?.leaveType && !/marked on leave/i.test(row.leaveInfo.leaveType)) ? row.leaveInfo.leaveType : 'Casual Leave (CL)',
       reason: row?.leaveInfo?.description || ''
     });
   };
@@ -220,7 +247,7 @@ export default function HrAttendanceLeavesSection({
         leaveModal.status === 'relieved'
           ? `${leaveModal.employeeName} marked as Relieved.`
           : leaveModal.status === 'on_leave'
-            ? `${leaveModal.employeeName} marked ${/week\s*-?\s*off/i.test(leaveModal.leaveType || '') ? 'Week Off' : 'On Leave'} (${leaveModal.from}${leaveModal.to && leaveModal.to !== leaveModal.from ? ` to ${leaveModal.to}` : ''}).`
+            ? `${leaveModal.employeeName} marked ${leaveKind(leaveModal.leaveType).label} (${leaveModal.from}${leaveModal.to && leaveModal.to !== leaveModal.from ? ` to ${leaveModal.to}` : ''}).`
             : `Leave cleared — ${leaveModal.employeeName} marked as Working.`
       );
       setLeaveModal(null);
@@ -346,6 +373,11 @@ export default function HrAttendanceLeavesSection({
               <Calendar size={13} />
             </div>
             <div className="text-xl font-black text-violet-800 mt-1">{summary.onLeaveToday ?? 0}</div>
+            {leaveBreakdown.length > 0 && (
+              <div className="text-[10px] font-semibold text-violet-700 mt-0.5 leading-tight">
+                {leaveBreakdown.map(([label, n]) => `${n} ${label}`).join(' · ')}
+              </div>
+            )}
           </div>
           <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3">
             <div className="flex items-center justify-between text-[11px] font-bold text-amber-700">
@@ -782,7 +814,6 @@ export default function HrAttendanceLeavesSection({
                     onChange={(e) => setLeaveModal((prev) => ({ ...prev, leaveType: e.target.value }))}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 font-semibold text-slate-800 bg-white"
                   >
-                    <option value="Marked On Leave">Marked On Leave</option>
                     <option value="Week Off">Week Off</option>
                     <option value="Casual Leave (CL)">Casual Leave (CL)</option>
                     <option value="Sick Leave (SL)">Sick Leave (SL)</option>

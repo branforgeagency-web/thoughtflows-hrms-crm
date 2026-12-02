@@ -886,6 +886,15 @@ export const getRecordings = async (params) => {
   return res.data;
 };
 
+// Student's own notes for a live class
+export const getMyClassNotes = async (params) => (await api.get('/student-portal/class-notes', { params })).data;
+export const saveMyClassNote = async (sessionId, text) => (await api.put(`/student-portal/class-notes/${sessionId}`, { text })).data;
+export const deleteMyClassNote = async (sessionId) => (await api.delete(`/student-portal/class-notes/${sessionId}`)).data;
+
+// Automatic full-class recordings (trainer: own · Head / Managers / TLs: all)
+export const getClassRecordings = async (params) => (await api.get('/trainer/class-recordings', { params })).data;
+export const getClassRecordingUrl = async (sessionId, download = false) => (await api.get(`/trainer/class-recordings/${sessionId}/url`, { params: download ? { download: 1 } : {} })).data;
+
 // Admin → Speed Monitor
 export const getPerfStats = async () => (await api.get('/admin/perf-stats')).data;
 export const resetPerfStats = async () => (await api.post('/admin/perf-stats/reset', {})).data;
@@ -893,6 +902,12 @@ export const resetPerfStats = async () => (await api.post('/admin/perf-stats/res
 // Transfer enquiries from one HR (e.g. relieved) to another
 export const getLeadTransferOptions = async () => (await api.get('/leads/transfer/options')).data;
 export const getLeadTransferPreview = async (params) => (await api.get('/leads/transfer/preview', { params })).data;
+export const fixStaffNameSpellings = async (name) => {
+  const res = await api.post('/leads/transfer/fix-spellings', { name });
+  notifyDataUpdate('leads');
+  notifyDataUpdate('students');
+  return res.data;
+};
 export const transferLeads = async (payload) => {
   const res = await api.post('/leads/transfer', payload);
   notifyDataUpdate('leads');
@@ -909,6 +924,18 @@ export const getDemoTrainerAvailability = async (payload) => {
 // AI call analysis (Gemini): run / re-run one call, read one call's report, HR-wise report
 export const analyseRecordingAi = async (id) => {
   const res = await api.post(`/recordings/${id}/analyse`, {}, { timeout: 180000 });
+  notifyDataUpdate('recordings');
+  return res.data;
+};
+
+// Manual call audit (TL / Branch Head / Business Lead → HR)
+export const saveCallAudit = async (id, audit) => {
+  const res = await api.post(`/recordings/${id}/audit`, audit);
+  notifyDataUpdate('recordings');
+  return res.data;
+};
+export const acknowledgeCallAudit = async (id, reply = '') => {
+  const res = await api.post(`/recordings/${id}/audit/ack`, { reply });
   notifyDataUpdate('recordings');
   return res.data;
 };

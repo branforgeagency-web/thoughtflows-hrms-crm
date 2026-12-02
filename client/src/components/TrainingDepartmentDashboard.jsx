@@ -110,6 +110,7 @@ import { TRAINER_COURSES } from '../constants/courses';
 import { redirectToWhatsAppWeb } from '../utils/whatsapp';
 import StaffLoginAttendance from './StaffLoginAttendance';
 import { BatchDetailModal } from './BatchManagementModals';
+import ClassRecordingsPanel from './ClassRecordingsPanel';
 
 export default function TrainingDepartmentDashboard({
   onClose,
@@ -1627,6 +1628,18 @@ export default function TrainingDepartmentDashboard({
                 </button>
 
                 <button
+                  onClick={() => setActiveNav('class_recordings')}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
+                    activeNav === 'class_recordings'
+                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
+                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
+                  }`}
+                >
+                  <PlayCircle className="w-4 h-4 shrink-0" />
+                  <span>Class Recordings</span>
+                </button>
+
+                <button
                   onClick={() => setActiveNav('my_calendar')}
                   className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
                     activeNav === 'my_calendar'
@@ -1914,6 +1927,7 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'allocation' && 'Student Handover & Trainer Allocation Desk'}
               {activeNav === 'session_room' && 'Class Session Room'}
               {activeNav === 'my_calendar' && 'My Calendar'}
+              {activeNav === 'class_recordings' && 'Class Recordings'}
               {activeNav === 'batch_desk' && 'Syllabus & Announcements'}
               {activeNav === 'attendance' && 'Attendance'}
               {activeNav === 'demos' && 'Demos'}
@@ -1936,6 +1950,7 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'allocation' && `${pendingAllocationStudents.length} student(s) awaiting allocation · ${allocatedStudents.length} allocated`}
               {activeNav === 'session_room' && 'Run a live session'}
               {activeNav === 'my_calendar' && 'Your classes, demos and 1:1 sessions'}
+              {activeNav === 'class_recordings' && 'Full recordings of your live classes'}
               {activeNav === 'batch_desk' && 'Syllabus tracker · batch announcements · class recordings'}
               {activeNav === 'attendance' && `My login attendance & my students' daily attendance · ${trainerBranch}`}
               {activeNav === 'demos' && 'HR–allocated demos'}
@@ -2242,6 +2257,7 @@ export default function TrainingDepartmentDashboard({
               switching to Library or any other section instead of getting
               disconnected and failing to rejoin on the way back. Only
               visually hidden (off-screen), not unmounted, on other tabs. */}
+          {activeNav === 'class_recordings' && <ClassRecordingsPanel leaderView={false} />}
           {activeNav === 'my_calendar' && (
             trainerId ? (
               <SchedulingCalendar

@@ -105,6 +105,7 @@ import TrainingLibraryMaterials from './TrainingLibraryMaterials';
 import TestSeriesManager from './TestSeriesManager';
 import { CreateBatchModal, AutoGroupBatchModal, BatchDetailModal } from './BatchManagementModals';
 import { getCurrentWeekScheduleDays, getWeekRangeString, localDateKey } from '../utils/dateUtils';
+import ClassRecordingsPanel from './ClassRecordingsPanel';
 
 export default function TrainerHeadDashboard({
   roleType = 'head', // 'head' | 'manager' | 'tl'
@@ -1772,6 +1773,7 @@ export default function TrainerHeadDashboard({
       case 'demos': return 'Demo Sessions & Conversion Tracker';
       case 'doubts': return 'Student Doubt Box & Escalations';
       case 'lms_library': return 'LMS · PPT & Course Library';
+      case 'class_recordings': return 'Class Recordings · All Trainers';
       case 'test_series': return 'Test Series · Mock & Practice Tests';
       case 'utilization': return 'Utilization & Hourly Work Planning Dashboard';
       default: return 'Trainer Portal';
@@ -1926,6 +1928,7 @@ export default function TrainerHeadDashboard({
               { id: 'weak_students', label: 'Weak Students', icon: MenuWeakIcon, alert: allWeakStudents.length, alertTone: 'rose' },
               { id: 'syllabus', label: 'Syllabus Progress', icon: MenuSyllabusIcon, count: `${syllabusReport.completionRate}%` },
               { id: 'lms_library', label: 'LMS Library', icon: MenuLmsIcon, count: materials.length, hint: 'PPTs & materials' },
+              { id: 'class_recordings', label: 'Class Recordings', icon: MenuBatchIcon, hint: 'Full recording of every live class' },
               { id: 'test_series', label: 'Test Series', icon: MenuSeriesIcon, hidden: roleType === 'tl', hint: 'Course-wide mock & practice tests' }
             ] }
           ]}
@@ -5295,6 +5298,7 @@ export default function TrainerHeadDashboard({
           )}
           {/* ================= SECTION: TEST SERIES (course-wide mock tests) ================= */}
           {activeTab === 'test_series' && <TestSeriesManager />}
+          {activeTab === 'class_recordings' && <ClassRecordingsPanel leaderView />}
           {/* ================= SECTION: LMS PPT & MATERIAL LIBRARY ================= */}
           {activeTab === 'lms_library' && (
             <TrainingLibraryMaterials

@@ -47,6 +47,7 @@ import { MANDATORY_MODULES, MODULE_ITEMS, PASS_MARK, COURSE_PASS_MARK, QUESTION_
 import { requireAuth, normalizeDept, signToken, signFileToken, signMaterialViewToken, checkPassword, hashPassword, hashIfPlain } from '../middleware/auth.js';
 import { queueHtml5Conversion, resumeHtml5Queue, isAsposeConfigured, isPresentationMaterial, contentTypeFor, html5QueueLength } from '../utils/materialHtml5.js';
 import LiveClassSession from '../models/LiveClassSession.js';
+import StudentClassNote from '../models/StudentClassNote.js';
 import StudentSubmission from '../models/StudentSubmission.js';
 import { PLACEMENT_EDITORS, autoStage, effectiveStage, blockReason, stageChecks } from '../constants/placement.js';
 import StudentRequest, { TRAINER_REQUEST_TYPES } from '../models/StudentRequest.js';
@@ -70,8 +71,8 @@ import { DEFAULT_WORK_SLOTS } from '../constants/trainerHierarchy.js';
 import wiseappRouter from './wiseapp.js';
 import { registerSchedulingRoutes, matchDemoTrainers } from './scheduling.js';
 import { registerStaffDeskRoutes } from './staffdesk.js';
-import { isS3Configured, copyRemoteRecordingToS3, putRecordingBuffer, streamS3Object, signedUrlForStoredFile, streamS3File, getObjectBuffer, deleteObjectIn, s3Bucket, presignPutUrl } from '../utils/s3Storage.js';
-import { livekitConfigured, livekitUrl, livekitToken, classRoomName, endLivekitRoom, LIVEKIT_NOT_CONFIGURED } from '../utils/livekit.js';
+import { isS3Configured, copyRemoteRecordingToS3, putRecordingBuffer, streamS3Object, signedUrlForStoredFile, streamS3File, getObjectBuffer, deleteObjectIn, s3Bucket, presignPutUrl, headObject } from '../utils/s3Storage.js';
+import { livekitConfigured, livekitUrl, livekitToken, classRoomName, endLivekitRoom, LIVEKIT_NOT_CONFIGURED, classRecordingEnabled, startRoomRecording, stopRoomRecording } from '../utils/livekit.js';
 import { randomInt as cryptoRandomInt } from 'crypto';
 
 const router = express.Router();
@@ -1018,6 +1019,72 @@ async function recordingOwnerCond(req, requested = '') {
   if (requested && requested !== 'all') return counselorNameRx(requested);
   return null;
 }
+
+// ---- Manual call audit: Team Lead / Branch Head / Business Lead → the HR --------
+const AUDIT_AREAS = ['opening', 'needDiscovery', 'courseExplanation', 'objectionHandling', 'demoPush', 'closing', 'tone'];
+const cleanText = (v, max = 1500) => String(v || '').trim().slice(0, max);
+router.post('/recordings/:id/audit', async (req, res) => {
+  try {
+    if (!isStaffCaller(req) || isScopedHr(req)) return res.status(403).json({ error: 'Only a Team Lead, Branch Head, Business Lead or Department Head can audit calls.' });
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Recording not found' });
+    const q = { _id: req.params.id, isDeleted: { $ne: true } };
+    const owner = await recordingOwnerCond(req);
+    if (owner) q.counselorName = owner;
+    const rec = await CallRecording.findOne(q).select('counselorName leadName leadPhone audit').lean();
+    if (!rec) return res.status(404).json({ error: 'Recording not found in your team / branch.' });
+    if (normName(rec.counselorName) === normName(req.user?.name)) return res.status(400).json({ error: 'You cannot audit your own call.' });
+    const b = req.body || {};
+    const score = Math.max(1, Math.min(10, Math.round(Number(b.score) || 0)));
+    if (!Number(b.score)) return res.status(400).json({ error: 'Give an overall score (1–10).' });
+    const checklist = {};
+    AUDIT_AREAS.forEach((k) => { if (['good', 'average', 'poor', 'na'].includes(b.checklist?.[k])) checklist[k] = b.checklist[k]; });
+    const verdict = ['good', 'needs_improvement', 'poor'].includes(b.verdict) ? b.verdict : (score >= 8 ? 'good' : score >= 5 ? 'needs_improvement' : 'poor');
+    const now = new Date();
+    const audit = {
+      score, verdict, checklist,
+      strengths: cleanText(b.strengths),
+      improvements: cleanText(b.improvements),
+      actionItems: cleanText(b.actionItems),
+      by: req.user?.name || '', byRole: req.user?.role || '',
+      at: rec.audit?.at || now, updatedAt: now,
+      // A new / changed audit is unread for the HR again
+      acknowledgedAt: null, hrReply: rec.audit?.hrReply || ''
+    };
+    await CallRecording.updateOne({ _id: rec._id }, { $set: { audit } });
+    pushNotification({
+      audience: 'hr',
+      recipientName: rec.counselorName,
+      type: 'call_audit',
+      title: `📋 Call audit from ${audit.by}: ${score}/10`,
+      message: `Your call with ${rec.leadName || rec.leadPhone || 'a candidate'} was audited${audit.improvements ? ` · To improve: ${audit.improvements.slice(0, 140)}` : ''}. Open Call Recordings to read the full report.`,
+      createdBy: audit.by
+    }).catch(() => {});
+    res.json({ success: true, audit });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// The HR marks the audit as read (optionally with a reply)
+router.post('/recordings/:id/audit/ack', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Recording not found' });
+    const rec = await CallRecording.findOne({ _id: req.params.id, isDeleted: { $ne: true } }).select('counselorName audit').lean();
+    if (!rec?.audit) return res.status(404).json({ error: 'No audit on this call.' });
+    if (normName(rec.counselorName) !== normName(req.user?.name)) return res.status(403).json({ error: 'Only the HR of this call can acknowledge the audit.' });
+    const reply = cleanText(req.body?.reply, 800);
+    await CallRecording.updateOne({ _id: rec._id }, { $set: { 'audit.acknowledgedAt': new Date(), ...(reply ? { 'audit.hrReply': reply } : {}) } });
+    if (reply) {
+      pushNotification({
+        audience: 'hr', recipientName: rec.audit.by, type: 'call_audit_reply',
+        title: `${rec.counselorName} replied to your call audit`, message: reply.slice(0, 200), createdBy: rec.counselorName
+      }).catch(() => {});
+    }
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
 
 // Run (or re-run) the analysis of one call now
 router.post('/recordings/:id/analyse', async (req, res) => {
@@ -6545,45 +6612,115 @@ async function leadTransferScope(req) {
   }
   return null;
 }
-const inScope = (scope, name) => !scope.names || scope.names.some((n) => normName(n) === normName(name));
+// Names are compared ignoring case, spaces and dots: "Aruna Shree" = "arunashree" = "Aruna.Shree"
+const compactName = (v) => normName(v).replace(/[^a-z0-9]/g, '');
+const inScope = (scope, name) => !scope.names || scope.names.some((n) => compactName(n) === compactName(name));
 // Leads this HR owns: counsellor assigned, or allocated with no counsellor set
 const leadOwnedBy = (name) => {
   const rx = exactNameRx(name);
   return { $or: [{ counselorAssigned: rx }, { $and: [{ $or: [{ counselorAssigned: { $in: ['', null] } }, { counselorAssigned: { $exists: false } }] }, { allocatedTo: rx }] }] };
 };
+const leadOwnedByAny = (names) => (names.length === 1 ? leadOwnedBy(names[0]) : { $or: names.map(leadOwnedBy) });
 const OPEN_LEAD = { stage: { $nin: ['admitted', 'closed'] }, $or: [{ admittedStudentId: { $in: ['', null] } }, { admittedStudentId: { $exists: false } }] };
+// "Aruna Shree" → matches any spacing / dots / case of the same letters
+const looseNameRx = (v) => {
+  const c = compactName(v);
+  return c ? new RegExp(`^[\\s._-]*${c.split('').map((ch) => escapeRegex(ch)).join('[\\s._-]*')}[\\s._-]*$`, 'i') : new RegExp('^\\b$');
+};
 
-// Who can be moved from (incl. relieved HRs, with their enquiry counts) and to (active HRs)
+// Match a name written on records to a staff login: exact name, then the same
+// letters ignoring spaces / dots, then a unique first name ("sindhu" = "Sindhu R",
+// never "Sindhuja"; not used when two people share the first name).
+let staffMatcherCache = { at: 0, findUser: null };
+async function staffMatcher() {
+  if (staffMatcherCache.findUser && Date.now() - staffMatcherCache.at < 60000) return staffMatcherCache.findUser;
+  const users = (await User.find({}).select('name branch status role department').lean())
+    .filter((u) => u.name && normalizeDept(u.department, u.role) !== 'student');
+  const exact = new Map(); const byCompact = new Map(); const byFirst = new Map();
+  users.forEach((u) => {
+    const n = normName(u.name);
+    if (!exact.has(n)) exact.set(n, u);
+    const c = compactName(u.name);
+    if (c && !byCompact.has(c)) byCompact.set(c, u);
+    const f = n.split(' ')[0];
+    if (f) byFirst.set(f, byFirst.has(f) ? null : u);
+  });
+  const findUser = (name) => {
+    const n = normName(name);
+    if (!n) return null;
+    if (exact.has(n)) return exact.get(n);
+    const c = byCompact.get(compactName(name));
+    if (c) return c;
+    if (!n.includes(' ')) { const f = byFirst.get(n); if (f) return f; }
+    return null;
+  };
+  staffMatcherCache = { at: Date.now(), findUser };
+  return findUser;
+}
+// Every way this person's name is written in a set of field values
+async function nameSpellings(name, sources) {
+  const findUser = await staffMatcher();
+  const target = findUser(name);
+  const key = target ? normName(target.name) : compactName(name);
+  const lists = await Promise.all(sources.map(([Model, field]) => Model.distinct(field)));
+  const out = new Set([String(name).trim()]);
+  for (const v of lists.flat()) {
+    const sv = String(v || '').trim();
+    if (!sv) continue;
+    const u = findUser(sv);
+    if (target ? (u && normName(u.name) === key) : compactName(sv) === key) out.add(sv);
+  }
+  return [...out];
+}
+const LEAD_NAME_SOURCES = [[StudentLead, 'counselorAssigned'], [StudentLead, 'allocatedTo']];
+
+// Who can be moved from (incl. relieved HRs, with their enquiry counts) and to (active HRs).
+// Different spellings of one person ("arunashree", "Aruna Shree") are one row.
 router.get('/leads/transfer/options', async (req, res) => {
   try {
     const scope = await leadTransferScope(req);
     if (!scope) return res.status(403).json({ error: 'Only a Branch Head, Business Lead, HR Team Lead or Department Head can transfer enquiries.' });
+    const findUser = await staffMatcher();
     const owner = { $ifNull: [{ $cond: [{ $gt: [{ $strLenCP: { $ifNull: ['$counselorAssigned', ''] } }, 0] }, '$counselorAssigned', '$allocatedTo'] }, ''] };
-    const match = scope.names ? { $or: scope.names.flatMap((n) => [{ counselorAssigned: exactNameRx(n) }, { allocatedTo: exactNameRx(n) }]) } : {};
+    // Branch / team: their HRs under any spelling (+ bare first names, checked below)
+    const scopeRxs = scope.names
+      ? scope.names.flatMap((n) => [looseNameRx(n), new RegExp(`^\\s*${escapeRegex(normName(n).split(' ')[0])}\\s*$`, 'i')])
+      : null;
+    const match = scopeRxs ? { $or: scopeRxs.flatMap((rx) => [{ counselorAssigned: rx }, { allocatedTo: rx }]) } : {};
     const [agg, users] = await Promise.all([
       StudentLead.aggregate([
         { $match: match },
         { $project: { owner, open: { $cond: [{ $and: [{ $not: [{ $in: ['$stage', ['admitted', 'closed']] }] }, { $in: [{ $ifNull: ['$admittedStudentId', ''] }, ['']] }] }, 1, 0] } } },
         { $group: { _id: '$owner', total: { $sum: 1 }, open: { $sum: '$open' } } }
       ]),
-      User.find(HR_STAFF).select('name branch status role').lean()
+      User.find({}).select('name branch status role department').lean()
     ]);
-    const userBy = new Map(users.map((u) => [normName(u.name), u]));
-    const counts = new Map();
+    const userBy = new Map(users.filter((u) => u.name).map((u) => [normName(u.name), u]));
+    const groups = new Map();
     for (const r of agg) {
-      const name = String(r._id || '').trim();
-      if (!name || !inScope(scope, name)) continue;
-      const k = normName(name);
-      const c = counts.get(k) || { name, total: 0, open: 0 };
-      c.total += r.total; c.open += r.open;
-      counts.set(k, c);
+      const raw = String(r._id || '').trim();
+      if (!raw) continue;
+      const u = findUser(raw);
+      const canonical = u ? u.name : raw;
+      if (!inScope(scope, canonical)) continue;
+      const k = u ? `u:${normName(u.name)}` : `c:${compactName(raw)}`;
+      const g = groups.get(k) || { name: canonical, user: u, spellings: new Set(), total: 0, open: 0 };
+      g.spellings.add(raw);
+      g.total += r.total; g.open += r.open;
+      groups.set(k, g);
     }
-    const hrs = [...counts.values()].map((c) => {
-      const u = userBy.get(normName(c.name));
-      return { ...c, branch: u?.branch || '', status: u && RELIEVED_RX.test(u.status || '') ? 'Relieved' : (u ? 'Active' : 'Not a user') };
-    }).sort((a, b) => (a.status === 'Relieved' ? -1 : 0) - (b.status === 'Relieved' ? -1 : 0) || b.open - a.open);
+    const hrs = [...groups.values()].map((g) => ({
+      name: g.name,
+      // Other ways this name is written on enquiries (shown so they can be fixed)
+      spellings: [...g.spellings].filter((x) => x !== g.name),
+      total: g.total,
+      open: g.open,
+      branch: g.user?.branch || '',
+      status: g.user && RELIEVED_RX.test(g.user.status || '') ? 'Relieved' : (g.user ? 'Active' : 'Not a user')
+    })).sort((a, b) => (a.status === 'Relieved' ? -1 : 0) - (b.status === 'Relieved' ? -1 : 0) || b.open - a.open);
     // Targets: active HR staff in scope
-    const activeUsers = users.filter((u) => !RELIEVED_RX.test(u.status || '') && !isDeptHeadRole(u.role));
+    const activeUsers = users.filter((u) => u.name && !RELIEVED_RX.test(u.status || '') && !isDeptHeadRole(u.role)
+      && normalizeDept(u.department, u.role) === 'hr');
     const targets = (scope.names
       ? scope.names.filter((n) => { const u = userBy.get(normName(n)); return !u || !RELIEVED_RX.test(u.status || ''); })
           .map((n) => ({ name: n, branch: userBy.get(normName(n))?.branch || '' }))
@@ -6596,14 +6733,15 @@ router.get('/leads/transfer/options', async (req, res) => {
   }
 });
 
-// The enquiries of one HR, to pick from (?from=Name&mode=open|all)
+// The enquiries of one HR (all spellings of their name), to pick from (?from=Name&mode=open|all)
 router.get('/leads/transfer/preview', async (req, res) => {
   try {
     const scope = await leadTransferScope(req);
     if (!scope) return res.status(403).json({ error: 'Not allowed' });
     const from = String(req.query.from || '').trim();
     if (!from || !inScope(scope, from)) return res.status(403).json({ error: `You can only transfer enquiries of HRs in ${scope.label}.` });
-    const q = req.query.mode === 'all' ? leadOwnedBy(from) : { $and: [leadOwnedBy(from), OPEN_LEAD] };
+    const spellings = await nameSpellings(from, LEAD_NAME_SOURCES);
+    const q = req.query.mode === 'all' ? leadOwnedByAny(spellings) : { $and: [leadOwnedByAny(spellings), OPEN_LEAD] };
     const [leads, total] = await Promise.all([
       StudentLead.find(q).select('fullName phone course branch stage followUpDate enquiryDate createdAt').sort({ followUpDate: 1, createdAt: -1 }).limit(2000).lean(),
       StudentLead.countDocuments(q)
@@ -6624,13 +6762,14 @@ router.post('/leads/transfer', async (req, res) => {
     const mode = ['open', 'all', 'selected'].includes(req.body?.mode) ? req.body.mode : 'open';
     const reason = String(req.body?.reason || '').trim().slice(0, 500);
     if (!from || !to) return res.status(400).json({ error: 'Choose both HRs.' });
-    if (normName(from) === normName(to)) return res.status(400).json({ error: 'Choose a different HR to move the enquiries to.' });
+    if (compactName(from) === compactName(to)) return res.status(400).json({ error: 'Choose a different HR to move the enquiries to (to fix how a name is spelled, use "Fix spelling everywhere").' });
     if (!inScope(scope, from) || !inScope(scope, to)) return res.status(403).json({ error: `You can only move enquiries between HRs in ${scope.label}.` });
     const toUser = await User.findOne({ $and: [HR_STAFF, { name: exactNameRx(to) }] }).select('name status').lean();
     if (toUser && RELIEVED_RX.test(toUser.status || '')) return res.status(400).json({ error: `${toUser.name} is relieved — choose an active HR.` });
     const toName = toUser?.name || to;
+    const spellings = await nameSpellings(from, LEAD_NAME_SOURCES);
 
-    const conds = [leadOwnedBy(from)];
+    const conds = [leadOwnedByAny(spellings)];
     if (mode === 'open') conds.push(OPEN_LEAD);
     if (mode === 'selected') {
       const ids = (Array.isArray(req.body?.leadIds) ? req.body.leadIds : []).filter((id) => mongoose.isValidObjectId(id));
@@ -6659,7 +6798,7 @@ router.post('/leads/transfer', async (req, res) => {
         const today = todayStr();
         const demoQ = {
           $and: [
-            { $or: [{ bookedBy: exactNameRx(from) }, { counselor: exactNameRx(from) }] },
+            { $or: spellings.flatMap((n) => [{ bookedBy: exactNameRx(n) }, { counselor: exactNameRx(n) }]) },
             { status: { $in: ['booked', 'confirmed', 'pending'] } },
             { preferredDate: { $gte: today } }
           ]
@@ -6684,6 +6823,43 @@ router.post('/leads/transfer', async (req, res) => {
     }).catch(() => {});
     console.log(`[lead-transfer] ${by}: ${moved} leads ${from} → ${toName} (${mode})${demosMoved ? `, ${demosMoved} demos` : ''}`);
     res.json({ success: true, moved, demosMoved, to: toName });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Fix spelling everywhere: rewrite every other spelling of this person's name
+// ("arunashree", "aruna shree") to their login name on enquiries, admitted
+// students, demos and call recordings — so all their data counts as one person.
+const NAME_FIELDS = [
+  [StudentLead, ['counselorAssigned', 'allocatedTo', 'spokenBy', 'addedBy']],
+  [Student, ['hrName', 'counselor', 'counselorName']],
+  [Demo, ['bookedBy', 'counselor']],
+  [CallRecording, ['counselorName']]
+];
+router.post('/leads/transfer/fix-spellings', async (req, res) => {
+  try {
+    const scope = await leadTransferScope(req);
+    if (!scope) return res.status(403).json({ error: 'Only a Branch Head, Business Lead, HR Team Lead or Department Head can do this.' });
+    const name = String(req.body?.name || '').trim();
+    const findUser = await staffMatcher();
+    const user = findUser(name);
+    if (!user) return res.status(400).json({ error: `No staff login matches "${name}", so there is no correct spelling to change it to.` });
+    if (!inScope(scope, user.name)) return res.status(403).json({ error: `You can only fix names of HRs in ${scope.label}.` });
+    const sources = NAME_FIELDS.flatMap(([Model, fields]) => fields.map((f) => [Model, f]));
+    const spellings = (await nameSpellings(user.name, sources)).filter((x) => x !== user.name);
+    if (!spellings.length) return res.json({ success: true, name: user.name, spellings: [], updated: 0 });
+    let updated = 0;
+    for (const [Model, fields] of NAME_FIELDS) {
+      for (const f of fields) {
+        const r = await Model.updateMany({ [f]: { $in: spellings } }, { $set: { [f]: user.name } });
+        updated += r.modifiedCount || 0;
+      }
+    }
+    clearHrDashboardCache();
+    try { invalidateStaffNames(); } catch (_) { /* optional */ }
+    console.log(`[name-fix] ${req.user?.name}: ${spellings.join(', ')} → ${user.name} (${updated} records)`);
+    res.json({ success: true, name: user.name, spellings, updated });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -17558,6 +17734,114 @@ router.get('/trainer/live-class', async (req, res) => {
 });
 
 // START a class session
+// ---- Automatic full-class recording (LiveKit Egress → S3) -----------------
+// Starts when the trainer enters the room, stops at End Class. Trainer, Head of
+// Trainer, Managers and TLs watch it from Class Recordings.
+async function ensureClassRecording(sessId) {
+  if (!classRecordingEnabled() || !isS3Configured()) return;
+  // Claim it so two joins (reload / second device) never start two recorders
+  const sess = await LiveClassSession.findOneAndUpdate(
+    {
+      _id: sessId, isLive: true, meetingSource: 'livekit',
+      $or: [{ 'classRecording.status': { $in: ['', null] } }, { 'classRecording.status': { $exists: false } },
+        { 'classRecording.status': 'failed', 'classRecording.startedAt': { $lt: new Date(Date.now() - 60 * 1000) } }]
+    },
+    { $set: { 'classRecording.status': 'starting', 'classRecording.startedAt': new Date(), 'classRecording.error': '' } },
+    { new: true }
+  );
+  if (!sess) return;
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(sess.startedAt || new Date());
+  const safe = (v) => String(v || 'class').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 60);
+  const key = `class-recordings/${safe(sess.batch)}/${day}_${safe(sess.trainerName)}_${sess._id}.mp4`;
+  try {
+    const { egressId } = await startRoomRecording(sess.roomName, key);
+    await LiveClassSession.updateOne({ _id: sess._id }, { $set: { 'classRecording.status': 'recording', 'classRecording.egressId': egressId, 'classRecording.key': key } });
+  } catch (e) {
+    console.warn('[class-recording] start failed:', sess.batch, e.message);
+    await LiveClassSession.updateOne({ _id: sess._id }, { $set: { 'classRecording.status': 'failed', 'classRecording.error': String(e.message).slice(0, 300) } });
+  }
+}
+async function stopClassRecording(s) {
+  const st = s?.classRecording?.status;
+  if (!['recording', 'starting'].includes(st)) return;
+  await stopRoomRecording(s.classRecording.egressId);
+  await LiveClassSession.updateOne({ _id: s._id }, { $set: { 'classRecording.status': s.classRecording.key ? 'processing' : 'failed', 'classRecording.stoppedAt': new Date() } });
+}
+// processing → ready once the MP4 is in S3 (LiveKit uploads it a little after the class ends)
+async function refreshClassRecordings(list) {
+  const now = Date.now();
+  await Promise.all(list.map(async (s) => {
+    const cr = s.classRecording || {};
+    const ended = !s.isLive || !isSessionLive(s);
+    if (!cr.key) return;
+    if (!(cr.status === 'processing' || (cr.status === 'recording' && ended))) return;
+    const head = await headObject(cr.key);
+    const set = {};
+    if (head && head.size > 0) Object.assign(set, { 'classRecording.status': 'ready', 'classRecording.readyAt': new Date(), 'classRecording.sizeBytes': head.size });
+    else if (now - new Date(cr.stoppedAt || s.endedAt || s.startedAt).getTime() > 6 * 36e5) Object.assign(set, { 'classRecording.status': 'failed', 'classRecording.error': 'Recording file not found' });
+    if (Object.keys(set).length) {
+      await LiveClassSession.updateOne({ _id: s._id }, { $set: set });
+      s.classRecording = { ...cr, status: set['classRecording.status'], sizeBytes: set['classRecording.sizeBytes'] || cr.sizeBytes, error: set['classRecording.error'] || '' };
+    }
+  }));
+}
+
+// Class Recordings list — trainer: own classes · Head / Managers / TLs: all trainers
+router.get('/trainer/class-recordings', async (req, res) => {
+  try {
+    const leader = isTrainerLeader(req);
+    const myId = sessionTrainerId(req);
+    if (!leader && !myId) return res.status(403).json({ error: 'Trainers only' });
+    const q = { meetingSource: 'livekit', 'classRecording.status': { $in: ['recording', 'starting', 'processing', 'ready', 'failed'] } };
+    if (!leader) q.trainerId = myId;
+    else if (req.query.trainerId && req.query.trainerId !== 'all') q.trainerId = String(req.query.trainerId);
+    if (req.query.batch && req.query.batch !== 'all') q.batch = String(req.query.batch);
+    const day = (v, end) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? new Date(`${v}T${end ? '23:59:59.999' : '00:00:00'}+05:30`) : null);
+    const from = day(req.query.from, false); const to = day(req.query.to, true);
+    if (from || to) q.startedAt = { ...(from ? { $gte: from } : {}), ...(to ? { $lte: to } : {}) };
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 25));
+    const [list, total] = await Promise.all([
+      LiveClassSession.find(q).sort({ startedAt: -1 }).skip((page - 1) * limit).limit(limit)
+        .select('trainerId trainerName batch course topic startedAt endedAt isLive joins classRecording').lean(),
+      LiveClassSession.countDocuments(q)
+    ]);
+    await refreshClassRecordings(list);
+    res.json({
+      total, page, limit,
+      recordings: list.map((s) => ({
+        sessionId: String(s._id), trainerId: s.trainerId, trainerName: s.trainerName, batch: s.batch, course: s.course, topic: s.topic,
+        startedAt: s.startedAt, endedAt: s.endedAt, isLive: isSessionLive(s), students: (s.joins || []).length,
+        durationMin: s.endedAt && s.startedAt ? Math.round((new Date(s.endedAt) - new Date(s.startedAt)) / 60000) : null,
+        status: s.classRecording?.status || '', sizeMb: s.classRecording?.sizeBytes ? Math.round(s.classRecording.sizeBytes / 1048576) : 0,
+        error: s.classRecording?.error || ''
+      }))
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Watch / download link for one class recording (signed, 3 hours)
+router.get('/trainer/class-recordings/:id/url', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid session' });
+    const s = await LiveClassSession.findById(req.params.id).select('trainerId trainerName batch startedAt isLive endedAt classRecording').lean();
+    if (!s?.classRecording?.key) return res.status(404).json({ error: 'No recording for this class' });
+    if (!isTrainerLeader(req) && s.trainerId !== sessionTrainerId(req)) return res.status(403).json(NOT_YOUR_RECORD);
+    if (s.classRecording.status !== 'ready') {
+      await refreshClassRecordings([s]);
+      if (s.classRecording.status !== 'ready') return res.status(409).json({ error: 'The recording is still being saved — try again in a few minutes.' });
+    }
+    const download = req.query.download === '1';
+    const url = signedUrlForStoredFile({ storageKey: s.classRecording.key, expiresIn: 3 * 3600, download, fileName: s.classRecording.key.split('/').pop() });
+    if (!url) return res.status(503).json({ error: 'Storage is not configured on the server.' });
+    res.json({ url });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 router.post('/trainer/live-class/start', async (req, res) => {
   try {
     await ensureLiveIndexes();
@@ -17591,7 +17875,7 @@ router.post('/trainer/live-class/start', async (req, res) => {
     const stale = await LiveClassSession.find({ trainerId, isLive: true });
     for (const s of stale) {
       if (s.meetingSource === 'zoom_api' && s.zoomMeetingId) await endZoomMeeting(s.zoomMeetingId);
-      if (s.meetingSource === 'livekit') await endLivekitRoom(s.roomName);
+      if (s.meetingSource === 'livekit') { await stopClassRecording(s); await endLivekitRoom(s.roomName); }
       s.isLive = false;
       s.endedAt = new Date();
       await s.save();
@@ -17640,7 +17924,9 @@ router.get('/trainer/live-class/:id/join', async (req, res) => {
       host: true,
       metadata: { sessionId: sess._id.toString(), batch: sess.batch }
     });
-    res.json({ provider: 'livekit', serverUrl: livekitUrl(), token, roomName: sess.roomName, host: true });
+    // Full-class recording starts in the background (never delays joining)
+    ensureClassRecording(sess._id).catch((e) => console.warn('[class-recording]', e.message));
+    res.json({ provider: 'livekit', serverUrl: livekitUrl(), token, roomName: sess.roomName, host: true, recording: classRecordingEnabled() && isS3Configured() });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message });
   }
@@ -17737,7 +18023,7 @@ router.post('/trainer/live-class/end', async (req, res) => {
     const endedAt = new Date();
     for (const s of list) {
       if (s.meetingSource === 'zoom_api' && s.zoomMeetingId && s.isLive) await endZoomMeeting(s.zoomMeetingId);
-      if (s.meetingSource === 'livekit' && s.isLive) await endLivekitRoom(s.roomName);
+      if (s.meetingSource === 'livekit' && s.isLive) { await stopClassRecording(s); await endLivekitRoom(s.roomName); }
       s.isLive = false;
       s.endedAt = s.endedAt || endedAt;
       if (s.joins && s.joins.length > 0) {
@@ -17771,6 +18057,55 @@ router.put('/trainer/live-class/:id/attendance-saved', async (req, res) => {
 });
 
 // STUDENT joins the live class of their own batch
+// ---- Student's own class notes (typed during the live class) ---------------
+const MAX_NOTE_CHARS = 50000;
+router.get('/student-portal/class-notes', async (req, res) => {
+  try {
+    const st = await portalStudentOf(req);
+    if (!st) return res.status(403).json({ error: 'Please sign in with your student account.' });
+    const q = { studentId: st.studentId };
+    if (req.query.sessionId) q.sessionId = String(req.query.sessionId);
+    const notes = await StudentClassNote.find(q).sort({ classDate: -1, updatedAt: -1 }).limit(200).lean();
+    res.json({ notes });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.put('/student-portal/class-notes/:sessionId', async (req, res) => {
+  try {
+    const st = await portalStudentOf(req);
+    if (!st) return res.status(403).json({ error: 'Please sign in with your student account.' });
+    const sessionId = String(req.params.sessionId || '');
+    if (!mongoose.isValidObjectId(sessionId)) return res.status(400).json({ error: 'Invalid class' });
+    const text = String(req.body?.text ?? '');
+    if (text.length > MAX_NOTE_CHARS) return res.status(400).json({ error: `Notes are too long (max ${MAX_NOTE_CHARS.toLocaleString('en-IN')} characters).` });
+    const sess = await LiveClassSession.findById(sessionId).select('batch topic trainerName startedAt').lean();
+    if (!sess) return res.status(404).json({ error: 'Class not found' });
+    const note = await StudentClassNote.findOneAndUpdate(
+      { studentId: st.studentId, sessionId },
+      {
+        $set: { text, studentName: st.name || '', batch: sess.batch || '', topic: sess.topic || '', trainerName: sess.trainerName || '', classDate: sess.startedAt || new Date() }
+      },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    ).lean();
+    res.json({ success: true, note: { sessionId: note.sessionId, updatedAt: note.updatedAt } });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.delete('/student-portal/class-notes/:sessionId', async (req, res) => {
+  try {
+    const st = await portalStudentOf(req);
+    if (!st) return res.status(403).json({ error: 'Please sign in with your student account.' });
+    await StudentClassNote.deleteOne({ studentId: st.studentId, sessionId: String(req.params.sessionId || '') });
+    res.json({ success: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 router.post('/student-portal/live-class/join', async (req, res) => {
   try {
     const st = await findPortalStudent({

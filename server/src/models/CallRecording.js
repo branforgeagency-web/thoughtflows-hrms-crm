@@ -92,6 +92,12 @@ const callRecordingSchema = new mongoose.Schema({
   // Left unset until the analysis runs (the worker looks for a missing ai.status).
   ai: {
     type: mongoose.Schema.Types.Mixed
+  },
+  // Manual audit by the HR's Team Lead / Branch Head / Business Lead:
+  // score, verdict, checklist, strengths, improvements, action items, by, at,
+  // acknowledgedAt + hrReply when the HR reads it
+  audit: {
+    type: mongoose.Schema.Types.Mixed
   }
 }, {
   timestamps: true

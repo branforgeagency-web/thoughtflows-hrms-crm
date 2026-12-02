@@ -6,7 +6,7 @@
 // Needs in server/.env: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION and
 // AWS_STORAGE_BUCKET_NAME (the Amplify bucket from amplify_outputs.json).
 import crypto from 'crypto';
-import { S3Client, PutObjectCommand, GetObjectCommand, CopyObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, GetObjectCommand, CopyObjectCommand, DeleteObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
 
 let client = null;
 
@@ -184,4 +184,14 @@ export async function getObjectBuffer(key) {
   const chunks = [];
   for await (const c of out.Body) chunks.push(c);
   return Buffer.concat(chunks);
+}
+
+// { size, lastModified } when the object exists in the bucket, else null
+export async function headObject(key) {
+  try {
+    const out = await s3().send(new HeadObjectCommand({ Bucket: s3Bucket(), Key: key }));
+    return { size: Number(out.ContentLength) || 0, lastModified: out.LastModified || null };
+  } catch (_) {
+    return null;
+  }
 }

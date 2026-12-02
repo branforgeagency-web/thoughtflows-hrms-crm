@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { X, ArrowRight, Loader2, Search, CheckCircle2, AlertTriangle, Users } from 'lucide-react';
-import { getLeadTransferOptions, getLeadTransferPreview, transferLeads } from '../services/api';
+import { getLeadTransferOptions, getLeadTransferPreview, transferLeads, fixStaffNameSpellings } from '../services/api';
 
 const STAGE_LABEL = {
   new: 'New', contacted: 'Contacted', demo_booked: 'Demo Booked', demo_attended: 'Demo Attended',
@@ -25,6 +25,8 @@ export default function TransferLeadsModal({ isOpen, onClose, initialFrom = '', 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
+  const [fixing, setFixing] = useState(false);
+  const [fixMsg, setFixMsg] = useState('');
 
   useEffect(() => {
     if (!isOpen) return;
@@ -117,7 +119,7 @@ export default function TransferLeadsModal({ isOpen, onClose, initialFrom = '', 
                     <option value="">— Select HR —</option>
                     {opts.hrs.map((h) => (
                       <option key={h.name} value={h.name}>
-                        {h.status === 'Relieved' ? '⛔ ' : ''}{h.name}{h.branch ? ` · ${h.branch}` : ''} — {h.open} open / {h.total} total{h.status !== 'Active' ? ` (${h.status})` : ''}
+                        {h.status === 'Relieved' ? '⛔ ' : ''}{h.name}{h.spellings?.length ? ` (+${h.spellings.length} spelling${h.spellings.length === 1 ? '' : 's'})` : ''}{h.branch ? ` · ${h.branch}` : ''} — {h.open} pending / {h.total} total{h.status === 'Relieved' ? ' (Relieved)' : h.status === 'Not a user' ? ' (no login account)' : ''}
                       </option>
                     ))}
                   </select>
@@ -132,13 +134,49 @@ export default function TransferLeadsModal({ isOpen, onClose, initialFrom = '', 
                 </div>
               </div>
               {!opts.hrs.length && <p className="text-slate-500">No HR in {opts.scopeLabel} has enquiries to move.</p>}
+              {opts.hrs.length > 0 && (
+                <p className="text-[10.5px] text-slate-500 leading-relaxed">
+                  <strong>Pending</strong> = enquiries still being followed up (not admitted or closed) · <strong>Total</strong> = all enquiries incl. admitted &amp; closed ·
+                  <strong> ⛔ Relieved</strong> = account marked relieved · <strong>+ spellings</strong> = the same person written differently (e.g. "arunashree" / "Aruna Shree"), counted as one · <strong>No login account</strong> = no staff login matches this name.
+                </p>
+              )}
+
+              {/* Same person written differently on enquiries */}
+              {fromRow?.spellings?.length > 0 && (
+                <div className="rounded-xl border border-sky-200 bg-sky-50 p-3 space-y-2">
+                  <p className="text-sky-900">
+                    <strong>{fromRow.name}</strong> is also written as{' '}
+                    {fromRow.spellings.map((x, i) => <span key={x}><code className="px-1 rounded bg-white border border-sky-200">{x}</code>{i < fromRow.spellings.length - 1 ? ', ' : ''}</span>)}
+                    {' '}— counted together here as one person.
+                  </p>
+                  {fromRow.status !== 'Not a user' && (
+                    <button
+                      type="button"
+                      disabled={fixing}
+                      onClick={async () => {
+                        setFixing(true); setFixMsg(''); setError('');
+                        try {
+                          const r = await fixStaffNameSpellings(fromRow.name);
+                          setFixMsg(`✓ Fixed ${r.updated} record${r.updated === 1 ? '' : 's'} — all now say "${r.name}" (enquiries, admissions, demos and call recordings).`);
+                          const o = await getLeadTransferOptions();
+                          setOpts(o);
+                        } catch (e) { setError(e?.response?.data?.error || e.message); } finally { setFixing(false); }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold cursor-pointer disabled:opacity-60 inline-flex items-center gap-1.5"
+                    >
+                      {fixing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}Fix spelling everywhere → "{fromRow.name}"
+                    </button>
+                  )}
+                </div>
+              )}
+              {fixMsg && <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold">{fixMsg}</div>}
 
               {from && (
                 <div className="space-y-2">
                   <label className="block font-bold text-slate-600">Which enquiries?</label>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     {[
-                      { k: 'open', t: 'Open enquiries', d: `${fromRow?.open ?? 0} not admitted / closed`, rec: true },
+                      { k: 'open', t: 'Pending enquiries', d: `${fromRow?.open ?? 0} not admitted / closed yet`, rec: true },
                       { k: 'all', t: 'All enquiries', d: `${fromRow?.total ?? 0} incl. admitted & closed` },
                       { k: 'selected', t: 'Choose enquiries', d: 'Pick from the list' }
                     ].map((o) => (

@@ -62,6 +62,7 @@ import {
   onDataUpdate
 } from '../services/api';
 import NotificationBell from './NotificationBell';
+import MyClassNotes, { LiveClassNotesPanel } from './StudentClassNotes';
 import { COURSE_CATEGORIES } from '../constants/courses';
 import { isAmplifyStorageConfigured, uploadStudentSubmissionFile, uploadResumeFile } from '../services/amplifyStorage';
 
@@ -250,6 +251,8 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
   // Live class full view state (replaces modal with true full view)
   const [inLiveClass, setInLiveClass] = useState(false);
   const [liveClassMin, setLiveClassMin] = useState(false);
+  // "My Notes" panel beside the live class (open by default on wide screens)
+  const [showClassNotes, setShowClassNotes] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 1024);
 
   // form state shared by the modals
   const [form, setForm] = useState({});
@@ -1651,6 +1654,9 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
           </div>
         )}
       </Card>
+
+      {/* The student's own notes typed during live classes */}
+      <MyClassNotes />
     </div>
   );
 
@@ -3419,6 +3425,15 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                   </div>
 
                   <button
+                    onClick={() => setShowClassNotes((v) => !v)}
+                    className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all border shadow-sm ${showClassNotes ? 'bg-amber-500 hover:bg-amber-400 text-slate-900 border-amber-400' : 'bg-slate-800 hover:bg-slate-700 text-white border-slate-700'}`}
+                    title="Take your own notes while the class goes on"
+                  >
+                    <span>📝</span>
+                    <span className="hidden sm:inline">{showClassNotes ? 'Hide Notes' : 'Notes'}</span>
+                  </button>
+
+                  <button
                     onClick={() => setLiveClassMin(true)}
                     className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all border border-slate-700 shadow-sm"
                     title="Minimize to portal (keeps audio & attendance active)"
@@ -3441,18 +3456,34 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                 </div>
               </div>
 
-              {/* Full View Live Classroom */}
-              <div className="flex-1 w-full h-full relative bg-[#030b0f] overflow-hidden flex flex-col">
-                <LiveClassroom
-                  key={live.sessionId}
-                  getJoinDetails={() => joinStudentLiveClass({ studentId: st.studentId, email: st.email, batch: d.batch })}
-                  isHost={false}
-                  height="100%"
-                  onLeft={() => {
-                    setInLiveClass(false);
-                    showToast(`Left live class · ${liveAttendedMins} min attendance recorded`);
-                  }}
-                />
+              {/* Full View Live Classroom + My Notes panel */}
+              <div className="flex-1 w-full h-full relative bg-[#030b0f] overflow-hidden flex flex-row min-h-0">
+                <div className="flex-1 min-w-0 h-full relative flex flex-col">
+                  <LiveClassroom
+                    key={live.sessionId}
+                    getJoinDetails={() => joinStudentLiveClass({ studentId: st.studentId, email: st.email, batch: d.batch })}
+                    isHost={false}
+                    height="100%"
+                    onLeft={() => {
+                      setInLiveClass(false);
+                      showToast(`Left live class · ${liveAttendedMins} min attendance recorded`);
+                    }}
+                  />
+                </div>
+                {showClassNotes && (
+                  // Side panel on wide screens; slides over the video on phones
+                  <div className="absolute inset-y-0 right-0 w-full sm:w-[360px] lg:static lg:w-[340px] z-20 shadow-2xl lg:shadow-none">
+                    <LiveClassNotesPanel
+                      key={`notes-${live.sessionId}`}
+                      sessionId={live.sessionId}
+                      batch={live.batch || d.batch}
+                      topic={live.topic}
+                      trainerName={live.trainerName}
+                      startedAt={live.startedAt}
+                      onClose={() => setShowClassNotes(false)}
+                    />
+                  </div>
+                )}
               </div>
 
               {/* Attendance Tracker Footer Strip */}
