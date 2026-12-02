@@ -4786,15 +4786,24 @@ const canChangeRecord = (req, rec) => {
 const ownsStudent = canChangeRecord;
 // May this user credit an admission to `name`? Team Lead: own team · Branch Head /
 // Business Lead: own branch's HRs · Department Head / Admin: anyone · HR: only self.
-async function canCreditHr(req, name) {
-  const n = normName(name);
-  if (!n) return false;
-  if (n === normName(req.user?.name || '')) return true;
+async function canCreditHr(req, name, alsoAllowed = []) {
+  if (!normName(name)) return false;
+  // Same person under any spelling ("arunashree" = "Aruna Shree", "sindhu" = "Sindhu R")
+  const findUser = await staffMatcher();
+  const key = (v) => { const u = findUser(v); return u ? `u:${normName(u.name)}` : `c:${compactName(v)}`; };
+  const want = key(name);
+  const same = (v) => Boolean(v) && key(v) === want;
+  if (same(req.user?.name)) return true;
   if (isScopedHr(req)) return false;
-  if (req.hrTeamNames) return req.hrTeamNames.some((x) => normName(x) === n);
+  if (alsoAllowed.some(same)) return true;
+  if (req.hrTeamNames) return req.hrTeamNames.some(same);
   if (isScopedBranchManager(req)) {
-    const staff = await branchHrNames(getBranchManagerBranch(req));
-    return staff.some((x) => normName(x) === n);
+    const branch = getBranchManagerBranch(req);
+    const staff = await branchHrNames(branch);
+    if (staff.some(same)) return true;
+    // An HR whose login sits in this branch (incl. relieved) but is not on the roster
+    const u = findUser(name);
+    return Boolean(u && branch && new RegExp(escapeRegex(branchShort(branch)), 'i').test(u.branch || ''));
   }
   return true;
 }
@@ -5869,16 +5878,6 @@ async function admitStudentRecordNow(req, rawBody, opts = {}) {
     cleanStatusGroup(payload);
     // A counsellor always admits under their own name
     if (staff && (isScopedHr(req) || !payload.hrName)) payload.hrName = req.user?.name || payload.hrName || '';
-    // HR Team Lead / Branch Head may credit the admission to one of their HRs
-    // (e.g. the HR was on leave that day) — only within their team / branch
-    if (staff && !bulk && payload.hrName && normName(payload.hrName) !== normName(req.user?.name || '')) {
-      const ok = await canCreditHr(req, payload.hrName);
-      if (!ok) return __admitResult(403, { error: `You can only credit admissions to HRs of your ${req.hrTeamNames ? 'team' : 'branch'}.` });
-      payload.admissionEnteredBy = req.user?.name || '';
-    } else if (staff) {
-      delete payload.admissionEnteredBy;
-    }
-
     // Link the admission to its lead (explicit leadId, else same phone / email)
     let lead = await findLeadForAdmission(payload);
     if (lead?.admittedStudentId) {
@@ -5886,6 +5885,18 @@ async function admitStudentRecordNow(req, rawBody, opts = {}) {
       // already-admitted lead is just a returning student taking another course.
       if (payload.leadId && !bulk) return __admitResult(409, { error: `${lead.fullName || 'This lead'} is already admitted as ${lead.admittedStudentId}` });
       lead = null;
+    }
+
+    // HR Team Lead / Branch Head may credit the admission to one of their HRs
+    // (e.g. the HR was on leave that day) — within their team / branch, or the
+    // HR who owns this enquiry (even from another branch)
+    if (staff && !bulk && payload.hrName && compactName(payload.hrName) !== compactName(req.user?.name || '')) {
+      const leadOwners = lead ? [lead.counselorAssigned, lead.allocatedTo, lead.spokenBy] : [];
+      const ok = await canCreditHr(req, payload.hrName, leadOwners);
+      if (!ok) return __admitResult(403, { error: `${payload.hrName} is not in your ${req.hrTeamNames ? 'team' : 'branch'} — you can credit admissions only to your ${req.hrTeamNames ? 'team' : 'branch'}'s HRs or to the HR who owns this enquiry.` });
+      payload.admissionEnteredBy = req.user?.name || '';
+    } else if (staff) {
+      delete payload.admissionEnteredBy;
     }
     if (lead) {
       payload.leadId = String(lead._id);
@@ -6354,11 +6365,17 @@ router.put('/students/:id', async (req, res) => {
       if (isScopedHr(req)) delete payload.hrName;
     }
     // Changing which HR gets the admission credit: Team Lead / Branch Head only within their team / branch
-    if (!elevated && 'hrName' in payload && normName(payload.hrName) !== normName(existing.hrName || '')) {
+    if (!elevated && 'hrName' in payload && compactName(payload.hrName) !== compactName(existing.hrName || '')) {
       if (!String(payload.hrName || '').trim()) delete payload.hrName;
-      else if (!(await canCreditHr(req, payload.hrName))) {
-        return res.status(403).json({ error: `You can only move admissions to HRs of your ${req.hrTeamNames ? 'team' : 'branch'}.` });
-      } else payload.admissionEnteredBy = req.user?.name || '';
+      else {
+        const lead = existing.leadId && mongoose.isValidObjectId(existing.leadId)
+          ? await StudentLead.findById(existing.leadId).select('counselorAssigned allocatedTo spokenBy').lean() : null;
+        const owners = [existing.counselor, existing.counselorName, lead?.counselorAssigned, lead?.allocatedTo, lead?.spokenBy];
+        if (!(await canCreditHr(req, payload.hrName, owners))) {
+          return res.status(403).json({ error: `${payload.hrName} is not in your ${req.hrTeamNames ? 'team' : 'branch'} — you can move admissions only to your ${req.hrTeamNames ? 'team' : 'branch'}'s HRs.` });
+        }
+        payload.admissionEnteredBy = req.user?.name || '';
+      }
     }
     // Admission / joining date correction (YYYY-MM-DD): moves the admission to that
     // day in reports, and the opening "Admission payment" receipt with it.
