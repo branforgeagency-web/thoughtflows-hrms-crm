@@ -13,6 +13,13 @@ import { isS3Configured, getObjectBuffer } from './s3Storage.js';
 
 const API_BASE = 'https://generativelanguage.googleapis.com';
 const model = () => process.env.GEMINI_MODEL || 'gemini-flash-latest';
+// Tried in order when the main model is overloaded ("high demand") or unavailable
+const fallbackModels = () => String(process.env.GEMINI_FALLBACK_MODELS || 'gemini-flash-lite-latest')
+  .split(',').map((m) => m.trim()).filter((m) => m && m !== model());
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Google-side overload / rate limit / outage — worth retrying later, not a real failure
+export const isBusyError = (e) => [429, 500, 502, 503, 504].includes(e?.status)
+  || /high demand|overloaded|unavailable|try again later|resource.?exhausted|rate limit|quota/i.test(String(e?.message || ''));
 export const isCallAiConfigured = () => Boolean(process.env.GEMINI_API_KEY);
 
 export const MISTAKE_LABELS = {
@@ -179,17 +186,39 @@ async function uploadToGemini(buffer, mimeType) {
 }
 
 async function askGemini(buffer, mimeType) {
-  const key = process.env.GEMINI_API_KEY;
-  // Small files go inline; bigger ones through the Files API
+  // Small files go inline; bigger ones through the Files API (uploaded once)
   const audioPart = buffer.length <= 15 * 1024 * 1024
     ? { inline_data: { mime_type: mimeType, data: buffer.toString('base64') } }
     : await uploadToGemini(buffer, mimeType).then((f) => ({ file_data: { mime_type: f.mimeType || mimeType, file_uri: f.uri } }));
-  const r = await fetch(`${API_BASE}/v1beta/models/${encodeURIComponent(model())}:generateContent`, {
+  // Main model with short back-off retries, then the fallback model(s)
+  const plan = [model(), model(), model(), ...fallbackModels()];
+  const waits = [0, 4000, 10000, 0, 0, 0];
+  let lastErr;
+  for (let i = 0; i < plan.length; i++) {
+    if (waits[i]) await sleep(waits[i]);
+    try {
+      const raw = await generateOnce(plan[i], audioPart);
+      raw.__model = plan[i];
+      return raw;
+    } catch (e) {
+      lastErr = e;
+      // Unknown fallback model name → just try the next one
+      if (e.status === 404 && i >= 3) continue;
+      if (!isBusyError(e)) throw e;
+      console.warn(`[call-ai] ${plan[i]} busy (${e.status || ''} ${e.message}) — ${i + 1 < plan.length ? 'retrying' : 'giving up for now'}`);
+    }
+  }
+  throw lastErr;
+}
+
+async function generateOnce(modelName, audioPart) {
+  const key = process.env.GEMINI_API_KEY;
+  const r = await fetch(`${API_BASE}/v1beta/models/${encodeURIComponent(modelName)}:generateContent`, {
     method: 'POST',
     headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       contents: [{ role: 'user', parts: [{ text: PROMPT }, audioPart] }],
-      generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA, temperature: 0.2, maxOutputTokens: 8192 }
+      generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA, maxOutputTokens: 8192 }
     })
   });
   const body = await r.json().catch(() => ({}));
@@ -259,10 +288,20 @@ export async function analyseRecording(recOrId, { force = false } = {}) {
       if (e.status === 400 && mime === 'audio/mp4') { buffer = await toMp3(buffer, ext); raw = await askGemini(buffer, 'audio/mp3'); }
       else throw e;
     }
-    const ai = { ...cleanResult(raw), status: 'done', error: '', analyzedAt: new Date(), model: model(), attempts: rec.ai?.attempts || 1 };
+    const ai = { ...cleanResult(raw), status: 'done', error: '', analyzedAt: new Date(), model: raw.__model || model(), attempts: rec.ai?.attempts || 1 };
     await CallRecording.updateOne({ _id: rec._id }, { $set: { ai } });
     return ai;
   } catch (err) {
+    if (isBusyError(err)) {
+      // Google is overloaded: queue it again (doesn't use up an attempt) and retry in ~10 min
+      await CallRecording.updateOne({ _id: rec._id }, {
+        $set: { 'ai.status': 'pending', 'ai.error': 'AI service busy — will retry automatically', 'ai.retryAfter': new Date(Date.now() + 10 * 60 * 1000) },
+        $inc: { 'ai.attempts': -1 }
+      });
+      const e = new Error('Google AI is busy right now (high demand). This call will be analysed automatically in a few minutes — no need to click again.');
+      e.busy = true;
+      throw e;
+    }
     await CallRecording.updateOne({ _id: rec._id }, { $set: { 'ai.status': 'failed', 'ai.error': String(err.message || err).slice(0, 500) } });
     throw err;
   }
@@ -277,10 +316,11 @@ async function runBatch() {
     const minSec = Number(process.env.AI_CALL_MIN_SECONDS || 20);
     const since = process.env.AI_CALL_ANALYSIS_SINCE ? new Date(process.env.AI_CALL_ANALYSIS_SINCE) : new Date('2026-12-01');
     const batch = Math.max(1, Math.min(10, Number(process.env.AI_CALL_BATCH || 3)));
-    // A run that crashed mid-way leaves 'processing' behind — free it after 15 min
+    // A run cut off mid-way (server restart / deploy) leaves 'processing' behind —
+    // put it back in the queue after 5 min (or with no start time at all)
     await CallRecording.updateMany(
-      { 'ai.status': 'processing', 'ai.startedAt': { $lt: new Date(Date.now() - 15 * 60 * 1000) } },
-      { $set: { 'ai.status': 'failed', 'ai.error': 'Timed out' } }
+      { 'ai.status': 'processing', $or: [{ 'ai.startedAt': { $lt: new Date(Date.now() - 5 * 60 * 1000) } }, { 'ai.startedAt': { $exists: false } }] },
+      { $set: { 'ai.status': 'pending', 'ai.error': '' } }
     );
     // Too-short calls: mark skipped without spending on them
     await CallRecording.updateMany(
@@ -292,7 +332,8 @@ async function runBatch() {
       createdAt: { $gte: since },
       $or: [
         { 'ai.status': { $exists: false } },
-        { 'ai.status': 'pending' },
+        { 'ai.status': 'pending', $or: [{ 'ai.retryAfter': { $exists: false } }, { 'ai.retryAfter': { $lte: new Date() } }] },
+        { 'ai.status': 'failed', 'ai.error': /high demand|overloaded|unavailable|try again later/i },
         { 'ai.status': 'failed', 'ai.attempts': { $lt: 3 }, 'ai.error': { $not: /not set up|need audio conversion|not found/i } }
       ],
       $and: [{ $or: [{ storageKey: { $nin: ['', null] } }, { audioUrl: { $regex: /^https?:\/\//i } }] }]

@@ -38,7 +38,7 @@ export function AiScoreBadge({ ai, onClick, onAnalyse, analysing }) {
   return (
     <span className="inline-flex items-center gap-1.5">
       {st === 'failed' && <span title={ai.error || 'Analysis failed'} className="text-[10.5px] font-bold text-rose-600">Failed</span>}
-      {!st && <span className="text-[10.5px] text-slate-400">Pending</span>}
+      {(!st || st === 'pending') && <span className="text-[10.5px] text-slate-400" title={ai?.error || 'Waiting for AI analysis'}>{ai?.error ? 'AI busy — retrying' : 'Pending'}</span>}
       {onAnalyse && (
         <button type="button" onClick={onAnalyse} className="text-[10.5px] font-bold px-2 py-0.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 cursor-pointer">
           Analyse

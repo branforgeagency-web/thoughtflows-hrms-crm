@@ -45,6 +45,16 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
   const [branch, setBranch] = useState(student.branch || BRANCH_OPTIONS[0]);
   const [batchTiming, setBatchTiming] = useState(student.batchTiming || CANONICAL_TIMING_OPTIONS[1]);
   const [batchDate, setBatchDate] = useState(student.batchDate || '');
+  // Admission / joining date (the day the admission counts in reports) — IST day of registeredAt
+  const istDay = (v) => {
+    if (!v) return '';
+    const d = new Date(v);
+    if (Number.isNaN(d.getTime())) return '';
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+  };
+  const originalJoinDate = istDay(student.registeredAt || student.admissionDate || student.createdAt);
+  const [joinDate, setJoinDate] = useState(originalJoinDate);
+  const todayLocal = istDay(new Date());
 
   const availableSlots = useMemo(() => {
     return getAvailableTimingSlots({ course, mode, branch });
@@ -92,6 +102,7 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
       setBranch(student.branch || BRANCH_OPTIONS[0]);
       setBatchTiming(student.batchTiming || TIMING_OPTIONS[2]);
       setBatchDate(student.batchDate || '');
+      setJoinDate(istDay(student.registeredAt || student.admissionDate || student.createdAt));
       setDob(student.dob || '');
       setQualification(student.qualification || '');
       setCollegeCompany(student.collegeCompany || '');
@@ -120,6 +131,15 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
       return;
     }
 
+    if (!joinDate) {
+      setErrorMessage('Admission / joining date is required');
+      return;
+    }
+    if (joinDate > todayLocal) {
+      setErrorMessage('Joining date cannot be in the future');
+      return;
+    }
+
     setSaving(true);
     try {
       const payload = {
@@ -142,7 +162,9 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
         examStatus,
         certified,
         source,
-        nextDueDate
+        nextDueDate,
+        // Only sent when changed, so an untouched edit never rewrites the admission date
+        ...(joinDate !== originalJoinDate ? { admissionDate: joinDate } : {})
       };
 
       const updated = await updateStudent(studentIdentifier, payload);
@@ -471,6 +493,25 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
                     ))}
                   </optgroup>
                 </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Admission / Joining Date *
+                </label>
+                <input
+                  type="date"
+                  required
+                  max={todayLocal}
+                  value={joinDate}
+                  onChange={(e) => setJoinDate(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 focus:bg-white rounded-xl px-3.5 py-2 text-xs text-slate-900 outline-none focus:border-[#00897b] transition-all font-mono"
+                />
+                {joinDate && joinDate !== originalJoinDate && (
+                  <p className="text-[10px] text-amber-700 font-semibold mt-1">
+                    Admission will move to {new Date(`${joinDate}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })} in reports
+                  </p>
+                )}
               </div>
 
               <div>

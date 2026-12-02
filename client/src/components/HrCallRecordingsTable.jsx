@@ -52,7 +52,15 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
       setRecordings((prev) => prev.map((r) => (r._id === rec._id ? { ...r, ai: res.ai } : r)));
       setAiReportId(rec._id);
     } catch (err) {
-      showToast('AI analysis failed: ' + (err?.response?.data?.error || err.message));
+      const data = err?.response?.data || {};
+      if (data.processing || data.busy) {
+        // Still running (or queued because Google is busy): show it and check again shortly
+        setRecordings((prev) => prev.map((r) => (r._id === rec._id ? { ...r, ai: { ...(r.ai || {}), status: data.processing ? 'processing' : 'pending', error: data.busy ? 'busy' : '' } } : r)));
+        showToast(data.error);
+        setTimeout(() => loadRecordings(), 45000);
+      } else {
+        showToast('AI analysis failed: ' + (data.error || err.message));
+      }
     } finally {
       setAnalysingId(null);
     }

@@ -1009,17 +1009,22 @@ router.post('/recordings/:id/analyse', async (req, res) => {
     if (!isStaffCaller(req)) return res.status(403).json({ error: 'Staff only' });
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Recording not found' });
     if (!isCallAiConfigured()) return res.status(503).json({ error: 'AI call analysis is not set up yet — add GEMINI_API_KEY on the server.' });
-    const rec = await CallRecording.findById(req.params.id).select('counselorName isDeleted ai.status').lean();
+    const rec = await CallRecording.findById(req.params.id).select('counselorName isDeleted ai.status ai.startedAt').lean();
     if (!rec || rec.isDeleted) return res.status(404).json({ error: 'Recording not found' });
     const owner = await recordingOwnerCond(req);
     if (owner && !(await CallRecording.exists({ _id: rec._id, counselorName: owner }))) {
       return res.status(403).json({ error: 'This recording belongs to another counsellor.' });
     }
-    if (rec.ai?.status === 'processing') return res.status(409).json({ error: 'This call is already being analysed — check back in a minute.' });
+    // Only a run that started in the last 3 minutes is really still going; an older
+    // "processing" mark is left over from a server restart / cut-off request — run again.
+    const startedAt = rec.ai?.startedAt ? new Date(rec.ai.startedAt).getTime() : 0;
+    if (rec.ai?.status === 'processing' && startedAt && Date.now() - startedAt < 3 * 60 * 1000) {
+      return res.status(409).json({ error: 'This call is already being analysed — check back in a minute.', processing: true });
+    }
     const ai = await analyseRecording(rec._id, { force: true });
     res.json({ success: true, ai });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.busy ? 503 : 500).json({ error: err.message, busy: Boolean(err.busy) });
   }
 });
 
@@ -6227,6 +6232,25 @@ router.put('/students/:id', async (req, res) => {
     if (!elevated) {
       ['paidAmount', 'receipts', 'pendingBalance', 'feeStatus', 'feeAmount', 'leadId'].forEach((k) => delete payload[k]);
       if (isScopedHr(req)) delete payload.hrName;
+    }
+    // Admission / joining date correction (YYYY-MM-DD): moves the admission to that
+    // day in reports, and the opening "Admission payment" receipt with it.
+    if ('admissionDate' in payload) {
+      const want = String(payload.admissionDate || '').slice(0, 10);
+      delete payload.admissionDate;
+      if (want) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(want)) return res.status(400).json({ error: 'Invalid joining date.' });
+        if (want > todayStr()) return res.status(400).json({ error: 'Joining date cannot be in the future.' });
+        payload.registeredAt = new Date(`${want}T12:00:00+05:30`);
+        const recs = Array.isArray(existing.receipts) ? existing.receipts : [];
+        if (recs.length && /admission payment/i.test(recs[0]?.label || '') && recs[0].date !== want) {
+          const r0 = typeof recs[0].toObject === 'function' ? recs[0].toObject() : { ...recs[0] };
+          payload.receipts = [{ ...r0, date: want }, ...recs.slice(1).map((r) => (typeof r.toObject === 'function' ? r.toObject() : r))];
+        }
+      }
+    } else if ('registeredAt' in payload) {
+      const d = new Date(payload.registeredAt);
+      if (Number.isNaN(d.getTime()) || d.getTime() > Date.now() + 86400000) delete payload.registeredAt;
     }
     // Handover to training happens only through POST /students/:id/handover,
     // and a checklist edit never pulls a handed-over student back
