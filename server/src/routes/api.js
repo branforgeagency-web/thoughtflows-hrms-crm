@@ -67,7 +67,7 @@ import { BRANCH_MASTER, DEPARTMENT_MASTER, DEPT_CODE_BY_DASHBOARD } from '../con
 import TrainerHourlyWork from '../models/TrainerHourlyWork.js';
 import { DEFAULT_WORK_SLOTS } from '../constants/trainerHierarchy.js';
 import wiseappRouter from './wiseapp.js';
-import { registerSchedulingRoutes } from './scheduling.js';
+import { registerSchedulingRoutes, matchDemoTrainers } from './scheduling.js';
 import { registerStaffDeskRoutes } from './staffdesk.js';
 import { isS3Configured, copyRemoteRecordingToS3, putRecordingBuffer, streamS3Object, signedUrlForStoredFile, streamS3File, getObjectBuffer, deleteObjectIn, s3Bucket, presignPutUrl } from '../utils/s3Storage.js';
 import { livekitConfigured, livekitUrl, livekitToken, classRoomName, endLivekitRoom, LIVEKIT_NOT_CONFIGURED } from '../utils/livekit.js';
@@ -6417,6 +6417,181 @@ async function leadSourceVariants(source) {
   return [...(leadSourceVariantCache.map.get(canon) || [])];
 }
 
+// ---- Transfer enquiries from one HR to another ----------------------------
+// For HRs who were relieved / left: Branch Head & Business Lead (own branch),
+// HR Team Lead (own team) and Department Head / Admin (everyone).
+const RELIEVED_RX = /inactive|disabled|suspended|relieved/i;
+async function leadTransferScope(req) {
+  if (isScopedHr(req)) return null;
+  const role = String(req.user?.role || '');
+  const dept = String(req.user?.department || '').toLowerCase();
+  const isBranchHead = isScopedBranchManager(req) || /branch\s*(manager|head)|business\s*lead/i.test(role) || Boolean(req.user?.isBranchManager);
+  if (isBranchHead) {
+    const branch = getBranchManagerBranch(req) || branchShort(req.user?.branch || '');
+    if (!branch) return null;
+    const bRx = new RegExp(escapeRegex(branch), 'i');
+    const [active, relieved] = await Promise.all([
+      branchHrNames(branch),
+      User.find({ $and: [HR_STAFF, { status: RELIEVED_RX }, { branch: bRx }] }).select('name').lean()
+    ]);
+    return { kind: 'branch', label: `${branch} branch`, names: [...new Set([...active, ...relieved.map((u) => u.name)])] };
+  }
+  if (isHrTeamLeadUser(req)) {
+    const team = (await hrTeamScopeNames(req)) || [];
+    const or = [{ managerName: exactNameRx(req.user?.name || NO_MATCH_NAME) }];
+    if (req.user?.id) or.push({ managerId: String(req.user.id) });
+    const relieved = await User.find({ $and: [HR_STAFF, { status: RELIEVED_RX }, { $or: or }] }).select('name').lean();
+    return { kind: 'team', label: 'your team', names: [...new Set([...team, ...relieved.map((u) => u.name)])] };
+  }
+  if (/\b(head|hod|director|founder|chief|admin)\b/i.test(role) || /admin|leadership/i.test(dept) || isHrLeaderUser(req)) {
+    return { kind: 'all', label: 'all branches', names: null };
+  }
+  return null;
+}
+const inScope = (scope, name) => !scope.names || scope.names.some((n) => normName(n) === normName(name));
+// Leads this HR owns: counsellor assigned, or allocated with no counsellor set
+const leadOwnedBy = (name) => {
+  const rx = exactNameRx(name);
+  return { $or: [{ counselorAssigned: rx }, { $and: [{ $or: [{ counselorAssigned: { $in: ['', null] } }, { counselorAssigned: { $exists: false } }] }, { allocatedTo: rx }] }] };
+};
+const OPEN_LEAD = { stage: { $nin: ['admitted', 'closed'] }, $or: [{ admittedStudentId: { $in: ['', null] } }, { admittedStudentId: { $exists: false } }] };
+
+// Who can be moved from (incl. relieved HRs, with their enquiry counts) and to (active HRs)
+router.get('/leads/transfer/options', async (req, res) => {
+  try {
+    const scope = await leadTransferScope(req);
+    if (!scope) return res.status(403).json({ error: 'Only a Branch Head, Business Lead, HR Team Lead or Department Head can transfer enquiries.' });
+    const owner = { $ifNull: [{ $cond: [{ $gt: [{ $strLenCP: { $ifNull: ['$counselorAssigned', ''] } }, 0] }, '$counselorAssigned', '$allocatedTo'] }, ''] };
+    const match = scope.names ? { $or: scope.names.flatMap((n) => [{ counselorAssigned: exactNameRx(n) }, { allocatedTo: exactNameRx(n) }]) } : {};
+    const [agg, users] = await Promise.all([
+      StudentLead.aggregate([
+        { $match: match },
+        { $project: { owner, open: { $cond: [{ $and: [{ $not: [{ $in: ['$stage', ['admitted', 'closed']] }] }, { $in: [{ $ifNull: ['$admittedStudentId', ''] }, ['']] }] }, 1, 0] } } },
+        { $group: { _id: '$owner', total: { $sum: 1 }, open: { $sum: '$open' } } }
+      ]),
+      User.find(HR_STAFF).select('name branch status role').lean()
+    ]);
+    const userBy = new Map(users.map((u) => [normName(u.name), u]));
+    const counts = new Map();
+    for (const r of agg) {
+      const name = String(r._id || '').trim();
+      if (!name || !inScope(scope, name)) continue;
+      const k = normName(name);
+      const c = counts.get(k) || { name, total: 0, open: 0 };
+      c.total += r.total; c.open += r.open;
+      counts.set(k, c);
+    }
+    const hrs = [...counts.values()].map((c) => {
+      const u = userBy.get(normName(c.name));
+      return { ...c, branch: u?.branch || '', status: u && RELIEVED_RX.test(u.status || '') ? 'Relieved' : (u ? 'Active' : 'Not a user') };
+    }).sort((a, b) => (a.status === 'Relieved' ? -1 : 0) - (b.status === 'Relieved' ? -1 : 0) || b.open - a.open);
+    // Targets: active HR staff in scope
+    const activeUsers = users.filter((u) => !RELIEVED_RX.test(u.status || '') && !isDeptHeadRole(u.role));
+    const targets = (scope.names
+      ? scope.names.filter((n) => { const u = userBy.get(normName(n)); return !u || !RELIEVED_RX.test(u.status || ''); })
+          .map((n) => ({ name: n, branch: userBy.get(normName(n))?.branch || '' }))
+      : activeUsers.map((u) => ({ name: u.name, branch: u.branch || '' })))
+      .filter((t, i, arr) => arr.findIndex((x) => normName(x.name) === normName(t.name)) === i)
+      .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    res.json({ scope: scope.kind, scopeLabel: scope.label, hrs, targets });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// The enquiries of one HR, to pick from (?from=Name&mode=open|all)
+router.get('/leads/transfer/preview', async (req, res) => {
+  try {
+    const scope = await leadTransferScope(req);
+    if (!scope) return res.status(403).json({ error: 'Not allowed' });
+    const from = String(req.query.from || '').trim();
+    if (!from || !inScope(scope, from)) return res.status(403).json({ error: `You can only transfer enquiries of HRs in ${scope.label}.` });
+    const q = req.query.mode === 'all' ? leadOwnedBy(from) : { $and: [leadOwnedBy(from), OPEN_LEAD] };
+    const [leads, total] = await Promise.all([
+      StudentLead.find(q).select('fullName phone course branch stage followUpDate enquiryDate createdAt').sort({ followUpDate: 1, createdAt: -1 }).limit(2000).lean(),
+      StudentLead.countDocuments(q)
+    ]);
+    res.json({ leads, total });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Move enquiries: { from, to, mode: 'open' | 'all' | 'selected', leadIds, reason, includeDemos }
+router.post('/leads/transfer', async (req, res) => {
+  try {
+    const scope = await leadTransferScope(req);
+    if (!scope) return res.status(403).json({ error: 'Only a Branch Head, Business Lead, HR Team Lead or Department Head can transfer enquiries.' });
+    const from = String(req.body?.from || '').trim();
+    const to = String(req.body?.to || '').trim();
+    const mode = ['open', 'all', 'selected'].includes(req.body?.mode) ? req.body.mode : 'open';
+    const reason = String(req.body?.reason || '').trim().slice(0, 500);
+    if (!from || !to) return res.status(400).json({ error: 'Choose both HRs.' });
+    if (normName(from) === normName(to)) return res.status(400).json({ error: 'Choose a different HR to move the enquiries to.' });
+    if (!inScope(scope, from) || !inScope(scope, to)) return res.status(403).json({ error: `You can only move enquiries between HRs in ${scope.label}.` });
+    const toUser = await User.findOne({ $and: [HR_STAFF, { name: exactNameRx(to) }] }).select('name status').lean();
+    if (toUser && RELIEVED_RX.test(toUser.status || '')) return res.status(400).json({ error: `${toUser.name} is relieved — choose an active HR.` });
+    const toName = toUser?.name || to;
+
+    const conds = [leadOwnedBy(from)];
+    if (mode === 'open') conds.push(OPEN_LEAD);
+    if (mode === 'selected') {
+      const ids = (Array.isArray(req.body?.leadIds) ? req.body.leadIds : []).filter((id) => mongoose.isValidObjectId(id));
+      if (!ids.length) return res.status(400).json({ error: 'Select at least one enquiry.' });
+      conds.push({ _id: { $in: ids } });
+    }
+    const q = { $and: conds };
+    const moving = await StudentLead.find(q).select('_id phone email').lean();
+    if (!moving.length) return res.json({ success: true, moved: 0, demosMoved: 0 });
+
+    const by = req.user?.name || '';
+    const now = new Date();
+    const upd = await StudentLead.updateMany(
+      { _id: { $in: moving.map((l) => l._id) } },
+      {
+        $set: { counselorAssigned: toName, allocatedTo: toName, previousCounselor: from, transferredAt: now, transferredBy: by },
+        $push: { transferHistory: { from, to: toName, by, at: now, reason } }
+      }
+    );
+
+    // Their upcoming demos follow the enquiries, so outcome alerts reach the new HR
+    let demosMoved = 0;
+    if (req.body?.includeDemos !== false) {
+      const phones = [...new Set(moving.map((l) => String(l.phone || '').replace(/\D/g, '').slice(-10)).filter((p) => p.length === 10))];
+      if (phones.length) {
+        const today = todayStr();
+        const demoQ = {
+          $and: [
+            { $or: [{ bookedBy: exactNameRx(from) }, { counselor: exactNameRx(from) }] },
+            { status: { $in: ['booked', 'confirmed', 'pending'] } },
+            { preferredDate: { $gte: today } }
+          ]
+        };
+        const demos = await Demo.find(demoQ).select('_id phone').lean();
+        const ids = demos.filter((d) => phones.includes(String(d.phone || '').replace(/\D/g, '').slice(-10))).map((d) => d._id);
+        if (ids.length) {
+          const r = await Demo.updateMany({ _id: { $in: ids } }, { $set: { bookedBy: toName, counselor: toName } });
+          demosMoved = r.modifiedCount || 0;
+        }
+      }
+    }
+
+    const moved = upd.modifiedCount || 0;
+    pushNotification({
+      audience: 'hr',
+      recipientName: toName,
+      type: 'leads_transferred',
+      title: `${moved} enquir${moved === 1 ? 'y' : 'ies'} moved to you from ${from}`,
+      message: `${by || 'Your lead'} transferred ${moved} enquir${moved === 1 ? 'y' : 'ies'}${demosMoved ? ` and ${demosMoved} upcoming demo${demosMoved === 1 ? '' : 's'}` : ''} to you${reason ? ` · ${reason}` : ''}. Check Pipeline & Follow-ups.`,
+      createdBy: by
+    }).catch(() => {});
+    console.log(`[lead-transfer] ${by}: ${moved} leads ${from} → ${toName} (${mode})${demosMoved ? `, ${demosMoved} demos` : ''}`);
+    res.json({ success: true, moved, demosMoved, to: toName });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 router.get('/leads/filter-options', async (req, res) => {
   try {
     await ensureStaffNamesLoaded();
@@ -8103,15 +8278,45 @@ async function createDemoRecord(rawData = {}, req = {}) {
       } catch (_) {}
     }
 
+    // Which trainers speak this language and are free at this date + slot.
+    // Worked out here (never trusted from the client) and sent to Trainer Head &
+    // Manager with the demo — the Head still assigns.
+    delete enrichedPayload.availableTrainersAtBooking;
+    delete enrichedPayload.noTrainerAvailable;
+    let freeTrainers = [];
+    if (!explicitTrainerId) {
+      try {
+        const match = await matchDemoTrainers({ date: preferredDate, slots: [demoSlot], language, course, branch: demoBranch });
+        freeTrainers = (match.slots?.[demoSlot]?.available || []).slice(0, 15);
+        enrichedPayload.availableTrainersAtBooking = freeTrainers;
+        enrichedPayload.noTrainerAvailable = freeTrainers.length === 0;
+        enrichedPayload.trainerCheckedAt = new Date();
+        if (!freeTrainers.length) {
+          enrichedPayload.noEligibleTrainerReason = `No ${language} trainer free on ${preferredDate} at ${demoSlot}`;
+        }
+      } catch (e) { console.warn('demo trainer availability check failed:', e.message); }
+    }
+    const suggestedId = String(rawData.suggestedTrainerId || '').trim();
+    const suggested = suggestedId ? freeTrainers.find((t) => t.trainerId === suggestedId) : null;
+    enrichedPayload.hrSuggestedTrainerId = suggested ? suggested.trainerId : '';
+    enrichedPayload.hrSuggestedTrainerName = suggested ? suggested.trainerName : '';
+    delete enrichedPayload.suggestedTrainerId;
+    delete enrichedPayload.suggestedTrainerName;
+
     const newDemo = new Demo(enrichedPayload);
     await newDemo.save();
 
-    // Notify Trainer Head & Trainer Managers to assign available trainers
+    // Notify Trainer Head & Trainer Managers to assign — with who is free (or that nobody is)
+    const freeText = explicitTrainerId
+      ? ''
+      : freeTrainers.length
+        ? ` Free ${language} trainers: ${freeTrainers.slice(0, 6).map((t) => `${t.trainerName}${t.branchName ? ` (${t.branchName})` : ''}`).join(', ')}${freeTrainers.length > 6 ? ` +${freeTrainers.length - 6} more` : ''}.${suggested ? ` HR prefers ${suggested.trainerName}.` : ''}`
+        : ` ⚠ No ${language} trainer is free at this time — please arrange a trainer or reschedule.`;
     await pushNotification({
       audience: 'training',
-      type: 'demo_assignment_pending',
-      title: `New Demo to Assign: ${newDemo.candidateName}`,
-      message: `${course} · ${language} · ${newDemo.branch || newDemo.location} · ${preferredDate} ${demoSlot}. Moved to Trainer Head & Manager to assign available trainer.`,
+      type: !explicitTrainerId && !freeTrainers.length ? 'demo_no_trainer_available' : 'demo_assignment_pending',
+      title: `${!explicitTrainerId && !freeTrainers.length ? '⚠ No trainer free — ' : 'New Demo to Assign: '}${newDemo.candidateName}`,
+      message: `${course} · ${language} · ${newDemo.branch || newDemo.location} · ${preferredDate} ${demoSlot}. Booked by ${bookedByName || 'HR'}.${freeText}`,
       createdBy: bookedByName
     });
 

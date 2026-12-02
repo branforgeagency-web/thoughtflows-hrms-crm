@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 
 import { COURSE_CATEGORIES, TRAINER_COURSES, isSpecialtyCourse } from '../constants/courses';
+import { getDemoTrainerAvailability } from '../services/api';
 
 const COURSES = TRAINER_COURSES;
 
@@ -103,6 +104,40 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
   const [outsideFixedTiming, setOutsideFixedTiming] = useState(false);
   const [customTimeRequested, setCustomTimeRequested] = useState('');
 
+  // Live trainer availability for the chosen language + date, for every slot
+  const [avail, setAvail] = useState(null);
+  const [availLoading, setAvailLoading] = useState(false);
+  const [availError, setAvailError] = useState('');
+  const [suggestedTrainerId, setSuggestedTrainerId] = useState('');
+  const [showBusy, setShowBusy] = useState(false);
+  const customSlot = outsideFixedTiming ? customTimeRequested.trim() : '';
+  useEffect(() => {
+    if (!preferredDate || !language) return undefined;
+    let cancelled = false;
+    setAvailLoading(true);
+    setAvailError('');
+    const t = setTimeout(() => {
+      getDemoTrainerAvailability({
+        date: preferredDate,
+        language,
+        course,
+        branch: location,
+        slots: [...TIME_SLOTS, ...(customSlot ? [customSlot] : [])]
+      })
+        .then((res) => { if (!cancelled) setAvail(res); })
+        .catch((err) => { if (!cancelled) { setAvail(null); setAvailError(err?.response?.data?.error || err.message || 'Could not check trainers'); } })
+        .finally(() => { if (!cancelled) setAvailLoading(false); });
+    }, 350);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [preferredDate, language, course, location, customSlot]);
+
+  const activeSlot = outsideFixedTiming ? customSlot : timeSlot;
+  const slotInfo = activeSlot ? avail?.slots?.[activeSlot] : null;
+  const freeList = slotInfo?.available || [];
+  const freeCount = (slot) => avail?.slots?.[slot]?.available?.length;
+  useEffect(() => { setSuggestedTrainerId(''); setShowBusy(false); }, [activeSlot, preferredDate, language]);
+  const otherFreeSlots = TIME_SLOTS.filter((s) => s !== activeSlot && (freeCount(s) || 0) > 0);
+
   useEffect(() => {
     const match = normalizeLocation(initialData?.branch) || normalizeLocation(initialData?.location) || normalizeLocation(userBranchClean);
     if (match) setLocation(match);
@@ -132,6 +167,7 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
 
     const courseLabel = COURSES.find((c) => c.key === course)?.label || course;
     const effectiveTimeSlot = outsideFixedTiming ? customTimeRequested.trim() : timeSlot;
+    const suggested = freeList.find((t) => t.trainerId === suggestedTrainerId) || null;
 
     const demoPayload = {
       email: email.trim().toLowerCase(),
@@ -151,7 +187,10 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
       bookedBy: currentUser?.name || '',
       outsideFixedTiming,
       customTimeRequested: outsideFixedTiming ? customTimeRequested.trim() : '',
-      status: 'booked'
+      status: 'booked',
+      // Optional preferred trainer from the free list — the server re-checks who is free
+      suggestedTrainerId: suggested ? suggested.trainerId : '',
+      suggestedTrainerName: suggested ? suggested.trainerName : ''
     };
 
     if (onConfirm) {
@@ -358,7 +397,12 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
                         : 'bg-white border-teal-300/80 text-[#00695c] hover:border-teal-500'
                     }`}
                   >
-                    {slot}
+                    <span className="block">{slot}</span>
+                    {avail && freeCount(slot) !== undefined && (
+                      <span className={`block text-[9.5px] font-extrabold mt-0.5 ${isSelected ? 'text-teal-100' : freeCount(slot) > 0 ? 'text-emerald-600' : 'text-rose-500'}`}>
+                        {freeCount(slot) > 0 ? `${freeCount(slot)} trainer${freeCount(slot) === 1 ? '' : 's'} free` : 'No trainer free'}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -394,6 +438,89 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
             )}
           </div>
 
+          {/* Trainer availability for the chosen language + date + slot */}
+          {activeSlot && (
+            <div className={`rounded-xl border p-3 space-y-2 ${
+              availLoading && !slotInfo ? 'bg-slate-50 border-slate-200'
+                : freeList.length ? 'bg-emerald-50/70 border-emerald-200' : 'bg-amber-50 border-amber-300'
+            }`}>
+              {availError ? (
+                <p className="text-[11px] font-semibold text-rose-600">Could not check trainers: {availError}. The demo will still go to Trainer Head &amp; Manager.</p>
+              ) : availLoading && !slotInfo ? (
+                <p className="text-[11px] font-semibold text-slate-500">Checking which {language} trainers are free…</p>
+              ) : freeList.length ? (
+                <>
+                  <div className="text-[11.5px] font-extrabold text-emerald-900">
+                    ✓ {freeList.length} {language} trainer{freeList.length === 1 ? '' : 's'} free on {preferredDate} at {activeSlot}
+                    {availLoading && <span className="font-normal text-emerald-700"> · updating…</span>}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {freeList.map((t) => {
+                      const picked = suggestedTrainerId === t.trainerId;
+                      return (
+                        <button
+                          key={t.trainerId}
+                          type="button"
+                          onClick={() => setSuggestedTrainerId(picked ? '' : t.trainerId)}
+                          title={picked ? 'Preferred trainer — click to remove' : 'Mark as preferred trainer (optional)'}
+                          className={`text-left px-2.5 py-1.5 rounded-xl border text-[11px] cursor-pointer transition-all ${
+                            picked ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs' : 'bg-white border-emerald-200 text-slate-800 hover:border-emerald-400'
+                          }`}
+                        >
+                          <span className="font-extrabold">{picked ? '★ ' : ''}{t.trainerName}</span>
+                          {t.branchName && <span className={picked ? 'text-emerald-100' : 'text-slate-400'}> · {t.branchName}</span>}
+                          <span className="flex flex-wrap gap-1 mt-0.5">
+                            {t.courseMatch && <span className={`px-1 rounded text-[9px] font-bold ${picked ? 'bg-white/20' : 'bg-teal-50 text-teal-700'}`}>Teaches this course</span>}
+                            {t.sameBranch && <span className={`px-1 rounded text-[9px] font-bold ${picked ? 'bg-white/20' : 'bg-sky-50 text-sky-700'}`}>Same branch</span>}
+                            {t.joinsGroup && <span className={`px-1 rounded text-[9px] font-bold ${picked ? 'bg-white/20' : 'bg-violet-50 text-violet-700'}`}>Joins demo group</span>}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[10.5px] text-emerald-800">
+                    This list goes to Trainer Head &amp; Manager with the demo — they confirm the trainer. Tap a trainer to mark them as preferred (optional).
+                  </p>
+                </>
+              ) : (
+                <>
+                  <div className="text-[11.5px] font-extrabold text-amber-900">
+                    ⚠ No {language} trainer is free on {preferredDate} at {activeSlot}
+                  </div>
+                  <p className="text-[10.5px] text-amber-800">
+                    You can still book — the demo goes to Trainer Head &amp; Manager to arrange a trainer.
+                    {avail?.languageTrainers === 0 && ` No active trainer has ${language} in their profile.`}
+                    {avail?.trainersWithoutLanguage > 0 && ` (${avail.trainersWithoutLanguage} trainer${avail.trainersWithoutLanguage === 1 ? ' has' : 's have'} no languages set yet.)`}
+                  </p>
+                  {otherFreeSlots.length > 0 && !outsideFixedTiming && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                      <span className="font-bold text-amber-900">Free at:</span>
+                      {otherFreeSlots.map((s) => (
+                        <button key={s} type="button" onClick={() => setTimeSlot(s)} className="px-2 py-0.5 rounded-lg bg-white border border-emerald-300 text-emerald-700 font-bold cursor-pointer hover:bg-emerald-50">
+                          {s} ({freeCount(s)})
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+              {slotInfo?.busy?.length > 0 && (
+                <div>
+                  <button type="button" onClick={() => setShowBusy((v) => !v)} className="text-[10.5px] font-bold text-slate-500 hover:text-slate-700 cursor-pointer">
+                    {showBusy ? '▾' : '▸'} {slotInfo.busy.length} {language} trainer{slotInfo.busy.length === 1 ? '' : 's'} busy
+                  </button>
+                  {showBusy && (
+                    <ul className="mt-1 space-y-0.5 text-[10.5px] text-slate-600">
+                      {slotInfo.busy.slice(0, 15).map((b) => (
+                        <li key={b.trainerId}><strong>{b.trainerName}</strong>{b.branchName ? ` (${b.branchName})` : ''} — {b.reason}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Preferred language */}
           <div>
             <label className="block text-[11px] font-bold text-slate-600 font-mono mb-1.5 flex items-center gap-1.5">
@@ -425,7 +552,9 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
           <div className="rounded-xl p-3 bg-teal-50/70 border border-teal-200/90 text-teal-950 flex items-center gap-2.5">
             <span className="text-base shrink-0">📋</span>
             <span className="text-[11px] font-medium leading-relaxed">
-              This demo will be routed directly to the <strong>Trainer Head</strong> and <strong>Trainer Manager</strong> to assign available trainers.
+              {freeList.length
+                ? <>This demo and the list of free trainers{suggestedTrainerId ? ' (with your preferred trainer)' : ''} go to the <strong>Trainer Head</strong> and <strong>Trainer Manager</strong> to confirm the trainer.</>
+                : <>No trainer is free for this slot, so the <strong>Trainer Head</strong> and <strong>Trainer Manager</strong> will be alerted to arrange one.</>}
             </span>
           </div>
 

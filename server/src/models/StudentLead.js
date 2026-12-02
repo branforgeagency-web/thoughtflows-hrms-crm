@@ -199,6 +199,22 @@ const studentLeadSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.Mixed,
     default: null
   },
+  // Moved from one HR to another (e.g. the HR was relieved): last move + full history
+  previousCounselor: {
+    type: String,
+    default: ''
+  },
+  transferredAt: {
+    type: Date
+  },
+  transferredBy: {
+    type: String,
+    default: ''
+  },
+  transferHistory: {
+    type: [mongoose.Schema.Types.Mixed],
+    default: []
+  },
   spokenBy: {
     type: String,
     default: ''

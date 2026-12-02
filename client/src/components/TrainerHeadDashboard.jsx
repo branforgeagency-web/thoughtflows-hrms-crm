@@ -5034,10 +5034,21 @@ export default function TrainerHeadDashboard({
                                   <div className="text-[10px] text-slate-400 font-mono">{dm.trainerId}</div>
                                 </div>
                               ) : (
-                                <span className="px-2.5 py-1 rounded-lg text-[10.5px] font-black bg-amber-100 text-amber-800 border border-amber-300 inline-flex items-center gap-1 animate-pulse">
-                                  <span>⚠️</span>
-                                  <span>Awaiting Assignment</span>
-                                </span>
+                                <div className="space-y-1">
+                                  <span className="px-2.5 py-1 rounded-lg text-[10.5px] font-black bg-amber-100 text-amber-800 border border-amber-300 inline-flex items-center gap-1 animate-pulse">
+                                    <span>⚠️</span>
+                                    <span>Awaiting Assignment</span>
+                                  </span>
+                                  {/* Who was free when the HR booked it */}
+                                  {Array.isArray(dm.availableTrainersAtBooking) && dm.availableTrainersAtBooking.length > 0 ? (
+                                    <div className="text-[10px] text-emerald-700 font-semibold max-w-[220px] whitespace-normal" title={dm.availableTrainersAtBooking.map((t) => `${t.trainerName}${t.branchName ? ` (${t.branchName})` : ''}`).join(', ')}>
+                                      ✓ Free at booking: {dm.availableTrainersAtBooking.slice(0, 3).map((t) => t.trainerName).join(', ')}{dm.availableTrainersAtBooking.length > 3 ? ` +${dm.availableTrainersAtBooking.length - 3}` : ''}
+                                      {dm.hrSuggestedTrainerName && <span className="block text-emerald-900">★ HR prefers {dm.hrSuggestedTrainerName}</span>}
+                                    </div>
+                                  ) : dm.noTrainerAvailable ? (
+                                    <div className="text-[10px] text-rose-600 font-bold">No {dm.language || ''} trainer was free at booking</div>
+                                  ) : null}
+                                </div>
                               )}
                             </td>
                             <td className="py-3 px-3">
@@ -5062,7 +5073,7 @@ export default function TrainerHeadDashboard({
                                       type="button"
                                       onClick={() => {
                                         setReassignDemoTarget(dm);
-                                        setReassignForm({ toTrainerId: '', reason: '' });
+                                        setReassignForm({ toTrainerId: dm.hrSuggestedTrainerId || '', reason: '' });
                                       }}
                                       className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
                                       title="Assign an available trainer to this demo"
@@ -5755,6 +5766,30 @@ export default function TrainerHeadDashboard({
                 <strong>Allocation tip:</strong> Preferred Branch is <b>{reassignDemoTarget.branch || reassignDemoTarget.location || 'Any Branch'}</b> &amp; Language is <b>{reassignDemoTarget.language || 'Tamil'}</b>. Selecting an active faculty available for this time slot is recommended.
               </div>
             </div>
+
+            {/* Trainers free when the HR booked this demo */}
+            {Array.isArray(reassignDemoTarget.availableTrainersAtBooking) && reassignDemoTarget.availableTrainersAtBooking.length > 0 ? (
+              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 text-[11px] text-emerald-900 space-y-1.5">
+                <div className="font-extrabold">✓ Free {reassignDemoTarget.language || ''} trainers when booked — tap to select</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {reassignDemoTarget.availableTrainersAtBooking.map((t) => (
+                    <button
+                      key={t.trainerId}
+                      type="button"
+                      onClick={() => setReassignForm((p) => ({ ...p, toTrainerId: t.trainerId }))}
+                      className={`px-2 py-1 rounded-lg border font-bold cursor-pointer ${reassignForm.toTrainerId === t.trainerId ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white border-emerald-300 text-emerald-800 hover:bg-emerald-100'}`}
+                    >
+                      {reassignDemoTarget.hrSuggestedTrainerId === t.trainerId ? '★ ' : ''}{t.trainerName}{t.branchName ? ` · ${t.branchName}` : ''}
+                    </button>
+                  ))}
+                </div>
+                <div className="text-[10px] text-emerald-700">★ = HR's preferred trainer. Checked at booking time — confirm they are still free.</div>
+              </div>
+            ) : reassignDemoTarget.noTrainerAvailable ? (
+              <div className="bg-rose-50 border border-rose-200 rounded-xl p-2.5 text-[11px] text-rose-800 font-semibold">
+                ⚠ No {reassignDemoTarget.language || ''} trainer was free for this slot when the HR booked it — arrange a trainer or reschedule.
+              </div>
+            ) : null}
 
             {/* Faculty Selection Dropdown */}
             <div className="space-y-1.5">

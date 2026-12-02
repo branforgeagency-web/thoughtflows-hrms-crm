@@ -40,6 +40,10 @@ const DONE_DEMO = ['attended', 'missed', 'cancelled', 'no-show', 'noshow'];
 const LIVE_WINDOW_MS = 4 * 36e5;
 const TRAINER_FIELDS = 'trainerId trainerName branchName expertCourse courseKey specialization skills languages shift shiftStartMin shiftEndMin workingDays leaves scheduledClasses active';
 
+// Set by registerSchedulingRoutes: which trainers are free for a demo
+// ({ date, slots[], language, course, branch } → per-slot free / busy lists).
+export let matchDemoTrainers = async () => ({ slots: {}, trainersWithoutLanguage: 0 });
+
 export function registerSchedulingRoutes(router, deps) {
   const { createDemoRecord, ensureDemoClassroom, publicAppBase, pushNotification, sessionTrainerId, trainerOwnsRecord, isTrainerLeader, NOT_YOUR_RECORD, findPortalStudent, studentBatchOf } = deps;
   const requireLeader = (req) => { if (!isTrainerLeader(req)) throw httpErr(403, 'Only the Head of Trainer can do this.'); };
@@ -84,6 +88,51 @@ export function registerSchedulingRoutes(router, deps) {
     return { batches, demos, sessions, staleBatchKeys };
   }
   const activeTrainers = () => Trainer.find({ active: { $ne: false } }).select(TRAINER_FIELDS).lean();
+
+  // --------------------------------------------------------------------------
+  // DEMO BOOKING — which trainers speak the candidate's language and are free
+  // at the chosen date + time slot (shift, week off, leave, classes, other
+  // demos, 1:1 sessions). A demo group at the same slot with room counts as free.
+  // --------------------------------------------------------------------------
+  matchDemoTrainers = async ({ date, slots = [], language = '', course = '', branch = '' }) => {
+    const slotList = [...new Set((Array.isArray(slots) ? slots : [slots]).map((s) => String(s || '').trim()).filter(Boolean))].slice(0, 12);
+    if (!isDate(date) || !slotList.length) return { slots: {}, trainersWithoutLanguage: 0 };
+    const all = await activeTrainers();
+    const trainersWithoutLanguage = all.filter((t) => !(t.languages || []).length).length;
+    const trainers = language ? all.filter((t) => A.matchesTags(t, { languages: [language] })) : all;
+    const ctx = await loadCtx({ trainerIds: trainers.map((t) => t.trainerId), dates: [date], trainers });
+    const out = {};
+    for (const slot of slotList) {
+      const r = A.parseRange(slot, 90);
+      if (!r) { out[slot] = { available: [], busy: [], unparsed: true }; continue; }
+      const available = [];
+      const busy = [];
+      for (const t of trainers) {
+        const chk = A.checkTrainerFree(t, date, r.startMin, r.endMin, ctx, { demoSlotKey: slot });
+        const tg = A.trainerTags(t);
+        const row = {
+          trainerId: t.trainerId, trainerName: t.trainerName, branchName: t.branchName || '',
+          languages: t.languages || [],
+          courseMatch: Boolean(course) && A.matchesTags(t, { courses: [course] }),
+          sameBranch: Boolean(branch) && looseEq(t.branchName, branch),
+          expertCourse: t.expertCourse || tg.courses[0] || ''
+        };
+        if (chk.free) available.push({ ...row, joinsGroup: Boolean(chk.joinsGroup) });
+        else busy.push({ trainerId: row.trainerId, trainerName: row.trainerName, branchName: row.branchName, reason: chk.reason });
+      }
+      available.sort((a, b) => (b.courseMatch - a.courseMatch) || (b.sameBranch - a.sameBranch) || (b.joinsGroup - a.joinsGroup) || String(a.trainerName).localeCompare(String(b.trainerName)));
+      out[slot] = { available, busy, startMin: r.startMin, endMin: r.endMin };
+    }
+    return { slots: out, trainersWithoutLanguage, languageTrainers: trainers.length };
+  };
+
+  router.post('/demos/trainer-availability', async (req, res) => {
+    try {
+      const { date, slots, timeSlot, language, course, branch } = req.body || {};
+      if (!isDate(date)) throw httpErr(400, 'Pick a valid date');
+      res.json(await matchDemoTrainers({ date, slots: slots || [timeSlot], language, course, branch }));
+    } catch (e) { fail(res, e); }
+  });
 
   // --------------------------------------------------------------------------
   // CALENDAR — classes (held / missed / upcoming), demos, 1:1 sessions

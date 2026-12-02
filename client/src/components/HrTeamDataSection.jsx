@@ -4,6 +4,7 @@ import { getHrStaffAttendance, getTeam, getLeads, onDataUpdate } from '../servic
 import { localDateKey } from '../utils/dateUtils';
 import { matchesHrOwnerName } from '../utils/hrNameMatch';
 import CallQualityReport from './CallQualityReport';
+import TransferLeadsModal from './TransferLeadsModal';
 import CallAiReportModal, { AiScoreBadge } from './CallAiReportModal';
 
 // HR-wise breakdown for HR Team Lead, Branch Head & HR Department Head.
@@ -167,6 +168,7 @@ export default function HrTeamDataSection({
   const [branchFilter, setBranchFilter] = useState('All');
   const [sortKey, setSortKey] = useState('totalLeads');
   const [selected, setSelected] = useState(null);
+  const [transferFrom, setTransferFrom] = useState(null); // null = closed, '' = open with no HR picked
 
   const branches = useMemo(() => Array.from(new Set(rows.map((r) => r.branch).filter(Boolean))).sort(), [rows]);
   const visible = useMemo(() => rows
@@ -185,7 +187,14 @@ export default function HrTeamDataSection({
   }), { totalLeads: 0, newToday: 0, overdue: 0, demosBooked: 0, admissionsMonth: 0, feesMonth: 0, callsToday: 0 }), [visible]);
 
   const current = selected ? rows.find((r) => r.name === selected) : null;
-  if (current) return <HrDrillDown row={current} todayKey={todayKey} leadParams={scopeKind === 'branch' && branch ? { branch } : {}} onBack={() => setSelected(null)} />;
+  if (current) {
+    return (
+      <>
+        <HrDrillDown row={current} todayKey={todayKey} leadParams={scopeKind === 'branch' && branch ? { branch } : {}} onBack={() => setSelected(null)} onTransfer={() => setTransferFrom(current.name)} />
+        <TransferLeadsModal isOpen={transferFrom !== null} initialFrom={transferFrom || ''} onClose={() => setTransferFrom(null)} />
+      </>
+    );
+  }
 
   const COLS = [
     { key: 'totalLeads', label: 'Enquiries' },
@@ -212,6 +221,14 @@ export default function HrTeamDataSection({
             </div>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setTransferFrom('')}
+              title="Move a relieved / left HR's enquiries to another HR"
+              className="px-3 py-2 text-xs font-bold rounded-xl bg-[#0e6977] hover:bg-[#0a4f5a] text-white cursor-pointer"
+            >
+              ⇄ Transfer Enquiries
+            </button>
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search HR or branch" className="pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-xl outline-none focus:border-indigo-400 w-48" />
@@ -325,6 +342,8 @@ export default function HrTeamDataSection({
 
       {/* AI call quality, HR-wise (same scope as this desk — enforced by the server) */}
       <CallQualityReport mode="team" />
+
+      <TransferLeadsModal isOpen={transferFrom !== null} initialFrom={transferFrom || ''} onClose={() => setTransferFrom(null)} />
     </div>
   );
 }
@@ -338,7 +357,7 @@ function Tile({ label, value, tone = 'text-slate-900' }) {
   );
 }
 
-function HrDrillDown({ row, todayKey, leadParams = {}, onBack }) {
+function HrDrillDown({ row, todayKey, leadParams = {}, onBack, onTransfer }) {
   const [tab, setTab] = useState('followups');
   const [aiReportId, setAiReportId] = useState(null);
 
@@ -435,6 +454,11 @@ function HrDrillDown({ row, todayKey, leadParams = {}, onBack }) {
             <span className="px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 font-bold text-indigo-700">
               {att?.sessionStatus || 'Not Started'}
             </span>
+            {onTransfer && (
+              <button type="button" onClick={onTransfer} className="px-3 py-1.5 rounded-xl bg-[#0e6977] hover:bg-[#0a4f5a] text-white font-bold cursor-pointer">
+                ⇄ Transfer enquiries
+              </button>
+            )}
           </div>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3 mt-4">

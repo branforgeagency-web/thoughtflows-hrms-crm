@@ -18,6 +18,7 @@ import {
 import { decideApproval, getHrStaffAttendance, onDataUpdate, updateHrStaffLeave } from '../services/api';
 import { localDateKey } from '../utils/dateUtils';
 import { HR_BRANCH_FILTERS } from '../constants/branches';
+import TransferLeadsModal from './TransferLeadsModal';
 
 const daysAgoKey = (n) => {
   const d = new Date();
@@ -104,6 +105,8 @@ export default function HrAttendanceLeavesSection({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [relievedHr, setRelievedHr] = useState('');      // just marked Relieved → offer to move their enquiries
+  const [transferFrom, setTransferFrom] = useState(null);
   const [decidingId, setDecidingId] = useState('');
   const [leaveModal, setLeaveModal] = useState(null);
   const [savingLeave, setSavingLeave] = useState(false);
@@ -212,6 +215,7 @@ export default function HrAttendanceLeavesSection({
         leaveType: leaveModal.leaveType,
         reason: leaveModal.reason
       });
+      setRelievedHr(leaveModal.status === 'relieved' ? leaveModal.employeeName : '');
       setNotice(
         leaveModal.status === 'relieved'
           ? `${leaveModal.employeeName} marked as Relieved.`
@@ -380,12 +384,20 @@ export default function HrAttendanceLeavesSection({
 
         {notice && (
           <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 flex items-center justify-between">
-            <span>{notice}</span>
-            <button type="button" onClick={() => setNotice('')} className="text-emerald-600 hover:text-emerald-900">
+            <span className="flex items-center gap-2 flex-wrap">
+              {notice}
+              {relievedHr && (
+                <button type="button" onClick={() => setTransferFrom(relievedHr)} className="px-2.5 py-1 rounded-lg bg-[#0e6977] hover:bg-[#0a4f5a] text-white font-bold cursor-pointer">
+                  ⇄ Transfer {relievedHr}'s enquiries to another HR
+                </button>
+              )}
+            </span>
+            <button type="button" onClick={() => { setNotice(''); setRelievedHr(''); }} className="text-emerald-600 hover:text-emerald-900">
               <X size={13} />
             </button>
           </div>
         )}
+        <TransferLeadsModal isOpen={transferFrom !== null} initialFrom={transferFrom || ''} onClose={() => setTransferFrom(null)} />
 
         {error && (
           <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">

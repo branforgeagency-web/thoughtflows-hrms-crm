@@ -140,6 +140,28 @@ const demoSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
+  // Trainers free for this language + date + slot when the HR booked the demo
+  // (sent to Trainer Head & Manager with the demo; not an assignment)
+  availableTrainersAtBooking: {
+    type: [mongoose.Schema.Types.Mixed],
+    default: []
+  },
+  noTrainerAvailable: {
+    type: Boolean,
+    default: false
+  },
+  trainerCheckedAt: {
+    type: Date
+  },
+  // Optional trainer the HR picked from the free list (a suggestion for the Head)
+  hrSuggestedTrainerId: {
+    type: String,
+    default: ''
+  },
+  hrSuggestedTrainerName: {
+    type: String,
+    default: ''
+  },
   priority: {
     type: String,
     default: ''

@@ -886,6 +886,22 @@ export const getRecordings = async (params) => {
   return res.data;
 };
 
+// Transfer enquiries from one HR (e.g. relieved) to another
+export const getLeadTransferOptions = async () => (await api.get('/leads/transfer/options')).data;
+export const getLeadTransferPreview = async (params) => (await api.get('/leads/transfer/preview', { params })).data;
+export const transferLeads = async (payload) => {
+  const res = await api.post('/leads/transfer', payload);
+  notifyDataUpdate('leads');
+  notifyDataUpdate('demos');
+  return res.data;
+};
+
+// Demo booking: trainers free for a language at a date + time slot(s)
+export const getDemoTrainerAvailability = async (payload) => {
+  const res = await api.post('/demos/trainer-availability', payload);
+  return res.data;
+};
+
 // AI call analysis (Gemini): run / re-run one call, read one call's report, HR-wise report
 export const analyseRecordingAi = async (id) => {
   const res = await api.post(`/recordings/${id}/analyse`, {}, { timeout: 180000 });
