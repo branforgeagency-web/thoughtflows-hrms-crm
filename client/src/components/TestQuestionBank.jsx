@@ -2,10 +2,12 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Plus, Pencil, Trash2, Upload, X, Flag, CheckCircle2, AlertCircle, Search, SlidersHorizontal, ChevronLeft, ChevronRight, ChevronDown, RefreshCw, FileQuestion, Lightbulb, FileSpreadsheet, Download, History, FolderInput, FolderOutput } from 'lucide-react';
 import {
   getQuestionBankMeta, getQuestionBank, deleteBankQuestion, setBankMarking, resolveBankQuestion,
-  bulkUploadQuestions, getQuestionImports, undoQuestionImport, bankBulkAction
+  bulkUploadQuestions, getQuestionImports, undoQuestionImport, bankBulkAction,
+  getTestSeriesList, createTestSeries, addTestToSeries, updateTestSeries
 } from '../services/api';
 import { readSpreadsheet, parseCsv } from './spreadsheetReader';
 import RichText, { htmlToText } from './RichText';
+import { parseQuestionText as parseFullQuestionFormat } from '../utils/questionPaste';
 import QuestionEditor, { LANGUAGES } from './QuestionEditor';
 
 // Question Bank: every Test Series question in one list (paged on the server,
@@ -71,6 +73,31 @@ export function parseQuestionText(text, defaults = {}) {
   });
   push();
   return out;
+}
+
+// Full question-bank text format (Question N · Q: · A–D · Correct Answer · Detailed
+// Rationale · Why Other Options Are Wrong). Phase / Tags / Update-check lines are skipped.
+const FULL_FORMAT_RX = /correct\s+answer\s*:|^\s*question\s+\d+\s*$/im;
+const textToHtml = (v) => {
+  const t = String(v || '');
+  return /[<>&\n]/.test(t) ? `<span>${t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>')}</span>` : t;
+};
+// Any pasted / .txt questions: the full format above, else the panel's own layout
+export function parseAnyQuestionText(text, defaults = {}) {
+  if (FULL_FORMAT_RX.test(String(text || ''))) {
+    return parseFullQuestionFormat(text).map(({ answerFound, chapter, audioRationaleUrl, ...q }) => ({
+      ...blankQ(defaults),
+      q: textToHtml(q.q),
+      options: q.options.map(textToHtml),
+      answer: q.answer,
+      marks: q.marks || 1,
+      rationale: textToHtml(q.rationale),
+      // "Subject: DIGESTIVE SYSTEM" at the top of the file labels every question
+      subject: q.subject || defaults.subject || '',
+      topic: q.topic || q.subject || defaults.topic || ''
+    }));
+  }
+  return parseQuestionText(text, defaults);
 }
 
 // ---------- Bulk upload (Excel / CSV / text) ----------
@@ -168,6 +195,24 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
   const hasTestCol = Boolean(parsed?.questions.some((q) => q.testCode));
   const targetTest = tests.find((t) => t.id === target);
   const room = targetTest ? Math.max(0, maxPerTest - targetTest.questionCount) : Infinity;
+  // "New course & test": make (or reuse) a Test Series course named after the file's
+  // subject, add one test with these questions, and publish it for students
+  const isNew = target === '__new__';
+  const fileSubject = (parsed?.questions || []).find((q) => q.subject)?.subject || '';
+  const [nc, setNc] = useState({ course: '', test: '', duration: 120, publish: true });
+  useEffect(() => {
+    if (!parsed) return;
+    const subj = fileSubject;
+    const n = parsed.questions.length;
+    setNc((x) => ({
+      ...x,
+      course: x.course || subj,
+      test: x.test || (subj ? `${subj} — ${n} Questions` : ''),
+      duration: Math.min(300, Math.max(5, n))
+    }));
+    if (subj && !target) setTarget('__new__');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parsed]);
 
   const onFile = async (file) => {
     if (!file) return;
@@ -175,8 +220,8 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
     setReading(true);
     try {
       if (/\.txt$/i.test(file.name)) {
-        const qs = parseQuestionText(await file.text()).map((q, i) => ({ ...q, row: i + 1 }));
-        if (!qs.length) throw new Error('No questions recognised in this text file — use the "1. … / a. … / ANS: c" layout.');
+        const qs = parseAnyQuestionText(await file.text()).map((q, i) => ({ ...q, row: i + 1 }));
+        if (!qs.length) throw new Error('No questions recognised in this text file — use the "1. … / a. … / ANS: c" layout or the "Question 1 / Q: / Correct Answer:" layout.');
         setParsed({ questions: qs, skipped: [], mapped: [], source: file.name });
       } else {
         const { rows } = await readSpreadsheet(file);
@@ -199,13 +244,35 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
       if (out.headerError) { setParseError(out.headerError); return; }
       setParsed({ ...out, source: 'pasted rows' });
     } else {
-      const qs = parseQuestionText(text).map((q, i) => ({ ...q, row: i + 1 }));
+      const qs = parseAnyQuestionText(text).map((q, i) => ({ ...q, row: i + 1 }));
       if (!qs.length) { setParseError('Nothing recognised. Paste spreadsheet rows (with the header row) or the "1. … / a. … / ANS: c" layout.'); return; }
       setParsed({ questions: qs, skipped: [], mapped: [], source: 'pasted text' });
     }
   };
 
   const upload = async () => {
+    let testId = target;
+    let newSeriesId = '';
+    if (isNew) {
+      const courseName = nc.course.trim();
+      const testName = nc.test.trim();
+      if (!courseName || !testName) { setParseError('Give the course and the test a name.'); return; }
+      if (parsed.questions.length > maxPerTest) { setParseError(`A test holds up to ${maxPerTest} questions — this file has ${parsed.questions.length}. Split it into parts.`); return; }
+      try {
+        setParseError('');
+        setProgress({ done: 0, total: parsed.questions.length, inserted: 0, errors: [] });
+        const list0 = await getTestSeriesList();
+        const existing = (list0?.series || []).find((x) => String(x.name || '').trim().toLowerCase() === courseName.toLowerCase());
+        const series = existing || await createTestSeries({ name: courseName, description: `${parsed.questions.length} questions` });
+        newSeriesId = series.id || series._id;
+        const test = await addTestToSeries(newSeriesId, { name: testName, durationMin: Number(nc.duration) || 120, topic: courseName });
+        testId = test.id;
+      } catch (e) {
+        setProgress(null);
+        setParseError(`Could not create the course / test: ${errOf(e)}`);
+        return;
+      }
+    }
     const list = parsed.questions.map((q) => ({
       ...q,
       subject: q.subject || d.subject, topic: q.topic || d.topic,
@@ -217,7 +284,7 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
     for (let i = 0; i < list.length; i += CHUNK) {
       const chunk = list.slice(i, i + CHUNK);
       try {
-        const res = await bulkUploadQuestions({ questions: chunk, testId: hasTestCol ? '' : target, importBatch });
+        const res = await bulkUploadQuestions({ questions: chunk, testId: hasTestCol ? '' : (testId === '__new__' ? '' : testId), importBatch });
         state.inserted += res.inserted || 0;
         state.errors.push(...(res.errors || []));
       } catch (e) {
@@ -227,6 +294,10 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
       setProgress({ ...state });
     }
     state.errors.sort((a, b) => a.row - b.row);
+    if (isNew && newSeriesId && nc.publish && state.inserted > 0) {
+      try { await updateTestSeries(newSeriesId, { status: 'Published' }); state.published = true; } catch (e) { state.publishError = errOf(e); }
+    }
+    if (isNew) state.createdCourse = nc.course.trim();
     setFinished({ ...state, importBatch });
     onDone?.();
   };
@@ -302,11 +373,30 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
                         <div className="mt-1 px-3 py-2 rounded-lg bg-sky-50 text-sky-800 text-xs font-semibold">Each row goes to the test in its <b>Test ID</b> column (rows without one stay in the Question Bank).</div>
                       ) : (
                         <select value={target} onChange={(e) => setTarget(e.target.value)} className={inp}>
+                          <option value="__new__">＋ New course &amp; test (from this file)</option>
                           <option value="">Question Bank only (add to tests later)</option>
                           {tests.map((t) => <option key={t.id} value={t.id} disabled={t.questionCount >= maxPerTest}>{t.name}{t.seriesName ? ` — ${t.seriesName}` : ''} · {t.questionCount}/{maxPerTest}</option>)}
                         </select>
                       )}
                     </label>
+                    {isNew && !hasTestCol && (
+                      <div className="sm:col-span-2 p-3 rounded-xl border border-teal-200 bg-teal-50/60 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <label className="block text-xs font-bold text-slate-600">Course name (shown to students)
+                          <input value={nc.course} onChange={(e) => setNc({ ...nc, course: e.target.value })} className={inp} placeholder="e.g. DIGESTIVE SYSTEM" />
+                        </label>
+                        <label className="block text-xs font-bold text-slate-600">Test name
+                          <input value={nc.test} onChange={(e) => setNc({ ...nc, test: e.target.value })} className={inp} placeholder="e.g. Digestive System — 120 Questions" />
+                        </label>
+                        <label className="block text-xs font-bold text-slate-600">Time limit (minutes)
+                          <input type="number" min={5} max={300} value={nc.duration} onChange={(e) => setNc({ ...nc, duration: e.target.value })} className={inp} />
+                        </label>
+                        <label className="flex items-center gap-2 text-xs font-bold text-slate-700 mt-5 cursor-pointer">
+                          <input type="checkbox" checked={nc.publish} onChange={(e) => setNc({ ...nc, publish: e.target.checked })} />
+                          Publish the course for students right away
+                        </label>
+                        <p className="sm:col-span-2 text-[11px] text-teal-900">If a course with this name already exists, the new test is added to it. The course is open to all admitted students unless you pick student courses for it under <b>Courses</b>.</p>
+                      </div>
+                    )}
                     {targetTest && parsed.questions.length > room && (
                       <div className="sm:col-span-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
                         {targetTest.name} has room for {room} more (a test holds up to {maxPerTest}). The first {room} will be added; the rest will be reported as errors. Choose "Question Bank only" to keep all {parsed.questions.length.toLocaleString('en-IN')}.
@@ -330,6 +420,11 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
               {!finished && <p className="text-[11px] text-slate-500">Keep this window open until it finishes.</p>}
               {finished && (
                 <div className="space-y-3">
+                  {finished.createdCourse && (
+                    <div className="p-2.5 rounded-xl bg-teal-50 border border-teal-200 text-xs text-teal-900 font-semibold">
+                      Course <b>{finished.createdCourse}</b> now has the test with these questions{finished.published ? ' and is published — students can see it in Test Series.' : finished.publishError ? ` — could not publish: ${finished.publishError}` : ' (not published yet — publish it under Courses).'}
+                    </div>
+                  )}
                   <div className="grid grid-cols-2 gap-2 text-center">
                     <div className="rounded-xl bg-emerald-50 p-3"><div className="text-2xl font-extrabold text-emerald-700">{finished.inserted.toLocaleString('en-IN')}</div><div className="text-[11px] font-semibold text-emerald-800">questions saved</div></div>
                     <div className={`rounded-xl p-3 ${finished.errors.length ? 'bg-rose-50' : 'bg-slate-50'}`}><div className={`text-2xl font-extrabold ${finished.errors.length ? 'text-rose-700' : 'text-slate-400'}`}>{finished.errors.length.toLocaleString('en-IN')}</div><div className="text-[11px] font-semibold text-slate-600">rows not saved</div></div>
@@ -496,7 +591,7 @@ export default function TestQuestionBank({ canManage, fixedTestId = '', onBack }
   const chip = 'px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:outline-none focus:border-teal-500 focus:bg-white min-w-0';
 
   return (
-    <div className="space-y-4 max-w-[1600px]">
+    <div className="space-y-4 max-w-[1600px] text-slate-900">
       {toast && <div className="fixed bottom-5 right-5 z-50 p-3 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-lg">{toast}</div>}
 
       {onBack && (

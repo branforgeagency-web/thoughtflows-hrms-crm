@@ -79,7 +79,7 @@ export default function TrainerHoursScorecard({ teamView = false }) {
               {rate ? <> <b className="text-amber-300">{rupees(rate)}</b> incentive.</> : <> incentive <span className="text-amber-300">(rate not set yet)</span>.</>}
             </p>
             <div className="flex flex-wrap items-center gap-2 pt-1">
-              <input type="month" value={month} max={monthKey()} onChange={(e) => e.target.value && setMonth(e.target.value)} className="px-3 py-2 rounded-xl bg-white/10 border border-white/20 text-sm [color-scheme:dark]" />
+              <input type="month" value={month} max={monthKey()} onChange={(e) => e.target.value && setMonth(e.target.value)} className="px-3 py-2 rounded-xl bg-white/10 border border-white/20 text-sm text-white [color-scheme:dark]" />
               <button onClick={load} className="p-2 rounded-xl bg-white/10 hover:bg-white/20 cursor-pointer" title="Refresh"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /></button>
               {data?.canEditPolicy && (
                 <button onClick={() => setShowPolicy((v) => !v)} className="px-3 py-2 rounded-xl bg-amber-400 text-[#0b2b35] text-sm font-bold flex items-center gap-1.5 cursor-pointer"><Settings2 className="w-4 h-4" />Target & rate</button>

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { X, Plus, Trash2, Copy, RefreshCw, RotateCcw, Volume2, Trophy, BookOpen, AlertCircle, Award, CheckCircle2 } from 'lucide-react';
 import { saveTestQuestions, getTestAttempts, reallocateTestAttempt } from '../services/api';
+import { parseQuestionText } from '../utils/questionPaste';
 
 // Turn a test into an online MCQ test the batch takes in the Student Portal.
 // The server keeps the timer and grades each attempt; the score lands in the
@@ -37,38 +38,12 @@ const inputCls = 'w-full px-3 py-2 rounded-xl border border-slate-200 text-xs fo
 const LETTERS = 'ABCDEF';
 const fmt = (d) => (d ? new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 
-// Paste format, one block per question (blank line between blocks):
-//   Which code set is used for inpatient procedures?
-//   A) CPT
-//   B) ICD-10-PCS *
-//   C) HCPCS
-// The option marked with * is the correct one.
+// Pasted / uploaded questions: simple format (option marked with *) or the full
+// question-bank format (Q:, A–D, Correct Answer, Detailed Rationale, Why Other
+// Options Are Wrong). Phase, Tags and "2026 Update Check" lines are left out.
 function parsePasted(text) {
-  return String(text || '').split(/\n\s*\n/).map((block) => {
-    const lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
-    if (lines.length < 3) return null;
-    const qLines = [];
-    const options = [];
-    let answer = 0;
-    lines.forEach((l) => {
-      const m = l.match(/^([A-Fa-f])[).:-]\s*(.+)$/);
-      if (m) {
-        let opt = m[2].trim();
-        if (/\*\s*$/.test(opt)) { answer = options.length; opt = opt.replace(/\s*\*\s*$/, ''); }
-        options.push(opt);
-      } else if (!options.length) qLines.push(l.replace(/^\d+[).]\s*/, ''));
-    });
-    if (!qLines.length || options.length < 2) return null;
-    return {
-      q: qLines.join(' '),
-      options: options.slice(0, 6),
-      answer: Math.min(answer, options.length - 1),
-      marks: 1,
-      chapter: 'ICD-10-CM Coding Guidelines & Conventions',
-      rationale: '',
-      audioRationaleUrl: ''
-    };
-  }).filter(Boolean);
+  return parseQuestionText(text, { marks: 1, chapter: '', audioRationaleUrl: '' })
+    .map(({ answerFound, ...q }) => ({ ...q, _noAnswer: !answerFound }));
 }
 
 export default function OnlineTestBuilder({ test, onClose, onSaved, initialTab = 'questions' }) {
@@ -92,6 +67,7 @@ export default function OnlineTestBuilder({ test, onClose, onSaved, initialTab =
   const [passMark, setPassMark] = useState(test.mode === 'online' ? test.passMark : '');
   const [paste, setPaste] = useState('');
   const [showPaste, setShowPaste] = useState(false);
+  const [importNote, setImportNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -128,13 +104,15 @@ export default function OnlineTestBuilder({ test, onClose, onSaved, initialTab =
     return { ...q, options, answer };
   }));
 
-  const importPasted = () => {
-    const parsed = parsePasted(paste);
+  const importPasted = (textArg) => {
+    const parsed = parsePasted(typeof textArg === 'string' ? textArg : paste);
     if (!parsed.length) { setError('Nothing recognised — use the format shown above the box.'); return; }
-    setQuestions((list) => [...list.filter((q) => q.q.trim()), ...parsed]);
+    const missing = parsed.filter((q) => q._noAnswer).length;
+    setQuestions((list) => [...list.filter((q) => q.q.trim()), ...parsed.map(({ _noAnswer, ...q }) => q)]);
+    setError(missing ? `Added ${parsed.length} questions — ${missing} had no correct answer marked (set to A); please check them.` : '');
+    setImportNote(`✓ Added ${parsed.length} question${parsed.length === 1 ? '' : 's'} with answers${parsed.some((q) => q.rationale) ? ' and rationales' : ''}. Review, then click Save.`);
     setPaste('');
     setShowPaste(false);
-    setError('');
   };
 
   const handleReallocate = async (studentId, studentName) => {
@@ -340,7 +318,7 @@ export default function OnlineTestBuilder({ test, onClose, onSaved, initialTab =
                 {showPaste && (
                   <div className="mt-2 space-y-2 p-3 bg-slate-50 rounded-2xl border border-slate-200">
                     <pre className="text-[10px] bg-white border border-slate-200 rounded-xl p-2.5 text-slate-600 whitespace-pre-wrap font-mono">
-                      {'Which code set is used for inpatient hospital procedures?\nA) CPT\nB) ICD-10-PCS *\nC) HCPCS Level II\nD) CDT\n\n(leave a blank line between questions · * indicates the correct answer)'}
+                      {'Which code set is used for inpatient hospital procedures?\nA) CPT\nB) ICD-10-PCS *\nC) HCPCS Level II\nD) CDT\n\n(leave a blank line between questions · * indicates the correct answer)\n\nAlso accepted — the full question-bank format:\nQuestion 1 · Q: … · A. … D. · Correct Answer: B · Detailed Rationale: … · Why Other Options Are Wrong: …\n(Phase, Tags and Update Check lines are skipped automatically)'}
                     </pre>
                     <textarea
                       rows={6}
@@ -349,16 +327,41 @@ export default function OnlineTestBuilder({ test, onClose, onSaved, initialTab =
                       className={inputCls}
                       placeholder="Paste questions here…"
                     />
-                    <button
-                      type="button"
-                      onClick={importPasted}
-                      className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800"
-                    >
-                      Parse & Add Questions
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => importPasted()}
+                        className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800"
+                      >
+                        Parse & Add Questions
+                      </button>
+                      <label className="px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50 cursor-pointer">
+                        Upload .txt file
+                        <input
+                          type="file"
+                          accept=".txt,text/plain"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!f) return;
+                            const r = new FileReader();
+                            r.onload = () => importPasted(String(r.result || ''));
+                            r.readAsText(f);
+                          }}
+                        />
+                      </label>
+                    </div>
                   </div>
                 )}
               </div>
+
+              {importNote && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center justify-between gap-2">
+                  <span>{importNote}</span>
+                  <button type="button" onClick={() => setImportNote('')} className="text-emerald-600 hover:text-emerald-900"><X className="w-3.5 h-3.5" /></button>
+                </div>
+              )}
 
               {/* Question list */}
               <div className="space-y-4">

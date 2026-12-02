@@ -15,6 +15,13 @@ body {
   color: #073734;
 }
 
+/* Typed text in boxes stays readable: text boxes inherit the colour of their
+   section, so inside a section with white text they showed white-on-white.
+   :where() keeps this weakest — any text-* class on the box still wins. */
+:where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), textarea, select) {
+  color: #0f172a;
+}
+
 /* Glassmorphic elements */
 .glass-panel {
   background: rgba(255, 255, 255, 0.08);

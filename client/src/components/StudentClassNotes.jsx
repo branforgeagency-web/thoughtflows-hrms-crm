@@ -94,7 +94,7 @@ export function LiveClassNotesPanel({ sessionId, batch, topic, trainerName, star
         onChange={(e) => onChange(e.target.value)}
         disabled={!loaded}
         placeholder={loaded ? 'Type your notes here while the class goes on…\n\nThey are private to you and saved automatically. Find them later in Classes → My Class Notes.' : 'Loading your notes…'}
-        className="flex-1 w-full resize-none bg-transparent p-3 text-[13px] leading-relaxed outline-none placeholder:text-slate-500"
+        className="flex-1 w-full resize-none bg-transparent p-3 text-[13px] leading-relaxed text-white outline-none placeholder:text-slate-500"
       />
       {error && <div className="px-3 py-1.5 text-[11px] text-rose-300 border-t border-[#1b3446]">{error}</div>}
     </div>

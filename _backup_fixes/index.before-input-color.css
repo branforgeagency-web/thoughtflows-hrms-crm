@@ -1,0 +1,112 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background-color: #f2faf9;
+  font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
+  overflow-x: hidden;
+  color: #073734;
+}
+
+/* Glassmorphic elements */
+.glass-panel {
+  background: rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+}
+
+.glass-pill {
+  background: rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+.glass-button {
+  background: rgba(13, 148, 136, 0.25);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(45, 212, 191, 0.35);
+  transition: all 0.25s ease;
+}
+
+.glass-button:hover {
+  background: rgba(13, 148, 136, 0.45);
+  border-color: rgba(45, 212, 191, 0.6);
+  transform: translateY(-1px);
+}
+
+/* Custom slim modern scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* Hide scrollbars utilities */
+.no-scrollbar::-webkit-scrollbar,
+.scrollbar-none::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+.no-scrollbar,
+.scrollbar-none {
+  -ms-overflow-style: none !important;
+  scrollbar-width: none !important;
+}
+
+/* Zoom Embedded SDK: expand shared screen container to fill #zoomSDKContainer
+   instead of Zoom's built-in min(80vw, 1120px) cap or corner clamping */
+#zoomSDKContainer [aria-label="Zoom Web SDK Widget"] {
+  max-width: 100%;
+  max-height: 100%;
+}
+
+#zoomSDKContainer[data-sharing="true"] > div,
+#zoomSDKContainer[data-sharing="true"] [aria-label="Zoom Web SDK Widget"],
+#zoomSDKContainer[data-sharing="true"] [aria-label="Zoom Web SDK Widget"] > div:first-child {
+  width: 100% !important;
+  max-width: 100% !important;
+}
+
+
+/* Hide the Zoom SDK's own "Joining Meeting..." loader while our "Connecting Zoom…"
+   overlay is shown, so the two texts don't overlap. Layout is kept (visibility, not display). */
+#zoomSDKContainer[data-status="loading"] > * {
+  visibility: hidden;
+}
+
+/* Test Series questions: formatted text from the question editor (RichText / RichEditor).
+   Tailwind's reset strips list bullets, table borders and heading sizes — put them back. */
+.tf-rich ul { list-style: disc; padding-left: 1.5rem; }
+.tf-rich ol { list-style: decimal; padding-left: 1.5rem; }
+.tf-rich blockquote { border-left: 3px solid #cbd5e1; padding-left: 0.75rem; color: #475569; margin: 0.25rem 0; }
+.tf-rich table { border-collapse: collapse; margin: 0.25rem 0; }
+.tf-rich td, .tf-rich th { border: 1px solid #94a3b8; padding: 4px 8px; vertical-align: top; }
+.tf-rich h2 { font-size: 1.25rem; font-weight: 700; }
+.tf-rich h3 { font-size: 1.1rem; font-weight: 700; }
+.tf-rich h4 { font-size: 1rem; font-weight: 700; }
+.tf-rich pre { white-space: pre-wrap; font-family: ui-monospace, monospace; background: #f8fafc; padding: 0.5rem; border-radius: 4px; }
+.tf-rich a { color: #0369a1; text-decoration: underline; }
+.tf-rich img { max-width: 100%; height: auto; display: inline-block; }
+.tf-rich hr { border-top: 1px solid #cbd5e1; margin: 0.5rem 0; }
+.tf-rich p { margin: 0.15rem 0; }
+.tf-editor:empty::before { content: attr(data-placeholder); color: #94a3b8; pointer-events: none; }

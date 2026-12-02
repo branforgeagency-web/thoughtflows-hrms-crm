@@ -2856,6 +2856,17 @@ router.get('/leadership/team', async (req, res) => {
 // admission / batch date — else record creation, IST). Ties → more fees collected this month ranks higher.
 // Same board for everyone; ?branch= narrows it to one branch.
 const leaderboardInFlight = new Map(); // cacheKey → promise of the board being built
+// Who is on the HR Scoreboard / Toppers: counsellors plus HR Team Leads, Branch
+// Heads / Branch Managers and Business Leads (they admit students too). Not on it:
+// Department Heads, HODs, Admin and other managers.
+const SCOREBOARD_LEADER_RX = /branch\s*(head|manager)|business\s*(lead|head)|\btl\b|team\s*lead/i;
+const scoreboardRole = (r) => {
+  const role = String(r || '');
+  if (isDeptHeadRole(role) || /\bhod\b|admin|director|founder|\bceo\b/i.test(role)) return false;
+  if (SCOREBOARD_LEADER_RX.test(role)) return !/train(er|ing)|faculty/i.test(role);
+  return !/\bhead\b|manager/i.test(role);
+};
+
 router.get('/hr/leaderboard', async (req, res) => {
   try {
     const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(req.query.month || '')) ? req.query.month : monthKeyIst();
@@ -2872,13 +2883,13 @@ router.get('/hr/leaderboard', async (req, res) => {
       const bKey = (b) => branchShort(b).toLowerCase().replace(/[^a-z0-9]/g, '');
 
       const [users, team] = await Promise.all([
-        User.find({ $and: [HR_STAFF, ACTIVE_USER] }).select('name role branch').lean(),
+        User.find({ $and: [{ $or: [HR_STAFF, { role: SCOREBOARD_LEADER_RX }] }, ACTIVE_USER] }).select('name role branch department').lean(),
         TeamMember.find(deptCodeQuery('DEP-HR-001')).select('name role branchName').lean()
       ]);
       // Counsellors only — heads, managers and Business Leads are not on the board
-      const notHead = (r) => !isDeptHeadRole(r) && !/\bhead\b|\bhod\b|manager|business\s*lead|admin/i.test(r || '');
+      const notHead = scoreboardRole; // counsellors + HR TLs, Branch Heads, Business Leads
       const pool = new Map();
-      users.filter((u) => u.name && notHead(u.role)).forEach((u) => pool.set(normName(u.name), { name: String(u.name).trim(), branch: branchShort(u.branch || '') }));
+      users.filter((u) => u.name && notHead(u.role) && normalizeDept(u.department, '') !== 'training').forEach((u) => pool.set(normName(u.name), { name: String(u.name).trim(), branch: branchShort(u.branch || '') }));
       team.filter((m) => m.name && notHead(m.role)).forEach((m) => {
         const k = normName(m.name);
         if (!pool.has(k)) pool.set(k, { name: String(m.name).trim(), branch: branchShort(m.branchName || '') });
@@ -2971,13 +2982,13 @@ async function computeHrToppers(today) {
   const startUtc = new Date(Date.UTC(fy, fm - 1, 1) - 330 * 60000);
 
   const [users, team] = await Promise.all([
-    User.find({ $and: [HR_STAFF, ACTIVE_USER] }).select('name role branch').lean(),
+    User.find({ $and: [{ $or: [HR_STAFF, { role: SCOREBOARD_LEADER_RX }] }, ACTIVE_USER] }).select('name role branch department').lean(),
     TeamMember.find(deptCodeQuery('DEP-HR-001')).select('name role branchName').lean()
   ]);
   // Counsellors only — same pool as the Scoreboard
-  const notHead = (r) => !isDeptHeadRole(r) && !/\bhead\b|\bhod\b|manager|business\s*lead|admin/i.test(r || '');
+  const notHead = scoreboardRole; // counsellors + HR TLs, Branch Heads, Business Leads
   const pool = new Map();
-  users.filter((u) => u.name && notHead(u.role)).forEach((u) => pool.set(normName(u.name), { name: String(u.name).trim(), branch: branchShort(u.branch || '') }));
+  users.filter((u) => u.name && notHead(u.role) && normalizeDept(u.department, '') !== 'training').forEach((u) => pool.set(normName(u.name), { name: String(u.name).trim(), branch: branchShort(u.branch || '') }));
   team.filter((m) => m.name && notHead(m.role)).forEach((m) => {
     const k = normName(m.name);
     if (!pool.has(k)) pool.set(k, { name: String(m.name).trim(), branch: branchShort(m.branchName || '') });

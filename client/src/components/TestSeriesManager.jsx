@@ -361,7 +361,8 @@ export default function TestSeriesManager() {
   );
 
   return (
-    <div className="space-y-4 max-w-[1400px]">
+    // Dark text by default: this screen sits inside dashboards whose content area uses light text
+    <div className="space-y-4 max-w-[1400px] text-slate-900">
       {toast && <div className="fixed bottom-5 right-5 z-50 p-3 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-lg">{toast}</div>}
 
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
