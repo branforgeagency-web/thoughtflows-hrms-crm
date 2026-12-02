@@ -106,6 +106,12 @@ const studentSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
+  // Entered by someone else (HR Team Lead / Branch Head) on behalf of hrName,
+  // e.g. the HR was on leave the day their enquiry was admitted
+  admissionEnteredBy: {
+    type: String,
+    default: ''
+  },
   source: {
     type: String,
     default: 'WALK-IN'

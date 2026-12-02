@@ -32,8 +32,18 @@ function CompleteRegistrationModalContent({
   initialData,
   currentUser,
   onSubmit,
-  existingStudents
+  existingStudents,
+  creditHrOptions = null
 }) {
+  // Which HR gets this admission (Team Lead / Branch Head can pick one of their HRs)
+  const creditOptionList = Array.isArray(creditHrOptions)
+    ? Array.from(new Set([currentUser?.name, ...creditHrOptions].filter(Boolean)))
+    : [];
+  const [creditHr, setCreditHr] = useState(() => {
+    const want = initialData?.creditHr || '';
+    const hit = creditOptionList.find((n) => n.trim().toLowerCase() === String(want).trim().toLowerCase());
+    return hit || currentUser?.name || '';
+  });
 
   // Personal Details - purely empty unless provided by initialData
   const [fullName, setFullName] = useState(initialData?.fullName || initialData?.name || '');
@@ -272,7 +282,7 @@ function CompleteRegistrationModalContent({
     }
 
     setSubmitting(true);
-    const counselorName = currentUser?.name || '';
+    const counselorName = (creditOptionList.length ? creditHr : '') || currentUser?.name || '';
 
     const studentRecord = {
       studentId: studentId.trim(),
@@ -626,6 +636,30 @@ function CompleteRegistrationModalContent({
               </select>
             </div>
           </div>
+
+
+          {/* HR Team Lead / Branch Head: credit the admission to the HR who handled it */}
+          {Array.isArray(creditHrOptions) && creditHrOptions.length > 0 && (
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3">
+              <label className="block text-[10.5px] font-bold font-mono tracking-wider text-indigo-700 uppercase mb-1">
+                ADMISSION CREDITED TO (HR) *
+              </label>
+              <select
+                value={creditHr}
+                onChange={(e) => setCreditHr(e.target.value)}
+                className="w-full bg-white border border-indigo-200 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 outline-none focus:border-indigo-500 font-semibold cursor-pointer"
+              >
+                {creditOptionList.map((n) => (
+                  <option key={n} value={n}>{n}{n === currentUser?.name ? ' (me)' : ''}</option>
+                ))}
+              </select>
+              <p className="text-[10px] text-indigo-800 mt-1">
+                {creditHr && creditHr !== currentUser?.name
+                  ? `Counted as ${creditHr}'s admission — recorded as entered by you (e.g. ${creditHr} is on leave).`
+                  : 'Pick the HR who handled this enquiry if they are on leave or not logged in today.'}
+              </p>
+            </div>
+          )}
 
           {/* SECTION 3: Course Selection */}
           <div className="space-y-3.5">

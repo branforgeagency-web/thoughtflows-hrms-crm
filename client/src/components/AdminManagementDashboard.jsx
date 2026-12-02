@@ -59,6 +59,7 @@ import { progressiveIncentive } from '../utils/incentive';
 import { COURSE_CATEGORIES, ALL_COURSES, TRAINER_COURSES } from '../constants/courses';
 import TrainerScheduleEditor from './TrainerScheduleEditor';
 import AdminDashboardViewer from './AdminDashboardViewer';
+import SpeedMonitor from './SpeedMonitor';
 
 // Exact Academy Roles matching User screenshot
 const ACADEMY_ROLES = [
@@ -955,7 +956,20 @@ export default function AdminManagementDashboard({
           >
             <ShieldCheck className="w-4 h-4" /> Audit Logs
           </button>
+
+          <button
+            onClick={() => setActiveModule('speed')}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
+              activeModule === 'speed'
+                ? 'bg-slate-700 text-white shadow-sm'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            ⏱ Speed Monitor
+          </button>
         </nav>
+
+        {activeModule === 'speed' && <SpeedMonitor />}
 
         {/* ========================================================================= */}
         {/* 1. OVERVIEW HUB - EXACT MATCH TO USER'S SCREENSHOT CONTAINER */}

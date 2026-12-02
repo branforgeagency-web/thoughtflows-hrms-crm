@@ -7,7 +7,9 @@
 //   AI_CALL_ANALYSIS            'off' stops the automatic background analysis
 //   AI_CALL_ANALYSIS_SINCE      only auto-analyse calls created on/after this date (YYYY-MM-DD)
 //   AI_CALL_MIN_SECONDS         calls shorter than this are skipped (default 20)
-//   AI_CALL_BATCH               calls analysed per run (default 3, every 2 minutes)
+//   AI_CALL_BATCH               calls analysed per run (default 6, every minute, 3 at a time)
+//   AI_CALL_PARALLEL            calls analysed at the same time (default 3)
+//   AI_CALL_TRANSCRIPT          'off' skips the English transcript (faster, cheaper)
 import CallRecording from '../models/CallRecording.js';
 import { isS3Configured, getObjectBuffer } from './s3Storage.js';
 
@@ -69,7 +71,7 @@ Rules:
 - candidate.interest: hot (ready to join / pay / visit soon), warm (interested but undecided), cold (not interested), unknown.
 - candidate.objections: codes only from the allowed list.
 - nextAction: one line — the best next step for this enquiry.
-- transcript: an English translation of the conversation as short lines "HR: ..." / "Candidate: ...", condensed to at most 40 lines.`;
+- transcript: an English translation of the key parts of the conversation as short lines "HR: ..." / "Candidate: ...", at most 20 lines.`;
 
 const SCHEMA = {
   type: 'OBJECT',
@@ -217,7 +219,7 @@ async function generateOnce(modelName, audioPart) {
     method: 'POST',
     headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ text: PROMPT }, audioPart] }],
+      contents: [{ role: 'user', parts: [{ text: process.env.AI_CALL_TRANSCRIPT === 'off' ? `${PROMPT}\n- Leave transcript as an empty string.` : PROMPT }, audioPart] }],
       generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA, maxOutputTokens: 8192 }
     })
   });
@@ -315,7 +317,8 @@ async function runBatch() {
   try {
     const minSec = Number(process.env.AI_CALL_MIN_SECONDS || 20);
     const since = process.env.AI_CALL_ANALYSIS_SINCE ? new Date(process.env.AI_CALL_ANALYSIS_SINCE) : new Date('2026-12-01');
-    const batch = Math.max(1, Math.min(10, Number(process.env.AI_CALL_BATCH || 3)));
+    const batch = Math.max(1, Math.min(20, Number(process.env.AI_CALL_BATCH || 6)));
+    const parallel = Math.max(1, Math.min(6, Number(process.env.AI_CALL_PARALLEL || 3)));
     // A run cut off mid-way (server restart / deploy) leaves 'processing' behind —
     // put it back in the queue after 5 min (or with no start time at all)
     await CallRecording.updateMany(
@@ -338,8 +341,10 @@ async function runBatch() {
       ],
       $and: [{ $or: [{ storageKey: { $nin: ['', null] } }, { audioUrl: { $regex: /^https?:\/\//i } }] }]
     }).sort({ createdAt: -1 }).limit(batch).select('_id').lean();
-    for (const r of todo) {
-      try { await analyseRecording(r._id); } catch (e) { console.warn('[call-ai]', String(r._id), e.message); }
+    // A few at a time — each call takes ~20-60s at Google
+    for (let i = 0; i < todo.length; i += parallel) {
+      await Promise.all(todo.slice(i, i + parallel).map((r) => analyseRecording(r._id)
+        .catch((e) => console.warn('[call-ai]', String(r._id), e.message))));
     }
   } catch (e) {
     console.warn('[call-ai] batch error:', e.message);
@@ -352,6 +357,6 @@ export function startCallAnalysisWorker() {
   if (String(process.env.AI_CALL_ANALYSIS || '').toLowerCase() === 'off') return;
   if (!isCallAiConfigured()) { console.log('[call-ai] GEMINI_API_KEY not set — call analysis is off'); return; }
   console.log(`[call-ai] automatic call analysis on (model ${model()})`);
-  setTimeout(runBatch, 30 * 1000);
-  setInterval(runBatch, 2 * 60 * 1000);
+  setTimeout(runBatch, 20 * 1000);
+  setInterval(runBatch, 60 * 1000);
 }

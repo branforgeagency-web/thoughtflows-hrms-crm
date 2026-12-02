@@ -127,6 +127,11 @@ export default function HrTeamDataSection({
       ? hrLeadCounts.byCounselor.filter((c) => c.counselor && same(c.counselor, m.name, c.branch, m.branch))
       : [];
     const srvTotalLeads = serverCounts.length ? serverCounts.reduce((acc, c) => acc + (c.totalLeads || 0), 0) : null;
+    const srvMonthLeads = serverCounts.length && serverCounts.some((c) => typeof c.monthLeads === 'number')
+      ? serverCounts.reduce((acc, c) => acc + (c.monthLeads || 0), 0) : null;
+    // This month's enquiries (by enquiry month, else the date it was added)
+    const monthLeads = srvMonthLeads !== null ? srvMonthLeads
+      : myLeads.filter((l) => (l.enquiryMonth || dayKey(l.createdAt).slice(0, 7)) === monthKey).length;
     const srvNewToday = serverCounts.length ? serverCounts.reduce((acc, c) => acc + (c.newToday || 0), 0) : null;
     const srvDueToday = serverCounts.length ? serverCounts.reduce((acc, c) => acc + (c.fuToday || 0), 0) : null;
     const srvOverdue = serverCounts.length ? serverCounts.reduce((acc, c) => acc + (c.overdue || 0), 0) : null;
@@ -150,7 +155,9 @@ export default function HrTeamDataSection({
       feesMonth,
       balance,
       callsToday: myCalls.filter((r) => dayKey(r.createdAt) === todayKey).length,
-      conversion: effectiveTotalLeads ? Math.round((myStudents.length / effectiveTotalLeads) * 100) : 0
+      monthLeads,
+      // Month-wise: this month's admissions ÷ this month's enquiries
+      conversion: monthLeads ? Math.round((admissionsMonth / monthLeads) * 100) : 0
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [members, leads, students, demos, recordings, attData, todayKey, monthKey, hrLeadCounts]);
@@ -206,7 +213,8 @@ export default function HrTeamDataSection({
     { key: 'admissionsMonth', label: 'Admits (Month)' },
     { key: 'feesMonth', label: 'Fees (Month)', money: true },
     { key: 'balance', label: 'Fee Balance', money: true },
-    { key: 'conversion', label: 'Conv. %', pct: true }
+    { key: 'monthLeads', label: 'Enquiries (Month)' },
+    { key: 'conversion', label: 'Conv. % (Month)', pct: true }
   ];
 
   return (

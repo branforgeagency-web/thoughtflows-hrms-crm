@@ -65,7 +65,7 @@ import LeadCallModal from './LeadCallModal';
 import BookNewDemoModal from './BookNewDemoModal';
 import AddLeadModal from './AddLeadModal';
 import CompleteRegistrationModal from './CompleteRegistrationModal';
-import { getStudents, getLeads, getHrLeadCounts, createLead, updateLead, updateStudent, getDemos, createDemo, createStudent, getRecordings, getTodayClosure, saveDailyClosure, onDataUpdate, getNotifications, markNotificationRead, markNotificationsRead, getStudentRequests, getStudentTickets, getMyAttendance, setMyAttendance, startMyWork, closeMyWork, updateMyAttendanceLocation, logCall, getTodayCallLog, getHrTargets } from '../services/api';
+import { getStudents, getLeads, getHrLeadCounts, createLead, updateLead, updateStudent, getDemos, createDemo, createStudent, getRecordings, getTodayClosure, saveDailyClosure, onDataUpdate, getNotifications, markNotificationRead, markNotificationsRead, getStudentRequests, getStudentTickets, getMyAttendance, setMyAttendance, startMyWork, closeMyWork, updateMyAttendanceLocation, logCall, getTodayCallLog, getHrTargets, setAdminViewAsTl } from '../services/api';
 import { fetchCurrentLocation } from '../utils/geolocation';
 import { redirectToWhatsAppWeb } from '../utils/whatsapp';
 import { useIncentivePolicy, progressiveIncentive } from '../utils/incentive';
@@ -81,6 +81,18 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
   // Admin viewing someone's desk from "View Dashboards" gets the same treatment:
   // nothing is recorded against Admin or the person being viewed.
   const isAdminViewing = Boolean(viewScope?.adminView);
+  // Admin viewing a Team Lead's desk: tell the server to answer as that TL (their
+  // team / branch only). Set during render so it is in place before any section
+  // below makes its first request; cleared when the desk closes.
+  const adminViewTlId = isAdminViewing && viewScope?.mode === 'team'
+    ? String(currentUser?._id || currentUser?.id || currentUser?.name || '')
+    : '';
+  if (adminViewTlId) setAdminViewAsTl(adminViewTlId);
+  useEffect(() => {
+    if (!adminViewTlId) return undefined;
+    setAdminViewAsTl(adminViewTlId);
+    return () => setAdminViewAsTl(null);
+  }, [adminViewTlId]);
   const isHrHeadDesk = viewScope?.mode === 'all' || isAdminViewing;
   // Persist active tab across browser refresh within this session
   const [activeTab, setActiveTab] = useState(() => {
@@ -2219,6 +2231,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             onFiltersChange={(f) => { admittedFiltersRef.current = f || {}; loadAdmitted(1, admitted.limit); }}
             lockedBranch={scopeKind === 'branch' ? (viewScope?.branch || currentUser?.branch || '') : ''}
             lockedHr={Boolean(currentUser?.name?.trim() && !scopeKind && (!isElevatedUser || scopeMode === 'mine'))}
+            creditHrOptions={scopeKind ? assignableCounsellors : null}
             loading={admittedLoading || loading}
           />
         ) : activeTab === 'Call Recordings' ? (
@@ -3142,7 +3155,9 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
           onClose={() => setAdmittingLead(null)}
           currentUser={currentUser}
           existingStudents={students}
+          creditHrOptions={scopeKind ? assignableCounsellors : null}
           initialData={{
+            creditHr: admittingLead.counselorAssigned || admittingLead.allocatedTo || '',
             fullName: admittingLead.fullName || admittingLead.name || '',
             fatherName: admittingLead.fatherName || '',
             dob: admittingLead.dob || '',

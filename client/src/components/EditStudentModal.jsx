@@ -32,7 +32,10 @@ export default function EditStudentModal(props) {
   return <EditStudentModalContent {...props} />;
 }
 
-function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete }) {
+function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete, hrOptions = null }) {
+  // Team Lead / Branch Head: move the admission credit to another of their HRs
+  const hrOptionList = Array.isArray(hrOptions) ? Array.from(new Set([student.hrName, ...hrOptions].filter(Boolean))) : [];
+  const [hrName, setHrName] = useState(student.hrName || '');
 
   const studentIdentifier = student._id || student.id || student.studentId;
 
@@ -113,6 +116,7 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
       setExamStatus(student.examStatus || 'Not Booked');
       setCertified(student.certified || 'Non-certified');
       setSource(student.source || 'WALK-IN');
+      setHrName(student.hrName || '');
       setNextDueDate(student.nextDueDate || '');
       setErrorMessage(null);
     }
@@ -163,6 +167,7 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
         certified,
         source,
         nextDueDate,
+        ...(hrOptionList.length && hrName && hrName !== (student.hrName || '') ? { hrName } : {}),
         // Only sent when changed, so an untouched edit never rewrites the admission date
         ...(joinDate !== originalJoinDate ? { admissionDate: joinDate } : {})
       };
@@ -577,6 +582,24 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
                   className="w-full bg-slate-50 border border-slate-200 focus:bg-white rounded-xl px-3.5 py-2 text-xs text-slate-900 outline-none focus:border-[#00897b] transition-all"
                 />
               </div>
+
+              {hrOptionList.length > 0 && (
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    HR Counsellor (admission credit)
+                  </label>
+                  <select
+                    value={hrName}
+                    onChange={(e) => setHrName(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white rounded-xl px-3.5 py-2 text-xs text-slate-900 outline-none focus:border-[#00897b] transition-all cursor-pointer"
+                  >
+                    {hrOptionList.map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                  {hrName !== (student.hrName || '') && (
+                    <p className="text-[10px] text-amber-700 font-semibold mt-1">Admission will count for {hrName} instead of {student.hrName || '—'}</p>
+                  )}
+                </div>
+              )}
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">

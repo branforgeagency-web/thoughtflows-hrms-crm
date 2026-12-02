@@ -93,6 +93,27 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
   const activeStudents = (students && students.length > 0) ? students : (allStudents && allStudents.length > 0 ? allStudents : internalStudents);
   const activeLeads = (leads && leads.length > 0) ? leads : internalLeads;
 
+  // While calls on this page are waiting for / under AI analysis, quietly refresh
+  // just their AI results every 20s (no table reload / flicker)
+  const aiWaiting = recordings.some((r) => {
+    const st = r.ai?.status;
+    if (st === 'processing' || st === 'pending') return true;
+    return !st && (r.audioUrl || r.storageKey) && Date.now() - new Date(r.createdAt || 0).getTime() < 24 * 3600 * 1000;
+  });
+  useEffect(() => {
+    if (!aiWaiting) return undefined;
+    const t = setInterval(async () => {
+      try {
+        const data = await getRecordings({ page, limit: pageLimit });
+        const list = Array.isArray(data) ? data : (data?.recordings || []);
+        const byId = new Map(list.map((r) => [r._id, r]));
+        setRecordings((prev) => prev.map((r) => (byId.has(r._id) ? { ...r, ai: byId.get(r._id).ai } : r)));
+      } catch (_) { /* next tick */ }
+    }, 20000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aiWaiting, page, pageLimit]);
+
   const loadRecordings = async (targetPage = page, targetLimit = pageLimit) => {
     try {
       setLoading(true);

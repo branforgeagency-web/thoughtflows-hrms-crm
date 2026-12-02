@@ -31,6 +31,7 @@ import TrainerAssessment from '../models/TrainerAssessment.js';
 import IncentiveSlab from '../models/IncentiveSlab.js';
 import AuditLog from '../models/AuditLog.js';
 import CallRecording from '../models/CallRecording.js';
+import { getPerfStats, resetPerfStats } from '../middleware/timing.js';
 import { analyseRecording, isCallAiConfigured, MISTAKE_LABELS, OBJECTION_LABELS, SCORE_AREAS } from '../utils/callAnalysis.js';
 import DailyClosure from '../models/DailyClosure.js';
 import HrTarget from '../models/HrTarget.js';
@@ -170,6 +171,21 @@ router.use((req, res, next) => {
 // Resolved once per request so the sync ownership checks can use it.
 router.use(async (req, res, next) => {
   if (req.path === '/health' || req.path === '/auth/file-token') return next();
+  // Admin → View Dashboards → HR Team Lead: the client sends X-View-As-Tl (the TL's
+  // user id or name) so every list is limited to that TL's team / branch — only
+  // honoured for org-wide viewers (it can only narrow what they already see).
+  const viewAs = String(req.headers['x-view-as-tl'] || '').trim();
+  if (viewAs && req.user && isOrgWideViewer(req)) {
+    try {
+      const tl = mongoose.isValidObjectId(viewAs)
+        ? await User.findById(viewAs).select('name branch role').lean()
+        : await User.findOne({ name: exactNameRx(decodeURIComponent(viewAs)) }).select('name branch role').lean();
+      if (tl?.name) {
+        const { members } = await findHrTeam({ name: tl.name, branch: tl.branch || '', id: String(tl._id) });
+        req.adminViewTl = { name: tl.name, branch: tl.branch || '', names: [tl.name, ...members.map((m) => m.name)] };
+      }
+    } catch (_) { /* fall back to the normal admin view */ }
+  }
   try { req.hrTeamNames = await hrTeamScopeNames(req); } catch (_) { req.hrTeamNames = null; }
   // Branch Head / Business Lead: names of their branch's HRs (record ownership checks)
   try {
@@ -4331,11 +4347,13 @@ const isScopedHr = (req) => {
 // HR Team Lead / HR Department Head — read across counsellors (TL dashboards filter to their own team)
 const isHrLeaderUser = (req) => {
   const role = String(req.user?.role || '');
-  const dept = String(req.user?.department || '').toLowerCase();
-  return (dept === 'hr' || /\bhr\b/i.test(role)) && /\btl\b|team\s*lead|\bhead\b|\bhod\b/i.test(role);
+  const dept = String(req.user?.department || '');
+  // HR department under any name ("HR", "Admissions & Counseling", "Counselling"…)
+  const hrDept = normalizeDept(dept, '') === 'hr';
+  return (hrDept || /\bhr\b/i.test(role)) && /\btl\b|team\s*lead|\bhead\b|\bhod\b/i.test(role);
 };
 // HR Team Lead only (not the HR Department Head, not a Branch Head)
-const isHrTeamLeadUser = (req) => isHrLeaderUser(req)
+const isHrTeamLeadUser = (req) => Boolean(req.adminViewTl) || isHrLeaderUser(req)
   && !/\bhead\b|\bhod\b/i.test(String(req.user?.role || ''))
   && !isScopedBranchManager(req);
 // The counsellors who report to this Team Lead ("Reports to" = managerName /
@@ -4348,6 +4366,16 @@ async function findHrTeam(me) {
   const notLeader = { role: { $not: /\btl\b|team\s*lead|\bhead\b|\bhod\b|manager/i } };
   let users = await User.find({ $and: [{ $or: or }, HR_STAFF, ACTIVE_USER] }).select('name branch role email').lean();
   let source = 'assigned';
+  // A Team Lead only ever sees their own branch, like the Branch Head: HRs of
+  // another branch who were set to "report to" them are left out.
+  const myBranch = branchShort(me.branch || '');
+  if (myBranch) {
+    const bKey = myBranch.toLowerCase();
+    users = users.filter((u) => {
+      const ub = branchShort(u.branch || '').toLowerCase();
+      return !ub || ub.includes(bKey) || bKey.includes(ub);
+    });
+  }
   if (!users.length && me.branch) {
     const bRx = new RegExp(escapeRegex(branchShort(me.branch)), 'i');
     users = await User.find({ $and: [HR_STAFF, notLeader, { branch: bRx }, ACTIVE_USER] }).select('name branch role email').lean();
@@ -4360,6 +4388,8 @@ async function findHrTeam(me) {
 }
 const hrTeamCache = new Map(); // user name → { at, names }
 async function hrTeamScopeNames(req) {
+  // Admin viewing a Team Lead's desk: that TL's team, exactly as the TL sees it
+  if (req.adminViewTl) return req.adminViewTl.names;
   if (!req.user || !isHrTeamLeadUser(req)) return null;
   const key = normName(req.user.name);
   if (!key) return null;
@@ -4687,6 +4717,20 @@ const canChangeRecord = (req, rec) => {
   return true;
 };
 const ownsStudent = canChangeRecord;
+// May this user credit an admission to `name`? Team Lead: own team · Branch Head /
+// Business Lead: own branch's HRs · Department Head / Admin: anyone · HR: only self.
+async function canCreditHr(req, name) {
+  const n = normName(name);
+  if (!n) return false;
+  if (n === normName(req.user?.name || '')) return true;
+  if (isScopedHr(req)) return false;
+  if (req.hrTeamNames) return req.hrTeamNames.some((x) => normName(x) === n);
+  if (isScopedBranchManager(req)) {
+    const staff = await branchHrNames(getBranchManagerBranch(req));
+    return staff.some((x) => normName(x) === n);
+  }
+  return true;
+}
 const ownsLead = canChangeRecord;
 const ownsDemo = canChangeRecord;
 
@@ -5758,6 +5802,15 @@ async function admitStudentRecordNow(req, rawBody, opts = {}) {
     cleanStatusGroup(payload);
     // A counsellor always admits under their own name
     if (staff && (isScopedHr(req) || !payload.hrName)) payload.hrName = req.user?.name || payload.hrName || '';
+    // HR Team Lead / Branch Head may credit the admission to one of their HRs
+    // (e.g. the HR was on leave that day) — only within their team / branch
+    if (staff && !bulk && payload.hrName && normName(payload.hrName) !== normName(req.user?.name || '')) {
+      const ok = await canCreditHr(req, payload.hrName);
+      if (!ok) return __admitResult(403, { error: `You can only credit admissions to HRs of your ${req.hrTeamNames ? 'team' : 'branch'}.` });
+      payload.admissionEnteredBy = req.user?.name || '';
+    } else if (staff) {
+      delete payload.admissionEnteredBy;
+    }
 
     // Link the admission to its lead (explicit leadId, else same phone / email)
     let lead = await findLeadForAdmission(payload);
@@ -6232,6 +6285,13 @@ router.put('/students/:id', async (req, res) => {
     if (!elevated) {
       ['paidAmount', 'receipts', 'pendingBalance', 'feeStatus', 'feeAmount', 'leadId'].forEach((k) => delete payload[k]);
       if (isScopedHr(req)) delete payload.hrName;
+    }
+    // Changing which HR gets the admission credit: Team Lead / Branch Head only within their team / branch
+    if (!elevated && 'hrName' in payload && normName(payload.hrName) !== normName(existing.hrName || '')) {
+      if (!String(payload.hrName || '').trim()) delete payload.hrName;
+      else if (!(await canCreditHr(req, payload.hrName))) {
+        return res.status(403).json({ error: `You can only move admissions to HRs of your ${req.hrTeamNames ? 'team' : 'branch'}.` });
+      } else payload.admissionEnteredBy = req.user?.name || '';
     }
     // Admission / joining date correction (YYYY-MM-DD): moves the admission to that
     // day in reports, and the opening "Admission payment" receipt with it.
@@ -6870,6 +6930,8 @@ router.get('/hr/lead-counts', async (req, res) => {
                     branch: { $ifNull: ['$branch', ''] }
                   },
                   totalLeads: { $sum: 1 },
+                  // This month's enquiries (enquiryMonth, set on every add / bulk upload) — for month-wise conversion
+                  monthLeads: { $sum: { $cond: [{ $eq: ['$enquiryMonth', currentMonthKey()] }, 1, 0] } },
                   newToday: { $sum: { $cond: [{ $gte: ['$createdAt', todayStart] }, 1, 0] } },
                   fuToday: { $sum: { $cond: [{ $eq: ['$followUpDate', todayKey] }, 1, 0] } },
                   overdue: {
@@ -6902,6 +6964,7 @@ router.get('/hr/lead-counts', async (req, res) => {
       counselor: r._id?.counselor || '',
       branch: r._id?.branch || '',
       totalLeads: r.totalLeads || 0,
+      monthLeads: r.monthLeads || 0,
       newToday: r.newToday || 0,
       fuToday: r.fuToday || 0,
       overdue: r.overdue || 0
@@ -9591,6 +9654,18 @@ router.put('/admin/slabs', async (req, res) => {
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
+});
+
+// Admin → Speed Monitor: how long each API endpoint takes on this server
+const isAdminCaller = (req) => /admin|leadership/i.test(String(req.user?.department || '')) || /\badmin\b/i.test(String(req.user?.role || ''));
+router.get('/admin/perf-stats', (req, res) => {
+  if (!isAdminCaller(req)) return res.status(403).json({ error: 'Admin only' });
+  res.json({ ...getPerfStats(), now: new Date(), uptimeSec: Math.round(process.uptime()) });
+});
+router.post('/admin/perf-stats/reset', (req, res) => {
+  if (!isAdminCaller(req)) return res.status(403).json({ error: 'Admin only' });
+  resetPerfStats();
+  res.json({ success: true });
 });
 
 router.get('/admin/audit-logs', async (req, res) => {

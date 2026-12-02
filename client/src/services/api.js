@@ -886,6 +886,10 @@ export const getRecordings = async (params) => {
   return res.data;
 };
 
+// Admin → Speed Monitor
+export const getPerfStats = async () => (await api.get('/admin/perf-stats')).data;
+export const resetPerfStats = async () => (await api.post('/admin/perf-stats/reset', {})).data;
+
 // Transfer enquiries from one HR (e.g. relieved) to another
 export const getLeadTransferOptions = async () => (await api.get('/leads/transfer/options')).data;
 export const getLeadTransferPreview = async (params) => (await api.get('/leads/transfer/preview', { params })).data;
@@ -1544,6 +1548,12 @@ export const updateEscalationStatus = async (id, action, response) => {
 };
 
 // params ({ name, branch, id }) are only honoured for Admin / Leadership (Admin "View Dashboards")
+// Admin viewing an HR Team Lead's desk: every request is limited to that TL's team
+export const setAdminViewAsTl = (tl) => {
+  if (tl) api.defaults.headers.common['X-View-As-Tl'] = encodeURIComponent(String(tl));
+  else delete api.defaults.headers.common['X-View-As-Tl'];
+};
+
 export const getHrMyTeam = async (params) => {
   const res = await api.get('/hr/my-team', params ? { params } : undefined);
   return res.data;

@@ -1,0 +1,114 @@
+import express from 'express';
+import cors from 'cors';
+import morgan from 'morgan';
+import dotenv from 'dotenv';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import fs from 'fs';
+import { connectDB } from './config/db.js';
+import apiRoutes from './routes/api.js';
+import { startCallAnalysisWorker } from './utils/callAnalysis.js';
+import { requireStaffToken } from './middleware/auth.js';
+import { compressResponses } from './middleware/compress.js';
+import { requestTiming } from './middleware/timing.js';
+
+dotenv.config();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+// Ensure recordings upload directory exists
+const recordingsDir = path.join(__dirname, '../uploads/recordings');
+if (!fs.existsSync(recordingsDir)) {
+  fs.mkdirSync(recordingsDir, { recursive: true });
+}
+
+const app = express();
+const PORT = process.env.PORT || 5001;
+
+// Connect to MongoDB
+connectDB();
+// AI analysis of new call recordings (needs GEMINI_API_KEY)
+startCallAnalysisWorker();
+
+// Middleware
+// Enable CORS for all frontends (Vercel, Render, Thoughtflows domains, local dev, or specified via CLIENT_URL)
+const configuredOrigins = String(process.env.CLIENT_URL || '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+app.use(cors({
+  origin: (origin, cb) => {
+    // Non-browser or same-origin requests (mobile native, server-to-server, curl)
+    if (!origin) return cb(null, true);
+
+    // If explicit strict origins are configured in production without wildcard
+    if (process.env.CLIENT_URL_STRICT === 'true' && configuredOrigins.length > 0 && !configuredOrigins.includes('*')) {
+      return cb(null, configuredOrigins.includes(origin));
+    }
+
+    // Default: allow incoming request origin (reflects origin, allows Vercel, Render, localhost, etc.)
+    return cb(null, true);
+  },
+  credentials: true,
+  methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin']
+}));
+app.options('*', cors());
+// Compress JSON responses before anything else writes a body. Dashboard list
+// endpoints return multi-MB payloads; gzip/brotli cuts them by ~85-90%.
+app.use(requestTiming());
+app.use(compressResponses());
+
+app.use(express.json({ limit: '75mb', verify: (req, _res, buf) => { req.rawBody = buf; } }));
+app.use(express.urlencoded({ limit: '75mb', extended: true }));
+if (process.env.NODE_ENV !== 'production') app.use(morgan('dev'));
+
+// Static serving for call recordings
+app.use('/recordings', requireStaffToken, express.static(recordingsDir));
+
+// Routes
+app.use('/api', apiRoutes);
+
+// Root greeting
+app.get('/', (req, res) => {
+  res.json({
+    name: 'Thoughtflows HRMS & CRM API Server',
+    status: 'running',
+    docs: '/api/health'
+  });
+});
+
+// 404 handler
+app.use((req, res) => {
+  res.status(404).json({ error: 'Endpoint not found' });
+});
+
+// Error handling middleware
+app.use((err, req, res, next) => {
+  console.error('[Server Error]:', err);
+  res.status(500).json({ error: 'Internal Server Error', message: err.message });
+});
+
+const startServer = (port) => {
+  const server = app.listen(port, () => {
+    console.log(`🚀 [Thoughtflows Server] running at http://localhost:${port}`);
+    const activeTelephonyProvider = String(process.env.TELEPHONY_PROVIDER || (process.env.KNOWLARITY_X_API_KEY && !process.env.EDESY_API_KEY ? 'knowlarity' : 'edesy')).toLowerCase();
+    const knowlarityReady = !!((process.env.KNOWLARITY_X_API_KEY || process.env.KNOWLARITY_API_KEY) && (process.env.KNOWLARITY_SR_API_KEY || process.env.KNOWLARITY_AUTH_KEY) && process.env.KNOWLARITY_SR_NUMBER);
+    const edesyReady = !!process.env.EDESY_API_KEY;
+    const providerReady = activeTelephonyProvider === 'edesy' ? edesyReady : knowlarityReady;
+    console.log(`📞 Telephony: ${activeTelephonyProvider.toUpperCase()} (${providerReady ? 'configured ✓' : 'NOT configured'}${process.env.PUBLIC_API_URL ? ' · webhook on' : ''})`);
+  });
+
+  server.on('error', (err) => {
+    if (err.code === 'EADDRINUSE') {
+      console.warn(`[Port ${port} in use, automatically trying port ${Number(port) + 1}...]`);
+      startServer(Number(port) + 1);
+    } else {
+      console.error('[Server Error]:', err);
+    }
+  });
+};
+
+startServer(PORT);

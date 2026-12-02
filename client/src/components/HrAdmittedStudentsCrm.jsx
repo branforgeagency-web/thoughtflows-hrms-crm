@@ -30,7 +30,7 @@ import EditStudentModal from './EditStudentModal';
 import BulkAdmitStudentsModal from './BulkAdmitStudentsModal';
 import PaginationBar from './PaginationBar';
 
-import { getStudents, getStudentFilterOptions, createStudent, updateStudent, deleteStudent, resetStudentLogin, onDataUpdate } from '../services/api';
+import { getStudents, getStudentFilterOptions, createStudent, updateStudent, deleteStudent, resetStudentLogin, onDataUpdate, getTeam } from '../services/api';
 import { getCurrentMonthYear, getCurrentMonthName, localDateKey } from '../utils/dateUtils';
 import { copyToClipboard } from '../utils/clipboard';
 import { redirectToWhatsAppWeb } from '../utils/whatsapp';
@@ -95,7 +95,8 @@ export default function HrAdmittedStudentsCrm({
   onFiltersChange,
   lockedBranch = '',
   lockedHr = false,
-  loading: propLoading = false
+  loading: propLoading = false,
+  creditHrOptions = null   // Team Lead / Branch Head: HRs they may credit admissions to
 }) {
   // Show new / reset portal credentials in the persistent card owned by the HR dashboard
   const shareLogin = (st, login) => {
@@ -120,6 +121,23 @@ export default function HrAdmittedStudentsCrm({
   const [completeRegInitialData, setCompleteRegInitialData] = useState(null);
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [editingStudent, setEditingStudent] = useState(null);
+
+  // HR counsellor → their own branch (HR roster), shown next to the HR's name
+  const [hrBranchMap, setHrBranchMap] = useState({});
+  useEffect(() => {
+    getTeam({ departmentCode: 'DEP-HR-001', lite: 1 })
+      .then((rows) => {
+        const m = {};
+        (Array.isArray(rows) ? rows : []).forEach((r) => {
+          const k = String(r.name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+          const b = String(r.branchName || r.branch || '').trim();
+          if (k && b && !m[k]) m[k] = b;
+        });
+        setHrBranchMap(m);
+      })
+      .catch(() => {});
+  }, []);
+  const hrBranchOf = (name) => hrBranchMap[String(name || '').trim().replace(/\s+/g, ' ').toLowerCase()] || '';
   const [deletingStudent, setDeletingStudent] = useState(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -276,12 +294,12 @@ export default function HrAdmittedStudentsCrm({
 
   const handleExportCsv = () => {
     const headers = [
-      'STUDENT ID', 'ADMITTED MONTH', 'NAME', 'CONTACT', 'COURSE', 'BRANCH', 'HR NAME', 'BATCH TIMING',
+      'STUDENT ID', 'ADMITTED MONTH', 'NAME', 'CONTACT', 'COURSE', 'BRANCH', 'HR NAME', 'HR BRANCH', 'BATCH TIMING',
       'QUALIFICATION', 'COLLEGE/COMPANY', 'EMAIL', 'SOURCE', 'ONBOARD', 'SYLLABUS',
       'PLACED', 'FEE'
     ];
     const rows = students.map(s => [
-      s.id, admittedMonthOf(s)?.label || '', s.name, s.phone, s.course, s.mode, s.hrName, s.batchTiming,
+      s.id, admittedMonthOf(s)?.label || '', s.name, s.phone, s.course, s.mode, s.hrName, hrBranchOf(s.hrName), s.batchTiming,
       s.qualification, s.collegeCompany, s.email, s.source, s.onboardStatus, s.syllabusModule,
       s.placementStatus, s.feeAmount
     ]);
@@ -855,7 +873,10 @@ export default function HrAdmittedStudentsCrm({
 
                   {/* HR Name */}
                   <td className="py-3 px-3 font-medium text-slate-700 whitespace-nowrap">
-                    {s.hrName}
+                    <div>{s.hrName}</div>
+                    {s.hrName && hrBranchOf(s.hrName) && (
+                      <div className="text-[10px] text-slate-500 font-semibold">📍 {hrBranchOf(s.hrName)}</div>
+                    )}
                   </td>
 
                   {/* Batch Timing */}
@@ -1116,6 +1137,7 @@ export default function HrAdmittedStudentsCrm({
         <EditStudentModal
           isOpen={!!editingStudent}
           student={editingStudent}
+          hrOptions={creditHrOptions}
           onClose={() => setEditingStudent(null)}
           onSuccess={(updated) => {
             setStudents(prev => prev.map(item => {
@@ -1159,6 +1181,7 @@ export default function HrAdmittedStudentsCrm({
           }}
           initialData={completeRegInitialData}
           currentUser={currentUser}
+          creditHrOptions={creditHrOptions}
           existingStudents={students}
         onSubmit={async (studentRecord) => {
           try {
