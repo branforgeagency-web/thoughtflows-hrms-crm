@@ -695,10 +695,13 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
       // a Branch Head to their own branch; this covers Admin opening the desk)
       const deskBranch = viewScope?.branch || (scopeKind === 'branch' ? currentUser?.branch : '') || '';
       const branchParam = scopeKind === 'branch' && deskBranch ? { branch: deskBranch } : {};
+      // An HR's own desk is ALWAYS limited to their own name. (The filter bar sends
+      // counselor: 'all' after any search / filter change — that used to drop the
+      // name and pull every branch's enquiries into Pipeline & Follow-ups.)
       const leadParams = {
         ...activeLeadFilters,
         ...branchParam,
-        ...(shouldFilterOnServer && !activeLeadFilters.counselor ? { counselor: counselorFilter } : {}),
+        ...(shouldFilterOnServer ? { counselor: counselorFilter } : {}),
         page: targetLeadsMode === 'table' ? targetLeadsPage : 1,
         limit: targetLeadsLimit,
         // Board views: newest leads of every stage, not just the newest overall
@@ -851,6 +854,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
       const created = await createDemo({ ...demoData, bookedBy: currentUser?.name || currentUser?.userName || '' });
       setDemos(prev => [created, ...prev]);
       setShowBookDemoModal(false);
+      setBookDemoInitialData(null);
       showToast(`✓ Booked Demo for ${created.candidateName}! Moved to Trainer Head & Manager for trainer assignment.`);
     } catch (err) {
       console.error('Failed to book demo:', err);
@@ -2222,6 +2226,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             currentUser={currentUser}
             viewAll={viewAll && !recordingScopeNames}
             scopeNames={recordingScopeNames}
+            aiReportMode={scopeKind || viewAll ? 'team' : 'self'}
             students={scopedStudents}
             allStudents={students}
             leads={scopedLeads}
@@ -3164,7 +3169,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
       {/* Book New Demo Modal */}
       <BookNewDemoModal
         isOpen={showBookDemoModal}
-        onClose={() => setShowBookDemoModal(false)}
+        onClose={() => { setShowBookDemoModal(false); setBookDemoInitialData(null); }}
         currentUser={currentUser}
         initialData={bookDemoInitialData || { location: branchShort || 'Gandhipuram' }}
         onConfirm={handleBookDemoSubmit}
@@ -3206,6 +3211,18 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
         initialMode={addLeadModalMode}
         currentUser={currentUser}
         assignableCounsellors={scopeKind ? assignableCounsellors : null}
+        onBookDemo={(lead) => {
+          // Carry the enquiry form's details into Book New Demo
+          setBookDemoInitialData({
+            studentName: lead.name || '',
+            phone: lead.phone || '',
+            email: lead.email || '',
+            course: lead.course || '',
+            branch: lead.branch || '',
+            location: branchShort || ''
+          });
+          setShowBookDemoModal(true);
+        }}
       />
 
       {/* 1. Start Work Confirmation Modal: "Are you ready to start today’s work?" (not on the Head of HR desk) */}

@@ -86,6 +86,12 @@ const callRecordingSchema = new mongoose.Schema({
   // When the call actually happened (parsed from the phone's file name)
   recordedAt: {
     type: Date
+  },
+  // AI call analysis (utils/callAnalysis.js): status, score, area scores, summary,
+  // what went well / to improve, candidate interest, next action, transcript.
+  // Left unset until the analysis runs (the worker looks for a missing ai.status).
+  ai: {
+    type: mongoose.Schema.Types.Mixed
   }
 }, {
   timestamps: true
@@ -94,5 +100,6 @@ const callRecordingSchema = new mongoose.Schema({
 callRecordingSchema.index({ isDeleted: 1, createdAt: -1 });
 callRecordingSchema.index({ counselorName: 1, isDeleted: 1, createdAt: -1 });
 callRecordingSchema.index({ leadId: 1, createdAt: -1 });
+callRecordingSchema.index({ 'ai.status': 1, createdAt: -1 });
 
 export default mongoose.models.CallRecording || mongoose.model('CallRecording', callRecordingSchema);

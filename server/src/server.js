@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url';
 import fs from 'fs';
 import { connectDB } from './config/db.js';
 import apiRoutes from './routes/api.js';
+import { startCallAnalysisWorker } from './utils/callAnalysis.js';
 import { requireStaffToken } from './middleware/auth.js';
 import { compressResponses } from './middleware/compress.js';
 import { requestTiming } from './middleware/timing.js';
@@ -27,6 +28,8 @@ const PORT = process.env.PORT || 5001;
 
 // Connect to MongoDB
 connectDB();
+// AI analysis of new call recordings (needs GEMINI_API_KEY)
+startCallAnalysisWorker();
 
 // Middleware
 // Enable CORS for all frontends (Vercel, Render, Thoughtflows domains, local dev, or specified via CLIENT_URL)

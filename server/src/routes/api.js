@@ -31,6 +31,7 @@ import TrainerAssessment from '../models/TrainerAssessment.js';
 import IncentiveSlab from '../models/IncentiveSlab.js';
 import AuditLog from '../models/AuditLog.js';
 import CallRecording from '../models/CallRecording.js';
+import { analyseRecording, isCallAiConfigured, MISTAKE_LABELS, OBJECTION_LABELS, SCORE_AREAS } from '../utils/callAnalysis.js';
 import DailyClosure from '../models/DailyClosure.js';
 import HrTarget from '../models/HrTarget.js';
 import ClassAttendance from '../models/ClassAttendance.js';
@@ -967,7 +968,7 @@ router.get('/recordings', async (req, res) => {
       const limitNum = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 50));
       const skip = (pageNum - 1) * limitNum;
       const [recordings, totalCount] = await Promise.all([
-        CallRecording.find(query).sort({ createdAt: -1 }).skip(skip).limit(limitNum).lean(),
+        CallRecording.find(query).select('-ai.transcript').sort({ createdAt: -1 }).skip(skip).limit(limitNum).lean(),
         CallRecording.countDocuments(query)
       ]);
       return res.json({
@@ -978,8 +979,142 @@ router.get('/recordings', async (req, res) => {
         totalPages: Math.max(1, Math.ceil(totalCount / limitNum))
       });
     }
-    const recordings = await CallRecording.find(query).sort({ createdAt: -1 }).lean();
+    const recordings = await CallRecording.find(query).select('-ai.transcript').sort({ createdAt: -1 }).lean();
     res.json(recordings.map(enrichRecording));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---- AI call analysis ------------------------------------------------------
+// Which counsellors' calls this user may see (same rules as GET /recordings):
+// an HR only their own, a Team Lead their team, a Branch Head their branch's HRs.
+async function recordingOwnerCond(req, requested = '') {
+  await ensureStaffNamesLoaded();
+  if (isScopedHr(req)) return counselorNameRx(req.user?.name || NO_MATCH_NAME);
+  if (req.hrTeamNames) return { $in: pickTeamNames(req.hrTeamNames, requested).map((n) => counselorNameRx(n)) };
+  const recBranch = requestBranchScope(req);
+  if (recBranch) {
+    const staff = await branchHrNames(recBranch);
+    const names = staff.length ? pickTeamNames(staff, requested) : [NO_MATCH_NAME];
+    return { $in: names.map((n) => counselorNameRx(n)) };
+  }
+  if (requested && requested !== 'all') return counselorNameRx(requested);
+  return null;
+}
+
+// Run (or re-run) the analysis of one call now
+router.post('/recordings/:id/analyse', async (req, res) => {
+  try {
+    if (!isStaffCaller(req)) return res.status(403).json({ error: 'Staff only' });
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Recording not found' });
+    if (!isCallAiConfigured()) return res.status(503).json({ error: 'AI call analysis is not set up yet — add GEMINI_API_KEY on the server.' });
+    const rec = await CallRecording.findById(req.params.id).select('counselorName isDeleted ai.status').lean();
+    if (!rec || rec.isDeleted) return res.status(404).json({ error: 'Recording not found' });
+    const owner = await recordingOwnerCond(req);
+    if (owner && !(await CallRecording.exists({ _id: rec._id, counselorName: owner }))) {
+      return res.status(403).json({ error: 'This recording belongs to another counsellor.' });
+    }
+    if (rec.ai?.status === 'processing') return res.status(409).json({ error: 'This call is already being analysed — check back in a minute.' });
+    const ai = await analyseRecording(rec._id, { force: true });
+    res.json({ success: true, ai });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Full analysis of one call (incl. transcript, which the lists leave out)
+router.get('/recordings/:id/ai', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Recording not found' });
+    const q = { _id: req.params.id, isDeleted: { $ne: true } };
+    const owner = await recordingOwnerCond(req);
+    if (owner) q.counselorName = owner;
+    const rec = await CallRecording.findOne(q).select('leadName leadPhone counselorName durationSeconds createdAt recordedAt ai').lean();
+    if (!rec) return res.status(404).json({ error: 'Recording not found' });
+    res.json({ ...rec, labels: { mistakes: MISTAKE_LABELS, objections: OBJECTION_LABELS, areas: SCORE_AREAS }, configured: isCallAiConfigured() });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// HR-wise call quality report for a period (?from=YYYY-MM-DD&to=YYYY-MM-DD&counselor=)
+router.get('/recordings/ai-report', async (req, res) => {
+  try {
+    if (!isStaffCaller(req)) return res.status(403).json({ error: 'Staff only' });
+    const day = (s, end) => {
+      const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (!m) return null;
+      // IST day boundaries
+      return new Date(`${m[1]}-${m[2]}-${m[3]}T${end ? '23:59:59.999' : '00:00:00.000'}+05:30`);
+    };
+    const to = day(req.query.to, true) || new Date();
+    const from = day(req.query.from, false) || new Date(to.getTime() - 7 * 86400000);
+    const match = { isDeleted: { $ne: true }, createdAt: { $gte: from, $lte: to } };
+    const owner = await recordingOwnerCond(req, req.query.counselor || req.query.counselorName || '');
+    if (owner) match.counselorName = owner;
+
+    const recs = await CallRecording.find(match)
+      .select('leadName leadPhone counselorName createdAt durationSeconds ai.status ai.scored ai.score ai.scores ai.mistakes ai.improve ai.wentWell ai.candidate.interest ai.candidate.objections ai.summary ai.callType')
+      .sort({ createdAt: -1 }).limit(20000).lean();
+
+    const avg = (arr) => (arr.length ? Math.round((arr.reduce((a, b) => a + b, 0) / arr.length) * 10) / 10 : null);
+    const count = (list) => Object.entries(list.reduce((m, k) => { m[k] = (m[k] || 0) + 1; return m; }, {}))
+      .sort((a, b) => b[1] - a[1]);
+    const byName = new Map();
+    const totals = { calls: recs.length, analysed: 0, scored: 0, pending: 0, failed: 0, skipped: 0 };
+    for (const r of recs) {
+      const st = r.ai?.status || 'pending';
+      if (st === 'done') totals.analysed++;
+      else if (st === 'failed') totals.failed++;
+      else if (st === 'skipped') totals.skipped++;
+      else totals.pending++;
+      const name = String(r.counselorName || 'Unknown').trim() || 'Unknown';
+      if (!byName.has(name)) byName.set(name, []);
+      byName.get(name).push(r);
+    }
+    const allScored = [];
+    const allMistakes = [];
+    const byHr = [...byName.entries()].map(([counselor, list]) => {
+      const scored = list.filter((r) => r.ai?.status === 'done' && r.ai?.scored && typeof r.ai?.score === 'number');
+      allScored.push(...scored);
+      const mistakes = scored.flatMap((r) => r.ai.mistakes || []);
+      allMistakes.push(...mistakes);
+      const areas = Object.fromEntries(Object.keys(SCORE_AREAS).map((k) => [k, avg(scored.map((r) => r.ai.scores?.[k]).filter((v) => typeof v === 'number'))]));
+      const sorted = [...scored].sort((a, b) => b.ai.score - a.ai.score);
+      const pick = (r) => r && ({ id: r._id, leadName: r.leadName, leadPhone: r.leadPhone, score: r.ai.score, summary: r.ai.summary, createdAt: r.createdAt });
+      const interest = scored.reduce((m, r) => { const k = r.ai.candidate?.interest || 'unknown'; m[k] = (m[k] || 0) + 1; return m; }, {});
+      // Tips from the weakest calls first — the most useful coaching points
+      const tips = [];
+      [...scored].sort((a, b) => a.ai.score - b.ai.score).forEach((r) => (r.ai.improve || []).forEach((t) => { if (tips.length < 6 && !tips.includes(t)) tips.push(t); }));
+      return {
+        counselor,
+        calls: list.length,
+        analysed: list.filter((r) => r.ai?.status === 'done').length,
+        scoredCalls: scored.length,
+        notConnected: list.filter((r) => r.ai?.status === 'done' && !r.ai?.scored).length,
+        avgScore: avg(scored.map((r) => r.ai.score)),
+        areas,
+        weakestArea: Object.entries(areas).filter(([, v]) => v !== null).sort((a, b) => a[1] - b[1])[0]?.[0] || '',
+        topMistakes: count(mistakes).slice(0, 5).map(([code, n]) => ({ code, label: MISTAKE_LABELS[code] || code, count: n })),
+        objections: count(scored.flatMap((r) => r.ai.candidate?.objections || [])).slice(0, 5).map(([code, n]) => ({ code, label: OBJECTION_LABELS[code] || code, count: n })),
+        interest,
+        best: pick(sorted[0]),
+        worst: pick(sorted.length > 1 ? sorted[sorted.length - 1] : null),
+        tips
+      };
+    }).sort((a, b) => (b.avgScore ?? -1) - (a.avgScore ?? -1));
+
+    totals.scored = allScored.length;
+    totals.avgScore = avg(allScored.map((r) => r.ai.score));
+    res.json({
+      configured: isCallAiConfigured(),
+      from, to,
+      totals,
+      topMistakes: count(allMistakes).slice(0, 6).map(([code, n]) => ({ code, label: MISTAKE_LABELS[code] || code, count: n })),
+      byHr,
+      labels: { mistakes: MISTAKE_LABELS, objections: OBJECTION_LABELS, areas: SCORE_AREAS }
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -6766,12 +6901,33 @@ router.post('/leads', async (req, res) => {
       whatsappNumber: payload.whatsappNumber,
       email: payload.email
     });
+    // Staff may still add a duplicate enquiry, but only with a reason
+    const dupReason = String(payload.duplicateReason || '').trim();
+    delete payload.duplicateReason;
+    delete payload.duplicateOf;
     if (dup) {
-      return res.status(409).json({
-        error: dup.error,
-        isDuplicate: true,
-        duplicate: dup
-      });
+      if (!dupReason || !isStaffCaller(req)) {
+        return res.status(409).json({
+          error: dup.error,
+          isDuplicate: true,
+          requiresReason: isStaffCaller(req),
+          duplicate: dup
+        });
+      }
+      const m = dup.firstRegistrationMember || {};
+      payload.duplicateReason = dupReason;
+      payload.duplicateOf = {
+        name: m.name || '',
+        type: m.type || '',
+        studentId: m.studentId || '',
+        course: m.course || '',
+        branch: m.branch || '',
+        lastContactedHr: m.lastContactedHr || '',
+        contactDate: m.contactDate || null,
+        matched: dup.duplicateFields || {},
+        reasonBy: req.user?.name || '',
+        reasonAt: new Date()
+      };
     }
 
     // A counsellor adding a lead without naming an owner keeps it; Branch Manager auto-sets branch

@@ -55,7 +55,10 @@ const leaveDateRangeText = (leave) => {
   return `${fmtDateLabel(from)} → ${fmtDateLabel(to)}`;
 };
 
-const statusBadge = (sessionStatus) => {
+const statusBadge = (sessionStatus, leaveType = '') => {
+  if (sessionStatus === 'On Leave' && /week\s*-?\s*off/i.test(leaveType || '')) {
+    return <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-sky-100 text-sky-800">Week Off</span>;
+  }
   if (sessionStatus === 'In Progress') {
     return <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">Logged in</span>;
   }
@@ -213,7 +216,7 @@ export default function HrAttendanceLeavesSection({
         leaveModal.status === 'relieved'
           ? `${leaveModal.employeeName} marked as Relieved.`
           : leaveModal.status === 'on_leave'
-            ? `${leaveModal.employeeName} marked On Leave (${leaveModal.from}${leaveModal.to && leaveModal.to !== leaveModal.from ? ` to ${leaveModal.to}` : ''}).`
+            ? `${leaveModal.employeeName} marked ${/week\s*-?\s*off/i.test(leaveModal.leaveType || '') ? 'Week Off' : 'On Leave'} (${leaveModal.from}${leaveModal.to && leaveModal.to !== leaveModal.from ? ` to ${leaveModal.to}` : ''}).`
             : `Leave cleared — ${leaveModal.employeeName} marked as Working.`
       );
       setLeaveModal(null);
@@ -479,7 +482,7 @@ export default function HrAttendanceLeavesSection({
                     </td>
                     <td className="py-3 pl-3">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {statusBadge(row.sessionStatus)}
+                        {statusBadge(row.sessionStatus, row.leaveInfo?.leaveType)}
                         {row.leaveInfo && row.sessionStatus !== 'On Leave' && (
                           <span
                             title={row.leaveInfo.description || row.leaveInfo.leaveType}
@@ -768,6 +771,7 @@ export default function HrAttendanceLeavesSection({
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 font-semibold text-slate-800 bg-white"
                   >
                     <option value="Marked On Leave">Marked On Leave</option>
+                    <option value="Week Off">Week Off</option>
                     <option value="Casual Leave (CL)">Casual Leave (CL)</option>
                     <option value="Sick Leave (SL)">Sick Leave (SL)</option>
                     <option value="Earned Leave (EL)">Earned Leave (EL)</option>

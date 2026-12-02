@@ -48,6 +48,33 @@ const LOCATIONS = [
   'Theni'
 ];
 
+// Map a branch label from anywhere in the app ("Gandhipuram (Coimbatore)",
+// "Saravanampatti (CBE)", "Gandhipuram Branch") onto one of the LOCATIONS chips.
+function normalizeLocation(value) {
+  if (!value) return '';
+  const raw = String(value).toLowerCase();
+  const clean = raw.replace(/\(.*?\)/g, '').replace(/\b(branch|hq)\b/g, '').trim();
+  return LOCATIONS.find(l => l.toLowerCase() === clean)
+    || LOCATIONS.find(l => raw.includes(l.toLowerCase()))
+    || '';
+}
+
+// Map a course value from the enquiry form ("CODE - Name", "CODE — Name", name or code)
+// onto the course code used by this form's dropdown.
+function normalizeCourse(value) {
+  if (!value) return '';
+  const v = String(value).trim();
+  for (const cat of COURSE_CATEGORIES) {
+    for (const c of cat.courses) {
+      if (
+        c.code === v || c.name === v ||
+        `${c.code} - ${c.name}` === v || `${c.code} — ${c.name}` === v
+      ) return c.code;
+    }
+  }
+  return '';
+}
+
 export default function BookNewDemoModal(props) {
   if (!props.isOpen) return null;
   return <BookNewDemoModalContent {...props} />;
@@ -58,12 +85,12 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
   const userBranchClean = currentUser?.branch
     ? String(currentUser.branch).replace(/\s*(branch|\(.*\)|hq)\b/gi, '').trim()
     : '';
-  const initialLoc = initialData?.location || initialData?.branch || LOCATIONS.find(l => userBranchClean && l.toLowerCase() === userBranchClean.toLowerCase()) || userBranchClean || LOCATIONS[0];
+  const initialLoc = normalizeLocation(initialData?.branch) || normalizeLocation(initialData?.location) || normalizeLocation(userBranchClean) || LOCATIONS[0];
 
   const [studentName, setStudentName] = useState(initialData?.studentName || initialData?.name || initialData?.candidateName || '');
   const [mobile, setMobile] = useState(initialData?.mobile || initialData?.phone || '');
   const [email, setEmail] = useState(initialData?.email || '');
-  const [course, setCourse] = useState(initialData?.course || 'AMCT Beginner (Classroom)');
+  const [course, setCourse] = useState(normalizeCourse(initialData?.course) || 'AMCT Beginner (Classroom)');
   const [mode, setMode] = useState(initialData?.mode || 'Online (Zoom Live)');
   const [preferredDate, setPreferredDate] = useState(() => {
     const today = new Date();
@@ -77,12 +104,8 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
   const [customTimeRequested, setCustomTimeRequested] = useState('');
 
   useEffect(() => {
-    if (initialData?.location || initialData?.branch) {
-      setLocation(initialData.location || initialData.branch);
-    } else if (userBranchClean) {
-      const match = LOCATIONS.find(l => l.toLowerCase() === userBranchClean.toLowerCase());
-      if (match) setLocation(match);
-    }
+    const match = normalizeLocation(initialData?.branch) || normalizeLocation(initialData?.location) || normalizeLocation(userBranchClean);
+    if (match) setLocation(match);
   }, [initialData, userBranchClean]);
 
   const showToast = (msg) => {

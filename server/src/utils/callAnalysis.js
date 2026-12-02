@@ -1,0 +1,316 @@
+// AI analysis of HR call recordings (Google Gemini — listens to the audio directly,
+// handles Tamil / Telugu / Malayalam / Hindi / Kannada / English and mixed speech).
+//
+// Server env:
+//   GEMINI_API_KEY              required — https://aistudio.google.com/apikey
+//   GEMINI_MODEL                optional — default 'gemini-flash-latest'
+//   AI_CALL_ANALYSIS            'off' stops the automatic background analysis
+//   AI_CALL_ANALYSIS_SINCE      only auto-analyse calls created on/after this date (YYYY-MM-DD)
+//   AI_CALL_MIN_SECONDS         calls shorter than this are skipped (default 20)
+//   AI_CALL_BATCH               calls analysed per run (default 3, every 2 minutes)
+import CallRecording from '../models/CallRecording.js';
+import { isS3Configured, getObjectBuffer } from './s3Storage.js';
+
+const API_BASE = 'https://generativelanguage.googleapis.com';
+const model = () => process.env.GEMINI_MODEL || 'gemini-flash-latest';
+export const isCallAiConfigured = () => Boolean(process.env.GEMINI_API_KEY);
+
+export const MISTAKE_LABELS = {
+  no_introduction: 'Did not introduce self / ThoughtFlows',
+  no_need_discovery: 'Did not ask about education, job goal or background',
+  unclear_course_info: 'Course details not explained clearly',
+  fee_not_explained: 'Fees / offers not explained clearly',
+  no_placement_info: 'Placement / career scope not explained',
+  objection_not_handled: "Candidate's doubt or objection not handled",
+  no_demo_offer: 'Did not offer a demo class or branch visit',
+  no_next_step: 'No clear next step agreed',
+  no_followup_time: 'No follow-up date / time fixed',
+  talked_too_much: 'Talked too much, did not listen',
+  rushed_call: 'Call was rushed',
+  poor_tone: 'Tone was not polite / confident',
+  wrong_information: 'Gave wrong or doubtful information',
+  pressure_selling: 'Too much pressure on the candidate'
+};
+export const OBJECTION_LABELS = {
+  fees: 'Fees', timing: 'Batch timing', location: 'Location / travel', placement: 'Placement / job',
+  course_duration: 'Course duration', family_permission: 'Family permission', joined_elsewhere: 'Joined elsewhere',
+  not_interested: 'Not interested', needs_time: 'Needs time to decide', other: 'Other'
+};
+export const SCORE_AREAS = {
+  opening: 'Opening & introduction',
+  needDiscovery: 'Understanding the candidate',
+  courseExplanation: 'Course explanation',
+  objectionHandling: 'Handling doubts / objections',
+  demoPush: 'Demo / visit invitation',
+  closing: 'Closing & next step',
+  tone: 'Tone & politeness'
+};
+
+const PROMPT = `You are a senior admissions coach at ThoughtFlows, a medical coding training academy in India (branches in Tamil Nadu, Kerala, Andhra Pradesh, Telangana, Maharashtra and Online). The audio is a phone call between one of our HR / admission counsellors and a candidate who enquired about our courses (AMCT, CPC and other medical coding / clinical research courses).
+
+Listen to the whole call (it may be in Tamil, Telugu, Malayalam, Hindi, Kannada, English or mixed) and return JSON only.
+
+Rules:
+- Write everything in simple English that an Indian HR team understands.
+- callType: "counselling" for a real conversation about courses; "follow_up" for a short follow-up; "not_connected" for no answer, busy, switched off, voicemail or ringing only; "wrong_number"; "other" for anything unrelated.
+- For not_connected / wrong_number / other: set score and all area scores to 0, keep lists empty, and explain briefly in summary.
+- score: overall 0-10 for how well the counsellor handled the call (10 = excellent). Be fair and strict — an average call is about 6.
+- scores: 0-10 for each area. Give 0 only if the area was needed but completely missed.
+- wentWell: 1-4 short points the counsellor did well.
+- improve: 1-5 specific, practical tips for THIS counsellor based on THIS call (what to say or do differently next time). Quote short phrases from the call where useful.
+- mistakes: codes only from the allowed list, only if they really happened.
+- candidate.interest: hot (ready to join / pay / visit soon), warm (interested but undecided), cold (not interested), unknown.
+- candidate.objections: codes only from the allowed list.
+- nextAction: one line — the best next step for this enquiry.
+- transcript: an English translation of the conversation as short lines "HR: ..." / "Candidate: ...", condensed to at most 40 lines.`;
+
+const SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    callType: { type: 'STRING', enum: ['counselling', 'follow_up', 'not_connected', 'wrong_number', 'other'] },
+    language: { type: 'STRING' },
+    summary: { type: 'STRING' },
+    score: { type: 'NUMBER' },
+    scores: {
+      type: 'OBJECT',
+      properties: Object.fromEntries(Object.keys(SCORE_AREAS).map((k) => [k, { type: 'NUMBER' }])),
+      required: Object.keys(SCORE_AREAS)
+    },
+    wentWell: { type: 'ARRAY', items: { type: 'STRING' } },
+    improve: { type: 'ARRAY', items: { type: 'STRING' } },
+    mistakes: { type: 'ARRAY', items: { type: 'STRING', enum: Object.keys(MISTAKE_LABELS) } },
+    candidate: {
+      type: 'OBJECT',
+      properties: {
+        interest: { type: 'STRING', enum: ['hot', 'warm', 'cold', 'unknown'] },
+        objections: { type: 'ARRAY', items: { type: 'STRING', enum: Object.keys(OBJECTION_LABELS) } },
+        notes: { type: 'STRING' }
+      },
+      required: ['interest', 'objections']
+    },
+    nextAction: { type: 'STRING' },
+    transcript: { type: 'STRING' }
+  },
+  required: ['callType', 'summary', 'score', 'scores', 'wentWell', 'improve', 'mistakes', 'candidate', 'nextAction']
+};
+
+// Formats Gemini reads directly; the rest are converted with ffmpeg when available.
+const NATIVE = { mp3: 'audio/mp3', wav: 'audio/wav', aac: 'audio/aac', ogg: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac', m4a: 'audio/mp4', mp4: 'audio/mp4' };
+
+const extOf = (rec) => {
+  const src = String(rec.originalFileName || rec.storageKey || rec.audioUrl || '').split('?')[0];
+  const m = src.match(/\.([a-z0-9]{2,5})$/i);
+  return m ? m[1].toLowerCase() : '';
+};
+
+async function loadAudio(rec) {
+  let key = rec.storageKey || '';
+  if (!key) {
+    const m = String(rec.audioUrl || '').match(/(recordings\/[^?#]+)/i);
+    if (m && !String(rec.audioUrl).startsWith('/recordings/')) { try { key = decodeURIComponent(m[1]); } catch (_) { key = m[1]; } }
+  }
+  if (key && isS3Configured()) return getObjectBuffer(key);
+  if (/^https?:\/\//i.test(rec.audioUrl || '')) {
+    const r = await fetch(rec.audioUrl);
+    if (!r.ok) throw new Error(`Could not download recording (${r.status})`);
+    return Buffer.from(await r.arrayBuffer());
+  }
+  throw new Error('Recording audio file not found in storage');
+}
+
+// amr / 3gp / webm → small mono mp3 (needs the optional "ffmpeg-static" package)
+async function toMp3(buffer, ext) {
+  let ffmpegPath = '';
+  try { ffmpegPath = (await import('ffmpeg-static')).default; } catch (_) { ffmpegPath = ''; }
+  if (!ffmpegPath) throw new Error(`.${ext || 'unknown'} recordings need audio conversion — add the "ffmpeg-static" package to the server`);
+  const { spawn } = await import('child_process');
+  const fs = await import('fs');
+  const os = await import('os');
+  const path = await import('path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'callai-'));
+  const inFile = path.join(dir, `in.${ext || 'bin'}`);
+  const outFile = path.join(dir, 'out.mp3');
+  fs.writeFileSync(inFile, buffer);
+  try {
+    await new Promise((resolve, reject) => {
+      const p = spawn(ffmpegPath, ['-y', '-i', inFile, '-ac', '1', '-ar', '16000', '-b:a', '32k', outFile]);
+      let err = '';
+      p.stderr.on('data', (d) => { err += d; });
+      p.on('error', reject);
+      p.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`Audio conversion failed: ${err.slice(-300)}`))));
+    });
+    return fs.readFileSync(outFile);
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
+  }
+}
+
+async function uploadToGemini(buffer, mimeType) {
+  const key = process.env.GEMINI_API_KEY;
+  const start = await fetch(`${API_BASE}/upload/v1beta/files`, {
+    method: 'POST',
+    headers: {
+      'x-goog-api-key': key,
+      'X-Goog-Upload-Protocol': 'resumable',
+      'X-Goog-Upload-Command': 'start',
+      'X-Goog-Upload-Header-Content-Length': String(buffer.length),
+      'X-Goog-Upload-Header-Content-Type': mimeType,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ file: { display_name: 'call-recording' } })
+  });
+  const uploadUrl = start.headers.get('x-goog-upload-url');
+  if (!start.ok || !uploadUrl) throw new Error(`Gemini upload failed (${start.status}): ${(await start.text()).slice(0, 300)}`);
+  const up = await fetch(uploadUrl, {
+    method: 'POST',
+    headers: { 'Content-Length': String(buffer.length), 'X-Goog-Upload-Offset': '0', 'X-Goog-Upload-Command': 'upload, finalize' },
+    body: buffer
+  });
+  const info = await up.json().catch(() => ({}));
+  let file = info.file;
+  if (!up.ok || !file?.uri) throw new Error(`Gemini upload failed (${up.status})`);
+  for (let i = 0; i < 20 && file.state === 'PROCESSING'; i++) {
+    await new Promise((r) => setTimeout(r, 3000));
+    const g = await fetch(`${API_BASE}/v1beta/${file.name}`, { headers: { 'x-goog-api-key': key } });
+    file = await g.json();
+  }
+  if (file.state && file.state !== 'ACTIVE') throw new Error(`Gemini could not process the audio (${file.state})`);
+  return file;
+}
+
+async function askGemini(buffer, mimeType) {
+  const key = process.env.GEMINI_API_KEY;
+  // Small files go inline; bigger ones through the Files API
+  const audioPart = buffer.length <= 15 * 1024 * 1024
+    ? { inline_data: { mime_type: mimeType, data: buffer.toString('base64') } }
+    : await uploadToGemini(buffer, mimeType).then((f) => ({ file_data: { mime_type: f.mimeType || mimeType, file_uri: f.uri } }));
+  const r = await fetch(`${API_BASE}/v1beta/models/${encodeURIComponent(model())}:generateContent`, {
+    method: 'POST',
+    headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: PROMPT }, audioPart] }],
+      generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA, temperature: 0.2, maxOutputTokens: 8192 }
+    })
+  });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const e = new Error(body?.error?.message || `Gemini request failed (${r.status})`);
+    e.status = r.status;
+    throw e;
+  }
+  const text = (body?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
+  if (!text) throw new Error(`Gemini returned no analysis (${body?.candidates?.[0]?.finishReason || body?.promptFeedback?.blockReason || 'empty'})`);
+  try { return JSON.parse(text); } catch (_) {
+    const m = text.match(/\{[\s\S]*\}/);
+    if (m) return JSON.parse(m[0]);
+    throw new Error('Gemini reply was not valid JSON');
+  }
+}
+
+const clamp = (n) => Math.max(0, Math.min(10, Math.round((Number(n) || 0) * 10) / 10));
+const strList = (a, max) => (Array.isArray(a) ? a.map((x) => String(x || '').trim()).filter(Boolean).slice(0, max) : []);
+
+function cleanResult(raw) {
+  const callType = ['counselling', 'follow_up', 'not_connected', 'wrong_number', 'other'].includes(raw.callType) ? raw.callType : 'other';
+  const scored = callType === 'counselling' || callType === 'follow_up';
+  return {
+    callType,
+    scored,
+    language: String(raw.language || '').slice(0, 60),
+    summary: String(raw.summary || '').slice(0, 2000),
+    score: scored ? clamp(raw.score) : null,
+    scores: Object.fromEntries(Object.keys(SCORE_AREAS).map((k) => [k, scored ? clamp(raw.scores?.[k]) : null])),
+    wentWell: strList(raw.wentWell, 4),
+    improve: strList(raw.improve, 5),
+    mistakes: strList(raw.mistakes, 14).filter((m) => MISTAKE_LABELS[m]),
+    candidate: {
+      interest: ['hot', 'warm', 'cold', 'unknown'].includes(raw.candidate?.interest) ? raw.candidate.interest : 'unknown',
+      objections: strList(raw.candidate?.objections, 10).filter((o) => OBJECTION_LABELS[o]),
+      notes: String(raw.candidate?.notes || '').slice(0, 600)
+    },
+    nextAction: String(raw.nextAction || '').slice(0, 400),
+    transcript: String(raw.transcript || '').slice(0, 12000)
+  };
+}
+
+// Analyse one recording now and save the result on it. Returns the saved `ai` object.
+export async function analyseRecording(recOrId, { force = false } = {}) {
+  if (!isCallAiConfigured()) throw new Error('AI call analysis is not set up — add GEMINI_API_KEY to the server environment.');
+  const id = recOrId?._id || recOrId;
+  // Claim it, so the background worker and a button click never run it twice
+  const claim = { _id: id, isDeleted: { $ne: true } };
+  if (!force) claim['ai.status'] = { $ne: 'processing' };
+  const rec = await CallRecording.findOneAndUpdate(
+    claim,
+    { $set: { 'ai.status': 'processing', 'ai.startedAt': new Date(), 'ai.error': '' }, $inc: { 'ai.attempts': 1 } },
+    { new: true }
+  );
+  if (!rec) throw new Error('Recording not found or already being analysed');
+  try {
+    let buffer = await loadAudio(rec);
+    let ext = extOf(rec);
+    let mime = NATIVE[ext];
+    if (!mime) { buffer = await toMp3(buffer, ext); ext = 'mp3'; mime = 'audio/mp3'; }
+    let raw;
+    try {
+      raw = await askGemini(buffer, mime);
+    } catch (e) {
+      // Some phones save .m4a / .mp4 audio Gemini won't take as-is: convert and retry once
+      if (e.status === 400 && mime === 'audio/mp4') { buffer = await toMp3(buffer, ext); raw = await askGemini(buffer, 'audio/mp3'); }
+      else throw e;
+    }
+    const ai = { ...cleanResult(raw), status: 'done', error: '', analyzedAt: new Date(), model: model(), attempts: rec.ai?.attempts || 1 };
+    await CallRecording.updateOne({ _id: rec._id }, { $set: { ai } });
+    return ai;
+  } catch (err) {
+    await CallRecording.updateOne({ _id: rec._id }, { $set: { 'ai.status': 'failed', 'ai.error': String(err.message || err).slice(0, 500) } });
+    throw err;
+  }
+}
+
+// ---- Background worker: analyses new recordings a few at a time --------------
+let running = false;
+async function runBatch() {
+  if (running || !isCallAiConfigured()) return;
+  running = true;
+  try {
+    const minSec = Number(process.env.AI_CALL_MIN_SECONDS || 20);
+    const since = process.env.AI_CALL_ANALYSIS_SINCE ? new Date(process.env.AI_CALL_ANALYSIS_SINCE) : new Date('2026-12-01');
+    const batch = Math.max(1, Math.min(10, Number(process.env.AI_CALL_BATCH || 3)));
+    // A run that crashed mid-way leaves 'processing' behind — free it after 15 min
+    await CallRecording.updateMany(
+      { 'ai.status': 'processing', 'ai.startedAt': { $lt: new Date(Date.now() - 15 * 60 * 1000) } },
+      { $set: { 'ai.status': 'failed', 'ai.error': 'Timed out' } }
+    );
+    // Too-short calls: mark skipped without spending on them
+    await CallRecording.updateMany(
+      { isDeleted: { $ne: true }, createdAt: { $gte: since }, 'ai.status': { $exists: false }, durationSeconds: { $gt: 0, $lt: minSec } },
+      { $set: { 'ai.status': 'skipped', 'ai.error': `Shorter than ${minSec}s` } }
+    );
+    const todo = await CallRecording.find({
+      isDeleted: { $ne: true },
+      createdAt: { $gte: since },
+      $or: [
+        { 'ai.status': { $exists: false } },
+        { 'ai.status': 'pending' },
+        { 'ai.status': 'failed', 'ai.attempts': { $lt: 3 }, 'ai.error': { $not: /not set up|need audio conversion|not found/i } }
+      ],
+      $and: [{ $or: [{ storageKey: { $nin: ['', null] } }, { audioUrl: { $regex: /^https?:\/\//i } }] }]
+    }).sort({ createdAt: -1 }).limit(batch).select('_id').lean();
+    for (const r of todo) {
+      try { await analyseRecording(r._id); } catch (e) { console.warn('[call-ai]', String(r._id), e.message); }
+    }
+  } catch (e) {
+    console.warn('[call-ai] batch error:', e.message);
+  } finally {
+    running = false;
+  }
+}
+
+export function startCallAnalysisWorker() {
+  if (String(process.env.AI_CALL_ANALYSIS || '').toLowerCase() === 'off') return;
+  if (!isCallAiConfigured()) { console.log('[call-ai] GEMINI_API_KEY not set — call analysis is off'); return; }
+  console.log(`[call-ai] automatic call analysis on (model ${model()})`);
+  setTimeout(runBatch, 30 * 1000);
+  setInterval(runBatch, 2 * 60 * 1000);
+}

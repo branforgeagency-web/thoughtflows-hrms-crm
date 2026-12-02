@@ -19,7 +19,8 @@ import {
   FileSpreadsheet,
   RefreshCw,
   HelpCircle,
-  Trash2
+  Trash2,
+  CalendarPlus
 } from 'lucide-react';
 import { COURSE_CATEGORIES } from '../constants/courses';
 import { QUALIFICATION_GROUPS } from '../constants/qualifications';
@@ -33,7 +34,7 @@ import {
   EXTRA_CATEGORIES
 } from '../constants/leadSources';
 import SearchableSelect from './SearchableSelect';
-import { createLeadsBulk } from '../services/api';
+import { createLeadsBulk, checkDuplicateStudent } from '../services/api';
 import { parseGoogleSheetOrCsv, downloadSampleGoogleSheetTemplate } from '../utils/csvParser';
 
 const CURRENT_YEAR = new Date().getFullYear();
@@ -44,7 +45,7 @@ export default function AddLeadModal(props) {
   return <AddLeadModalContent {...props} />;
 }
 
-function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initialMode = 'single', currentUser, assignableCounsellors = null }) {
+function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initialMode = 'single', currentUser, assignableCounsellors = null, onBookDemo = null }) {
   // Leadership desks pick the counsellor; a counsellor's own leads stay theirs
   const [assignTo, setAssignTo] = useState(currentUser?.name || '');
   useEffect(() => { if (isOpen) setAssignTo(currentUser?.name || ''); }, [isOpen, currentUser?.name]);
@@ -68,6 +69,43 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
   const [passoutYear, setPassoutYear] = useState('');
   const [interestedCourse, setInterestedCourse] = useState('AMCT Beginner (Classroom)');
   const [preferredBranch, setPreferredBranch] = useState(currentUser?.branch || 'Saravanampatti (CBE)');
+
+  // Live duplicate check on mobile / email: who already has this candidate
+  const [dupInfo, setDupInfo] = useState(null);
+  const [dupChecking, setDupChecking] = useState(false);
+  const [dupReason, setDupReason] = useState('');
+  const dupReasonRef = React.useRef(null);
+
+  useEffect(() => {
+    const digits = String(mobileNumber || '').replace(/\D/g, '').slice(-10);
+    const mail = String(email || '').trim().toLowerCase();
+    const mailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail);
+    if (digits.length < 10 && !mailOk) {
+      setDupInfo(null);
+      setDupChecking(false);
+      return undefined;
+    }
+    let cancelled = false;
+    setDupChecking(true);
+    const t = setTimeout(async () => {
+      try {
+        const params = {};
+        if (digits.length === 10) params.phone = digits;
+        if (mailOk) params.email = mail;
+        const res = await checkDuplicateStudent(params);
+        if (!cancelled) setDupInfo(res?.isDuplicate ? res : null);
+      } catch (_) {
+        if (!cancelled) setDupInfo(null);
+      } finally {
+        if (!cancelled) setDupChecking(false);
+      }
+    }, 450);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [mobileNumber, email]);
+
+  // A different matched record needs its own reason
+  const dupKey = dupInfo ? `${dupInfo.firstRegistrationMember?.name}|${dupInfo.firstRegistrationMember?.phone}|${dupInfo.firstRegistrationMember?.email}` : '';
+  useEffect(() => { setDupReason(''); }, [dupKey]);
 
   // Selected Category
   const [selectedCategory, setSelectedCategory] = useState('Fresh Graduate');
@@ -202,8 +240,15 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
 
   const currentSelectedSource = ALL_SOURCES.find(s => s.id === selectedSourceId) || TIER_D_SOURCES[8];
 
+  // Which footer button submitted the form: 'add' (just save) or 'demo' (save, then open Book Demo prefilled)
+  const submitIntentRef = React.useRef('add');
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    const submitter = e.nativeEvent && e.nativeEvent.submitter;
+    const intent = (submitter && submitter.dataset && submitter.dataset.intent) || submitIntentRef.current || 'add';
+    submitIntentRef.current = 'add';
+    const wantsDemo = intent === 'demo' && typeof onBookDemo === 'function';
     if (!fullName.trim()) {
       showToast('Please enter candidate full name');
       return;
@@ -215,6 +260,12 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
 
     if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       showToast("Please enter a valid email address");
+      return;
+    }
+
+    if (dupInfo && !dupReason.trim()) {
+      showToast('This candidate is already registered — enter a reason to add again');
+      if (dupReasonRef.current) { dupReasonRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' }); dupReasonRef.current.focus(); }
       return;
     }
 
@@ -239,6 +290,7 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
       sourceBadge: currentSelectedSource.badge,
       category: selectedCategory,
       ...(assignableCounsellors && assignTo ? { counselorAssigned: assignTo, allocatedTo: assignTo } : {}),
+      ...(dupInfo && dupReason.trim() ? { duplicateReason: dupReason.trim() } : {}),
       createdAt: new Date().toISOString()
     };
 
@@ -246,16 +298,36 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
       try {
         setSubmitError(null);
         await onAddLead(newLead);
+        if (wantsDemo) {
+          // Hand the enquiry details straight to the Book Demo form
+          onClose();
+          onBookDemo(newLead);
+          return;
+        }
         showToast(`✓ Lead ${newLead.name} successfully added to dashboard!`);
         setTimeout(() => {
           onClose();
         }, 500);
       } catch (err) {
-        const msg = err?.response?.data?.error || err.message || 'Failed to add lead';
+        const data = err?.response?.data;
+        // Server found a duplicate the live check missed: show it and ask for the reason
+        if (data?.requiresReason && data?.duplicate) {
+          setDupInfo(data.duplicate);
+          setSubmitError(null);
+          showToast('Already registered — enter a reason to add again');
+          setTimeout(() => { if (dupReasonRef.current) { dupReasonRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' }); dupReasonRef.current.focus(); } }, 100);
+          return;
+        }
+        const msg = data?.error || err.message || 'Failed to add lead';
         setSubmitError(msg);
         showToast(`⚠ ${msg}`);
       }
     } else {
+      if (wantsDemo) {
+        onClose();
+        onBookDemo(newLead);
+        return;
+      }
       showToast(`✓ Lead ${newLead.name} successfully added to dashboard!`);
       setTimeout(() => {
         onClose();
@@ -578,6 +650,64 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
                 </div>
               </div>
 
+              {/* Duplicate warning + reason */}
+              {dupChecking && !dupInfo && (
+                <div className="text-[11px] text-slate-400 font-mono -mt-1">Checking if this candidate is already registered…</div>
+              )}
+              {dupInfo && (() => {
+                const m = dupInfo.firstRegistrationMember || {};
+                const f = dupInfo.duplicateFields || {};
+                const hr = m.lastContactedHr && m.lastContactedHr !== 'Not Assigned' ? m.lastContactedHr : '';
+                const isMe = hr && currentUser?.name && hr.trim().toLowerCase() === String(currentUser.name).trim().toLowerCase();
+                const fmt = (d) => { try { return d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : ''; } catch (_) { return ''; } };
+                const what = f.both ? 'mobile number and email' : f.phone ? 'mobile number' : 'email';
+                return (
+                  <div className="p-4 rounded-2xl border-2 border-amber-300 bg-amber-50 space-y-3">
+                    <div className="flex items-start gap-3">
+                      <div className="w-7 h-7 rounded-lg bg-amber-500 text-white flex items-center justify-center flex-shrink-0">
+                        <AlertTriangle className="w-4 h-4" />
+                      </div>
+                      <div className="text-xs space-y-1 flex-1">
+                        <div className="font-extrabold text-amber-900 uppercase tracking-wide text-[11px]">
+                          Duplicate {what} — already registered
+                        </div>
+                        <div className="text-amber-950 font-semibold">
+                          {m.name || 'Candidate'}
+                          {m.studentId ? ` · ID ${m.studentId}` : ''}
+                          {m.type ? ` · ${m.type}` : ''}
+                        </div>
+                        <div className="text-amber-900">
+                          {[m.course, m.branch && `${m.branch} branch`, m.registeredAt && `added ${fmt(m.registeredAt)}`].filter(Boolean).join(' · ')}
+                        </div>
+                        <div className="text-amber-950">
+                          {hr ? (
+                            <>Already contacted by HR: <strong>{hr}{isMe ? ' (you)' : ''}</strong>{m.contactType ? ` · ${m.contactType}` : ''}{m.contactDate ? ` · ${fmt(m.contactDate)}` : ''}</>
+                          ) : (
+                            <>Not assigned to any HR yet</>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[10.5px] font-bold font-mono tracking-wider text-amber-800 uppercase mb-1.5">
+                        Reason for adding again *
+                      </label>
+                      <textarea
+                        ref={dupReasonRef}
+                        rows={2}
+                        value={dupReason}
+                        onChange={(e) => setDupReason(e.target.value)}
+                        placeholder="e.g. Candidate called again for a different course / previous HR left / re-enquiry after 6 months"
+                        className="w-full bg-white border border-amber-300 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 outline-none focus:border-amber-500 transition-all"
+                      />
+                      <p className="text-[10px] text-amber-700 mt-1">
+                        {dupReason.trim() ? 'Reason noted — you can submit this enquiry.' : 'You can submit only after entering a reason.'}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Row 3: Student Email */}
               <div>
                 <label className="block text-[10.5px] font-bold font-mono tracking-wider text-slate-400 uppercase mb-1.5">
@@ -833,13 +963,29 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
               <span className="text-teal-700 font-semibold">{selectedCategory}</span>
             </div>
 
-            <button
-              type="submit"
-              className="bg-[#0e6977] hover:bg-[#0a4f5a] text-white font-bold text-xs sm:text-sm px-6 py-3 rounded-xl shadow-md transition-all active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <span>Add Enquiry to Dashboard</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              {typeof onBookDemo === 'function' && (
+                <button
+                  type="submit"
+                  data-intent="demo"
+                  onClick={() => { submitIntentRef.current = 'demo'; }}
+                  title="Save this enquiry and open Book Demo with these details filled in"
+                  className="bg-white border-2 border-[#0e6977] text-[#0e6977] hover:bg-teal-50 font-bold text-xs sm:text-sm px-5 py-2.5 rounded-xl shadow-sm transition-all active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <CalendarPlus className="w-4 h-4" />
+                  <span>Save &amp; Book Demo</span>
+                </button>
+              )}
+              <button
+                type="submit"
+                data-intent="add"
+                onClick={() => { submitIntentRef.current = 'add'; }}
+                className="bg-[#0e6977] hover:bg-[#0a4f5a] text-white font-bold text-xs sm:text-sm px-6 py-3 rounded-xl shadow-md transition-all active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <span>Add Enquiry to Dashboard</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         </form>
         ) : (

@@ -19,13 +19,15 @@ import {
   UploadCloud,
   Loader2
 } from 'lucide-react';
-import { getRecordings, deleteRecording, onDataUpdate, recordingUrl, downloadRecordingAudio, syncEdesyRecordings, getStudents, getLeads } from '../services/api';
+import { getRecordings, deleteRecording, onDataUpdate, recordingUrl, downloadRecordingAudio, syncEdesyRecordings, getStudents, getLeads, analyseRecordingAi } from '../services/api';
+import CallAiReportModal, { AiScoreBadge } from './CallAiReportModal';
+import CallQualityReport from './CallQualityReport';
 import RecordingAudio from './RecordingAudio';
 import PhoneRecordingSync from './PhoneRecordingSync';
 import UploadStudentRecordingModal from './UploadStudentRecordingModal';
 import PaginationBar from './PaginationBar';
 
-export default function HrCallRecordingsTable({ currentUser, students = [], allStudents = [], leads = [], viewAll = false, scopeNames = null }) {
+export default function HrCallRecordingsTable({ currentUser, students = [], allStudents = [], leads = [], viewAll = false, scopeNames = null, aiReportMode = 'team' }) {
   useFileToken(); // keeps file links (downloads / audio) signed with a fresh short-lived token
   const [recordings, setRecordings] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -40,6 +42,21 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
   const [internalStudents, setInternalStudents] = useState([]);
   const [internalLeads, setInternalLeads] = useState([]);
   const [downloadingId, setDownloadingId] = useState(null);
+  // AI call analysis
+  const [aiReportId, setAiReportId] = useState(null);
+  const [analysingId, setAnalysingId] = useState(null);
+  const runAnalysis = async (rec) => {
+    setAnalysingId(rec._id);
+    try {
+      const res = await analyseRecordingAi(rec._id);
+      setRecordings((prev) => prev.map((r) => (r._id === rec._id ? { ...r, ai: res.ai } : r)));
+      setAiReportId(rec._id);
+    } catch (err) {
+      showToast('AI analysis failed: ' + (err?.response?.data?.error || err.message));
+    } finally {
+      setAnalysingId(null);
+    }
+  };
 
   const showToast = (msg) => {
     setToastMsg(msg);
@@ -266,6 +283,9 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
         <PhoneRecordingSync isOpen={showPhoneSync} onClose={() => setShowPhoneSync(false)} onDone={loadRecordings} />
       </div>
 
+      {/* AI call quality: own feedback for an HR, HR-wise report for leadership */}
+      <CallQualityReport mode={aiReportMode} />
+
       {/* Metric Cards Summary */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
         <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-xs border-l-4 border-l-[#0e6977] flex flex-col justify-between">
@@ -383,6 +403,7 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
                   <th className="py-3 px-4">DATE & TIME</th>
                   <th className="py-3 px-4">DURATION</th>
                   <th className="py-3 px-4">OUTCOME</th>
+                  <th className="py-3 px-4">AI REVIEW</th>
                   <th className="py-3 px-4 min-w-[280px]">AUDIO RECORDING (PLAY)</th>
                   <th className="py-3 px-4 text-center">ACTIONS</th>
                 </tr>
@@ -449,6 +470,16 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
                       <span className={`text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-lg border ${getBadgeStyle(rec.outcome)}`}>
                         {rec.outcome || 'Logged'}
                       </span>
+                    </td>
+
+                    {/* AI review */}
+                    <td className="py-3.5 px-4 whitespace-nowrap">
+                      <AiScoreBadge
+                        ai={rec.ai}
+                        analysing={analysingId === rec._id}
+                        onClick={() => setAiReportId(rec._id)}
+                        onAnalyse={(rec.audioUrl || rec.storageKey) ? () => runAnalysis(rec) : null}
+                      />
                     </td>
 
                     {/* Audio Player (Inline) */}
@@ -529,6 +560,13 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
         onPageChange={(nextPage) => setPage(nextPage)}
         onLimitChange={(n) => { setPage(1); setPageLimit(n); }}
       />
+      {aiReportId && (
+        <CallAiReportModal
+          recordingId={aiReportId}
+          onClose={() => setAiReportId(null)}
+          onUpdated={(ai) => setRecordings((prev) => prev.map((r) => (r._id === aiReportId ? { ...r, ai } : r)))}
+        />
+      )}
     </div>
   );
 }

@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Users, Search, ChevronLeft, ChevronRight, Phone, Monitor, GraduationCap, AlertTriangle, PhoneCall, Clock, Calendar } from 'lucide-react';
-import { getHrStaffAttendance, getTeam, onDataUpdate } from '../services/api';
+import { getHrStaffAttendance, getTeam, getLeads, onDataUpdate } from '../services/api';
 import { localDateKey } from '../utils/dateUtils';
 import { matchesHrOwnerName } from '../utils/hrNameMatch';
+import CallQualityReport from './CallQualityReport';
+import CallAiReportModal, { AiScoreBadge } from './CallAiReportModal';
 
 // HR-wise breakdown for HR Team Lead, Branch Head & HR Department Head.
 // Works on the records the HR dashboard already loaded for that desk's scope,
@@ -183,10 +185,10 @@ export default function HrTeamDataSection({
   }), { totalLeads: 0, newToday: 0, overdue: 0, demosBooked: 0, admissionsMonth: 0, feesMonth: 0, callsToday: 0 }), [visible]);
 
   const current = selected ? rows.find((r) => r.name === selected) : null;
-  if (current) return <HrDrillDown row={current} todayKey={todayKey} onBack={() => setSelected(null)} />;
+  if (current) return <HrDrillDown row={current} todayKey={todayKey} leadParams={scopeKind === 'branch' && branch ? { branch } : {}} onBack={() => setSelected(null)} />;
 
   const COLS = [
-    { key: 'totalLeads', label: 'Leads' },
+    { key: 'totalLeads', label: 'Enquiries' },
     { key: 'newToday', label: 'New Today' },
     { key: 'dueToday', label: 'F/U Today' },
     { key: 'overdue', label: 'Overdue' },
@@ -224,7 +226,7 @@ export default function HrTeamDataSection({
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 mt-4">
-          <Tile label="Total Leads" value={totals.totalLeads} />
+          <Tile label="Total Enquiries" value={totals.totalLeads} />
           <Tile label="New Today" value={totals.newToday} tone="text-sky-600" />
           <Tile label="Overdue F/U" value={totals.overdue} tone={totals.overdue ? 'text-rose-600' : 'text-emerald-600'} />
           <Tile label="Calls Today" value={totals.callsToday} tone="text-teal-600" />
@@ -234,7 +236,7 @@ export default function HrTeamDataSection({
         </div>
         {unassignedLeads > 0 && (
           <p className="mt-3 text-[11px] font-semibold text-amber-700 flex items-center gap-1.5">
-            <AlertTriangle className="w-3.5 h-3.5" /> {unassignedLeads} lead{unassignedLeads === 1 ? '' : 's'} not allocated to any HR yet
+            <AlertTriangle className="w-3.5 h-3.5" /> {unassignedLeads} enquir{unassignedLeads === 1 ? 'y' : 'ies'} not allocated to any HR yet
           </p>
         )}
       </div>
@@ -320,6 +322,9 @@ export default function HrTeamDataSection({
           </tbody>
         </table>
       </div>
+
+      {/* AI call quality, HR-wise (same scope as this desk — enforced by the server) */}
+      <CallQualityReport mode="team" />
     </div>
   );
 }
@@ -333,19 +338,58 @@ function Tile({ label, value, tone = 'text-slate-900' }) {
   );
 }
 
-function HrDrillDown({ row, todayKey, onBack }) {
+function HrDrillDown({ row, todayKey, leadParams = {}, onBack }) {
   const [tab, setTab] = useState('followups');
-  const followups = row.leads
+  const [aiReportId, setAiReportId] = useState(null);
+
+  // The desk only keeps a small first page of enquiries in memory, so the HR's
+  // page fetches every enquiry of this HR from the server (same scope as the
+  // counts on the cards).
+  const [allLeads, setAllLeads] = useState(null);
+  const [leadsLoading, setLeadsLoading] = useState(true);
+  const [leadsError, setLeadsError] = useState('');
+  const paramsKey = JSON.stringify(leadParams || {});
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      setLeadsLoading(true);
+      setLeadsError('');
+      getLeads({ ...(leadParams || {}), counselor: row.name })
+        .then((res) => {
+          if (cancelled) return;
+          const list = Array.isArray(res) ? res : (Array.isArray(res?.leads) ? res.leads : []);
+          setAllLeads(list);
+        })
+        .catch((err) => { if (!cancelled) setLeadsError(err?.response?.data?.error || err.message || 'Could not load enquiries'); })
+        .finally(() => { if (!cancelled) setLeadsLoading(false); });
+    };
+    load();
+    const unsub = onDataUpdate((entity) => { if (entity === 'leads') load(); });
+    return () => { cancelled = true; unsub(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [row.name, paramsKey]);
+
+  const leadList = allLeads || row.leads;
+  const followups = leadList
     .filter(isOpenLead)
     .sort((a, b) => String(a.followUpDate || '9999').localeCompare(String(b.followUpDate || '9999')));
   const TABS = [
-    { key: 'followups', label: `Follow-ups (${followups.length})`, icon: Phone },
-    { key: 'leads', label: `All Leads (${row.leads.length})`, icon: Users },
+    { key: 'followups', label: `Follow-ups (${allLeads || !leadsLoading ? followups.length : '…'})`, icon: Phone },
+    { key: 'leads', label: `All Enquiries (${allLeads ? allLeads.length : (leadsLoading ? '…' : row.leads.length)})`, icon: Users },
     { key: 'demos', label: `Demos (${row.demos.length})`, icon: Monitor },
     { key: 'admissions', label: `Admissions (${row.students.length})`, icon: GraduationCap },
     { key: 'calls', label: `Calls (${row.calls.length})`, icon: PhoneCall },
     { key: 'attendance', label: `Attendance & Leaves (${(row.myLeaves || []).length})`, icon: Calendar }
   ];
+  // Paging for the enquiry tables: 10 rows by default, 25 / 50 on demand
+  const [pageSize, setPageSize] = useState(10);
+  const [page, setPage] = useState(1);
+  useEffect(() => { setPage(1); }, [tab, pageSize, allLeads]);
+  const tableLeads = tab === 'followups' ? followups : leadList;
+  const totalPages = Math.max(1, Math.ceil(tableLeads.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pageLeads = tableLeads.slice((safePage - 1) * pageSize, safePage * pageSize);
+
   const att = row.todayAttendance;
   const fmt = (v) => {
     const k = dayKey(v);
@@ -394,7 +438,7 @@ function HrDrillDown({ row, todayKey, onBack }) {
           </div>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3 mt-4">
-          <Tile label="Leads" value={row.totalLeads} />
+          <Tile label="Enquiries" value={row.totalLeads} />
           <Tile label="New Today" value={row.newToday} tone="text-sky-600" />
           <Tile label="F/U Today" value={row.dueToday} tone="text-amber-600" />
           <Tile label="Overdue" value={row.overdue} tone={row.overdue ? 'text-rose-600' : 'text-emerald-600'} />
@@ -417,10 +461,16 @@ function HrDrillDown({ row, todayKey, onBack }) {
       </div>
 
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-x-auto">
+        {(tab === 'followups' || tab === 'leads') && leadsLoading && !allLeads && (
+          <div className="px-4 py-3 text-[11px] text-slate-500 font-semibold border-b border-slate-100">Loading all enquiries of {row.name}…</div>
+        )}
+        {(tab === 'followups' || tab === 'leads') && leadsError && (
+          <div className="px-4 py-3 text-[11px] text-rose-600 font-semibold border-b border-slate-100">{leadsError}</div>
+        )}
         {(tab === 'followups' || tab === 'leads') && (
           <Table
-            head={['Lead', 'Phone', 'Course', 'Branch', 'Stage', 'Enquiry Date', 'Last Contacted', 'Follow-up', 'Added On']}
-            rows={(tab === 'followups' ? followups : row.leads).map((l) => [
+            head={['Enquiry', 'Phone', 'Course', 'Branch', 'Stage', 'Enquiry Date', 'Last Contacted', 'Follow-up', 'Added On']}
+            rows={pageLeads.map((l) => [
               l.fullName || l.name || '—',
               l.phone || '—',
               l.course || '—',
@@ -431,8 +481,26 @@ function HrDrillDown({ row, todayKey, onBack }) {
               <span className={l.followUpDate && l.followUpDate < todayKey && isOpenLead(l) ? 'text-rose-600 font-bold' : l.followUpDate === todayKey ? 'text-amber-600 font-bold' : (l.followUpDate ? '' : 'text-slate-400')}>{l.followUpDate ? `${fmt(l.followUpDate)}${l.followUpTime ? `, ${fmtTime(l.followUpTime)}` : ''}` : 'Not set'}</span>,
               fmtDateTime(l.createdAt)
             ])}
-            empty="No leads"
+            empty={leadsLoading && !allLeads ? 'Loading…' : 'No enquiries'}
           />
+        )}
+        {(tab === 'followups' || tab === 'leads') && tableLeads.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-slate-100 text-xs">
+            <div className="flex items-center gap-2 text-slate-500">
+              <span>Rows per page</span>
+              <select value={pageSize} onChange={(e) => setPageSize(Number(e.target.value))} className="px-2 py-1 border border-slate-200 rounded-lg bg-white font-semibold text-slate-700">
+                {[10, 25, 50].map((n) => <option key={n} value={n}>{n}</option>)}
+              </select>
+              <span>
+                {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, tableLeads.length)} of {tableLeads.length}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button disabled={safePage <= 1} onClick={() => setPage(safePage - 1)} className="p-1.5 rounded-lg border border-slate-200 bg-white disabled:opacity-40 cursor-pointer"><ChevronLeft className="w-3.5 h-3.5" /></button>
+              <span className="font-semibold text-slate-600">Page {safePage} of {totalPages}</span>
+              <button disabled={safePage >= totalPages} onClick={() => setPage(safePage + 1)} className="p-1.5 rounded-lg border border-slate-200 bg-white disabled:opacity-40 cursor-pointer"><ChevronRight className="w-3.5 h-3.5" /></button>
+            </div>
+          </div>
         )}
         {tab === 'demos' && (
           <Table
@@ -454,12 +522,18 @@ function HrDrillDown({ row, todayKey, onBack }) {
           />
         )}
         {tab === 'calls' && (
+          <div className="p-4 border-b border-slate-100">
+            <CallQualityReport mode="self" counselor={row.name} title={`${row.name} — Call Feedback (AI)`} />
+          </div>
+        )}
+        {tab === 'calls' && (
           <Table
-            head={['Lead', 'Phone', 'Outcome', 'Date', 'Notes']}
-            rows={row.calls.map((r) => [r.leadName || '—', r.leadPhone || '—', r.outcome || '—', fmt(r.createdAt), r.notes || '—'])}
+            head={['Enquiry', 'Phone', 'Outcome', 'AI Review', 'Date', 'Notes']}
+            rows={row.calls.map((r) => [r.leadName || '—', r.leadPhone || '—', r.outcome || '—', <AiScoreBadge ai={r.ai} onClick={() => setAiReportId(r._id)} />, fmt(r.createdAt), r.notes || '—'])}
             empty="No call recordings"
           />
         )}
+        {aiReportId && <CallAiReportModal recordingId={aiReportId} onClose={() => setAiReportId(null)} />}
         {tab === 'attendance' && (
           <Table
             head={['Leave Type', 'From – To', 'Details / Reason', 'Status', 'Reviewed By']}

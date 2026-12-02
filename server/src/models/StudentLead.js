@@ -189,6 +189,16 @@ const studentLeadSchema = new mongoose.Schema({
     type: String, // 'single' (Add Lead form — branch chosen on purpose) | 'bulk'
     default: ''
   },
+  // Re-added even though the mobile/email was already registered: the HR's reason
+  // and a snapshot of the record it duplicated (who had it, when).
+  duplicateReason: {
+    type: String,
+    default: ''
+  },
+  duplicateOf: {
+    type: mongoose.Schema.Types.Mixed,
+    default: null
+  },
   spokenBy: {
     type: String,
     default: ''

@@ -886,6 +886,23 @@ export const getRecordings = async (params) => {
   return res.data;
 };
 
+// AI call analysis (Gemini): run / re-run one call, read one call's report, HR-wise report
+export const analyseRecordingAi = async (id) => {
+  const res = await api.post(`/recordings/${id}/analyse`, {}, { timeout: 180000 });
+  notifyDataUpdate('recordings');
+  return res.data;
+};
+
+export const getRecordingAi = async (id) => {
+  const res = await api.get(`/recordings/${id}/ai`);
+  return res.data;
+};
+
+export const getCallAiReport = async (params) => {
+  const res = await api.get('/recordings/ai-report', { params });
+  return res.data;
+};
+
 // All recording audio lives in AWS S3. The upload components send a storage key
 // directly, so this is only a safety net for any caller still passing raw
 // base64: it uploads to the bucket and swaps in the key. There is no fallback —
