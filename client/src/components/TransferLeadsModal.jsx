@@ -119,7 +119,7 @@ export default function TransferLeadsModal({ isOpen, onClose, initialFrom = '', 
                     <option value="">— Select HR —</option>
                     {opts.hrs.map((h) => (
                       <option key={h.name} value={h.name}>
-                        {h.status === 'Relieved' ? '⛔ ' : ''}{h.name}{h.spellings?.length ? ` (+${h.spellings.length} spelling${h.spellings.length === 1 ? '' : 's'})` : ''}{h.branch ? ` · ${h.branch}` : ''} — {h.open} pending / {h.total} total{h.status === 'Relieved' ? ' (Relieved)' : h.status === 'Not a user' ? ' (no login account)' : ''}
+                        {h.status === 'Relieved' ? '⛔ ' : ''}{h.name}{h.spellings?.length ? ` (+${h.spellings.length} spelling${h.spellings.length === 1 ? '' : 's'})` : ''}{h.branch ? ` · ${h.branch}` : ''} — {h.open} pending / {h.total} total{h.status === 'Relieved' ? ' (Relieved)' : h.status === 'Not a user' ? (h.branchOnly ? ' (login deleted · this branch\'s enquiries)' : ' (no login account)') : ''}
                       </option>
                     ))}
                   </select>

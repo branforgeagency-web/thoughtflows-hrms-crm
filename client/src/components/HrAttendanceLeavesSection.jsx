@@ -676,9 +676,10 @@ export default function HrAttendanceLeavesSection({
                             type="button"
                             disabled={Boolean(decidingId)}
                             onClick={() => handleLeaveDecision(leave._id, 'pending')}
-                            className="px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                            title={leave.status === 'approved' ? 'Approved by mistake? Move it back to pending, then Approve or Reject again' : 'Move it back to pending to decide again'}
+                            className={`px-2 py-1 rounded-lg border text-[11px] font-semibold disabled:opacity-50 ${leave.status === 'approved' ? 'border-amber-300 text-amber-700 hover:bg-amber-50' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}
                           >
-                            Reopen
+                            {leave.status === 'approved' ? '↶ Undo approval' : 'Reopen'}
                           </button>
                         )}
                       </td>

@@ -6598,7 +6598,7 @@ async function leadTransferScope(req) {
       branchHrNames(branch),
       User.find({ $and: [HR_STAFF, { status: RELIEVED_RX }, { branch: bRx }] }).select('name').lean()
     ]);
-    return { kind: 'branch', label: `${branch} branch`, names: [...new Set([...active, ...relieved.map((u) => u.name)])] };
+    return { kind: 'branch', label: `${branch} branch`, branch, branchRx: bRx, names: [...new Set([...active, ...relieved.map((u) => u.name)])] };
   }
   if (isHrTeamLeadUser(req)) {
     const team = (await hrTeamScopeNames(req)) || [];
@@ -6673,6 +6673,16 @@ async function nameSpellings(name, sources) {
   return [...out];
 }
 const LEAD_NAME_SOURCES = [[StudentLead, 'counselorAssigned'], [StudentLead, 'allocatedTo']];
+// Enquiries of this branch (lead's branch, or added from this branch)
+const branchLeadCond = (rx) => ({ $or: [{ branch: rx }, { location: rx }, { addedByBranch: rx }] });
+// Branch Head: an HR whose login was deleted ("no login account") is still theirs
+// when that name's enquiries belong to their branch — only those enquiries count.
+async function orphanInBranch(scope, name) {
+  if (scope?.kind !== 'branch' || !scope.branchRx) return false;
+  const findUser = await staffMatcher();
+  if (findUser(name)) return false;
+  return Boolean(await StudentLead.exists({ $and: [leadOwnedBy(name), branchLeadCond(scope.branchRx)] }));
+}
 
 // Who can be moved from (incl. relieved HRs, with their enquiry counts) and to (active HRs).
 // Different spellings of one person ("arunashree", "Aruna Shree") are one row.
@@ -6709,14 +6719,33 @@ router.get('/leads/transfer/options', async (req, res) => {
       g.total += r.total; g.open += r.open;
       groups.set(k, g);
     }
+    // Branch Head: names with no login (deleted users) on this branch's enquiries
+    if (scope.kind === 'branch' && scope.branchRx) {
+      const orphanAgg = await StudentLead.aggregate([
+        { $match: branchLeadCond(scope.branchRx) },
+        { $project: { owner, open: { $cond: [{ $and: [{ $not: [{ $in: ['$stage', ['admitted', 'closed']] }] }, { $in: [{ $ifNull: ['$admittedStudentId', ''] }, ['']] }] }, 1, 0] } } },
+        { $group: { _id: '$owner', total: { $sum: 1 }, open: { $sum: '$open' } } }
+      ]);
+      for (const r of orphanAgg) {
+        const raw = String(r._id || '').trim();
+        if (!raw || findUser(raw)) continue;
+        const k = `c:${compactName(raw)}`;
+        const g = groups.get(k) || { name: raw, user: null, spellings: new Set(), total: 0, open: 0, branchOnly: true };
+        if (!g.branchOnly) continue; // already counted in full
+        g.spellings.add(raw);
+        g.total += r.total; g.open += r.open;
+        groups.set(k, g);
+      }
+    }
     const hrs = [...groups.values()].map((g) => ({
       name: g.name,
       // Other ways this name is written on enquiries (shown so they can be fixed)
       spellings: [...g.spellings].filter((x) => x !== g.name),
       total: g.total,
       open: g.open,
-      branch: g.user?.branch || '',
-      status: g.user && RELIEVED_RX.test(g.user.status || '') ? 'Relieved' : (g.user ? 'Active' : 'Not a user')
+      branch: g.user?.branch || (g.branchOnly ? scope.branch : ''),
+      status: g.user && RELIEVED_RX.test(g.user.status || '') ? 'Relieved' : (g.user ? 'Active' : 'Not a user'),
+      branchOnly: Boolean(g.branchOnly)
     })).sort((a, b) => (a.status === 'Relieved' ? -1 : 0) - (b.status === 'Relieved' ? -1 : 0) || b.open - a.open);
     // Targets: active HR staff in scope
     const activeUsers = users.filter((u) => u.name && !RELIEVED_RX.test(u.status || '') && !isDeptHeadRole(u.role)
@@ -6739,9 +6768,13 @@ router.get('/leads/transfer/preview', async (req, res) => {
     const scope = await leadTransferScope(req);
     if (!scope) return res.status(403).json({ error: 'Not allowed' });
     const from = String(req.query.from || '').trim();
-    if (!from || !inScope(scope, from)) return res.status(403).json({ error: `You can only transfer enquiries of HRs in ${scope.label}.` });
+    const orphan = from && !inScope(scope, from) && await orphanInBranch(scope, from);
+    if (!from || (!inScope(scope, from) && !orphan)) return res.status(403).json({ error: `You can only transfer enquiries of HRs in ${scope.label}.` });
     const spellings = await nameSpellings(from, LEAD_NAME_SOURCES);
-    const q = req.query.mode === 'all' ? leadOwnedByAny(spellings) : { $and: [leadOwnedByAny(spellings), OPEN_LEAD] };
+    const conds = [leadOwnedByAny(spellings)];
+    if (req.query.mode !== 'all') conds.push(OPEN_LEAD);
+    if (orphan) conds.push(branchLeadCond(scope.branchRx));
+    const q = { $and: conds };
     const [leads, total] = await Promise.all([
       StudentLead.find(q).select('fullName phone course branch stage followUpDate enquiryDate createdAt').sort({ followUpDate: 1, createdAt: -1 }).limit(2000).lean(),
       StudentLead.countDocuments(q)
@@ -6763,13 +6796,16 @@ router.post('/leads/transfer', async (req, res) => {
     const reason = String(req.body?.reason || '').trim().slice(0, 500);
     if (!from || !to) return res.status(400).json({ error: 'Choose both HRs.' });
     if (compactName(from) === compactName(to)) return res.status(400).json({ error: 'Choose a different HR to move the enquiries to (to fix how a name is spelled, use "Fix spelling everywhere").' });
-    if (!inScope(scope, from) || !inScope(scope, to)) return res.status(403).json({ error: `You can only move enquiries between HRs in ${scope.label}.` });
+    const orphan = !inScope(scope, from) && await orphanInBranch(scope, from);
+    if ((!inScope(scope, from) && !orphan) || !inScope(scope, to)) return res.status(403).json({ error: `You can only move enquiries between HRs in ${scope.label}.` });
     const toUser = await User.findOne({ $and: [HR_STAFF, { name: exactNameRx(to) }] }).select('name status').lean();
     if (toUser && RELIEVED_RX.test(toUser.status || '')) return res.status(400).json({ error: `${toUser.name} is relieved — choose an active HR.` });
     const toName = toUser?.name || to;
     const spellings = await nameSpellings(from, LEAD_NAME_SOURCES);
 
     const conds = [leadOwnedByAny(spellings)];
+    // Deleted user: only this branch's enquiries under that name
+    if (orphan) conds.push(branchLeadCond(scope.branchRx));
     if (mode === 'open') conds.push(OPEN_LEAD);
     if (mode === 'selected') {
       const ids = (Array.isArray(req.body?.leadIds) ? req.body.leadIds : []).filter((id) => mongoose.isValidObjectId(id));
