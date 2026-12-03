@@ -8,7 +8,7 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import Department from '../models/Department.js';
 import Branch from '../models/Branch.js';
-import User from '../models/User.js';
+import User, { userDataVersion } from '../models/User.js';
 import StudentLead from '../models/StudentLead.js';
 import Student from '../models/Student.js';
 import Demo from '../models/Demo.js';
@@ -9997,9 +9997,19 @@ router.post('/admin/audit-logs', async (req, res) => {
   }
 });
 
+// Admin → User Accounts. Only the columns the table shows, and the list is kept in
+// memory until any user changes (see userDataVersion) or 2 minutes pass.
+let adminUsersCache = null; // { version, at, data }
 router.get('/admin/users', async (req, res) => {
   try {
-    let users = await User.find().sort({ createdAt: -1 }).lean();
+    const version = userDataVersion();
+    if (adminUsersCache && adminUsersCache.version === version && Date.now() - adminUsersCache.at < 2 * 60000) {
+      return res.json(adminUsersCache.data);
+    }
+    const users = await User.find()
+      .select('name username email password phone role department branch status lastLogin avatarBg managerName createdAt')
+      .sort({ createdAt: -1 })
+      .lean();
     const formatted = users.map(u => ({
       id: u._id.toString(),
       _id: u._id.toString(),
@@ -10017,6 +10027,7 @@ router.get('/admin/users', async (req, res) => {
       avatarBg: u.avatarBg || 'bg-indigo-600',
       managerName: u.managerName || ''
     }));
+    adminUsersCache = { version, at: Date.now(), data: formatted };
     res.json(formatted);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -19265,15 +19276,31 @@ router.get('/question-bank/meta', async (req, res) => {
     if (!staffOnly(req, res)) return;
     await ensureBankMigrated();
     if (!bankMetaCache || Date.now() - bankMetaCache.at > 5 * 60000) {
-      const [subjects, languages, counts] = await Promise.all([
+      const one = (cond) => ({ $sum: { $cond: [cond, 1, 0] } });
+      const [subjects, languages, counts, topicGroups] = await Promise.all([
         BankQuestion.aggregate([{ $group: { _id: '$subject', topics: { $addToSet: '$topic' } } }]),
         BankQuestion.distinct('language'),
-        BankQuestion.aggregate([{ $group: { _id: { $cond: [{ $eq: ['$testId', ''] }, 'bank', 'test'] }, n: { $sum: 1 } } }])
+        BankQuestion.aggregate([{ $group: { _id: { $cond: [{ $eq: ['$testId', ''] }, 'bank', 'test'] }, n: { $sum: 1 } } }]),
+        // Question Bank topic cards: questions per topic (e.g. DIGESTIVE SYSTEM · 120)
+        BankQuestion.aggregate([{ $group: {
+          _id: { $ifNull: ['$topic', ''] },
+          count: { $sum: 1 },
+          subjects: { $addToSet: '$subject' },
+          easy: one({ $eq: ['$difficulty', 'Easy'] }),
+          medium: one({ $eq: ['$difficulty', 'Medium'] }),
+          hard: one({ $eq: ['$difficulty', 'Hard'] }),
+          reported: one({ $gt: ['$reportCount', 0] }),
+          inTests: one({ $and: [{ $ne: ['$testId', ''] }, { $ne: ['$testId', null] }] }),
+          updatedAt: { $max: '$updatedAt' }
+        } }])
       ]);
       const subjectMap = {};
       subjects.forEach((g) => { if (g._id) subjectMap[g._id] = (g.topics || []).filter(Boolean).sort(); });
       const c = Object.fromEntries(counts.map((x) => [x._id, x.n]));
-      bankMetaCache = { at: Date.now(), data: { subjects: subjectMap, languages: [...new Set(['English', ...languages.filter(Boolean)])].sort(), total: (c.bank || 0) + (c.test || 0), unassigned: c.bank || 0 } };
+      const topics = topicGroups
+        .map((g) => ({ topic: g._id || '', count: g.count, subjects: (g.subjects || []).filter(Boolean).sort(), easy: g.easy, medium: g.medium, hard: g.hard, reported: g.reported, inTests: g.inTests, updatedAt: g.updatedAt }))
+        .sort((a, b) => (!a.topic) - (!b.topic) || a.topic.localeCompare(b.topic));
+      bankMetaCache = { at: Date.now(), data: { topics, subjects: subjectMap, languages: [...new Set(['English', ...languages.filter(Boolean)])].sort(), total: (c.bank || 0) + (c.test || 0), unassigned: c.bank || 0 } };
     }
     const [series, tests] = await Promise.all([
       TestSeries.find({}).select('name').lean(),
@@ -19299,7 +19326,8 @@ function bankFilterQuery(p = {}) {
   if (testId === 'none') q.testId = '';
   else if (testId) q.testId = testId;
   if (str(p.subject)) q.subject = str(p.subject);
-  if (str(p.topic)) q.topic = str(p.topic);
+  if (str(p.topic) === '__none__') q.topic = { $in: ['', null] };
+  else if (str(p.topic)) q.topic = str(p.topic);
   if (str(p.difficulty)) q.difficulty = str(p.difficulty);
   if (str(p.importBatch)) q.importBatch = str(p.importBatch);
   if (p.qType === 'True/False') q.qType = 'True/False';

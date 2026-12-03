@@ -94,5 +94,13 @@ const userSchema = new mongoose.Schema({
 userSchema.index({ department: 1, active: 1, status: 1 });
 userSchema.index({ branch: 1, active: 1 });
 userSchema.index({ role: 1, active: 1 });
+userSchema.index({ createdAt: -1 }); // Admin → User Accounts list order
+
+// Bumped on every write to users, so cached user lists (Admin → User Accounts) know they are stale
+let userWriteVersion = 0;
+export const userDataVersion = () => userWriteVersion;
+const bump = () => { userWriteVersion += 1; };
+['save', 'insertMany', 'updateOne', 'updateMany', 'findOneAndUpdate', 'replaceOne',
+  'deleteOne', 'deleteMany', 'findOneAndDelete', 'findOneAndReplace'].forEach((op) => userSchema.post(op, bump));
 
 export default mongoose.models.User || mongoose.model('User', userSchema);
