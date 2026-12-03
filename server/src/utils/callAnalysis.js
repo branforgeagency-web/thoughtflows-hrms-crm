@@ -104,7 +104,8 @@ const SCHEMA = {
 };
 
 // Formats Gemini reads directly; the rest are converted with ffmpeg when available.
-const NATIVE = { mp3: 'audio/mp3', wav: 'audio/wav', aac: 'audio/aac', ogg: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac', m4a: 'audio/mp4', mp4: 'audio/mp4' };
+// .mpeg / .mpga from phones are MPEG audio (= MP3)
+const NATIVE = { mp3: 'audio/mp3', mpeg: 'audio/mp3', mpga: 'audio/mp3', oga: 'audio/ogg', wav: 'audio/wav', aac: 'audio/aac', ogg: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac', m4a: 'audio/mp4', mp4: 'audio/mp4' };
 
 const extOf = (rec) => {
   const src = String(rec.originalFileName || rec.storageKey || rec.audioUrl || '').split('?')[0];
@@ -321,10 +322,26 @@ export async function analyseRecording(recOrId, { force = false } = {}) {
 
 // ---- Background worker: analyses new recordings a few at a time --------------
 let running = false;
+// Calls that failed only because their format could not be read before (.mpeg now read
+// directly; .amr / .3gp / .webm once "ffmpeg-static" is installed) — queue them once more.
+let conversionRequeued = false;
+async function requeueConversionFailures() {
+  if (conversionRequeued) return;
+  conversionRequeued = true;
+  let hasFfmpeg = false;
+  try { hasFfmpeg = Boolean((await import('ffmpeg-static')).default); } catch (_) {}
+  const errRx = hasFfmpeg ? /need audio conversion/i : /^\.(mpeg|mpga|oga) recordings need audio conversion/i;
+  const r = await CallRecording.updateMany(
+    { 'ai.status': 'failed', 'ai.error': errRx },
+    { $set: { 'ai.status': 'pending', 'ai.error': '', 'ai.attempts': 0 } }
+  ).catch(() => null);
+  if (r?.modifiedCount) console.log(`[call-ai] re-queued ${r.modifiedCount} call(s) that failed on audio format`);
+}
 async function runBatch() {
   if (running || !isCallAiConfigured()) return;
   running = true;
   try {
+    await requeueConversionFailures();
     const minSec = Number(process.env.AI_CALL_MIN_SECONDS || 20);
     const since = process.env.AI_CALL_ANALYSIS_SINCE ? new Date(process.env.AI_CALL_ANALYSIS_SINCE) : new Date('2026-12-01');
     const batch = Math.max(1, Math.min(20, Number(process.env.AI_CALL_BATCH || 6)));
