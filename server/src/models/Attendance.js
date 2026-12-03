@@ -13,6 +13,14 @@ const attendanceSchema = new mongoose.Schema(
     // Break tracking (self clock-in from staff dashboards)
     breakMinutes: { type: Number, default: 0 },
     breakStartedAt: { type: Date, default: null },
+    // The running break: what kind and how long it was planned for (Tea 15 · Lunch 30 · Personal 10 …)
+    breakType: { type: String, default: '' },
+    breakPlannedMins: { type: Number, default: 0 },
+    // Every finished break today. source: 'button' (Resume) · 'away' (confirmed after being away) · 'close' (closed with the day)
+    breakLog: {
+      type: [{ type: { type: String, default: '' }, start: Date, end: Date, minutes: Number, source: { type: String, default: '' } }],
+      default: []
+    },
     department: { type: String, default: '' },
     // Training staff (auto login/logout attendance): trainer | part_time | tl | manager | head
     staffRole: { type: String, default: '' },

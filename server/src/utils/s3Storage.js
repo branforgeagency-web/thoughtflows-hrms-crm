@@ -60,9 +60,9 @@ export async function copyRemoteRecordingToS3(remoteUrl, prefix = 'provider') {
 
 // Stream an S3 object to an Express response, honouring Range so the audio
 // player can seek. Uses the server's own credentials, so it never expires.
-export async function streamS3Object(key, req, res) {
+export async function streamS3Object(key, req, res, bucket = s3Bucket()) {
   const range = req.headers.range;
-  const out = await s3().send(new GetObjectCommand({ Bucket: s3Bucket(), Key: key, ...(range ? { Range: range } : {}) }));
+  const out = await s3().send(new GetObjectCommand({ Bucket: bucket, Key: key, ...(range ? { Range: range } : {}) }));
   res.status(range && out.ContentRange ? 206 : 200);
   res.setHeader('Content-Type', out.ContentType || 'audio/mpeg');
   res.setHeader('Accept-Ranges', 'bytes');
@@ -94,6 +94,39 @@ export function parseS3Url(url = '') {
     if (m) { const [b, ...rest] = u.pathname.slice(1).split('/'); return { bucket: b, region: m[1], key: decodeURIComponent(rest.join('/')) }; }
   } catch (_) {}
   return null;
+}
+
+// The bucket a recording was really uploaded to, when its saved link names a different
+// bucket than this server's AWS_STORAGE_BUCKET_NAME (the web app and the API server
+// configured with different buckets). '' when it is the same / unknown.
+export function otherBucketOf(...urls) {
+  for (const u of urls) {
+    const p = /^https?:\/\//i.test(String(u || '')) ? parseS3Url(u) : null;
+    if (p?.bucket && p.bucket !== s3Bucket()) return p.bucket;
+  }
+  return '';
+}
+const isNoSuchKey = (e) => e?.name === 'NoSuchKey' || e?.name === 'NotFound' || e?.$metadata?.httpStatusCode === 404;
+// Read a recording: this server's bucket first, then the bucket named in its saved link
+export async function getRecordingBuffer(key, ...urls) {
+  try { return await getObjectBuffer(key); } catch (e) {
+    const alt = otherBucketOf(...urls);
+    if (alt && isNoSuchKey(e)) return getObjectBuffer(key, alt);
+    throw e;
+  }
+}
+export async function streamRecording(key, req, res, ...urls) {
+  try { return await streamS3Object(key, req, res); } catch (e) {
+    const alt = otherBucketOf(...urls);
+    if (alt && isNoSuchKey(e)) return streamS3Object(key, req, res, alt);
+    throw e;
+  }
+}
+export async function checkRecordingObject(key, ...urls) {
+  const c = await checkObject(key);
+  if (c.exists !== false) return c;
+  const alt = otherBucketOf(...urls);
+  return alt ? checkObject(key, alt) : c;
 }
 
 export function presignGetUrl({ bucket = s3Bucket(), region = s3Region(), key, expiresIn = 3600, host, date = new Date(),
@@ -179,14 +212,29 @@ export async function deleteObjectIn(bucket, key) {
 }
 
 // Whole object as a Buffer (small files only — e.g. the slideshow's HTML page)
-export async function getObjectBuffer(key) {
-  const out = await s3().send(new GetObjectCommand({ Bucket: s3Bucket(), Key: key }));
+export async function getObjectBuffer(key, bucket = s3Bucket()) {
+  const out = await s3().send(new GetObjectCommand({ Bucket: bucket, Key: key }));
   const chunks = [];
   for await (const c of out.Body) chunks.push(c);
   return Buffer.concat(chunks);
 }
 
 // { size, lastModified } when the object exists in the bucket, else null
+// Is this object really in the bucket? { exists: true, size } · { exists: false } only when
+// S3 answers "not found" · { exists: null, error } when we could not tell (network, permissions)
+export async function checkObject(key, bucket = s3Bucket()) {
+  if (!key) return { exists: false };
+  try {
+    const out = await s3().send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+    return { exists: true, size: Number(out.ContentLength) || 0 };
+  } catch (e) {
+    const code = e?.name || e?.Code || '';
+    const status = e?.$metadata?.httpStatusCode;
+    if (code === 'NotFound' || code === 'NoSuchKey' || status === 404) return { exists: false };
+    return { exists: null, error: e?.message || String(e) };
+  }
+}
+
 export async function headObject(key) {
   try {
     const out = await s3().send(new HeadObjectCommand({ Bucket: s3Bucket(), Key: key }));

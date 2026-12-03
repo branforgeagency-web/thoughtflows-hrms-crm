@@ -73,6 +73,15 @@ const callRecordingSchema = new mongoose.Schema({
     default: false,
     index: true
   },
+  // The audio file could not be found in S3 (seen on playback, AI analysis or a storage check).
+  // Cleared when the file is uploaded again for this recording.
+  storageMissing: {
+    type: Boolean,
+    default: false
+  },
+  storageCheckedAt: {
+    type: Date
+  },
   source: {
     type: String,
     enum: ['knowlarity', 'exotel', 'edesy', 'browser_mic', 'uploaded', 'phone_upload', 'phone_sync', 'manual_upload'],

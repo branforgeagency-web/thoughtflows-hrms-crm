@@ -71,7 +71,7 @@ import { DEFAULT_WORK_SLOTS } from '../constants/trainerHierarchy.js';
 import wiseappRouter from './wiseapp.js';
 import { registerSchedulingRoutes, matchDemoTrainers } from './scheduling.js';
 import { registerStaffDeskRoutes } from './staffdesk.js';
-import { isS3Configured, copyRemoteRecordingToS3, putRecordingBuffer, streamS3Object, signedUrlForStoredFile, streamS3File, getObjectBuffer, deleteObjectIn, s3Bucket, presignPutUrl, headObject } from '../utils/s3Storage.js';
+import { isS3Configured, copyRemoteRecordingToS3, putRecordingBuffer, streamS3Object, signedUrlForStoredFile, streamS3File, getObjectBuffer, deleteObjectIn, s3Bucket, presignPutUrl, headObject, checkObject, streamRecording, checkRecordingObject } from '../utils/s3Storage.js';
 import { livekitConfigured, livekitUrl, livekitToken, classRoomName, endLivekitRoom, LIVEKIT_NOT_CONFIGURED, classRecordingEnabled, startRoomRecording, stopRoomRecording } from '../utils/livekit.js';
 import { randomInt as cryptoRandomInt } from 'crypto';
 
@@ -1224,11 +1224,108 @@ router.get('/recordings/:id/audio', async (req, res) => {
       const m = String(rec.audioUrl || '').match(/(recordings\/[^?#]+)/i);
       if (m && !String(rec.audioUrl).startsWith('/recordings/')) { try { key = decodeURIComponent(m[1]); } catch (_) { key = m[1]; } }
     }
-    if (key && isS3Configured()) return await streamS3Object(key, req, res);
+    if (key && isS3Configured()) {
+      try {
+        return await streamRecording(key, req, res, rec.storageUrl, rec.audioUrl);
+      } catch (e) {
+        if (e?.name === 'NoSuchKey' || e?.$metadata?.httpStatusCode === 404) {
+          await CallRecording.updateOne({ _id: rec._id }, { $set: { storageMissing: true, storageCheckedAt: new Date() } }).catch(() => {});
+          return res.status(404).json({ error: 'Audio file missing in storage — upload the recording again.', code: 'S3_MISSING' });
+        }
+        throw e;
+      }
+    }
     if (/^https?:\/\//i.test(rec.audioUrl || '')) return res.redirect(rec.audioUrl);
-    return res.status(404).json({ error: 'Recording file is not in S3 yet.' });
+    // Old recordings kept on the API server's own disk were wiped by redeploys
+    if (String(rec.audioUrl || '').startsWith('/recordings/')) {
+      await CallRecording.updateOne({ _id: rec._id }, { $set: { storageMissing: true, storageCheckedAt: new Date() } }).catch(() => {});
+    }
+    return res.status(404).json({ error: 'Audio file missing in storage — upload the recording again.', code: 'S3_MISSING' });
   } catch (err) {
     if (!res.headersSent) res.status(err?.name === 'NoSuchKey' ? 404 : 500).json({ error: err.message });
+  }
+});
+
+// The file the browser says it uploaded must really be in S3 before a recording is saved
+// (an interrupted upload otherwise leaves a recording with no audio). Unknown → allow.
+async function recordingFileMissing(key, ...urls) {
+  if (!key || !isS3Configured()) return false;
+  const c = await checkRecordingObject(key, ...urls);
+  return c.exists === false;
+}
+const S3_MISSING_MSG = 'The audio file did not reach storage (the upload was interrupted). Please upload this recording again.';
+
+// "Upload again" for a recording whose audio file is missing: attach the new file to the
+// same recording (lead, HR, date stay) and queue the AI analysis again.
+router.post('/recordings/:id/reattach', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Recording not found' });
+    const rec = await CallRecording.findById(req.params.id);
+    if (!rec || rec.isDeleted) return res.status(404).json({ error: 'Recording not found' });
+    if (isScopedHr(req) && !namesMatch(req.user?.name || '', rec.counselorName || '')) {
+      return res.status(403).json({ error: 'This recording belongs to another counsellor.' });
+    }
+    const { storageKey, storageUrl, fileName, durationSeconds } = req.body || {};
+    if (!storageKey) return res.status(400).json({ error: 'Upload the audio file first.' });
+    if (await recordingFileMissing(storageKey, storageUrl)) return res.status(409).json({ error: S3_MISSING_MSG, code: 'S3_MISSING' });
+    rec.storageKey = storageKey;
+    rec.storageUrl = storageUrl || '';
+    rec.audioUrl = storageUrl || storageKey;
+    rec.storageProvider = 'amplify';
+    rec.storageMissing = false;
+    rec.storageCheckedAt = new Date();
+    if (fileName && !rec.originalFileName) rec.originalFileName = fileName;
+    if (Number(durationSeconds) > 0 && !rec.durationSeconds) rec.durationSeconds = Number(durationSeconds);
+    rec.ai = undefined; // analyse the new audio
+    await rec.save();
+    res.json(rec);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Admin / HR leaders: check recordings' audio files are really in S3 and flag the missing
+// ones. Runs in batches (newest first); call again with "before" until done is true.
+router.post('/recordings/storage-check', async (req, res) => {
+  try {
+    const dept = String(req.user?.department || '').toLowerCase();
+    if (isScopedHr(req) && !isHrLeaderUser(req) && !['admin', 'leadership'].includes(dept)) {
+      return res.status(403).json({ error: 'Only Admin and HR leaders can run the storage check.' });
+    }
+    if (!isS3Configured()) return res.status(503).json({ error: 'S3 is not configured on the server.' });
+    const limit = Math.min(200, Math.max(10, Number(req.body?.limit) || 100));
+    const q = { isDeleted: { $ne: true } };
+    if (req.body?.before) q.createdAt = { $lt: new Date(req.body.before) };
+    const batch = await CallRecording.find(q).sort({ createdAt: -1 }).limit(limit)
+      .select('_id storageKey storageUrl audioUrl leadName counselorName createdAt storageMissing').lean();
+    let missing = 0; let unknown = 0;
+    const missingItems = [];
+    for (let i = 0; i < batch.length; i += 10) {
+      await Promise.all(batch.slice(i, i + 10).map(async (r) => {
+        let key = r.storageKey || '';
+        if (!key) {
+          const m = String(r.audioUrl || '').match(/(recordings\/[^?#]+)/i);
+          if (m && !String(r.audioUrl).startsWith('/recordings/')) { try { key = decodeURIComponent(m[1]); } catch (_) { key = m[1]; } }
+        }
+        let isMissing;
+        if (key) {
+          const c = await checkRecordingObject(key, r.storageUrl, r.audioUrl);
+          if (c.exists === null) { unknown += 1; return; }
+          isMissing = !c.exists;
+        } else {
+          // no S3 key: only a provider-hosted https link can still play
+          isMissing = !/^https?:\/\//i.test(r.audioUrl || '');
+        }
+        if (isMissing) { missing += 1; missingItems.push({ id: r._id, leadName: r.leadName, counselorName: r.counselorName, createdAt: r.createdAt }); }
+        if (Boolean(r.storageMissing) !== isMissing) {
+          await CallRecording.updateOne({ _id: r._id }, { $set: { storageMissing: isMissing, storageCheckedAt: new Date() } });
+        }
+      }));
+    }
+    const last = batch[batch.length - 1];
+    res.json({ checked: batch.length, missing, unknown, missingItems, before: last ? last.createdAt : null, done: batch.length < limit });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 
@@ -1382,6 +1479,11 @@ router.post('/recordings', async (req, res) => {
       }
     }
 
+    // Uploaded by the browser: make sure the file is really in S3 before saving
+    if (storageKey && !copiedKey && await recordingFileMissing(resolvedKey, s3StorageUrl, audioUrl)) {
+      return res.status(409).json({ error: S3_MISSING_MSG, code: 'S3_MISSING' });
+    }
+
     const recording = new CallRecording({
       leadId: resolvedLeadId,
       studentId: resolvedStudentId,
@@ -1484,15 +1586,22 @@ router.post('/recordings/phone-sync', async (req, res) => {
     const ext = path.extname(String(fileName)).slice(1).toLowerCase();
     if (!AUDIO_EXTS_SYNC.includes(ext)) return res.status(400).json({ error: `Not an audio file (.${ext || '?'})` });
 
+    // The file must really be in S3 before anything is saved
+    if (await recordingFileMissing(storageKey || (String(s3StorageUrl).match(/(recordings\/[^?#]+)/i) || [])[1] || '', s3StorageUrl)) {
+      return res.status(409).json({ error: S3_MISSING_MSG, code: 'S3_MISSING' });
+    }
+
     // Skip files this counsellor already synced
     const dup = await CallRecording.findOne({ originalFileName: fileName, counselorName, isDeleted: { $ne: true } });
     if (dup) {
       // Same file synced again: point the record at this fresh upload, so a recording
       // whose earlier upload never reached S3 ("NoSuchKey" on download) is repaired.
-      if (storageKey && storageKey !== dup.storageKey) {
+      if (storageKey && (storageKey !== dup.storageKey || dup.storageMissing)) {
         dup.storageKey = storageKey;
         dup.storageUrl = s3StorageUrl;
         dup.audioUrl = s3StorageUrl;
+        if (dup.storageMissing) { dup.storageMissing = false; dup.ai = undefined; }
+        dup.storageCheckedAt = new Date();
         await dup.save();
       }
       return res.json({ status: 'duplicate', recording: dup });
@@ -3986,6 +4095,7 @@ const attendanceView = (r) => {
 
   return { 
     ...o, 
+    breakEndsAt: o.breakStartedAt && o.breakPlannedMins ? new Date(new Date(o.breakStartedAt).getTime() + o.breakPlannedMins * 60000) : null,
     breakMinutesTotal: totalBreakMins,
     calculatedWorkingMinutes,
     durationText,
@@ -4049,10 +4159,14 @@ async function applySelfAttendance(req, action, source = '') {
       });
     }
 
-    const closeBreak = () => {
+    const closeBreak = (how = 'button') => {
       if (rec.breakStartedAt) {
-        rec.breakMinutes = (rec.breakMinutes || 0) + Math.max(0, Math.round((now - new Date(rec.breakStartedAt)) / 60000));
+        const mins = Math.max(0, Math.round((now - new Date(rec.breakStartedAt)) / 60000));
+        rec.breakMinutes = (rec.breakMinutes || 0) + mins;
+        rec.breakLog = [...(rec.breakLog || []), { type: rec.breakType || 'Break', start: rec.breakStartedAt, end: now, minutes: mins, source: how }];
         rec.breakStartedAt = null;
+        rec.breakType = '';
+        rec.breakPlannedMins = 0;
       }
     };
 
@@ -4090,7 +4204,7 @@ async function applySelfAttendance(req, action, source = '') {
         rec.loginTime = now;
       }
     } else if (action === 'close_work' || action === 'close' || action === 'out') {
-      closeBreak();
+      closeBreak('close');
       // Record logout time (the latest close wins — a re-opened day closes again later)
       rec.workEndTime = now;
       rec.checkOut = hhmmFormatted;
@@ -4144,11 +4258,33 @@ async function applySelfAttendance(req, action, source = '') {
       }
       if (rec.status !== 'break') rec.status = 'in';
     } else if (action === 'break') {
-      if (!rec.breakStartedAt) rec.breakStartedAt = now;
+      if (!rec.breakStartedAt) {
+        rec.breakStartedAt = now;
+        rec.breakType = String(req.body?.breakType || 'Break').trim().slice(0, 40) || 'Break';
+        const planned = Math.round(Number(req.body?.plannedMins) || 0);
+        rec.breakPlannedMins = Math.min(120, Math.max(0, planned));
+      }
       rec.status = 'break';
     } else if (action === 'resume') {
-      closeBreak();
-      rec.status = 'in';
+      closeBreak('button');
+      rec.status = rec.workEndTime ? 'out' : 'in';
+    } else if (action === 'break_backdate') {
+      // "I was away from 1:05 — that was a break": record it after the fact
+      if (rec.breakStartedAt) throw Object.assign(new Error('A break is already running.'), { status: 400 });
+      let from = new Date(req.body?.from);
+      if (isNaN(from.getTime()) || from >= now) throw Object.assign(new Error('Invalid break start time.'), { status: 400 });
+      if (now - from > 4 * 3600000) throw Object.assign(new Error('Only breaks within the last 4 hours can be added.'), { status: 400 });
+      if (from.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) !== date) throw Object.assign(new Error('Only today\'s breaks can be added.'), { status: 400 });
+      // Never overlap a break already recorded, nor count time before the day started
+      const lastEnd = (rec.breakLog || []).reduce((m, b) => (b.end && new Date(b.end) > m ? new Date(b.end) : m), new Date(0));
+      if (lastEnd > from) from = lastEnd;
+      if (rec.workStartTime && new Date(rec.workStartTime) > from) from = new Date(rec.workStartTime);
+      const mins = Math.max(0, Math.round((now - from) / 60000));
+      if (mins >= 1) {
+        rec.breakMinutes = (rec.breakMinutes || 0) + mins;
+        rec.breakLog = [...(rec.breakLog || []), { type: String(req.body?.breakType || 'Break').trim().slice(0, 40) || 'Break', start: from, end: now, minutes: mins, source: 'away' }];
+      }
+      if (rec.status === 'break') rec.status = rec.workEndTime ? 'out' : 'in';
     }
 
     if (req.user?.department === 'training' || req.user?.trainerRole) {
@@ -4162,7 +4298,7 @@ async function applySelfAttendance(req, action, source = '') {
 router.post('/attendance/me', async (req, res) => {
   try {
     const { action } = req.body || {}; // 'start_work' | 'start' | 'close_work' | 'close' | 'in' | 'break' | 'resume' | 'out' | 'update_location'
-    const validActions = ['start_work', 'start', 'close_work', 'close', 'in', 'break', 'resume', 'out', 'update_location'];
+    const validActions = ['start_work', 'start', 'close_work', 'close', 'in', 'break', 'resume', 'break_backdate', 'out', 'update_location'];
     if (!validActions.includes(action)) return res.status(400).json({ error: 'Invalid action' });
     const rec = await applySelfAttendance(req, action, 'manual');
     res.json(attendanceView(rec));

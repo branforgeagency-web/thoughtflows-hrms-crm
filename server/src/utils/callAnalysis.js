@@ -11,7 +11,7 @@
 //   AI_CALL_PARALLEL            calls analysed at the same time (default 3)
 //   AI_CALL_TRANSCRIPT          'off' skips the English transcript (faster, cheaper)
 import CallRecording from '../models/CallRecording.js';
-import { isS3Configured, getObjectBuffer } from './s3Storage.js';
+import { isS3Configured, getRecordingBuffer } from './s3Storage.js';
 
 const API_BASE = 'https://generativelanguage.googleapis.com';
 const model = () => process.env.GEMINI_MODEL || 'gemini-flash-latest';
@@ -118,7 +118,17 @@ async function loadAudio(rec) {
     const m = String(rec.audioUrl || '').match(/(recordings\/[^?#]+)/i);
     if (m && !String(rec.audioUrl).startsWith('/recordings/')) { try { key = decodeURIComponent(m[1]); } catch (_) { key = m[1]; } }
   }
-  if (key && isS3Configured()) return getObjectBuffer(key);
+  if (key && isS3Configured()) {
+    try {
+      return await getRecordingBuffer(key, rec.storageUrl, rec.audioUrl);
+    } catch (e) {
+      if (e?.name === 'NoSuchKey' || e?.$metadata?.httpStatusCode === 404) {
+        await CallRecording.updateOne({ _id: rec._id }, { $set: { storageMissing: true, storageCheckedAt: new Date() } }).catch(() => {});
+        throw new Error('Audio file missing in storage — upload the recording again');
+      }
+      throw e;
+    }
+  }
   if (/^https?:\/\//i.test(rec.audioUrl || '')) {
     const r = await fetch(rec.audioUrl);
     if (!r.ok) throw new Error(`Could not download recording (${r.status})`);
@@ -337,8 +347,9 @@ async function runBatch() {
         { 'ai.status': { $exists: false } },
         { 'ai.status': 'pending', $or: [{ 'ai.retryAfter': { $exists: false } }, { 'ai.retryAfter': { $lte: new Date() } }] },
         { 'ai.status': 'failed', 'ai.error': /high demand|overloaded|unavailable|try again later/i },
-        { 'ai.status': 'failed', 'ai.attempts': { $lt: 3 }, 'ai.error': { $not: /not set up|need audio conversion|not found/i } }
+        { 'ai.status': 'failed', 'ai.attempts': { $lt: 3 }, 'ai.error': { $not: /not set up|need audio conversion|not found|missing in storage/i } }
       ],
+      storageMissing: { $ne: true },
       $and: [{ $or: [{ storageKey: { $nin: ['', null] } }, { audioUrl: { $regex: /^https?:\/\//i } }] }]
     }).sort({ createdAt: -1 }).limit(batch).select('_id').lean();
     // A few at a time — each call takes ~20-60s at Google
