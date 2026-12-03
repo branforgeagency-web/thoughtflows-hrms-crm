@@ -251,11 +251,18 @@ async function uploadToGemini(buffer, mimeType) {
 }
 
 async function askGemini(buffer, mimeType) {
-  // Vertex AI takes the audio inline (up to ~20 MB per request): shrink long calls to small mono mp3
-  if (useVertex() && buffer.length > 15 * 1024 * 1024) {
-    buffer = await toMp3(buffer, mimeType.split('/')[1] || 'bin');
-    mimeType = 'audio/mp3';
-    if (buffer.length > 15 * 1024 * 1024) throw new Error('Recording too long for analysis (over ~60 minutes)');
+  // Vertex AI takes the audio inline in the request (large requests are accepted). Only a
+  // very large file (default over 100 MB, VERTEX_INLINE_MAX_MB) is first shrunk to small mono
+  // mp3 — and only when the converter is installed; otherwise it is sent as it is.
+  const inlineMax = (Number(process.env.VERTEX_INLINE_MAX_MB) || 100) * 1024 * 1024;
+  if (useVertex() && buffer.length > inlineMax) {
+    const mb = Math.round(buffer.length / (1024 * 1024));
+    try {
+      buffer = await toMp3(buffer, mimeType.split('/')[1] || 'bin');
+      mimeType = 'audio/mp3';
+    } catch (_) {
+      throw new Error(`Recording file is very large (${mb} MB) — add the "ffmpeg-static" package to the server so it can be shrunk before analysis`);
+    }
   }
   // Small files go inline; bigger ones through the Files API (uploaded once)
   const audioPart = useVertex() || buffer.length <= 15 * 1024 * 1024
@@ -396,7 +403,7 @@ async function requeueConversionFailures() {
   conversionRequeued = true;
   let hasFfmpeg = false;
   try { hasFfmpeg = Boolean((await import('ffmpeg-static')).default); } catch (_) {}
-  const errRx = hasFfmpeg ? /need audio conversion/i : /^\.(mpeg|mpga|oga|mp4|m4a) recordings need audio conversion/i;
+  const errRx = hasFfmpeg ? /need audio conversion/i : /^\.(mpeg|mpga|oga|mp4|m4a|mp3|wav|ogg|aac|flac|x-aac|webm) recordings need audio conversion/i;
   // Blocked by Google's location check on the AI Studio key → retry once Vertex AI is set up
   const errors = [errRx, ...(useVertex() ? [/location is not supported/i] : [])];
   const r = await CallRecording.updateMany(
