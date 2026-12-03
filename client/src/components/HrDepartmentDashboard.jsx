@@ -70,6 +70,7 @@ import { fetchCurrentLocation } from '../utils/geolocation';
 import { redirectToWhatsAppWeb } from '../utils/whatsapp';
 import { useIncentivePolicy, progressiveIncentive } from '../utils/incentive';
 import { matchesHrOwnerName } from '../utils/hrNameMatch';
+import BreakControl from './BreakControl';
 
 // viewScope (optional, set by the HR hub for leadership desks):
 //   { mode: 'team', names: [...], label }  — HR Team Lead: their HRs' data
@@ -411,27 +412,23 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
     }
   };
 
-  const handleToggleBreak = () => {
-    setMyAttendance(isOnBreak ? 'resume' : 'break', currentUser?.branch).catch(() => {});
-    if (isOnBreak) {
-      const duration = breakStartTime ? Math.max(0, Math.floor((Date.now() - breakStartTime) / 1000)) : breakSeconds;
-      const newTotal = accumulatedBreak + duration;
-      setAccumulatedBreak(newTotal);
-      try {
-        const today = localDateKey();
-        localStorage.setItem(`thoughtflows_break_acc_${userKey}_${today}`, String(newTotal));
-        localStorage.removeItem(breakStartKey);
-      } catch (_) {}
-      setBreakStartTime(null);
-      setBreakSeconds(0);
-      setIsOnBreak(false);
-    } else {
-      const now = Date.now();
-      setBreakStartTime(now);
-      try { localStorage.setItem(breakStartKey, String(now)); } catch (_) {}
-      setIsOnBreak(true);
-    }
-  };
+  // Breaks are handled by <BreakControl>: pick a break type, the break screen covers the
+  // dashboard until "I'm back", and long gaps away ask "was that a break?". The server's
+  // record drives the working-hours timer below through onBreakState.
+  const breakRef = React.useRef(null);
+  const handleToggleBreak = () => { breakRef.current?.toggle(); };
+  const onBreakState = React.useCallback(({ onBreak, startedAt, accumulatedSecs }) => {
+    setIsOnBreak(onBreak);
+    setBreakStartTime(onBreak ? startedAt : null);
+    if (!onBreak) setBreakSeconds(0);
+    setAccumulatedBreak(accumulatedSecs || 0);
+    try {
+      if (onBreak && startedAt) localStorage.setItem(breakStartKey, String(startedAt));
+      else localStorage.removeItem(breakStartKey);
+      localStorage.setItem(`thoughtflows_break_acc_${userKey}_${localDateKey()}`, String(accumulatedSecs || 0));
+    } catch (_) {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [breakStartKey, userKey]);
 
   const fmtBreakTimer = (secs) => {
     const m = Math.floor(secs / 60);
@@ -1975,6 +1972,23 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             </div>
           </div>
 
+{!isAdminViewing && (
+          <BreakControl
+            ref={breakRef}
+            branch={currentUser?.branch}
+            idleTracking={sessionStatus === 'In Progress' || isHrHeadDesk}
+            onState={onBreakState}
+            idleClassName={(barTheme === 'clay'
+                  ? 'clay-btn clay-btn-secondary text-[#073734]'
+                  : barTheme === 'turquoise'
+                    ? 'border bg-white/90 hover:bg-white border-white/70 text-[#073138] shadow-xs'
+                    : barTheme === 'slate'
+                      ? 'border bg-slate-800/90 hover:bg-slate-700 border-slate-700/80 text-slate-200'
+                      : barTheme === 'teal'
+                        ? 'border bg-white/15 hover:bg-white/25 border-white/20 text-white'
+                        : 'border bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700')}
+          />
+)}
 {!isHrHeadDesk && (<>
           {/* Work Session Status Pill */}
           <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/90 border border-slate-200/80 text-xs shadow-2xs">
@@ -2003,31 +2017,6 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             )}
           </div>
 
-          {/* Break Button */}
-          <button
-            onClick={handleToggleBreak}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-              isOnBreak 
-                ? 'bg-amber-400 border border-amber-300 text-amber-950 font-black shadow-xs ring-2 ring-amber-300/60' 
-                : barTheme === 'clay'
-                  ? 'clay-btn clay-btn-secondary text-[#073734]'
-                  : barTheme === 'turquoise'
-                    ? 'border bg-white/90 hover:bg-white border-white/70 text-[#073138] shadow-xs'
-                    : barTheme === 'slate'
-                      ? 'border bg-slate-800/90 hover:bg-slate-700 border-slate-700/80 text-slate-200'
-                      : barTheme === 'teal'
-                        ? 'border bg-white/15 hover:bg-white/25 border-white/20 text-white'
-                        : 'border bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700'
-            }`}
-          >
-            <Coffee className={`w-3.5 h-3.5 ${isOnBreak ? 'animate-bounce text-amber-900' : ''}`} />
-            <span>
-              {isOnBreak ? `On Break (${fmtBreakTimer(breakSeconds)})` : 'Start Break'}
-            </span>
-            {!isOnBreak && accumulatedBreak > 0 && (
-              <span className="text-[10px] opacity-80">({Math.floor(accumulatedBreak / 60)}m used)</span>
-            )}
-          </button>
 
           </>)}
 

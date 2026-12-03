@@ -989,6 +989,18 @@ export const saveRecording = async (recordingData) => {
   return res.data;
 };
 
+// Recording whose audio file is missing in storage: attach a freshly uploaded file to it
+export const reattachRecordingAudio = async (id, data) => {
+  const res = await api.post(`/recordings/${id}/reattach`, data);
+  notifyDataUpdate('recordings');
+  return res.data;
+};
+// Admin / HR leaders: check recordings' files are in storage (one batch per call)
+export const checkRecordingStorage = async (body = {}) => {
+  const res = await api.post('/recordings/storage-check', body, { timeout: 120000 });
+  return res.data;
+};
+
 // Phone-sync: upload one call recording from the counsellor's phone; the server
 // matches it to a lead by the number in the file name
 export const syncPhoneRecording = async (data) => {
@@ -2319,6 +2331,13 @@ export const setMyAttendance = async (action, branchName, location) => {
     ...(branchName ? { branchName } : {}),
     ...(location ? { location, address: location.address } : {})
   });
+  notifyDataUpdate('attendance');
+  return res.data;
+};
+
+// Breaks: action 'break' { breakType, plannedMins } · 'resume' · 'break_backdate' { from, breakType }
+export const myBreakAction = async (action, branchName, extra = {}) => {
+  const res = await api.post('/attendance/me', { action, ...(branchName ? { branchName } : {}), ...extra });
   notifyDataUpdate('attendance');
   return res.data;
 };

@@ -103,6 +103,8 @@ import UtilizationDashboard from './UtilizationDashboard';
 import StaffLoginAttendance from './StaffLoginAttendance';
 import TrainingLibraryMaterials from './TrainingLibraryMaterials';
 import TestSeriesManager from './TestSeriesManager';
+import TestQuestionBank from './TestQuestionBank';
+import '../styles/trainerTheme.css';
 import { CreateBatchModal, AutoGroupBatchModal, BatchDetailModal } from './BatchManagementModals';
 import { getCurrentWeekScheduleDays, getWeekRangeString, localDateKey } from '../utils/dateUtils';
 import ClassRecordingsPanel from './ClassRecordingsPanel';
@@ -1775,13 +1777,14 @@ export default function TrainerHeadDashboard({
       case 'lms_library': return 'LMS · PPT & Course Library';
       case 'class_recordings': return 'Class Recordings · All Trainers';
       case 'test_series': return 'Test Series · Mock & Practice Tests';
+      case 'question_bank': return 'Question Bank · Question List';
       case 'utilization': return 'Utilization & Hourly Work Planning Dashboard';
       default: return 'Trainer Portal';
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex bg-[#0d1a24] text-slate-100 font-sans antialiased overflow-hidden animate-fadeIn">
+    <div className="trainer-theme fixed inset-0 z-50 flex bg-[#0d1a24] text-slate-100 font-sans antialiased overflow-hidden animate-fadeIn">
       {/* Toast Alert */}
       {toastMessage && (
         <div className="fixed top-4 right-4 z-[999] px-4 py-3 rounded-2xl bg-slate-900 border border-teal-500/50 text-white text-xs font-bold shadow-2xl animate-bounce flex items-center gap-2">
@@ -1929,7 +1932,8 @@ export default function TrainerHeadDashboard({
               { id: 'syllabus', label: 'Syllabus Progress', icon: MenuSyllabusIcon, count: `${syllabusReport.completionRate}%` },
               { id: 'lms_library', label: 'LMS Library', icon: MenuLmsIcon, count: materials.length, hint: 'PPTs & materials' },
               { id: 'class_recordings', label: 'Class Recordings', icon: MenuBatchIcon, hint: 'Full recording of every live class' },
-              { id: 'test_series', label: 'Test Series', icon: MenuSeriesIcon, hidden: roleType === 'tl', hint: 'Course-wide mock & practice tests' }
+              { id: 'test_series', label: 'Test Series', icon: MenuSeriesIcon, hidden: roleType === 'tl', hint: 'Course-wide mock & practice tests' },
+              { id: 'question_bank', label: 'Question Bank', icon: MenuSeriesIcon, hint: 'All test-series questions · upload & edit' }
             ] }
           ]}
         />
@@ -1949,7 +1953,7 @@ export default function TrainerHeadDashboard({
       </aside>
 
       {/* ================= MAIN CONTENT AREA ================= */}
-      <main className="flex-1 min-w-0 bg-[#f4f7f8] overflow-y-auto flex flex-col">
+      <main className="flex-1 min-w-0 bg-[#f4f7f8] text-slate-900 overflow-y-auto flex flex-col">
         {/* Sticky Top Header */}
         <header className="px-4 sm:px-6 py-4 border-b border-slate-200/80 bg-white/80 backdrop-blur-sm sticky top-0 z-20 flex items-center justify-between gap-3 shadow-2xs">
           <div className="flex items-center gap-3 min-w-0">
@@ -5298,6 +5302,7 @@ export default function TrainerHeadDashboard({
           )}
           {/* ================= SECTION: TEST SERIES (course-wide mock tests) ================= */}
           {activeTab === 'test_series' && <TestSeriesManager />}
+          {activeTab === 'question_bank' && <TestQuestionBank />}
           {activeTab === 'class_recordings' && <ClassRecordingsPanel leaderView />}
           {/* ================= SECTION: LMS PPT & MATERIAL LIBRARY ================= */}
           {activeTab === 'lms_library' && (

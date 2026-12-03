@@ -1,0 +1,115 @@
+/* ============================================================================
+   Trainer dashboards — light, clinical theme
+   Applied with className="trainer-theme" on the Trainer and Trainer Head
+   dashboards only. Overrides the dark navy sidebar and teal-green accent
+   without touching the components' markup. Remove the class to go back.
+   ========================================================================== */
+.trainer-theme {
+  --tt-page: #f4f8fb;          /* page background — soft clinical blue-grey */
+  --tt-surface: #ffffff;
+  --tt-soft: #eef5f9;          /* hover / panels in the sidebar */
+  --tt-border: #dde6ee;
+  --tt-text: #1e293b;          /* body text */
+  --tt-text-2: #334155;        /* menu text */
+  --tt-muted: #64748b;         /* labels, captions */
+  --tt-primary: #0e7490;       /* medical teal-blue */
+  --tt-primary-dark: #155e75;
+  --tt-primary-soft: #e0f2f7;
+
+  font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  font-feature-settings: 'cv11', 'ss01';
+  letter-spacing: -0.003em;
+  color: var(--tt-text);
+  background-color: var(--tt-page) !important;
+}
+.trainer-theme.text-slate-100 { color: var(--tt-text); }
+
+/* ---------- Readable type ---------- */
+.trainer-theme .font-black { font-weight: 800; }
+.trainer-theme .text-\[9px\] { font-size: 10.5px; }
+.trainer-theme .text-\[9\.5px\] { font-size: 11px; }
+.trainer-theme .text-\[10px\] { font-size: 11px; }
+.trainer-theme .text-\[10\.5px\] { font-size: 11.5px; }
+.trainer-theme .text-\[11px\] { font-size: 12px; }
+.trainer-theme .text-\[11\.5px\] { font-size: 12.5px; }
+.trainer-theme h1, .trainer-theme h2, .trainer-theme h3 { letter-spacing: -0.015em; }
+
+/* ---------- Page & content area ---------- */
+.trainer-theme .bg-\[\#f4f7f8\] { background-color: var(--tt-page); }
+.trainer-theme .text-\[\#0f242d\] { color: #0f2a3a; }
+
+/* ---------- Accent: teal-green → medical teal-blue ---------- */
+.trainer-theme .bg-\[\#00897b\],
+.trainer-theme .bg-\[\#009688\] { background-color: var(--tt-primary); }
+.trainer-theme .bg-\[\#00897b\]\/20 { background-color: rgb(14 116 144 / 0.15); }
+.trainer-theme .hover\:bg-\[\#00897b\]:hover,
+.trainer-theme .hover\:bg-\[\#00796b\]:hover,
+.trainer-theme .hover\:bg-\[\#00897b\]\/90:hover { background-color: var(--tt-primary-dark); }
+.trainer-theme .text-\[\#00897b\],
+.trainer-theme .text-\[\#00695c\] { color: var(--tt-primary); }
+.trainer-theme .border-\[\#00897b\] { border-color: var(--tt-primary); }
+.trainer-theme .border-\[\#00897b\]\/30 { border-color: rgb(14 116 144 / 0.3); }
+.trainer-theme .shadow-\[\#00897b\]\/30,
+.trainer-theme .shadow-\[\#009688\]\/30 { --tw-shadow-color: rgb(14 116 144 / 0.25); }
+.trainer-theme .from-\[\#00897b\] { --tw-gradient-from: var(--tt-primary) var(--tw-gradient-from-position); --tw-gradient-to: rgb(14 116 144 / 0) var(--tw-gradient-to-position); --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to); }
+.trainer-theme .to-\[\#00796b\] { --tw-gradient-to: var(--tt-primary-dark) var(--tw-gradient-to-position); }
+.trainer-theme .focus\:border-\[\#00897b\]:focus { border-color: var(--tt-primary); }
+
+/* ---------- Sidebar: dark navy → white ---------- */
+.trainer-theme aside { box-shadow: 1px 0 0 var(--tt-border); }
+.trainer-theme aside.bg-\[\#0c1921\],
+.trainer-theme aside.bg-\[\#0b1720\] { background-color: var(--tt-surface); }
+/* panels inside the sidebar (profile card, pickers, search) */
+.trainer-theme aside .bg-\[\#0c1921\],
+.trainer-theme aside .bg-\[\#0f212d\],
+.trainer-theme aside .bg-\[\#162734\],
+.trainer-theme aside .bg-\[\#152a36\],
+.trainer-theme aside .bg-\[\#0e1d26\],
+.trainer-theme aside .bg-\[\#0d1a24\],
+.trainer-theme aside .bg-\[\#0b1720\],
+.trainer-theme aside .bg-\[\#0b1b24\],
+.trainer-theme aside .bg-\[\#030b0f\],
+.trainer-theme aside .bg-white\/5,
+.trainer-theme aside .bg-white\/10 { background-color: var(--tt-soft); }
+.trainer-theme aside .border-\[\#172d3b\],
+.trainer-theme aside .border-\[\#213a4d\],
+.trainer-theme aside .border-\[\#1b3446\],
+.trainer-theme aside .border-\[\#213f52\],
+.trainer-theme aside .border-\[\#152a36\],
+.trainer-theme aside .border-\[\#0f212d\],
+.trainer-theme aside .border-white\/10,
+.trainer-theme aside.border-\[\#172d3b\],
+.trainer-theme aside.border-\[\#152a36\] { border-color: var(--tt-border); }
+
+/* sidebar text */
+.trainer-theme aside .text-\[\#92afb4\],
+.trainer-theme aside .text-\[\#a9c4c9\],
+.trainer-theme aside .text-slate-100,
+.trainer-theme aside .text-slate-200,
+.trainer-theme aside .text-slate-300 { color: var(--tt-text-2); }
+.trainer-theme aside .text-\[\#476b74\],
+.trainer-theme aside .text-\[\#649297\],
+.trainer-theme aside .text-\[\#5d7d85\],
+.trainer-theme aside .text-\[\#6f959c\],
+.trainer-theme aside .text-\[\#7fb3ba\],
+.trainer-theme aside .text-slate-400 { color: var(--tt-muted); }
+.trainer-theme aside .placeholder-\[\#5d7d85\]::placeholder { color: #94a3b8; }
+/* white text on the old dark background → dark text (kept white on coloured chips, below) */
+.trainer-theme aside .text-white:not([class*="bg-"]):not([style*="background"]) { color: #0f172a; }
+
+/* hover in the sidebar */
+.trainer-theme aside .hover\:bg-\[\#152a36\]:hover,
+.trainer-theme aside .hover\:bg-white\/10:hover { background-color: var(--tt-primary-soft); }
+.trainer-theme aside .hover\:text-white:hover,
+.trainer-theme aside .hover\:text-\[\#9fc3c8\]:hover,
+.trainer-theme aside .group:hover .group-hover\:text-\[\#b9d6da\] { color: var(--tt-primary-dark); }
+
+/* active menu item and coloured chips keep white text */
+.trainer-theme aside [class*="bg-[#00897b]"],
+.trainer-theme aside [class*="bg-[#00897b]"] .text-white,
+.trainer-theme aside [class*="bg-[#00897b]"] .text-white\/80,
+.trainer-theme aside [class*="bg-[#009688]"] .text-white { color: #ffffff !important; }
+.trainer-theme aside [class*="bg-[#00897b]"] .text-white\/80 { color: rgb(255 255 255 / 0.85) !important; }
+
+/* sidebar scrollbar */
+.trainer-theme aside ::-webkit-scrollbar-thumb { background: #cbd5e1; }

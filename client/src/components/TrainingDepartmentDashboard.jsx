@@ -58,6 +58,8 @@ import {
 import TrainerBatchDesk from './TrainerBatchDesk';
 import OnlineTestBuilder from './OnlineTestBuilder';
 import TestSeriesManager from './TestSeriesManager';
+import TestQuestionBank from './TestQuestionBank';
+import '../styles/trainerTheme.css';
 import TrainingLibraryMaterials from './TrainingLibraryMaterials';
 import TrainingPlacementPrep from './TrainingPlacementPrep';
 import TrainingMyProfile from './TrainingMyProfile';
@@ -1503,7 +1505,7 @@ export default function TrainingDepartmentDashboard({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex bg-[#0c1921] text-slate-800 antialiased font-sans select-none overflow-hidden animate-fadeIn">
+    <div className="trainer-theme fixed inset-0 z-50 flex bg-[#0c1921] text-slate-800 antialiased font-sans select-none overflow-hidden animate-fadeIn">
       
       {/* ================= LEFT SIDEBAR ================= */}
       {navOpen && <div className="fixed inset-0 z-[45] bg-slate-900/60 lg:hidden" onClick={() => setNavOpen(false)} />}
@@ -1809,6 +1811,18 @@ export default function TrainingDepartmentDashboard({
                 </button>
 
                 <button
+                  onClick={() => setActiveNav('question_bank')}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
+                    activeNav === 'question_bank'
+                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
+                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
+                  }`}
+                >
+                  <FileCheck className="w-4 h-4 shrink-0" />
+                  <span>Question Bank</span>
+                </button>
+
+                <button
                   onClick={() => setActiveNav('library')}
                   className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
                     activeNav === 'library'
@@ -1938,6 +1952,7 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'weak_students' && 'Weak Students'}
               {activeNav === 'assessments' && 'Assessment Desk'}
               {activeNav === 'test_series' && 'Test Series · Mock & Practice Tests'}
+              {activeNav === 'question_bank' && 'Question Bank · Question List'}
               {activeNav === 'library' && 'LMS · PPT & Materials'}
               {activeNav === 'student_desk' && 'Student Submissions & Requests'}
               {activeNav === 'placement' && 'Student Job-Ready Status & Placement Desk'}
@@ -1961,6 +1976,7 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'weak_students' && 'Auto-flagged drop-out risk · remediation'}
               {activeNav === 'assessments' && 'Weekly tests · mock exams · rationale'}
               {activeNav === 'test_series' && 'Course-wide mock tests for students'}
+              {activeNav === 'question_bank' && 'Every test-series question · view-only for trainers'}
               {activeNav === 'library' && 'Coding books · PPTs · LMS'}
               {activeNav === 'student_desk' && 'Assignments, resumes, video intros · mock interview & 1-on-1 requests'}
               {activeNav === 'placement' && "Evaluate 4-pillar readiness: Technical, Assessments, Communication, and Interview Prep · CCCP sync"}
@@ -4367,6 +4383,7 @@ export default function TrainingDepartmentDashboard({
 
           {/* ================= TAB: ASSESSMENTS ================= */}
           {activeNav === 'test_series' && <TestSeriesManager />}
+          {activeNav === 'question_bank' && <TestQuestionBank />}
           {activeNav === 'assessments' && (() => {
             const scoresOf = (t) => assessmentScores[t.id] || {};
             const hasScores = (t) => Object.keys(scoresOf(t)).length > 0;

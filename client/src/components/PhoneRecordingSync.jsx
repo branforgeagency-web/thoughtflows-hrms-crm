@@ -57,14 +57,23 @@ export default function PhoneRecordingSync({ isOpen, onClose, onDone }) {
           uploadRecordingFile(file, 'phone-sync'),
           readDuration(file)
         ]);
-        const res = await syncPhoneRecording({
+        const send = (up) => syncPhoneRecording({
           fileName: file.name,
-          storageKey: s3Result.storageKey,
-          storageUrl: s3Result.storageUrl,
+          storageKey: up.storageKey,
+          storageUrl: up.storageUrl,
           storageProvider: 'amplify',
           durationSeconds,
           lastModified: file.lastModified
         });
+        let res;
+        try {
+          res = await send(s3Result);
+        } catch (e) {
+          // The server found no file in storage (upload cut off) → upload once more
+          if (e.response?.data?.code !== 'S3_MISSING') throw e;
+          update(i, { status: 'uploading', detail: 'Upload did not finish — uploading again…' });
+          res = await send(await uploadRecordingFile(file, 'phone-sync'));
+        }
         if (res.status === 'matched') update(i, { status: 'matched', detail: `→ ${res.lead.fullName} (${res.lead.phone})` });
         else if (res.status === 'duplicate') update(i, { status: 'duplicate', detail: 'Already synced' });
         else update(i, { status: 'unmatched', detail: `No lead found for ${res.parsed?.phone || res.parsed?.name || 'this file'} — saved as "Unknown caller"` });

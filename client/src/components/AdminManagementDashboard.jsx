@@ -164,6 +164,10 @@ const dashboardOfUser = (u) => {
   if (r.includes('student') || r.includes('scholar') || d.includes('student')) return 'student';
   return 'leadership';
 };
+// User Accounts kept in memory while the app is open, so reopening Admin shows them at once
+// (refreshed in the background). Never stored in the browser: the list includes passwords.
+let adminUsersMemo = null;
+
 const initialsOf = (name) => String(name || '?').trim().split(/\s+/).map((p) => p[0]).join('').slice(0, 2).toUpperCase();
 
 // Training & Faculty role tiers — Department Head of Training > Trainer Manager >
@@ -265,7 +269,13 @@ export default function AdminManagementDashboard({
     getCompanies().then((list) => setPartnerCount(Array.isArray(list) ? list.length : 0)).catch(() => setPartnerCount(null));
   }, []);
   const [previewHr, setPreviewHr] = useState('');
+  // The full student list is heavy — load it only when a tab that uses it is opened
+  // (Incentive Slabs: admissions per HR this month · Founders: revenue / certification)
+  const needsStudents = activeModule === 'slabs' || activeModule === 'founders';
+  const [studentsWanted, setStudentsWanted] = useState(false);
+  useEffect(() => { if (needsStudents) setStudentsWanted(true); }, [needsStudents]);
   useEffect(() => {
+    if (!studentsWanted) return undefined;
     const load = () => getStudents().then((list) => {
       const now = new Date();
       const counts = {};
@@ -279,13 +289,15 @@ export default function AdminManagementDashboard({
     }).catch(() => {});
     load();
     return onDataUpdate((entity) => { if (entity === 'students') load(); });
-  }, []);
+  }, [studentsWanted]);
 
   const [users, setUsers] = useState(() => {
     // Older builds cached every account password in the browser — wipe it
     try { localStorage.removeItem('thoughtflows_admin_users'); } catch (_) {}
-    return [];
+    return adminUsersMemo || [];
   });
+  const [usersLoading, setUsersLoading] = useState(!adminUsersMemo);
+  useEffect(() => { if (users.length) adminUsersMemo = users; }, [users]);
 
   // Password visibility controls
   const [visiblePasswords, setVisiblePasswords] = useState({});
@@ -306,7 +318,8 @@ export default function AdminManagementDashboard({
       })
       .catch(err => {
         console.warn('Backend users notice:', err.message);
-      });
+      })
+      .finally(() => setUsersLoading(false));
   }, []);
 
   const hrUsers = users.filter((u) => dashboardOfUser(u) === 'hr' && !/inactive|disabled|suspended|relieved/i.test(u.status || ''));
@@ -1605,7 +1618,16 @@ export default function AdminManagementDashboard({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {filteredUsers.length === 0 ? (
+                      {usersLoading && users.length === 0 ? (
+                        <tr>
+                          <td colSpan={8} className="p-12 text-center">
+                            <div className="flex flex-col items-center justify-center gap-2 text-slate-500">
+                              <span className="w-6 h-6 rounded-full border-2 border-slate-300 border-t-indigo-600 animate-spin" />
+                              <div className="text-xs font-semibold">Loading accounts…</div>
+                            </div>
+                          </td>
+                        </tr>
+                      ) : filteredUsers.length === 0 ? (
                         <tr>
                           <td colSpan={8} className="p-12 text-center">
                             <div className="flex flex-col items-center justify-center gap-2">

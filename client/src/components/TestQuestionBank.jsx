@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Plus, Pencil, Trash2, Upload, X, Flag, CheckCircle2, AlertCircle, Search, SlidersHorizontal, ChevronLeft, ChevronRight, ChevronDown, RefreshCw, FileQuestion, Lightbulb, FileSpreadsheet, Download, History, FolderInput, FolderOutput } from 'lucide-react';
+import { ArrowLeft, Plus, Pencil, Trash2, Upload, X, Flag, CheckCircle2, AlertCircle, Search, SlidersHorizontal, ChevronLeft, ChevronRight, ChevronDown, RefreshCw, FileQuestion, Lightbulb, FileSpreadsheet, Download, History, FolderInput, FolderOutput, LayoutGrid, BookOpen } from 'lucide-react';
 import {
   getQuestionBankMeta, getQuestionBank, deleteBankQuestion, setBankMarking, resolveBankQuestion,
   bulkUploadQuestions, getQuestionImports, undoQuestionImport, bankBulkAction,
@@ -78,6 +78,17 @@ export function parseQuestionText(text, defaults = {}) {
 // Full question-bank text format (Question N · Q: · A–D · Correct Answer · Detailed
 // Rationale · Why Other Options Are Wrong). Phase / Tags / Update-check lines are skipped.
 const FULL_FORMAT_RX = /correct\s+answer\s*:|^\s*question\s+\d+\s*$/im;
+// "Very Easy" / "Medium-Hard" … → the bank's Easy / Medium / Hard
+const normDifficulty = (v) => {
+  const t = String(v || '').toLowerCase();
+  if (!t) return '';
+  if (/hard/.test(t) && !/medium/.test(t)) return 'Hard';
+  if (/medium|moderate/.test(t)) return 'Medium';
+  if (/easy/.test(t)) return 'Easy';
+  return '';
+};
+// "Respiratory" → "RESPIRATORY SYSTEM"
+const systemTopic = (v) => { const t = String(v || '').trim().toUpperCase(); return !t ? '' : /SYSTEM/.test(t) ? t : `${t} SYSTEM`; };
 const textToHtml = (v) => {
   const t = String(v || '');
   return /[<>&\n]/.test(t) ? `<span>${t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>')}</span>` : t;
@@ -85,16 +96,21 @@ const textToHtml = (v) => {
 // Any pasted / .txt questions: the full format above, else the panel's own layout
 export function parseAnyQuestionText(text, defaults = {}) {
   if (FULL_FORMAT_RX.test(String(text || ''))) {
-    return parseFullQuestionFormat(text).map(({ answerFound, chapter, audioRationaleUrl, ...q }) => ({
+    return parseFullQuestionFormat(text).map(({ answerFound, chapter, audioRationaleUrl, system, subtopic, ...q }) => ({
       ...blankQ(defaults),
       q: textToHtml(q.q),
       options: q.options.map(textToHtml),
       answer: q.answer,
       marks: q.marks || 1,
       rationale: textToHtml(q.rationale),
-      // "Subject: DIGESTIVE SYSTEM" at the top of the file labels every question
-      subject: q.subject || defaults.subject || '',
-      topic: q.topic || q.subject || defaults.topic || ''
+      // "Subject: DIGESTIVE SYSTEM" at the top of a file is the body system → Topic.
+      // The Subject column (e.g. ANATOMY AND PHYSIOLOGY) comes from the upload form,
+      // unless the file has its own "Topic:" line too.
+      subject: q.topic && q.subject && q.topic !== q.subject ? q.subject : (defaults.subject || ''),
+      topic: q.topic || systemTopic(system) || q.subject || defaults.topic || '',
+      difficulty: normDifficulty(q.difficulty),
+      phase: q.phase || '',
+      qType: 'MCQ'
     }));
   }
   return parseQuestionText(text, defaults);
@@ -188,7 +204,31 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
   const [reading, setReading] = useState(false);
   const [text, setText] = useState('');
   const [target, setTarget] = useState(initialTestId && initialTestId !== 'none' ? initialTestId : '');
-  const [d, setD] = useState({ subject: '', topic: '', language: 'English' });
+  // Details every uploaded question gets (asked before uploading)
+  const [d, setD] = useState({
+    topic: '', subject: 'ANATOMY AND PHYSIOLOGY', qType: 'MCQ', language: 'English',
+    marks: 1, negMarks: 0, bonusMarks: 0, difficulty: '', hint: '', keepTopic: false, keepSubject: false
+  });
+  const uniq = (key) => [...new Set((parsed?.questions || []).map((q) => String(q[key] || '').trim()).filter(Boolean))];
+  const fileTopics = uniq('topic');
+  const fileSubjects = uniq('subject');
+  const fileHas = (col) => (parsed?.mapped || []).includes(col);
+  // Fill the form from the file: one topic/subject → prefill it; several (many files) → keep each one's own
+  useEffect(() => {
+    if (!parsed) return;
+    setD((x) => ({
+      ...x,
+      topic: fileTopics.length === 1 ? fileTopics[0].toUpperCase() : (fileTopics.length ? '' : x.topic),
+      keepTopic: fileTopics.length > 1,
+      subject: fileSubjects.length === 1 ? fileSubjects[0].toUpperCase() : x.subject,
+      keepSubject: fileSubjects.length > 1
+    }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parsed]);
+  const detailsMissing = !parsed ? '' : (!d.keepTopic && !d.topic.trim()) ? 'Enter the Topic (e.g. DIGESTIVE SYSTEM).'
+    : (!d.keepSubject && !d.subject.trim()) ? 'Enter the Subject (e.g. ANATOMY AND PHYSIOLOGY).'
+    : !d.qType ? 'Choose the Question Type.' : !d.language ? 'Choose the Language.'
+    : !(Number(d.marks) > 0) ? 'Marks for a correct answer must be more than 0.' : '';
   const [progress, setProgress] = useState(null); // { done, total, inserted, errors }
   const [finished, setFinished] = useState(null);
   const busy = Boolean(progress && !finished);
@@ -198,8 +238,16 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
   // "New course & test": make (or reuse) a Test Series course named after the file's
   // subject, add one test with these questions, and publish it for students
   const isNew = target === '__new__';
-  const fileSubject = (parsed?.questions || []).find((q) => q.subject)?.subject || '';
+  const fileSubject = (parsed?.questions || []).find((q) => q.topic || q.subject)?.topic || (parsed?.questions || []).find((q) => q.subject)?.subject || '';
   const [nc, setNc] = useState({ course: '', test: '', duration: 120, publish: true });
+  // Files split into phases (Class Practice / Exam 1 / Exam 2) → one test per phase
+  const phases = [];
+  (parsed?.questions || []).forEach((q) => {
+    if (!q.phase) return;
+    const p = phases.find((x) => x.name === q.phase);
+    if (p) p.count += 1; else phases.push({ name: q.phase, count: 1 });
+  });
+  const byPhase = target === '__phases__';
   useEffect(() => {
     if (!parsed) return;
     const subj = fileSubject;
@@ -210,16 +258,32 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
       test: x.test || (subj ? `${subj} — ${n} Questions` : ''),
       duration: Math.min(300, Math.max(5, n))
     }));
-    if (subj && !target) setTarget('__new__');
+    const hasPhases = new Set(parsed.questions.map((q) => q.phase).filter(Boolean)).size > 1;
+    if (hasPhases && !parsed.multi) setTarget('__phases__');
+    else if (subj && !target && !parsed.multi) setTarget('__new__');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [parsed]);
 
-  const onFile = async (file) => {
-    if (!file) return;
+  const onFile = async (fileList) => {
+    const files = [...(fileList || [])];
+    if (!files.length) return;
+    const file = files[0];
     setParseError(''); setParsed(null); setFinished(null); setProgress(null);
     setReading(true);
     try {
-      if (/\.txt$/i.test(file.name)) {
+      if (files.length > 1) {
+        // Many .txt files at once (e.g. one file per subject) — each file's "Subject:" line labels its questions
+        if (files.some((x) => !/\.txt$/i.test(x.name))) throw new Error('To upload several files together, pick only .txt files. Excel / CSV files go one at a time.');
+        const all = [];
+        const skipped = [];
+        for (const x of files) {
+          const qs = parseAnyQuestionText(await x.text());
+          if (!qs.length) skipped.push({ row: all.length + 1, error: `${x.name}: no questions recognised` });
+          qs.forEach((q) => all.push({ ...q, row: all.length + 1, file: x.name }));
+        }
+        if (!all.length) throw new Error('No questions recognised in these text files.');
+        setParsed({ questions: all, skipped, mapped: [], source: `${files.length} text files`, multi: true });
+      } else if (/\.txt$/i.test(file.name)) {
         const qs = parseAnyQuestionText(await file.text()).map((q, i) => ({ ...q, row: i + 1 }));
         if (!qs.length) throw new Error('No questions recognised in this text file — use the "1. … / a. … / ANS: c" layout or the "Question 1 / Q: / Correct Answer:" layout.');
         setParsed({ questions: qs, skipped: [], mapped: [], source: file.name });
@@ -253,6 +317,30 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
   const upload = async () => {
     let testId = target;
     let newSeriesId = '';
+    if (detailsMissing) { setParseError(detailsMissing); return; }
+    const phaseTests = {}; // phase name → test id
+    if (byPhase) {
+      const courseName = nc.course.trim();
+      if (!courseName) { setParseError('Give the course a name.'); return; }
+      const tooBig = phases.find((p) => p.count > maxPerTest);
+      if (tooBig) { setParseError(`${tooBig.name} has ${tooBig.count} questions — a test holds up to ${maxPerTest}.`); return; }
+      try {
+        setParseError('');
+        setProgress({ done: 0, total: parsed.questions.length, inserted: 0, errors: [] });
+        const list0 = await getTestSeriesList();
+        const existing = (list0?.series || []).find((x) => String(x.name || '').trim().toLowerCase() === courseName.toLowerCase());
+        const series = existing || await createTestSeries({ name: courseName, description: phases.map((p) => `${p.name}: ${p.count}`).join(' · ') });
+        newSeriesId = series.id || series._id;
+        for (const p of phases) {
+          const test = await addTestToSeries(newSeriesId, { name: `${courseName} — ${p.name}`, durationMin: Math.min(300, Math.max(5, p.count)), topic: courseName });
+          phaseTests[p.name] = test.id;
+        }
+      } catch (e) {
+        setProgress(null);
+        setParseError(`Could not create the course / tests: ${errOf(e)}`);
+        return;
+      }
+    }
     if (isNew) {
       const courseName = nc.course.trim();
       const testName = nc.test.trim();
@@ -273,31 +361,48 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
         return;
       }
     }
+    // The form's details go on every question; a spreadsheet column (Marks, Difficulty, Hint…) wins where the row fills it
+    const own = (q, key, col) => fileHas(col || key) && q[key] !== '' && q[key] != null;
     const list = parsed.questions.map((q) => ({
       ...q,
-      subject: q.subject || d.subject, topic: q.topic || d.topic,
-      language: q.language && q.language !== 'English' ? q.language : (d.language || 'English')
+      topic: d.keepTopic ? (q.topic || '').toUpperCase() : d.topic.trim().toUpperCase(),
+      subject: d.keepSubject ? (q.subject || d.subject).toUpperCase() : d.subject.trim().toUpperCase(),
+      qType: d.qType === 'file' ? (q.qType || 'MCQ') : d.qType,
+      language: own(q, 'language') ? q.language : d.language,
+      marks: own(q, 'marks') ? q.marks : numOr(d.marks, 1),
+      negMarks: own(q, 'negMarks') ? q.negMarks : Math.abs(numOr(d.negMarks, 0)),
+      bonusMarks: own(q, 'bonusMarks') ? q.bonusMarks : numOr(d.bonusMarks, 0),
+      difficulty: own(q, 'difficulty') ? q.difficulty : (d.difficulty || q.difficulty || ''),
+      hint: own(q, 'hint') ? q.hint : d.hint.trim()
     }));
     const importBatch = `IMP-${Date.now().toString(36).toUpperCase()}`;
     const state = { done: 0, total: list.length, inserted: 0, errors: [...parsed.skipped] };
     setProgress({ ...state });
-    for (let i = 0; i < list.length; i += CHUNK) {
-      const chunk = list.slice(i, i + CHUNK);
-      try {
-        const res = await bulkUploadQuestions({ questions: chunk, testId: hasTestCol ? '' : (testId === '__new__' ? '' : testId), importBatch });
-        state.inserted += res.inserted || 0;
-        state.errors.push(...(res.errors || []));
-      } catch (e) {
-        chunk.forEach((q) => state.errors.push({ row: q.row, error: `Upload failed: ${errOf(e)}` }));
+    // One group per destination test (one per phase, or a single group)
+    const groups = byPhase
+      ? phases.map((p) => ({ testId: phaseTests[p.name], items: list.filter((q) => q.phase === p.name) }))
+        .concat([{ testId: '', items: list.filter((q) => !q.phase) }])
+      : [{ testId: hasTestCol ? '' : (['__new__', '__phases__'].includes(testId) ? '' : testId), items: list }];
+    for (const g of groups) {
+      for (let i = 0; i < g.items.length; i += CHUNK) {
+        const chunk = g.items.slice(i, i + CHUNK).map(({ phase, file, ...q }) => q);
+        try {
+          const res = await bulkUploadQuestions({ questions: chunk, testId: g.testId, importBatch });
+          state.inserted += res.inserted || 0;
+          state.errors.push(...(res.errors || []));
+        } catch (e) {
+          chunk.forEach((q) => state.errors.push({ row: q.row, error: `Upload failed: ${errOf(e)}` }));
+        }
+        state.done = Math.min(list.length, state.done + chunk.length);
+        setProgress({ ...state });
       }
-      state.done = Math.min(list.length, i + CHUNK);
-      setProgress({ ...state });
     }
     state.errors.sort((a, b) => a.row - b.row);
-    if (isNew && newSeriesId && nc.publish && state.inserted > 0) {
+    if ((isNew || byPhase) && newSeriesId && nc.publish && state.inserted > 0) {
       try { await updateTestSeries(newSeriesId, { status: 'Published' }); state.published = true; } catch (e) { state.publishError = errOf(e); }
     }
-    if (isNew) state.createdCourse = nc.course.trim();
+    if (isNew || byPhase) state.createdCourse = nc.course.trim();
+    if (byPhase) state.phaseTests = phases.map((p) => `${nc.course.trim()} — ${p.name} (${p.count})`);
     setFinished({ ...state, importBatch });
     onDone?.();
   };
@@ -321,8 +426,8 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
                 <label className="flex flex-col items-center justify-center gap-2 p-6 rounded-xl border-2 border-dashed border-teal-300 bg-teal-50/40 cursor-pointer hover:bg-teal-50 text-center">
                   <FileSpreadsheet className="w-8 h-8 text-teal-600" />
                   <span className="text-sm font-bold text-slate-800">{reading ? 'Reading file…' : 'Choose Excel / CSV / .txt'}</span>
-                  <span className="text-[11px] text-slate-500">First row = column names</span>
-                  <input type="file" accept=".xlsx,.csv,.tsv,.txt" className="hidden" disabled={reading} onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; onFile(file); }} />
+                  <span className="text-[11px] text-slate-500">First row = column names · or select many .txt files together</span>
+                  <input type="file" multiple accept=".xlsx,.csv,.tsv,.txt" className="hidden" disabled={reading} onChange={(e) => { const files = [...(e.target.files || [])]; e.target.value = ''; onFile(files); }} />
                 </label>
                 <div className="rounded-xl border border-slate-200 p-4 text-xs text-slate-600 space-y-2">
                   <div className="font-bold text-slate-800">Columns</div>
@@ -373,12 +478,31 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
                         <div className="mt-1 px-3 py-2 rounded-lg bg-sky-50 text-sky-800 text-xs font-semibold">Each row goes to the test in its <b>Test ID</b> column (rows without one stay in the Question Bank).</div>
                       ) : (
                         <select value={target} onChange={(e) => setTarget(e.target.value)} className={inp}>
+                          {phases.length > 1 && !parsed.multi && (
+                            <option value="__phases__">＋ New course · one test per phase ({phases.map((p) => `${p.name} ${p.count}`).join(' · ')})</option>
+                          )}
                           <option value="__new__">＋ New course &amp; test (from this file)</option>
                           <option value="">Question Bank only (add to tests later)</option>
                           {tests.map((t) => <option key={t.id} value={t.id} disabled={t.questionCount >= maxPerTest}>{t.name}{t.seriesName ? ` — ${t.seriesName}` : ''} · {t.questionCount}/{maxPerTest}</option>)}
                         </select>
                       )}
                     </label>
+                    {byPhase && !hasTestCol && (
+                      <div className="sm:col-span-2 p-3 rounded-xl border border-teal-200 bg-teal-50/60 space-y-2">
+                        <label className="block text-xs font-bold text-slate-600">Course name (shown to students)
+                          <input value={nc.course} onChange={(e) => setNc({ ...nc, course: e.target.value })} className={inp} placeholder="e.g. RESPIRATORY SYSTEM" />
+                        </label>
+                        <div className="text-xs font-bold text-slate-700">Tests that will be created</div>
+                        <ul className="text-xs text-slate-700 space-y-0.5">
+                          {phases.map((p, i) => <li key={p.name}>{i + 1}. {nc.course.trim() || 'Course'} — {p.name} · <b>{p.count}</b> questions · {Math.min(300, Math.max(5, p.count))} min</li>)}
+                        </ul>
+                        <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                          <input type="checkbox" checked={nc.publish} onChange={(e) => setNc({ ...nc, publish: e.target.checked })} />
+                          Publish the course for students right away
+                        </label>
+                        <p className="text-[11px] text-teal-900">If a course with this name already exists, these tests are added to it. Time limits can be changed later under Test List → Edit test.</p>
+                      </div>
+                    )}
                     {isNew && !hasTestCol && (
                       <div className="sm:col-span-2 p-3 rounded-xl border border-teal-200 bg-teal-50/60 grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <label className="block text-xs font-bold text-slate-600">Course name (shown to students)
@@ -402,8 +526,73 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
                         {targetTest.name} has room for {room} more (a test holds up to {maxPerTest}). The first {room} will be added; the rest will be reported as errors. Choose "Question Bank only" to keep all {parsed.questions.length.toLocaleString('en-IN')}.
                       </div>
                     )}
-                    <label className="block text-xs font-bold text-slate-600">Subject (when the row has none)<input value={d.subject} onChange={(e) => setD({ ...d, subject: e.target.value })} className={inp} placeholder="e.g. MOCK TEST" /></label>
-                    <label className="block text-xs font-bold text-slate-600">Topic (when the row has none)<input value={d.topic} onChange={(e) => setD({ ...d, topic: e.target.value })} className={inp} /></label>
+                    <div className="sm:col-span-2 p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 space-y-3">
+                      <div>
+                        <div className="text-sm font-extrabold text-slate-900">Question details <span className="text-rose-600">*</span></div>
+                        <div className="text-[11px] text-slate-500">Applied to all {parsed.questions.length.toLocaleString('en-IN')} questions in this upload.</div>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="text-xs font-bold text-slate-600">Topic <span className="text-rose-600">*</span>
+                          {fileTopics.length > 1 && (
+                            <label className="flex items-center gap-1.5 mt-1 font-semibold text-slate-700 cursor-pointer">
+                              <input type="checkbox" checked={d.keepTopic} onChange={(e) => setD({ ...d, keepTopic: e.target.checked })} />
+                              Keep each file's own topic ({fileTopics.length})
+                            </label>
+                          )}
+                          {d.keepTopic
+                            ? <div className="mt-1 text-[11px] font-normal text-slate-600 max-h-16 overflow-y-auto">{fileTopics.join(' · ')}</div>
+                            : <input value={d.topic} onChange={(e) => setD({ ...d, topic: e.target.value.toUpperCase() })} className={inp} placeholder="e.g. DIGESTIVE SYSTEM" />}
+                        </div>
+                        <div className="text-xs font-bold text-slate-600">Subject <span className="text-rose-600">*</span>
+                          {fileSubjects.length > 1 && (
+                            <label className="flex items-center gap-1.5 mt-1 font-semibold text-slate-700 cursor-pointer">
+                              <input type="checkbox" checked={d.keepSubject} onChange={(e) => setD({ ...d, keepSubject: e.target.checked })} />
+                              Keep each row's own subject ({fileSubjects.length})
+                            </label>
+                          )}
+                          {d.keepSubject
+                            ? <div className="mt-1 text-[11px] font-normal text-slate-600 max-h-16 overflow-y-auto">{fileSubjects.join(' · ')}</div>
+                            : <input value={d.subject} onChange={(e) => setD({ ...d, subject: e.target.value.toUpperCase() })} className={inp} placeholder="e.g. ANATOMY AND PHYSIOLOGY" />}
+                        </div>
+                        <label className="block text-xs font-bold text-slate-600">Question Type <span className="text-rose-600">*</span>
+                          <select value={d.qType} onChange={(e) => setD({ ...d, qType: e.target.value })} className={inp}>
+                            <option value="MCQ">MCQ</option>
+                            <option value="True/False">True / False</option>
+                            <option value="file">As in the file</option>
+                          </select>
+                        </label>
+                        <label className="block text-xs font-bold text-slate-600">Language <span className="text-rose-600">*</span>
+                          <select value={d.language} onChange={(e) => setD({ ...d, language: e.target.value })} className={inp}>
+                            {LANGUAGES.map((l) => <option key={l}>{l}</option>)}
+                          </select>
+                        </label>
+                        <div className="grid grid-cols-3 gap-2 sm:col-span-2">
+                          <label className="block text-xs font-bold text-slate-600">Marks (+) <span className="text-rose-600">*</span>
+                            <input type="number" min={0.25} step="0.25" value={d.marks} onChange={(e) => setD({ ...d, marks: e.target.value })} className={inp} />
+                          </label>
+                          <label className="block text-xs font-bold text-slate-600">Negative marks (−)
+                            <input type="number" min={0} step="0.25" value={d.negMarks} onChange={(e) => setD({ ...d, negMarks: e.target.value })} className={inp} />
+                          </label>
+                          <label className="block text-xs font-bold text-slate-600">Bonus marks
+                            <input type="number" min={0} step="0.25" value={d.bonusMarks} onChange={(e) => setD({ ...d, bonusMarks: e.target.value })} className={inp} />
+                          </label>
+                        </div>
+                        <label className="block text-xs font-bold text-slate-600">Difficulty Level
+                          <select value={d.difficulty} onChange={(e) => setD({ ...d, difficulty: e.target.value })} className={inp}>
+                            <option value="">Not set</option><option>Easy</option><option>Medium</option><option>Hard</option>
+                          </select>
+                        </label>
+                        <label className="block text-xs font-bold text-slate-600">Hint
+                          <input value={d.hint} onChange={(e) => setD({ ...d, hint: e.target.value })} className={inp} placeholder="e.g. DOCQ" />
+                        </label>
+                      </div>
+                      {['marks', 'negMarks', 'bonusMarks', 'difficulty', 'hint', 'language'].some(fileHas) && (
+                        <p className="text-[11px] text-slate-500">Your spreadsheet has its own {['marks', 'negMarks', 'bonusMarks', 'difficulty', 'hint', 'language'].filter(fileHas).join(', ')} column(s) — a row's own value is kept where it is filled.</p>
+                      )}
+                      <div className={`p-2.5 rounded-lg text-xs font-semibold ${detailsMissing ? 'bg-amber-50 text-amber-900 border border-amber-200' : 'bg-emerald-50 text-emerald-900 border border-emerald-200'}`}>
+                        {detailsMissing || `Every question → Topic ${d.keepTopic ? '(from each file)' : d.topic} · Subject ${d.keepSubject ? '(from each row)' : d.subject} · ${d.qType === 'file' ? 'type as in file' : d.qType} · ${d.language} · +${d.marks}, −${d.negMarks || 0}${Number(d.bonusMarks) > 0 ? ` · bonus ${d.bonusMarks}` : ''}${d.difficulty ? ` · ${d.difficulty}` : ''}`}
+                      </div>
+                    </div>
                   </div>
                 </div>
               )}
@@ -422,7 +611,7 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
                 <div className="space-y-3">
                   {finished.createdCourse && (
                     <div className="p-2.5 rounded-xl bg-teal-50 border border-teal-200 text-xs text-teal-900 font-semibold">
-                      Course <b>{finished.createdCourse}</b> now has the test with these questions{finished.published ? ' and is published — students can see it in Test Series.' : finished.publishError ? ` — could not publish: ${finished.publishError}` : ' (not published yet — publish it under Courses).'}
+                      Course <b>{finished.createdCourse}</b> now has {finished.phaseTests ? `${finished.phaseTests.length} tests (${finished.phaseTests.join(' · ')})` : 'the test'} with these questions{finished.published ? ' and is published — students can see it in Test Series.' : finished.publishError ? ` — could not publish: ${finished.publishError}` : ' (not published yet — publish it under Courses).'}
                     </div>
                   )}
                   <div className="grid grid-cols-2 gap-2 text-center">
@@ -446,7 +635,7 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
           ) : (
             <>
               <button type="button" disabled={busy} onClick={onClose} className="px-4 py-2 rounded-lg text-sm font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-40">Cancel</button>
-              <button type="button" disabled={busy || !parsed?.questions.length} onClick={upload}
+              <button type="button" disabled={busy || !parsed?.questions.length || Boolean(detailsMissing)} title={detailsMissing || ''} onClick={upload}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-bold bg-[#009688] hover:bg-[#00897b] text-white disabled:opacity-50">
                 <Upload className="w-4 h-4" />{busy ? 'Uploading…' : `Upload ${parsed?.questions.length ? parsed.questions.length.toLocaleString('en-IN') : ''} questions`}
               </button>
@@ -498,7 +687,73 @@ function UploadsPanel({ onClose, onChanged }) {
   );
 }
 
-export default function TestQuestionBank({ canManage, fixedTestId = '', onBack }) {
+// ---------- Topic cards (Question Bank landing): one card per topic with its question count ----------
+const CARD_TONES = [
+  'from-teal-500 to-emerald-600', 'from-sky-500 to-indigo-600', 'from-violet-500 to-fuchsia-600',
+  'from-amber-500 to-orange-600', 'from-rose-500 to-pink-600', 'from-cyan-500 to-teal-600'
+];
+function TopicCards({ topics, total, loading, onOpen, onAll }) {
+  const [q, setQ] = useState('');
+  const list = (topics || []).filter((t) => !q.trim() || `${t.topic} ${(t.subjects || []).join(' ')}`.toLowerCase().includes(q.trim().toLowerCase()));
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="relative w-full sm:w-80">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search topic or subject"
+            className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-white border border-slate-200 text-sm focus:outline-none focus:border-teal-500" />
+        </div>
+        <button type="button" onClick={onAll} className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50">
+          <BookOpen className="w-4 h-4" />View all {Number(total || 0).toLocaleString('en-IN')} questions
+        </button>
+      </div>
+      {loading && !(topics || []).length && <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-xs text-slate-500"><RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2 text-teal-600" />Loading topics…</div>}
+      {!loading && !list.length && (
+        <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center">
+          <LayoutGrid className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+          <div className="text-sm font-bold text-slate-700">{(topics || []).length ? 'No topic matches your search' : 'No questions yet'}</div>
+          {!(topics || []).length && <p className="text-xs text-slate-500 mt-1">Use Bulk Upload to add questions — each topic gets its own card here.</p>}
+        </div>
+      )}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+        {list.map((t, i) => {
+          const graded = (t.easy || 0) + (t.medium || 0) + (t.hard || 0);
+          return (
+            <button key={t.topic || '__none__'} type="button" onClick={() => onOpen(t.topic || '__none__')}
+              className="group text-left bg-white rounded-2xl border border-slate-200 overflow-hidden hover:shadow-md hover:border-teal-300 transition-all">
+              <div className={`bg-gradient-to-br ${t.topic ? CARD_TONES[i % CARD_TONES.length] : 'from-slate-400 to-slate-500'} px-4 py-3.5 text-white`}>
+                <div className="text-[11px] font-bold uppercase tracking-wider opacity-80 truncate">{(t.subjects || []).join(' · ') || 'No subject'}</div>
+                <div className="mt-0.5 text-base font-extrabold leading-snug line-clamp-2 min-h-[2.75rem]">{t.topic || 'No topic'}</div>
+              </div>
+              <div className="px-4 py-3 space-y-2.5">
+                <div className="flex items-end justify-between">
+                  <div>
+                    <div className="text-3xl font-black text-slate-900 leading-none">{Number(t.count || 0).toLocaleString('en-IN')}</div>
+                    <div className="text-[11px] font-semibold text-slate-500 mt-1">Total questions</div>
+                  </div>
+                  <div className="text-right text-[11px] text-slate-500">
+                    <div><b className="text-slate-700">{Number(t.inTests || 0).toLocaleString('en-IN')}</b> in tests</div>
+                    {t.reported > 0 && <div className="text-rose-600 font-bold inline-flex items-center gap-1"><Flag className="w-3 h-3" />{t.reported} reported</div>}
+                  </div>
+                </div>
+                {graded > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {t.easy > 0 && <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700">Easy {t.easy}</span>}
+                    {t.medium > 0 && <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700">Medium {t.medium}</span>}
+                    {t.hard > 0 && <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700">Hard {t.hard}</span>}
+                  </div>
+                )}
+                <div className="text-xs font-bold text-teal-700 group-hover:text-teal-900">View questions →</div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export default function TestQuestionBank({ canManage: canManageProp, fixedTestId = '', onBack }) {
   const [meta, setMeta] = useState(null);
   const [rows, setRows] = useState([]);
   const [total, setTotal] = useState(0);
@@ -508,6 +763,10 @@ export default function TestQuestionBank({ canManage, fixedTestId = '', onBack }
   const [saving, setSaving] = useState(false);
   const [f, setF] = useState({ limit: 10, page: 1, testId: fixedTestId, subject: '', topic: '', qType: '', language: 'English', search: '', reported: false });
   const [searchText, setSearchText] = useState('');
+  // Landing view: topic cards; a card (or "View all") opens the question table
+  const [view, setView] = useState(fixedTestId ? 'list' : 'cards');
+  const openTopic = (topic) => { setSearchText(''); setF((x) => ({ ...x, page: 1, topic, subject: '', qType: '', language: '', search: '', reported: false, testId: '' })); setView('list'); };
+  const backToCards = () => { setSearchText(''); setF((x) => ({ ...x, page: 1, topic: '', subject: '', qType: '', language: 'English', search: '', reported: false, testId: '' })); setView('cards'); };
   const [editor, setEditor] = useState(null); // { initial } — full-page add / edit
   const [importing, setImporting] = useState(false);
   const [scheme, setScheme] = useState(null);
@@ -515,6 +774,7 @@ export default function TestQuestionBank({ canManage, fixedTestId = '', onBack }
   const [selected, setSelected] = useState([]); // question ids ticked for bulk actions
   const [moveTo, setMoveTo] = useState('');
   const [uploadsOpen, setUploadsOpen] = useState(false);
+  const [labelForm, setLabelForm] = useState(null); // { topic, subject, qType } — set on ticked / all matching
   const set = (patch) => setF((x) => ({ ...x, page: 1, ...patch }));
   const flash = (m) => { setToast(m); setTimeout(() => setToast(''), 3000); };
 
@@ -552,6 +812,8 @@ export default function TestQuestionBank({ canManage, fixedTestId = '', onBack }
     try { await fn(); flash(msg); refresh(); return true; } catch (e) { setError(errOf(e)); return false; } finally { setSaving(false); }
   };
 
+  // Not passed in (trainer dashboards): the server decides — Trainer Head / Manager / Admin edit, others view
+  const canManage = canManageProp === undefined ? Boolean(meta?.canManage) : canManageProp;
   const tests = meta?.tests || [];
   const subjects = Object.keys(meta?.subjects || {}).sort();
   const topics = f.subject ? (meta?.subjects?.[f.subject] || []) : [...new Set(Object.values(meta?.subjects || {}).flat())].sort();
@@ -612,9 +874,14 @@ export default function TestQuestionBank({ canManage, fixedTestId = '', onBack }
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-[#0f212d] text-[#5eead4] flex items-center justify-center"><FileQuestion className="w-5 h-5" /></div>
             <div>
-              <div className="text-base font-extrabold text-slate-900">Question List</div>
+              <div className="flex items-center gap-2">
+                {view === 'list' && !onBack && (
+                  <button type="button" onClick={backToCards} className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-bold text-slate-600 hover:bg-slate-50"><ArrowLeft className="w-3.5 h-3.5" />All topics</button>
+                )}
+                <div className="text-base font-extrabold text-slate-900">{view === 'cards' ? 'Question Bank' : f.topic === '__none__' ? 'No topic' : f.topic || 'Question List'}</div>
+              </div>
               <div className="text-xs text-slate-500">
-                <b className="text-slate-800">{total.toLocaleString('en-IN')}</b> question{total === 1 ? '' : 's'}{anyFilter ? ` match (of ${(meta?.total || 0).toLocaleString('en-IN')})` : ''} · {(meta?.unassigned || 0).toLocaleString('en-IN')} not in any test · {tests.length} test{tests.length === 1 ? '' : 's'} · {subjects.length} subject{subjects.length === 1 ? '' : 's'}
+                {view === 'cards' ? <><b className="text-slate-800">{(meta?.total || 0).toLocaleString('en-IN')}</b> questions in <b className="text-slate-800">{(meta?.topics || []).length}</b> topic{(meta?.topics || []).length === 1 ? '' : 's'}</> : <><b className="text-slate-800">{total.toLocaleString('en-IN')}</b> question{total === 1 ? '' : 's'}</>}{view === 'cards' ? '' : anyFilter ? ` match (of ${(meta?.total || 0).toLocaleString('en-IN')})` : ''} · {(meta?.unassigned || 0).toLocaleString('en-IN')} not in any test · {tests.length} test{tests.length === 1 ? '' : 's'} · {subjects.length} subject{subjects.length === 1 ? '' : 's'}
               </div>
             </div>
           </div>
@@ -624,38 +891,42 @@ export default function TestQuestionBank({ canManage, fixedTestId = '', onBack }
                 <button type="button" disabled={!selTest?.questionCount} onClick={() => setScheme({ marks: 1, negMarks: 0 })}
                   className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"><SlidersHorizontal className="w-4 h-4" />Marking</button>
               )}
+              <button type="button" onClick={() => setLabelForm({ topic: f.topic === '__none__' ? '' : (f.topic || ''), subject: f.subject || '', qType: '' })} title="Set Topic / Subject / Type for ticked or all matching questions"
+                className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50"><Pencil className="w-4 h-4" />Set Topic / Subject</button>
               <button type="button" onClick={() => setUploadsOpen(true)} title="Recent bulk uploads (undo)"
                 className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50"><History className="w-4 h-4" />Uploads</button>
               <button type="button" onClick={() => setImporting(true)}
                 className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-teal-200 bg-teal-50 text-xs font-bold text-teal-800 hover:bg-teal-100"><FileSpreadsheet className="w-4 h-4" />Bulk Upload</button>
               <button type="button"
-                onClick={() => setEditor({ initial: { defaults: { subject: f.subject, topic: f.topic, language: f.language || 'English' } } })}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#009688] hover:bg-[#00897b] text-white text-xs font-bold disabled:opacity-50"><Plus className="w-4 h-4" />Add Question</button>
+                onClick={() => setEditor({ initial: { defaults: { subject: f.subject, topic: f.topic === '__none__' ? '' : f.topic, language: f.language || 'English' } } })}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#009688] hover:bg-[#00897b] text-white text-xs font-bold disabled:opacity-50"><Plus className="w-4 h-4" />Add</button>
             </div>
           )}
         </div>
 
-        <div className="relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input value={searchText} onChange={(e) => setSearchText(e.target.value)} placeholder="Search question, option, solution, subject or topic…"
-            className="w-full pl-10 pr-3 py-3 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:outline-none focus:border-teal-500 focus:bg-white" />
-        </div>
-        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2">
-          <select value={f.testId} disabled={Boolean(onBack)} onChange={(e) => set({ testId: e.target.value })} className={`${chip} xl:col-span-2`}>
+        {view === 'list' && (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 items-center">
+          <label className="flex items-center gap-3 text-sm font-bold text-slate-700">Show
+            <select value={f.limit} onChange={(e) => set({ limit: Number(e.target.value) })} className={`${chip} flex-1`}>
+              {[10, 25, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label>
+          <select value={f.testId} disabled={Boolean(onBack)} onChange={(e) => set({ testId: e.target.value })} className={chip}>
             <option value="">All Tests</option>
             <option value="none">Not in any test (bank only)</option>
             {tests.map((t) => <option key={t.id} value={t.id}>{t.name}{t.seriesName ? ` — ${t.seriesName}` : ''} ({t.questionCount})</option>)}
           </select>
           <select value={f.subject} onChange={(e) => set({ subject: e.target.value, topic: '' })} className={chip}>
-            <option value="">All Subjects</option>
-            {subjects.map((s) => <option key={s}>{s}</option>)}
+            <option value="">All Subject</option>
+            {subjects.map((x) => <option key={x}>{x}</option>)}
           </select>
           <select value={f.topic} onChange={(e) => set({ topic: e.target.value })} className={chip}>
             <option value="">All Topics</option>
-            {topics.map((s) => <option key={s}>{s}</option>)}
+            <option value="__none__">No topic</option>
+            {topics.map((x) => <option key={x}>{x}</option>)}
           </select>
           <select value={f.qType} onChange={(e) => set({ qType: e.target.value })} className={chip}>
-            <option value="">All Types</option>
+            <option value="">Question Type</option>
             <option value="MCQ">MCQ</option>
             <option value="True/False">True / False</option>
           </select>
@@ -663,26 +934,53 @@ export default function TestQuestionBank({ canManage, fixedTestId = '', onBack }
             <option value="">All Languages</option>
             {languages.map((l) => <option key={l}>{l}</option>)}
           </select>
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={() => set({ reported: !f.reported })}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border transition ${f.reported ? 'bg-rose-600 text-white border-rose-600' : 'bg-white text-slate-600 border-slate-200 hover:border-rose-300 hover:text-rose-600'}`}>
-              <Flag className="w-3.5 h-3.5" />Reported only
-            </button>
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input value={searchText} onChange={(e) => setSearchText(e.target.value)} placeholder="Search"
+              className={`${chip} w-full pl-9`} />
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <label className="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+              <input type="checkbox" className="w-4 h-4 accent-rose-600" checked={f.reported} onChange={(e) => set({ reported: e.target.checked })} />
+              Show Reported Questions Only
+            </label>
             {anyFilter && (
               <button type="button" onClick={() => { setSearchText(''); setF((x) => ({ ...x, page: 1, testId: onBack ? x.testId : '', subject: '', topic: '', qType: '', language: 'English', search: '', reported: false })); }}
-                className="px-3 py-1.5 rounded-full text-xs font-bold text-slate-500 hover:text-slate-900">Clear filters</button>
+                className="text-xs font-bold text-slate-500 hover:text-slate-900">Clear</button>
             )}
           </div>
-          <label className="flex items-center gap-2 text-xs font-semibold text-slate-500">Show
-            <select value={f.limit} onChange={(e) => set({ limit: Number(e.target.value) })} className="px-2 py-1.5 rounded-lg border border-slate-200 text-xs bg-white">
-              {[10, 25, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
-            </select>
-            per page
-          </label>
         </div>
+        )}
       </div>
+
+      {view === 'cards' ? (
+        <TopicCards topics={meta?.topics} total={meta?.total} loading={!meta} onOpen={openTopic} onAll={() => openTopic('')} />
+      ) : (<>
+
+      {labelForm && (() => {
+        const scope = selected.length ? `${selected.length} ticked question${selected.length === 1 ? '' : 's'}` : `all ${total.toLocaleString('en-IN')} question${total === 1 ? '' : 's'} matching the filters above`;
+        const apply = async () => {
+          const labels = { topic: labelForm.topic.trim(), subject: labelForm.subject.trim(), qType: labelForm.qType };
+          if (!selected.length && !anyFilter) { setError('Pick a filter first (test, subject, topic or search) or tick questions — so the whole bank is not changed by mistake.'); return; }
+          if (!window.confirm(`Set ${[labels.topic && `Topic = ${labels.topic}`, labels.subject && `Subject = ${labels.subject}`, labels.qType && `Type = ${labels.qType}`].filter(Boolean).join(', ')} on ${scope}?`)) return;
+          const filter = { testId: f.testId, subject: f.subject, topic: f.topic, qType: f.qType, language: f.language, search: f.search, reported: f.reported };
+          if (await run(() => bankBulkAction({ action: 'relabel', ids: selected, filter, labels }), '✓ Topic / Subject updated')) {
+            setLabelForm(null); setSelected([]);
+            setF((x) => ({ ...x, page: 1, subject: labels.subject || x.subject, topic: labels.topic || x.topic }));
+          }
+        };
+        return (
+          <div className="rounded-2xl border border-teal-200 bg-teal-50/40 p-4 flex flex-wrap items-end gap-3">
+            <div className="text-sm font-bold text-slate-800 w-full">Set Topic / Subject / Type on {scope}</div>
+            <label className="text-xs font-bold text-slate-600">Topic<input value={labelForm.topic} onChange={(e) => setLabelForm({ ...labelForm, topic: e.target.value.toUpperCase() })} placeholder="DIGESTIVE SYSTEM" className="block mt-1 w-56 px-2.5 py-1.5 rounded-lg border border-slate-300 text-sm" /></label>
+            <label className="text-xs font-bold text-slate-600">Subject<input value={labelForm.subject} onChange={(e) => setLabelForm({ ...labelForm, subject: e.target.value.toUpperCase() })} placeholder="ANATOMY AND PHYSIOLOGY" className="block mt-1 w-64 px-2.5 py-1.5 rounded-lg border border-slate-300 text-sm" /></label>
+            <label className="text-xs font-bold text-slate-600">Question Type<select value={labelForm.qType} onChange={(e) => setLabelForm({ ...labelForm, qType: e.target.value })} className="block mt-1 px-2.5 py-1.5 rounded-lg border border-slate-300 text-sm bg-white"><option value="">Keep as is</option><option value="MCQ">MCQ</option><option value="True/False">True / False</option></select></label>
+            <button type="button" disabled={saving} onClick={apply} className="px-4 py-2 rounded-lg bg-[#009688] text-white text-sm font-bold disabled:opacity-50">Apply</button>
+            <button type="button" onClick={() => setLabelForm(null)} className="px-3 py-2 rounded-lg text-sm text-slate-600 hover:bg-white">Cancel</button>
+            <div className="w-full text-[11px] text-slate-500">Leave a box empty to keep its current value.</div>
+          </div>
+        );
+      })()}
 
       {scheme && (
         <div className="rounded-2xl border border-teal-200 bg-teal-50/40 p-4 flex flex-wrap items-end gap-3">
@@ -728,100 +1026,89 @@ export default function TestQuestionBank({ canManage, fixedTestId = '', onBack }
         </div>
       )}
 
-      <div className={`space-y-3 ${loading ? 'opacity-60' : ''}`}>
-        {rows.map((r, i) => {
-          const q = r.question;
-          const font = q.font ? (q.font === 'ARIAL' ? 'Arial' : q.font) : undefined;
-          const num = (f.page - 1) * f.limit + i + 1;
-          const tags = [
-            q.subject && { t: q.subject, c: 'bg-indigo-50 text-indigo-700' },
-            q.topic && { t: q.topic, c: 'bg-teal-50 text-teal-700' },
-            q.difficulty && { t: q.difficulty, c: q.difficulty === 'Hard' ? 'bg-rose-50 text-rose-700' : q.difficulty === 'Medium' ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700' },
-            { t: q.qType || 'MCQ', c: 'bg-slate-100 text-slate-600' },
-            q.language && q.language !== 'English' && { t: q.language, c: 'bg-slate-100 text-slate-600' }
-          ].filter(Boolean);
-          const open = expanded.includes(q._id);
-          return (
-            <div key={`${r.testId}-${q._id}`} className={`bg-white rounded-2xl border overflow-hidden ${(q.reports || []).length ? 'border-rose-200' : 'border-slate-200'} hover:shadow-sm transition-shadow`}>
-              {/* card header */}
-              <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 bg-slate-50/80 border-b border-slate-100">
-                {canManage && <input type="checkbox" className="accent-teal-600 w-4 h-4" checked={selected.includes(q._id)} onChange={(e) => setSelected((list) => (e.target.checked ? [...list, q._id] : list.filter((x) => x !== q._id)))} />}
-                <span className="inline-flex items-center justify-center min-w-[2.25rem] h-7 px-2 rounded-lg bg-[#0f212d] text-white text-xs font-extrabold">Q{num}</span>
-                {!onBack && (r.testId ? (
-                  <span className="text-[11px] text-slate-500 truncate max-w-[280px]" title={`${r.testName} · ${r.seriesName}`}>
-                    <b className="text-slate-700">{r.testName}</b>{r.seriesName ? ` · ${r.seriesName}` : ''} · #{r.index + 1}
-                  </span>
-                ) : (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-600">Bank only</span>
-                ))}
-                <div className="flex flex-wrap gap-1">
-                  {tags.map((t) => <span key={t.t} className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${t.c}`}>{t.t}</span>)}
-                </div>
-                <div className="ml-auto flex items-center gap-1.5">
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700">+{q.marks || 1}</span>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${q.negMarks ? 'bg-rose-50 text-rose-700' : 'bg-slate-100 text-slate-400'}`}>−{q.negMarks || 0}</span>
-                  {q.bonusMarks > 0 && <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-sky-50 text-sky-700">Bonus +{q.bonusMarks}</span>}
-                  {canManage && (
-                    <>
-                      <button type="button" onClick={() => setEditor({ initial: { testId: r.testId, question: q } })} title="Edit" className="ml-1 p-1.5 rounded-lg text-slate-500 hover:bg-emerald-50 hover:text-emerald-700"><Pencil className="w-4 h-4" /></button>
-                      <button type="button" disabled={saving} onClick={() => remove(r)} title="Delete" className="p-1.5 rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Trash2 className="w-4 h-4" /></button>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {/* body */}
-              <div className="p-4 space-y-3" style={{ fontFamily: font }}>
-                {q.instruction && <RichText html={q.instruction} className="text-xs text-slate-500 italic" />}
-                {q.passage && <RichText html={q.passage} className="text-[13px] text-slate-700 p-3 rounded-xl bg-slate-50 border border-slate-200 max-h-48 overflow-y-auto" />}
-                <RichText html={q.q} className="text-[15px] font-semibold text-slate-900 leading-relaxed" />
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                  {(q.options || []).map((o, j) => {
-                    const right = j === q.answer;
-                    return (
-                      <div key={j} className={`flex items-start gap-2.5 px-3 py-2.5 rounded-xl border text-sm ${right ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-white border-slate-200 text-slate-700'}`}>
-                        <span className={`w-6 h-6 flex-shrink-0 rounded-full flex items-center justify-center text-[11px] font-extrabold ${right ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-500'}`}>{LETTERS[j].toUpperCase()}</span>
-                        <RichText html={o} className="flex-1 pt-0.5" />
-                        {right && <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0 mt-0.5" />}
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {(q.rationale || q.hint) && (
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    {q.rationale && (
-                      <button type="button" onClick={() => setExpanded((list) => (open ? list.filter((x) => x !== q._id) : [...list, q._id]))}
-                        className="inline-flex items-center gap-1 text-xs font-bold text-teal-700 hover:text-teal-900">
-                        <ChevronDown className={`w-3.5 h-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />{open ? 'Hide solution' : 'Show solution'}
-                      </button>
+      {rows.length > 0 && (
+        <div className={`bg-white rounded-2xl border border-slate-200 overflow-x-auto ${loading ? 'opacity-60' : ''}`}>
+          <table className="w-full text-[13px] text-slate-800">
+            <thead>
+              <tr className="border-b border-slate-200 text-left text-xs font-extrabold text-slate-900">
+                {canManage && <th className="px-3 py-3 w-8" />}
+                <th className="px-3 py-3 w-10">#</th>
+                <th className="px-3 py-3 min-w-[360px]">Question Details</th>
+                <th className="px-3 py-3">Topic</th>
+                <th className="px-3 py-3">Subject</th>
+                <th className="px-3 py-3">Question Type</th>
+                <th className="px-3 py-3">Bonus Marks</th>
+                <th className="px-3 py-3">Hint</th>
+                {canManage && <th className="px-3 py-3">More</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => {
+                const q = r.question;
+                const font = q.font ? (q.font === 'ARIAL' ? 'Arial' : q.font) : undefined;
+                const num = (f.page - 1) * f.limit + i + 1;
+                const open = expanded.includes(q._id);
+                const longSol = htmlToText(q.rationale || '').length > 220;
+                return (
+                  <tr key={`${r.testId}-${q._id}`} className={`align-top border-b border-slate-100 ${i % 2 === 0 ? 'bg-slate-50/70' : 'bg-white'} ${(q.reports || []).length ? 'outline outline-1 outline-rose-200' : ''}`}>
+                    {canManage && (
+                      <td className="px-3 py-3"><input type="checkbox" className="accent-teal-600 w-4 h-4" checked={selected.includes(q._id)} onChange={(e) => setSelected((list) => (e.target.checked ? [...list, q._id] : list.filter((x) => x !== q._id)))} /></td>
                     )}
-                    {q.hint && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[11px] font-semibold"><Lightbulb className="w-3 h-3" />{q.hint}</span>}
-                  </div>
-                )}
-                {open && q.rationale && (
-                  <div className="rounded-xl bg-teal-50/50 border border-teal-100 p-3">
-                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-teal-700 mb-1">Solution</div>
-                    <RichText html={q.rationale} className="text-sm text-slate-700" />
-                  </div>
-                )}
-
-                {(q.reports || []).length > 0 && (
-                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs">
-                    <div className="flex items-center justify-between gap-2 font-bold text-rose-700">
-                      <span className="inline-flex items-center gap-1"><Flag className="w-3.5 h-3.5" />Reported by {q.reports.length} student{q.reports.length === 1 ? '' : 's'}</span>
-                      {canManage && <button type="button" disabled={saving} onClick={() => run(() => resolveBankQuestion(q._id), '✓ Reports marked resolved')} className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-rose-200 text-rose-700 hover:bg-rose-100"><CheckCircle2 className="w-3.5 h-3.5" />Mark resolved</button>}
-                    </div>
-                    <ul className="mt-1.5 space-y-1 text-rose-900">
-                      {q.reports.map((rep, k) => <li key={k}>“{rep.reason}” — {rep.studentName || rep.studentId}{rep.at ? `, ${new Date(rep.at).toLocaleDateString('en-IN')}` : ''}</li>)}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
+                    <td className="px-3 py-3 font-bold">{num}</td>
+                    <td className="px-3 py-3" style={{ fontFamily: font }}>
+                      {!onBack && r.testId && <div className="mb-1 text-[11px] text-slate-500"><b className="text-slate-700">{r.testName}</b>{r.seriesName ? ` · ${r.seriesName}` : ''}</div>}
+                      {q.instruction && <RichText html={q.instruction} className="text-xs text-slate-500 italic mb-1" />}
+                      {q.passage && <RichText html={q.passage} className="text-xs text-slate-700 p-2 mb-1 rounded-lg bg-white border border-slate-200 max-h-40 overflow-y-auto" />}
+                      <RichText html={q.q} className="leading-relaxed" />
+                      <ol className="mt-2 ml-7 space-y-0.5">
+                        {(q.options || []).map((o, j) => (
+                          <li key={j} className="flex gap-1.5"><span>{LETTERS[j]}.</span><RichText html={o} className="flex-1" /></li>
+                        ))}
+                      </ol>
+                      <div className="mt-2.5"><b>ANS:</b> {LETTERS[q.answer] || ''}</div>
+                      <div className="mt-2"><b>Marks :</b> +{q.marks ?? 1}, -{q.negMarks || 0}</div>
+                      <div className="mt-2">
+                        <b>Solution :</b>
+                        {q.rationale && (
+                          <div className={`mt-0.5 text-slate-700 ${open || !longSol ? '' : 'line-clamp-3'}`}><RichText html={q.rationale} /></div>
+                        )}
+                        {q.rationale && longSol && (
+                          <button type="button" onClick={() => setExpanded((list) => (open ? list.filter((x) => x !== q._id) : [...list, q._id]))}
+                            className="text-xs font-bold text-teal-700 hover:text-teal-900">{open ? 'Show less' : 'Show full solution'}</button>
+                        )}
+                      </div>
+                      {(q.reports || []).length > 0 && (
+                        <div className="mt-2 p-2 rounded-lg bg-rose-50 border border-rose-200 text-xs">
+                          <div className="flex items-center justify-between gap-2 font-bold text-rose-700">
+                            <span className="inline-flex items-center gap-1"><Flag className="w-3.5 h-3.5" />Reported by {q.reports.length} student{q.reports.length === 1 ? '' : 's'}</span>
+                            {canManage && <button type="button" disabled={saving} onClick={() => run(() => resolveBankQuestion(q._id), '✓ Reports marked resolved')} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-rose-200 hover:bg-rose-100"><CheckCircle2 className="w-3.5 h-3.5" />Mark resolved</button>}
+                          </div>
+                          <ul className="mt-1 space-y-0.5 text-rose-900">
+                            {q.reports.map((rep, k) => <li key={k}>“{rep.reason}” — {rep.studentName || rep.studentId}{rep.at ? `, ${new Date(rep.at).toLocaleDateString('en-IN')}` : ''}</li>)}
+                          </ul>
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-3 py-3 uppercase">{q.topic}</td>
+                    <td className="px-3 py-3 uppercase">{q.subject}</td>
+                    <td className="px-3 py-3 uppercase">{q.qType || 'MCQ'}</td>
+                    <td className="px-3 py-3">{q.bonusMarks || 0}</td>
+                    <td className="px-3 py-3">{q.hint}</td>
+                    {canManage && (
+                      <td className="px-3 py-3">
+                        <div className="flex gap-1">
+                          <button type="button" onClick={() => setEditor({ initial: { testId: r.testId, question: q } })} title="Edit" className="p-2 rounded bg-emerald-600 hover:bg-emerald-700 text-white"><Pencil className="w-3.5 h-3.5" /></button>
+                          <button type="button" disabled={saving} onClick={() => remove(r)} title="Delete" className="p-2 rounded bg-rose-600 hover:bg-rose-700 text-white disabled:opacity-50"><Trash2 className="w-3.5 h-3.5" /></button>
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {total > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-600">
@@ -837,6 +1124,8 @@ export default function TestQuestionBank({ canManage, fixedTestId = '', onBack }
           </div>
         </div>
       )}
+
+      </>)}
 
       {importing && (
         <BulkUploadModal tests={tests} maxPerTest={meta?.maxPerTest || 200} testId={f.testId}

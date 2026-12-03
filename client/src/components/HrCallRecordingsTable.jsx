@@ -17,9 +17,11 @@ import {
   AlertCircle,
   Smartphone,
   UploadCloud,
-  Loader2
+  Loader2,
+  HardDrive
 } from 'lucide-react';
-import { getRecordings, deleteRecording, onDataUpdate, recordingUrl, downloadRecordingAudio, syncEdesyRecordings, getStudents, getLeads, analyseRecordingAi } from '../services/api';
+import { getRecordings, deleteRecording, onDataUpdate, recordingUrl, downloadRecordingAudio, syncEdesyRecordings, getStudents, getLeads, analyseRecordingAi, reattachRecordingAudio, checkRecordingStorage } from '../services/api';
+import { uploadRecordingFile } from '../services/amplifyStorage';
 import CallAiReportModal, { AiScoreBadge } from './CallAiReportModal';
 import CallQualityReport from './CallQualityReport';
 import CallAuditModal, { AuditBadge } from './CallAuditModal';
@@ -74,6 +76,53 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
   const showToast = (msg) => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(null), 3000);
+  };
+
+  // Audio file missing in storage → "Upload again" attaches a new file to the same recording
+  const [missingIds, setMissingIds] = useState([]); // seen failing to play here
+  const [reuploadingId, setReuploadingId] = useState(null);
+  const isFileMissing = (rec) => Boolean(rec.storageMissing) || missingIds.includes(rec._id) || (!rec.audioUrl && !rec.storageKey);
+  const reupload = (rec) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'audio/*,.m4a,.mp3,.amr,.aac,.wav,.ogg,.opus,.3gp,.webm,.mp4';
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      setReuploadingId(rec._id);
+      try {
+        const up = await uploadRecordingFile(file, 'reupload');
+        const saved = await reattachRecordingAudio(rec._id, { storageKey: up.storageKey, storageUrl: up.storageUrl, fileName: file.name });
+        setRecordings((prev) => prev.map((r) => (r._id === rec._id ? { ...r, ...saved } : r)));
+        setMissingIds((ids) => ids.filter((x) => x !== rec._id));
+        showToast('✓ Recording uploaded again — AI analysis will run on the new audio');
+      } catch (err) {
+        showToast(`Could not upload: ${err.response?.data?.error || err.message}`);
+      } finally {
+        setReuploadingId(null);
+      }
+    };
+    input.click();
+  };
+  // Admin / HR leaders: scan every recording's file in storage and flag the missing ones
+  const [storageCheck, setStorageCheck] = useState(null); // { checked, missing, running }
+  const runStorageCheck = async () => {
+    let before = null; let checked = 0; let missing = 0;
+    setStorageCheck({ checked: 0, missing: 0, running: true });
+    try {
+      for (let i = 0; i < 200; i++) {
+        const r = await checkRecordingStorage({ before, limit: 100 });
+        checked += r.checked; missing += r.missing; before = r.before;
+        setStorageCheck({ checked, missing, running: true });
+        if (r.done || !r.before) break;
+      }
+      setStorageCheck({ checked, missing, running: false });
+      showToast(missing ? `${missing} of ${checked} recordings have no audio file — marked "File missing"` : `✓ All ${checked} recordings have their audio file`);
+      loadRecordings();
+    } catch (err) {
+      setStorageCheck(null);
+      showToast(`Storage check failed: ${err.response?.data?.error || err.message}`);
+    }
   };
 
   const [showPhoneSync, setShowPhoneSync] = useState(false);
@@ -302,6 +351,18 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-teal-600' : ''}`} />
             <span>Refresh Audio Logs</span>
           </button>
+          {(isLeaderDesk || viewAll) && (
+            <button
+              type="button"
+              disabled={storageCheck?.running}
+              onClick={runStorageCheck}
+              title="Check every recording's audio file is in storage and flag the missing ones"
+              className="bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs px-3.5 py-2 rounded-xl shadow-xs border border-slate-200 transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+            >
+              <HardDrive className={`w-3.5 h-3.5 ${storageCheck?.running ? 'animate-pulse text-teal-600' : ''}`} />
+              <span>{storageCheck?.running ? `Checking… ${storageCheck.checked}` : storageCheck ? `Storage: ${storageCheck.missing} missing` : 'Check Storage'}</span>
+            </button>
+          )}
         </div>
         <UploadStudentRecordingModal
           isOpen={showUploadModal}
@@ -529,7 +590,23 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
 
                     {/* Audio Player (Inline) */}
                     <td className="py-3.5 px-4">
-                      {rec.audioUrl || rec.storageKey ? (
+                      {isFileMissing(rec) ? (
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold">
+                            <AlertCircle className="w-3.5 h-3.5" />File missing
+                          </span>
+                          <button
+                            type="button"
+                            disabled={reuploadingId === rec._id}
+                            onClick={() => reupload(rec)}
+                            title={`Upload the audio for this call again${rec.originalFileName ? ` (${rec.originalFileName})` : ''}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold disabled:opacity-60"
+                          >
+                            {reuploadingId === rec._id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UploadCloud className="w-3.5 h-3.5" />}
+                            {reuploadingId === rec._id ? 'Uploading…' : 'Upload again'}
+                          </button>
+                        </div>
+                      ) : (
                         <div className="flex items-center gap-2">
                           <RecordingAudio
                             controls
@@ -538,10 +615,9 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
                             recording={rec}
                             preload="metadata"
                             className="h-8 w-64 max-w-full accent-[#0e6977]"
+                            onError={() => setMissingIds((ids) => (ids.includes(rec._id) ? ids : [...ids, rec._id]))}
                           />
                         </div>
-                      ) : (
-                        <span className="text-slate-400 italic text-[11px]">No audio file</span>
                       )}
                     </td>
 

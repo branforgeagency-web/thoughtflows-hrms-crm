@@ -21,7 +21,8 @@ const fresh = (defaults = {}) => ({
 });
 
 const Label = ({ children }) => <div className="text-[11px] font-bold text-slate-700 mb-1">{children}</div>;
-const inp = 'w-full px-2.5 py-1.5 rounded border border-slate-300 text-xs bg-white focus:outline-none focus:border-sky-500';
+// Own text colour: the dashboards around the editor use a light text colour that form fields would otherwise inherit
+const inp = 'w-full px-2.5 py-1.5 rounded border border-slate-300 text-xs bg-white text-slate-900 placeholder:text-slate-400 [&_option]:text-slate-900 [&_option:disabled]:text-slate-400 disabled:bg-slate-100 disabled:text-slate-500 focus:outline-none focus:border-sky-500';
 
 // Pick from existing values or type a new one
 function PickOrType({ value, options, onChange, placeholder, disabled }) {
@@ -119,7 +120,7 @@ export default function QuestionEditor({ meta, initial, testId: initialTestId, o
   const fontFamily = f.font ? (f.font === 'ARIAL' ? 'Arial' : f.font) : '';
 
   return (
-    <div className="space-y-3 max-w-[1600px]">
+    <div className="space-y-3 max-w-[1600px] text-slate-900">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <button type="button" onClick={onCancel} className="p-1.5 rounded border border-slate-200 bg-white hover:bg-slate-50"><ArrowLeft className="w-4 h-4" /></button>

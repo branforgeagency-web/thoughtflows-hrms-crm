@@ -27,6 +27,7 @@ const LABEL_RX = /^(subject|topic|chapter|system)\s*:\s*(.+)$/i;
 const SEPARATOR_RX = /^[─—\-_=*]{5,}$/;
 
 function parseRichBlock(lines, defaults) {
+  const meta = {}; // phase, subtopic, difficulty, system from the Phase / Tags lines
   const qLines = [];
   const options = [];
   let answer = -1;
@@ -36,6 +37,20 @@ function parseRichBlock(lines, defaults) {
   const labels = {};
   for (const raw of lines) {
     const l = raw.trim();
+    // "Phase: Class Practice | Subtopic: … | Difficulty: Easy | Type: Concept" and
+    // "Tags: System: Respiratory | …" — read as details only, never shown in the question
+    if (/^(phase|tags)\s*:/i.test(l)) {
+      l.replace(/^tags\s*:\s*/i, '').split('|').forEach((part) => {
+        const kv = part.match(/^\s*([a-z ]+?)\s*:\s*(.+?)\s*$/i);
+        if (!kv) return;
+        const k = kv[1].toLowerCase();
+        if (k === 'phase' && !meta.phase) meta.phase = kv[2];
+        else if (k === 'subtopic' && !meta.subtopic) meta.subtopic = kv[2];
+        else if (k === 'difficulty' && !meta.difficulty) meta.difficulty = kv[2];
+        else if (k === 'system' && !meta.system) meta.system = kv[2];
+      });
+      continue;
+    }
     if (!l || SKIP_RX.test(l) || SEPARATOR_RX.test(l)) continue;
     const lab = l.match(LABEL_RX);
     if (lab && mode !== 'rationale') { labels[lab[1].toLowerCase() === 'system' ? 'subject' : lab[1].toLowerCase()] = lab[2].trim(); continue; }
@@ -65,6 +80,7 @@ function parseRichBlock(lines, defaults) {
   return {
     ...defaults,
     ...labels,
+    ...meta,
     q: qLines.join(' '),
     options: options.slice(0, 6),
     answer: answer >= 0 && answer < options.length ? answer : 0,

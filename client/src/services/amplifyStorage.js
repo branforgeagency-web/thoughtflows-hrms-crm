@@ -253,16 +253,27 @@ export async function uploadRecordingFile(file, entityPrefix = 'general', option
   const cleanName = sanitizeFileName(file.name);
   const storagePath = `recordings/${cleanPrefix}/${Date.now()}-${cleanName}`;
 
-  const task = uploadData({
-    path: storagePath,
-    data: file,
-    options: {
-      contentType: file.type || 'audio/webm',
-      onProgress: options.onProgress
+  // Up to 3 tries: a dropped connection mid-upload otherwise loses the recording
+  let result;
+  let lastErr;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const task = uploadData({
+        path: storagePath,
+        data: file,
+        options: {
+          contentType: file.type || 'audio/webm',
+          onProgress: options.onProgress
+        }
+      });
+      result = await task.result;
+      break;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < 3) await new Promise((r) => setTimeout(r, attempt * 1500));
     }
-  });
-
-  const result = await task.result;
+  }
+  if (!result) throw new Error(`Upload to storage failed for "${file.name}" (${lastErr?.message || 'network error'}) — please try again.`);
   // validateObjectExistence: fail here (and save nothing) if the file did not land in S3,
   // instead of saving a recording whose download later says "NoSuchKey".
   let urlResult;
