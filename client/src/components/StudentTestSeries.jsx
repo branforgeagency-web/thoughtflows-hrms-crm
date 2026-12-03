@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ListChecks, Clock, FileQuestion, Trophy, PlayCircle, RotateCcw, RefreshCw, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { ListChecks, Clock, FileQuestion, Trophy, PlayCircle, RotateCcw, RefreshCw, AlertCircle, CheckCircle2, Lock } from 'lucide-react';
 import { getMyTestSeries } from '../services/api';
 
 // Student Portal → Test Series. Published series for the student's course;
@@ -73,10 +73,12 @@ export default function StudentTestSeries({ onOpenTest, refreshKey = 0 }) {
         {active.tests.map((t, i) => {
           const passed = t.bestScore != null && t.bestScore >= t.passMark;
           return (
-            <div key={t.id} className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col gap-3">
+            <div key={t.id} className={`rounded-2xl border p-4 flex flex-col gap-3 ${t.locked ? 'bg-slate-50 border-dashed border-slate-300' : 'bg-white border-slate-200'}`}>
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Test {i + 1}</div>
+                  <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                    {t.level > 0 ? <span className={`px-1.5 py-0.5 rounded-md normal-case tracking-normal font-extrabold ${t.level === 1 ? 'bg-emerald-50 text-emerald-700' : t.level === 2 ? 'bg-sky-50 text-sky-700' : 'bg-violet-50 text-violet-700'}`}>Level {t.level} · {t.levelName}</span> : `Test ${i + 1}`}
+                  </div>
                   <div className="text-sm font-extrabold text-slate-900">{t.name}</div>
                   {t.topic && <div className="text-[11px] text-slate-500">{t.topic}</div>}
                 </div>
@@ -98,6 +100,16 @@ export default function StudentTestSeries({ onOpenTest, refreshKey = 0 }) {
                 <span>{t.totalMarks} marks · pass {t.passMark}</span>
                 {t.attemptsTaken > 0 && <span>{t.attemptsTaken} attempt{t.attemptsTaken === 1 ? '' : 's'}</span>}
               </div>
+              {t.locked && (
+                <div className="flex items-start gap-2 p-2.5 rounded-xl bg-white border border-slate-200 text-[11px] font-semibold text-slate-600">
+                  <Lock className="w-3.5 h-3.5 mt-0.5 text-slate-400 flex-shrink-0" />{t.lockReason}
+                </div>
+              )}
+              {t.locked ? (
+                <button type="button" disabled className="mt-auto w-full py-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 bg-slate-200 text-slate-500 cursor-not-allowed">
+                  <Lock className="w-4 h-4" />Locked
+                </button>
+              ) : (
               <button type="button" onClick={() => onOpenTest?.(t.id)}
                 disabled={t.state === 'not_started' && t.availability !== 'open'}
                 className={`mt-auto disabled:opacity-50 disabled:cursor-not-allowed w-full py-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 ${
@@ -110,6 +122,7 @@ export default function StudentTestSeries({ onOpenTest, refreshKey = 0 }) {
                       : t.availability === 'closed' ? <>Closed</>
                         : <><PlayCircle className="w-4 h-4" />Start test</>}
               </button>
+              )}
             </div>
           );
         })}

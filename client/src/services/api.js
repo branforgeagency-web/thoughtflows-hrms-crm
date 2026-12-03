@@ -989,6 +989,14 @@ export const saveRecording = async (recordingData) => {
   return res.data;
 };
 
+// Test levels (1 Class Practice · 2 Exam 1 · 3 Exam 2): who has / can get a levelled test
+export const getLevelAllocation = async (testId) => (await api.get(`/test-series/tests/${encodeURIComponent(testId)}/allocation`)).data;
+export const allocateLevelTest = async (testId, studentIds, action = 'allocate') => {
+  const res = await api.post(`/test-series/tests/${encodeURIComponent(testId)}/allocate`, { studentIds, action });
+  notifyDataUpdate('test_series');
+  return res.data;
+};
+
 // Recording whose audio file is missing in storage: attach a freshly uploaded file to it
 export const reattachRecordingAudio = async (id, data) => {
   const res = await api.post(`/recordings/${id}/reattach`, data);

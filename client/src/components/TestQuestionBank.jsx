@@ -332,7 +332,9 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
         const series = existing || await createTestSeries({ name: courseName, description: phases.map((p) => `${p.name}: ${p.count}`).join(' · ') });
         newSeriesId = series.id || series._id;
         for (const p of phases) {
-          const test = await addTestToSeries(newSeriesId, { name: `${courseName} — ${p.name}`, durationMin: Math.min(300, Math.max(5, p.count)), topic: courseName });
+          // Class Practice = Level 1 · Exam 1 = Level 2 · Exam 2 = Level 3 (trainers allocate them level by level)
+          const level = /class\s*practice/i.test(p.name) ? 1 : /exam\s*0*1\b/i.test(p.name) ? 2 : /exam\s*0*2\b/i.test(p.name) ? 3 : 0;
+          const test = await addTestToSeries(newSeriesId, { name: `${courseName} — ${p.name}`, durationMin: Math.min(300, Math.max(5, p.count)), topic: courseName, level });
           phaseTests[p.name] = test.id;
         }
       } catch (e) {
@@ -494,7 +496,10 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
                         </label>
                         <div className="text-xs font-bold text-slate-700">Tests that will be created</div>
                         <ul className="text-xs text-slate-700 space-y-0.5">
-                          {phases.map((p, i) => <li key={p.name}>{i + 1}. {nc.course.trim() || 'Course'} — {p.name} · <b>{p.count}</b> questions · {Math.min(300, Math.max(5, p.count))} min</li>)}
+                          {phases.map((p, i) => {
+                            const lv = /class\s*practice/i.test(p.name) ? 1 : /exam\s*0*1\b/i.test(p.name) ? 2 : /exam\s*0*2\b/i.test(p.name) ? 3 : 0;
+                            return <li key={p.name}>{i + 1}. {nc.course.trim() || 'Course'} — {p.name} · <b>{p.count}</b> questions · {Math.min(300, Math.max(5, p.count))} min{lv ? <b className="text-sky-700"> · Level {lv}</b> : ''}</li>;
+                          })}
                         </ul>
                         <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
                           <input type="checkbox" checked={nc.publish} onChange={(e) => setNc({ ...nc, publish: e.target.checked })} />

@@ -141,10 +141,12 @@ const BreakControl = forwardRef(function BreakControl({ branch, idleTracking = t
     <>
       <button type="button" disabled={busy || !rec} onClick={() => (onBreak ? resume() : setPicker(true))}
         title={`Breaks used today: ${Math.round(usedSecs / 60)} of ${DAILY_BREAK_MINS} min`}
-        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all disabled:opacity-60 ${onBreak ? 'bg-amber-400 border border-amber-300 text-amber-950 ring-2 ring-amber-300/60' : idleClassName || 'border bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700'}`}>
-        <Coffee className="w-3.5 h-3.5" />
-        <span>{onBreak ? 'On Break' : 'Take Break'}</span>
-        {!onBreak && <span className="text-[10px] opacity-80">({leftMins}m left)</span>}
+        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all disabled:opacity-60 whitespace-nowrap ${onBreak ? (overtime ? 'bg-rose-600 hover:bg-rose-700 border border-rose-500 text-white ring-2 ring-rose-300/60' : 'bg-amber-400 hover:bg-amber-500 border border-amber-300 text-amber-950 ring-2 ring-amber-300/60') : idleClassName || 'border bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700'}`}>
+        {onBreak ? <PlayCircle className="w-3.5 h-3.5" /> : <Coffee className="w-3.5 h-3.5" />}
+        <span>{onBreak ? 'End Break' : 'Start Break'}</span>
+        {onBreak
+          ? <span className="font-mono text-[11px] opacity-90">{overtime ? `+${mmss(runningSecs - plannedSecs)}` : mmss(plannedSecs > 0 ? plannedSecs - runningSecs : runningSecs)}</span>
+          : <span className="text-[10px] opacity-80 hidden sm:inline">({leftMins}m left)</span>}
       </button>
 
       {/* Pick the kind of break */}
@@ -153,7 +155,7 @@ const BreakControl = forwardRef(function BreakControl({ branch, idleTracking = t
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md text-slate-900" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
               <div>
-                <div className="text-base font-extrabold">Take a break</div>
+                <div className="text-base font-extrabold">Start Break</div>
                 <div className="text-xs text-slate-500">{leftMins} of {DAILY_BREAK_MINS} min left today</div>
               </div>
               <button type="button" onClick={() => setPicker(false)} className="p-1.5 rounded-lg hover:bg-slate-100"><X className="w-4 h-4" /></button>
@@ -202,7 +204,7 @@ const BreakControl = forwardRef(function BreakControl({ branch, idleTracking = t
             </div>
             <button type="button" disabled={busy} onClick={resume}
               className="mt-6 w-full inline-flex items-center justify-center gap-2 py-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-base font-extrabold shadow-lg disabled:opacity-60">
-              <PlayCircle className="w-5 h-5" />{busy ? 'Resuming…' : "I'm back — Resume work"}
+              <PlayCircle className="w-5 h-5" />{busy ? 'Ending break…' : "End Break — I'm back"}
             </button>
             <div className="mt-3 text-[11px] text-slate-500">Breaks today: {Math.round(usedSecs / 60)} of {DAILY_BREAK_MINS} min</div>
             {err && <div className="mt-3 p-2.5 rounded-lg bg-rose-100 text-rose-700 text-xs font-semibold">{err}</div>}

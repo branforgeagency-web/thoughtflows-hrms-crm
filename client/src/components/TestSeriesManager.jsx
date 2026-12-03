@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus, Trash2, RefreshCw, ListChecks, Eye, EyeOff, Pencil, AlertCircle, X, Search, Send, ChevronDown,
-  FileQuestion, BarChart3, Power, BookOpen, Flag, ChevronLeft, ChevronRight
+  FileQuestion, BarChart3, Power, BookOpen, Flag, ChevronLeft, ChevronRight, Unlock
 } from 'lucide-react';
 import {
   getTestSeriesList,
@@ -16,6 +16,7 @@ import {
 import { ALL_COURSES } from '../constants/courses';
 import OnlineTestBuilder from './OnlineTestBuilder';
 import TestQuestionBank from './TestQuestionBank';
+import LevelAllocationModal, { LEVELS, levelInfo } from './LevelAllocationModal';
 
 // Test Series — course-wide mock / practice tests (Head of Trainer & Managers).
 //   Test List  : every test of every course / series in one table (ID, dates,
@@ -104,7 +105,8 @@ function TestForm({ series, initial, defaultSeriesId, onCancel, onSave, saving }
     openDate: initial?.openDate || '',
     closeDate: initial?.closeDate || '',
     status: initial?.status || 'Active',
-    publishResult: initial ? initial.publishResult !== false : true
+    publishResult: initial ? initial.publishResult !== false : true,
+    level: initial?.level || 0
   }));
   const set = (patch) => setF((x) => ({ ...x, ...patch }));
   const inp = 'mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-sky-500';
@@ -125,6 +127,14 @@ function TestForm({ series, initial, defaultSeriesId, onCancel, onSave, saving }
           <label className="block sm:col-span-2">
             <span className="text-xs font-bold text-slate-600">Test name *</span>
             <input value={f.name} onChange={(e) => set({ name: e.target.value })} placeholder="e.g. Mock Test 7" className={inp} />
+          </label>
+          <label className="block sm:col-span-2">
+            <span className="text-xs font-bold text-slate-600">Level</span>
+            <select value={f.level} onChange={(e) => set({ level: Number(e.target.value) })} className={inp}>
+              <option value={0}>No level — open to every student of the course</option>
+              {LEVELS.map((l) => <option key={l.value} value={l.value}>{l.label} — trainer allocates to students</option>)}
+            </select>
+            {f.level > 1 && <span className="block mt-1 text-[11px] text-slate-500">Can be allocated only to students who passed Level {f.level - 1}.</span>}
           </label>
           <label className="block">
             <span className="text-xs font-bold text-slate-600">Topic / subject</span>
@@ -190,6 +200,8 @@ export default function TestSeriesManager() {
   const [testForm, setTestForm] = useState(null); // { initial? }
   const [builderTest, setBuilderTest] = useState(null);
   const [bankTestId, setBankTestId] = useState('');
+  const [canAllocate, setCanAllocate] = useState(false);
+  const [allocTestId, setAllocTestId] = useState(''); // levelled test whose student allocation is open
   // Courses (series)
   const [creating, setCreating] = useState(false);
   const [editingId, setEditingId] = useState('');
@@ -204,6 +216,7 @@ export default function TestSeriesManager() {
       const data = await getTestSeriesList();
       setSeries(data?.series || []);
       setCanManage(Boolean(data?.canManage));
+      setCanAllocate(Boolean(data?.canAllocate));
       setError('');
     } catch (e) {
       setError(errOf(e));
@@ -264,7 +277,8 @@ export default function TestSeriesManager() {
     const initial = testForm?.initial;
     const body = {
       name: f.name.trim(), topic: f.topic, durationMin: Number(f.durationMin) || 60,
-      openDate: f.openDate, closeDate: f.closeDate, status: f.status, publishResult: f.publishResult
+      openDate: f.openDate, closeDate: f.closeDate, status: f.status, publishResult: f.publishResult,
+      level: Number(f.level) || 0
     };
     if (initial) {
       const ok = await run(() => updateSeriesTest(initial.seriesId, initial.id, { ...body, moveToSeriesId: f.seriesId !== initial.seriesId ? f.seriesId : undefined }), '✓ Test updated');
@@ -551,6 +565,7 @@ export default function TestSeriesManager() {
                           <span className="font-mono text-[11px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md truncate">{t.testCode || '—'}</span>
                         </label>
                         <div className="flex items-center gap-1 flex-shrink-0">
+                          {levelInfo(t.level) && <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${levelInfo(t.level).tone}`} title={levelInfo(t.level).label}>{levelInfo(t.level).short}</span>}
                           <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${t.status === 'Active' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>{t.status}</span>
                           <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${t.publishResult ? 'bg-sky-50 text-sky-700' : 'bg-amber-50 text-amber-700'}`}>{t.publishResult ? 'Result on' : 'Result held'}</span>
                         </div>
@@ -577,6 +592,7 @@ export default function TestSeriesManager() {
                       <div className="text-[11px] text-slate-600 space-y-1">
                         <div className="flex justify-between"><span className="text-slate-400">Opens</span><span className="font-semibold">{fmtWindow(t.openDate) === 'NA' ? 'Anytime' : fmtWindow(t.openDate)}</span></div>
                         <div className="flex justify-between"><span className="text-slate-400">Closes</span><span className="font-semibold">{fmtWindow(t.closeDate) === 'NA' ? 'No end date' : fmtWindow(t.closeDate)}</span></div>
+                        {t.level > 0 && <div className="flex justify-between"><span className="text-slate-400">{levelInfo(t.level)?.label}</span><span className="font-semibold text-sky-700">{t.allocatedCount || 0} student{t.allocatedCount === 1 ? '' : 's'} allocated</span></div>}
                         <div className="flex justify-between"><span className="text-slate-400">Attempts</span><span className="font-semibold">{t.submitted || 0}{t.avgScore != null ? ` · avg ${t.avgScore}/${t.totalMarks}` : ''}</span></div>
                       </div>
 
@@ -597,6 +613,7 @@ export default function TestSeriesManager() {
                         {menuId === t.id && (
                           <div className="absolute right-0 bottom-11 z-30 w-52 bg-white border border-slate-200 rounded-xl shadow-xl py-1 text-sm">
                             {[
+                              canAllocate && t.level > 0 && { label: 'Allocate students', icon: Unlock, on: () => setAllocTestId(t.id) },
                               canManage && { label: 'Edit test', icon: Pencil, on: () => setTestForm({ initial: t }) },
                               { label: 'Results & attempts', icon: BarChart3, on: () => setBuilderTest(t) },
                               canManage && { label: t.status === 'Active' ? 'Deactivate' : 'Activate', icon: Power, on: () => patchTest(t, { status: t.status === 'Active' ? 'Inactive' : 'Active' }, t.status === 'Active' ? 'Test deactivated — hidden from students' : '✓ Test active') },
@@ -688,6 +705,8 @@ export default function TestSeriesManager() {
             )))}
         </div>
       )}
+
+      {allocTestId && <LevelAllocationModal testId={allocTestId} onClose={() => setAllocTestId('')} onChanged={load} />}
 
       {testForm && (
         <TestForm series={series} initial={testForm.initial} defaultSeriesId={courseFilter}

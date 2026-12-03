@@ -1,20 +1,20 @@
 /* ============================================================================
-   Trainer dashboards — light, clinical theme
+   Trainer dashboards — light blue & white theme
    Applied with className="trainer-theme" on the Trainer and Trainer Head
    dashboards only. Overrides the dark navy sidebar and teal-green accent
    without touching the components' markup. Remove the class to go back.
    ========================================================================== */
 .trainer-theme {
-  --tt-page: #f4f8fb;          /* page background — soft clinical blue-grey */
+  --tt-page: #eef4fc;          /* page background — light blue */
   --tt-surface: #ffffff;
-  --tt-soft: #eef5f9;          /* hover / panels in the sidebar */
-  --tt-border: #dde6ee;
+  --tt-soft: #f0f6ff;          /* panels in the sidebar */
+  --tt-border: #d9e6f7;
   --tt-text: #1e293b;          /* body text */
   --tt-text-2: #334155;        /* menu text */
   --tt-muted: #64748b;         /* labels, captions */
-  --tt-primary: #0e7490;       /* medical teal-blue */
-  --tt-primary-dark: #155e75;
-  --tt-primary-soft: #e0f2f7;
+  --tt-primary: #2563eb;       /* clear medical blue */
+  --tt-primary-dark: #1d4ed8;
+  --tt-primary-soft: #e3edff;
 
   font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
   font-feature-settings: 'cv11', 'ss01';
@@ -41,17 +41,17 @@
 /* ---------- Accent: teal-green → medical teal-blue ---------- */
 .trainer-theme .bg-\[\#00897b\],
 .trainer-theme .bg-\[\#009688\] { background-color: var(--tt-primary); }
-.trainer-theme .bg-\[\#00897b\]\/20 { background-color: rgb(14 116 144 / 0.15); }
+.trainer-theme .bg-\[\#00897b\]\/20 { background-color: rgb(37 99 235 / 0.15); }
 .trainer-theme .hover\:bg-\[\#00897b\]:hover,
 .trainer-theme .hover\:bg-\[\#00796b\]:hover,
 .trainer-theme .hover\:bg-\[\#00897b\]\/90:hover { background-color: var(--tt-primary-dark); }
 .trainer-theme .text-\[\#00897b\],
 .trainer-theme .text-\[\#00695c\] { color: var(--tt-primary); }
 .trainer-theme .border-\[\#00897b\] { border-color: var(--tt-primary); }
-.trainer-theme .border-\[\#00897b\]\/30 { border-color: rgb(14 116 144 / 0.3); }
+.trainer-theme .border-\[\#00897b\]\/30 { border-color: rgb(37 99 235 / 0.3); }
 .trainer-theme .shadow-\[\#00897b\]\/30,
-.trainer-theme .shadow-\[\#009688\]\/30 { --tw-shadow-color: rgb(14 116 144 / 0.25); }
-.trainer-theme .from-\[\#00897b\] { --tw-gradient-from: var(--tt-primary) var(--tw-gradient-from-position); --tw-gradient-to: rgb(14 116 144 / 0) var(--tw-gradient-to-position); --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to); }
+.trainer-theme .shadow-\[\#009688\]\/30 { --tw-shadow-color: rgb(37 99 235 / 0.25); }
+.trainer-theme .from-\[\#00897b\] { --tw-gradient-from: var(--tt-primary) var(--tw-gradient-from-position); --tw-gradient-to: rgb(37 99 235 / 0) var(--tw-gradient-to-position); --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to); }
 .trainer-theme .to-\[\#00796b\] { --tw-gradient-to: var(--tt-primary-dark) var(--tw-gradient-to-position); }
 .trainer-theme .focus\:border-\[\#00897b\]:focus { border-color: var(--tt-primary); }
 
@@ -104,6 +104,12 @@
 .trainer-theme aside .hover\:text-\[\#9fc3c8\]:hover,
 .trainer-theme aside .group:hover .group-hover\:text-\[\#b9d6da\] { color: var(--tt-primary-dark); }
 
+/* active menu item: blue gradient */
+.trainer-theme aside [class*="bg-[#00897b]"] {
+  background-image: linear-gradient(135deg, #2563eb 0%, #3b82f6 100%);
+  box-shadow: 0 6px 16px -6px rgb(37 99 235 / 0.55);
+}
+
 /* active menu item and coloured chips keep white text */
 .trainer-theme aside [class*="bg-[#00897b]"],
 .trainer-theme aside [class*="bg-[#00897b]"] .text-white,
@@ -113,3 +119,28 @@
 
 /* sidebar scrollbar */
 .trainer-theme aside ::-webkit-scrollbar-thumb { background: #cbd5e1; }
+
+/* ---------- Header bar: crisp white ---------- */
+.trainer-theme main > header { background-color: rgb(255 255 255 / 0.92); border-color: var(--tt-border); }
+
+/* ---------- Logout buttons (were styled for the old dark sidebar → faded) ---------- */
+.trainer-theme aside .bg-rose-950\/40 {
+  background-color: #fff1f2;
+  border-color: #fecdd3;
+  color: #e11d48;
+  font-weight: 700;
+}
+.trainer-theme aside .bg-rose-950\/40 .text-rose-400 { color: #e11d48; }
+.trainer-theme aside .bg-rose-950\/40:hover {
+  background-color: #e11d48;
+  border-color: #e11d48;
+  color: #ffffff;
+  box-shadow: 0 6px 16px -6px rgb(225 29 72 / 0.55);
+}
+.trainer-theme aside .bg-rose-950\/40:hover .text-rose-400 { color: #ffffff; }
+.trainer-theme header .bg-rose-50.border-rose-200 { background-color: #ffffff; border-color: #fecdd3; color: #e11d48; }
+.trainer-theme header .bg-rose-50.border-rose-200:hover { background-color: #e11d48; border-color: #e11d48; color: #ffffff; }
+.trainer-theme header .bg-rose-50.border-rose-200:hover svg { color: #ffffff; }
+
+/* ---------- Cards: white on light blue with a soft blue edge ---------- */
+.trainer-theme main .bg-white { border-color: var(--tt-border); }

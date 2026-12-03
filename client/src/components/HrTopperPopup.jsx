@@ -214,6 +214,18 @@ export default function HrTopperPopup({ currentUser, active = true }) {
           <div className="mt-2 inline-flex items-center gap-1 px-3 py-0.5 rounded-full bg-white/15 border border-white/25 text-[13px] font-bold"><MapPin className="w-3.5 h-3.5" />{p.branch || 'Branch not set'}</div>
           {isMe && <div className="mt-2 text-sm font-black text-yellow-200">That's you — fantastic work! 🎉</div>}
 
+          {p.rankedBy === 'admissions' ? (
+          <div className="mt-5 grid grid-cols-2 gap-2">
+            <div className="rounded-2xl bg-gradient-to-br from-yellow-200/40 to-amber-400/30 border border-yellow-200/50 py-2.5">
+              <div className="text-[9px] font-bold uppercase tracking-wider text-yellow-50 flex items-center justify-center gap-1"><GraduationCap className="w-3 h-3" />Students admitted</div>
+              <div className="text-4xl font-black leading-tight text-white">{p.admissions}</div>
+            </div>
+            <div className="rounded-2xl bg-black/25 border border-white/15 py-2.5">
+              <div className="text-[9px] font-bold uppercase tracking-wider text-amber-100/80">Fees collected</div>
+              <div className="text-2xl font-black leading-tight text-yellow-100 mt-1">₹{Number(p.fees || 0).toLocaleString('en-IN')}</div>
+            </div>
+          </div>
+          ) : (
           <div className="mt-5 grid grid-cols-3 gap-2">
             <div className="rounded-2xl bg-black/25 border border-white/15 py-2.5">
               <div className="text-[9px] font-bold uppercase tracking-wider text-amber-100/80 flex items-center justify-center gap-1"><GraduationCap className="w-3 h-3" />Admissions</div>
@@ -228,6 +240,7 @@ export default function HrTopperPopup({ currentUser, active = true }) {
               <div className="text-3xl font-black leading-tight text-white">{p.percent != null ? `${p.percent}%` : '—'}</div>
             </div>
           </div>
+          )}
 
           {p.tiedWith?.length > 0 && <div className="mt-2 text-[11px] text-amber-100/90">Joint topper with {p.tiedWith.slice(0, 3).join(', ')}</div>}
 
@@ -235,7 +248,7 @@ export default function HrTopperPopup({ currentUser, active = true }) {
             <div className="mt-4 flex flex-wrap justify-center gap-2 text-[11px]">
               {p.runnersUp.map((r, i) => (
                 <span key={r.name} className="px-2.5 py-1 rounded-full bg-black/20 border border-white/15">
-                  {i === 0 ? '🥈' : '🥉'} <b>{r.name}</b> · {r.percent != null ? `${r.percent}%` : `${r.admissions} adm.`}
+                  {i === 0 ? '🥈' : '🥉'} <b>{r.name}</b> · {p.rankedBy !== 'admissions' && r.percent != null ? `${r.percent}%` : `${r.admissions} admitted`}
                 </span>
               ))}
             </div>

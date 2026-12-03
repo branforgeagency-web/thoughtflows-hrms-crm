@@ -70,6 +70,14 @@ const trainerAssessmentSchema = new mongoose.Schema({
   // Set when the test belongs to a Test Series (open to a whole course, no batch)
   seriesId: { type: String, default: '', index: true },
   seriesOrder: { type: Number, default: 0 },
+  // Academy level of a Test Series test: 1 = Class Practice, 2 = Exam 1, 3 = Exam 2 (0 = no level,
+  // open to every student of the course). A levelled test is open only to the students a trainer
+  // allocated it to; Level 2 / 3 can be allocated only after the student passed the level before.
+  level: { type: Number, default: 0 },
+  allocated: {
+    type: [{ studentId: String, by: String, at: { type: Date, default: Date.now } }],
+    default: []
+  },
   mode: { type: String, enum: ['offline', 'online'], default: 'offline' },
   durationMin: { type: Number, default: null },
   questions: {

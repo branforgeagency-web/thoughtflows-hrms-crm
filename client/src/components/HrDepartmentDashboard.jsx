@@ -1972,6 +1972,14 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             </div>
           </div>
 
+{isAdminViewing && (
+          <button type="button" disabled title="Admin view: breaks are recorded for the person who is logged in, so this is a preview only"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border border-dashed border-slate-300 bg-slate-50 text-slate-400 cursor-not-allowed whitespace-nowrap">
+            <Coffee className="w-3.5 h-3.5" />
+            <span>Start Break</span>
+            <span className="text-[10px] hidden sm:inline">(preview)</span>
+          </button>
+)}
 {!isAdminViewing && (
           <BreakControl
             ref={breakRef}
