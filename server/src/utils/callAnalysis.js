@@ -358,8 +358,14 @@ export async function analyseRecording(recOrId, { force = false } = {}) {
       raw = await askGemini(buffer, mime);
     } catch (e) {
       // Some phones save .m4a / .mp4 audio Gemini won't take as-is: convert and retry once
-      if (e.status === 400 && mime === 'audio/mp4') { buffer = await toMp3(buffer, ext); raw = await askGemini(buffer, 'audio/mp3'); }
-      else throw e;
+      // Only a real "can't read this audio" 400 — not a location / key / quota problem —
+      // and only when the converter is installed; otherwise show Google's own message.
+      const formatProblem = e.status === 400 && mime === 'audio/mp4'
+        && !/location|precondition|api key|permission|billing|quota/i.test(String(e.message || ''));
+      if (!formatProblem) throw e;
+      let converted;
+      try { converted = await toMp3(buffer, ext); } catch (_) { throw e; }
+      raw = await askGemini(converted, 'audio/mp3');
     }
     const ai = { ...cleanResult(raw), status: 'done', error: '', analyzedAt: new Date(), model: raw.__model || model(), attempts: rec.ai?.attempts || 1 };
     await CallRecording.updateOne({ _id: rec._id }, { $set: { ai } });
@@ -390,7 +396,7 @@ async function requeueConversionFailures() {
   conversionRequeued = true;
   let hasFfmpeg = false;
   try { hasFfmpeg = Boolean((await import('ffmpeg-static')).default); } catch (_) {}
-  const errRx = hasFfmpeg ? /need audio conversion/i : /^\.(mpeg|mpga|oga) recordings need audio conversion/i;
+  const errRx = hasFfmpeg ? /need audio conversion/i : /^\.(mpeg|mpga|oga|mp4|m4a) recordings need audio conversion/i;
   // Blocked by Google's location check on the AI Studio key → retry once Vertex AI is set up
   const errors = [errRx, ...(useVertex() ? [/location is not supported/i] : [])];
   const r = await CallRecording.updateMany(
