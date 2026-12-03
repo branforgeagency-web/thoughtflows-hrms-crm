@@ -11,6 +11,9 @@ const teamMemberSchema = new mongoose.Schema(
     pending: { type: Number, default: 0 },
     quality: { type: Number, default: null },
     available: { type: Boolean, default: true },
+    // Day the 'not available' flag was set (YYYY-MM-DD). The flag only means
+    // "on leave" for that one day; dated leaves use the Approval from/to range.
+    unavailableOn: { type: String, default: '' },
     shift: { type: String, default: 'general' },
     weeklySchedule: { type: mongoose.Schema.Types.Mixed, default: null },
     monthlySchedule: { type: mongoose.Schema.Types.Mixed, default: {} }

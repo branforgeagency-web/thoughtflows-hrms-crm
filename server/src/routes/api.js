@@ -2721,7 +2721,23 @@ router.patch('/leadership/escalations/:id/status', async (req, res) => {
 // The TeamMember row only keeps what Leadership edits (shift, weekly roster,
 // availability); department, role and branch always follow the User record.
 let teamSyncAt = 0;
+// A one-day "On Leave" / not-available flag must not carry into the next day:
+// clear every flag that was set on an earlier date (or set before the date was
+// recorded). Multi-day leaves come from the Approval leaveFrom → leaveTo range.
+let availabilityResetDay = '';
+async function resetStaleAvailability() {
+  const today = todayStr();
+  if (availabilityResetDay === today) return;
+  await TeamMember.updateMany(
+    { available: false, unavailableOn: { $nin: [today, 'relieved'] } },
+    { $set: { available: true, unavailableOn: '' } }
+  );
+  availabilityResetDay = today;
+}
+const isUnavailableToday = (m) => m?.available === false && (m.unavailableOn === todayStr() || m.unavailableOn === 'relieved');
+
 async function syncTeamFromUsers(force = false) {
+  await resetStaleAvailability().catch(() => {});
   if (!force && Date.now() - teamSyncAt < 30000) return;
   teamSyncAt = Date.now();
   const [users, members, branches] = await Promise.all([
@@ -3226,7 +3242,7 @@ router.get('/hr/staff-attendance', async (req, res) => {
     const branchFilterKey = effectiveBranch ? branchShort(effectiveBranch).toLowerCase() : '';
 
     const [teamDocs, hrUsers, inactiveHrUsers] = await Promise.all([
-      TeamMember.find(deptCodeQuery('DEP-HR-001')).select('name role branchName email available weeklySchedule monthlySchedule').lean(),
+      TeamMember.find(deptCodeQuery('DEP-HR-001')).select('name role branchName email available unavailableOn weeklySchedule monthlySchedule').lean(),
       User.find({ $and: [HR_STAFF, ACTIVE_USER] }).select('name role branch email').lean(),
       User.find({ $and: [HR_STAFF, { status: /inactive|disabled|suspended|relieved/i }] }).select('name').lean()
     ]);
@@ -3244,12 +3260,14 @@ router.get('/hr/staff-attendance', async (req, res) => {
         branchName: branchName || prev.branchName || '',
         email: email || prev.email || '',
         available: extra.available !== undefined ? extra.available : prev.available,
+        unavailableOn: extra.unavailableOn !== undefined ? extra.unavailableOn : prev.unavailableOn,
         weeklySchedule: extra.weeklySchedule || prev.weeklySchedule || null,
         monthlySchedule: extra.monthlySchedule || prev.monthlySchedule || null
       });
     };
     teamDocs.forEach((m) => addRoster(m.name, m.role, m.branchName, m.email, {
       available: m.available,
+      unavailableOn: m.unavailableOn || '',
       weeklySchedule: m.weeklySchedule,
       monthlySchedule: m.monthlySchedule
     }));
@@ -3257,7 +3275,7 @@ router.get('/hr/staff-attendance', async (req, res) => {
 
     const isRosterLeaveOnDate = (meta, dateStr) => {
       if (!meta || !dateStr) return false;
-      if (dateStr === today && meta.available === false) return true;
+      if (dateStr === today && isUnavailableToday(meta)) return true;
       const mDays = meta.monthlySchedule?.[dateStr.slice(0, 7)];
       if (Array.isArray(mDays)) {
         const hit = mDays.find((d) => d?.fullDate === dateStr);
@@ -3535,6 +3553,7 @@ router.post('/hr/staff-leave', async (req, res) => {
 
       if (includesToday && teamDoc) {
         teamDoc.available = false;
+        teamDoc.unavailableOn = today; // today only — next day resets automatically
         await teamDoc.save();
       }
 
@@ -3553,6 +3572,7 @@ router.post('/hr/staff-leave', async (req, res) => {
       );
       if (teamDoc) {
         teamDoc.available = false;
+        teamDoc.unavailableOn = 'relieved';
         await teamDoc.save();
       }
       invalidateStaffNames();
@@ -3580,6 +3600,7 @@ router.post('/hr/staff-leave', async (req, res) => {
 
       if (includesToday && teamDoc && teamDoc.available === false) {
         teamDoc.available = true;
+        teamDoc.unavailableOn = '';
         await teamDoc.save();
       }
     }
@@ -3597,7 +3618,11 @@ router.patch('/leadership/team/:id/shift', async (req, res) => {
     const updateData = {};
     if (shift !== undefined) updateData.shift = shift;
     if (weeklySchedule !== undefined) updateData.weeklySchedule = weeklySchedule;
-    if (available !== undefined) updateData.available = available;
+    if (available !== undefined) {
+      updateData.available = available;
+      // Manual "On Leave" toggle is for today only
+      updateData.unavailableOn = available === false ? todayStr() : '';
+    }
 
     let target = null;
     if (mongoose.Types.ObjectId.isValid(req.params.id)) {
