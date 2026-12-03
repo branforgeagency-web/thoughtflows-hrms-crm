@@ -128,21 +128,7 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
   const [showPhoneSync, setShowPhoneSync] = useState(false);
   const [showUploadModal, setShowUploadModal] = useState(false);
 
-  // Load students & leads if not provided via props (paged so we never pull 10k+ docs)
-  useEffect(() => {
-    if (!students || students.length === 0) {
-      getStudents({ page: 1, limit: 50 }).then((data) => {
-        const list = Array.isArray(data) ? data : (Array.isArray(data?.students) ? data.students : []);
-        setInternalStudents(list);
-      }).catch(() => {});
-    }
-    if (!leads || leads.length === 0) {
-      getLeads({ page: 1, limit: 50 }).then((data) => {
-        const list = Array.isArray(data) ? data : (Array.isArray(data?.leads) ? data.leads : []);
-        setInternalLeads(list);
-      }).catch(() => {});
-    }
-  }, [students, leads]);
+  // The upload form no longer needs a student / lead list (name + mobile are typed in)
 
   const activeStudents = (students && students.length > 0) ? students : (allStudents && allStudents.length > 0 ? allStudents : internalStudents);
   const activeLeads = (leads && leads.length > 0) ? leads : internalLeads;

@@ -1376,7 +1376,7 @@ router.post('/recordings/migrate-to-s3', async (req, res) => {
 
 router.post('/recordings', async (req, res) => {
   try {
-    const {
+    let {
       leadId,
       studentId,
       studentMongoId,
@@ -1398,9 +1398,10 @@ router.post('/recordings', async (req, res) => {
       storageProvider: reqStorageProvider
     } = req.body;
 
-    if (!leadName || !leadPhone) {
-      return res.status(400).json({ error: 'leadName and leadPhone are required' });
-    }
+    // Name and mobile are optional on a manual upload (shown as "Unknown caller" / "unknown")
+    if (!String(leadName || '').trim()) req.body.leadName = 'Unknown caller';
+    if (!String(leadPhone || '').trim()) req.body.leadPhone = 'unknown';
+    ({ leadName, leadPhone } = req.body);
 
     // Recording audio lives in AWS S3 only. The client uploads the file to the
     // bucket and sends the key; inline base64 is no longer accepted, so nothing
