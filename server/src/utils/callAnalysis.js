@@ -10,19 +10,71 @@
 //   AI_CALL_BATCH               calls analysed per run (default 6, every minute, 3 at a time)
 //   AI_CALL_PARALLEL            calls analysed at the same time (default 3)
 //   AI_CALL_TRANSCRIPT          'off' skips the English transcript (faster, cheaper)
+//
+// Google Cloud Vertex AI instead of the AI Studio key — use this when Google answers
+// "User location is not supported for the API use" (it blocks many cloud-server IPs):
+//   GOOGLE_SERVICE_ACCOUNT_JSON  service-account key file contents (JSON, or the JSON base64-encoded)
+//   VERTEX_PROJECT_ID            Google Cloud project id (default: the key file's project_id)
+//   VERTEX_LOCATION              default 'asia-south1' (Mumbai); 'global' also works
+//   VERTEX_MODEL                 default 'gemini-3.5-flash'
+//   VERTEX_FALLBACK_MODELS       default 'gemini-3.5-flash-lite'
+import crypto from 'crypto';
 import CallRecording from '../models/CallRecording.js';
 import { isS3Configured, getRecordingBuffer } from './s3Storage.js';
 
 const API_BASE = 'https://generativelanguage.googleapis.com';
-const model = () => process.env.GEMINI_MODEL || 'gemini-flash-latest';
+
+// ---- Vertex AI (service account) ----
+let vertexCreds; // parsed once
+function vertexServiceAccount() {
+  if (vertexCreds !== undefined) return vertexCreds;
+  const raw = String(process.env.GOOGLE_SERVICE_ACCOUNT_JSON || '').trim();
+  vertexCreds = null;
+  if (raw) {
+    try {
+      const txt = raw.startsWith('{') ? raw : Buffer.from(raw, 'base64').toString('utf8');
+      const j = JSON.parse(txt);
+      if (j.client_email && j.private_key) vertexCreds = { ...j, private_key: String(j.private_key).replace(/\\n/g, '\n') };
+    } catch (e) { console.warn('[call-ai] GOOGLE_SERVICE_ACCOUNT_JSON could not be read:', e.message); }
+  }
+  return vertexCreds;
+}
+const useVertex = () => Boolean(vertexServiceAccount() && (process.env.VERTEX_PROJECT_ID || vertexServiceAccount()?.project_id));
+const vertexLocation = () => process.env.VERTEX_LOCATION || 'asia-south1';
+let vertexToken = { value: '', exp: 0 };
+async function vertexAccessToken() {
+  if (vertexToken.value && Date.now() < vertexToken.exp - 60000) return vertexToken.value;
+  const sa = vertexServiceAccount();
+  const now = Math.floor(Date.now() / 1000);
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const unsigned = `${b64({ alg: 'RS256', typ: 'JWT' })}.${b64({ iss: sa.client_email, scope: 'https://www.googleapis.com/auth/cloud-platform', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 })}`;
+  const sig = crypto.createSign('RSA-SHA256').update(unsigned).sign(sa.private_key, 'base64url');
+  const r = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${unsigned}.${sig}` })
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.access_token) throw new Error(`Google Cloud sign-in failed (${r.status}): ${j.error_description || j.error || ''}`);
+  vertexToken = { value: j.access_token, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000 };
+  return vertexToken.value;
+}
+function vertexUrl(modelName) {
+  const loc = vertexLocation();
+  const project = process.env.VERTEX_PROJECT_ID || vertexServiceAccount().project_id;
+  const host = loc === 'global' ? 'aiplatform.googleapis.com' : `${loc}-aiplatform.googleapis.com`;
+  return `https://${host}/v1/projects/${project}/locations/${loc}/publishers/google/models/${encodeURIComponent(modelName)}:generateContent`;
+}
+
+const model = () => (useVertex() ? process.env.VERTEX_MODEL || 'gemini-3.5-flash' : process.env.GEMINI_MODEL || 'gemini-flash-latest');
 // Tried in order when the main model is overloaded ("high demand") or unavailable
-const fallbackModels = () => String(process.env.GEMINI_FALLBACK_MODELS || 'gemini-flash-lite-latest')
+const fallbackModels = () => String((useVertex() ? process.env.VERTEX_FALLBACK_MODELS || 'gemini-3.5-flash-lite' : process.env.GEMINI_FALLBACK_MODELS || 'gemini-flash-lite-latest'))
   .split(',').map((m) => m.trim()).filter((m) => m && m !== model());
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Google-side overload / rate limit / outage — worth retrying later, not a real failure
 export const isBusyError = (e) => [429, 500, 502, 503, 504].includes(e?.status)
   || /high demand|overloaded|unavailable|try again later|resource.?exhausted|rate limit|quota/i.test(String(e?.message || ''));
-export const isCallAiConfigured = () => Boolean(process.env.GEMINI_API_KEY);
+export const isCallAiConfigured = () => Boolean(process.env.GEMINI_API_KEY) || useVertex();
 
 export const MISTAKE_LABELS = {
   no_introduction: 'Did not introduce self / ThoughtFlows',
@@ -199,8 +251,14 @@ async function uploadToGemini(buffer, mimeType) {
 }
 
 async function askGemini(buffer, mimeType) {
+  // Vertex AI takes the audio inline (up to ~20 MB per request): shrink long calls to small mono mp3
+  if (useVertex() && buffer.length > 15 * 1024 * 1024) {
+    buffer = await toMp3(buffer, mimeType.split('/')[1] || 'bin');
+    mimeType = 'audio/mp3';
+    if (buffer.length > 15 * 1024 * 1024) throw new Error('Recording too long for analysis (over ~60 minutes)');
+  }
   // Small files go inline; bigger ones through the Files API (uploaded once)
-  const audioPart = buffer.length <= 15 * 1024 * 1024
+  const audioPart = useVertex() || buffer.length <= 15 * 1024 * 1024
     ? { inline_data: { mime_type: mimeType, data: buffer.toString('base64') } }
     : await uploadToGemini(buffer, mimeType).then((f) => ({ file_data: { mime_type: f.mimeType || mimeType, file_uri: f.uri } }));
   // Main model with short back-off retries, then the fallback model(s)
@@ -225,10 +283,12 @@ async function askGemini(buffer, mimeType) {
 }
 
 async function generateOnce(modelName, audioPart) {
-  const key = process.env.GEMINI_API_KEY;
-  const r = await fetch(`${API_BASE}/v1beta/models/${encodeURIComponent(modelName)}:generateContent`, {
+  const vertex = useVertex();
+  const url = vertex ? vertexUrl(modelName) : `${API_BASE}/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
+  const auth = vertex ? { Authorization: `Bearer ${await vertexAccessToken()}` } : { 'x-goog-api-key': process.env.GEMINI_API_KEY };
+  const r = await fetch(url, {
     method: 'POST',
-    headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
+    headers: { ...auth, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       contents: [{ role: 'user', parts: [{ text: process.env.AI_CALL_TRANSCRIPT === 'off' ? `${PROMPT}\n- Leave transcript as an empty string.` : PROMPT }, audioPart] }],
       generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA, maxOutputTokens: 8192 }
@@ -331,8 +391,10 @@ async function requeueConversionFailures() {
   let hasFfmpeg = false;
   try { hasFfmpeg = Boolean((await import('ffmpeg-static')).default); } catch (_) {}
   const errRx = hasFfmpeg ? /need audio conversion/i : /^\.(mpeg|mpga|oga) recordings need audio conversion/i;
+  // Blocked by Google's location check on the AI Studio key → retry once Vertex AI is set up
+  const errors = [errRx, ...(useVertex() ? [/location is not supported/i] : [])];
   const r = await CallRecording.updateMany(
-    { 'ai.status': 'failed', 'ai.error': errRx },
+    { 'ai.status': 'failed', 'ai.error': { $in: errors } },
     { $set: { 'ai.status': 'pending', 'ai.error': '', 'ai.attempts': 0 } }
   ).catch(() => null);
   if (r?.modifiedCount) console.log(`[call-ai] re-queued ${r.modifiedCount} call(s) that failed on audio format`);
