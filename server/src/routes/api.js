@@ -4277,7 +4277,9 @@ function refreshStaffNames() {
           branchKey: bKey
         });
       });
-      staffNameCache = { at: Date.now(), loaded: true, staff, people, branches: branchDocs, loading: null };
+      // Full names of people who can own leads / admissions (HR, Branch Heads, Business Leads)
+      const ownerFull = new Set(staff.map((x) => x.compact));
+      staffNameCache = { at: Date.now(), loaded: true, staff, people, ownerFull, branches: branchDocs, loading: null };
     })
     .catch(() => { staffNameCache.loading = null; });
   return staffNameCache.loading;
@@ -4312,13 +4314,23 @@ function looseTokenScope(token, self, kind, selfBranch = '') {
     const owners = staffNameCache.people.firstOwners?.get(t);
     if (owners && [...owners].some((c) => c !== meCompact)) return 'taken';
   }
-  // A short form that is ANOTHER staff member's own name ("Sindhu", "Sindhu R"'s
-  // first name) belongs to that person — never borrow it, whatever their role or branch.
+  // A short form that is ANOTHER HR / Branch Head / Business Lead's own name ("Sindhu",
+  // "Sindhu R"'s first name) belongs to that person — never borrow it, whatever their branch.
+  // Only people who can own leads / admissions count: a trainer or Training head named
+  // "Pavithra" never admits students, so records saying "Pavithra" stay HR "Pavithra N"'s.
   if (kind !== 'word' && staffNameCache.people) {
     const tc = t.replace(/\s+/g, '');
+    const ownerFull = staffNameCache.ownerFull || staffNameCache.people.full;
     const selfFirst = selfNorm.split(' ')[0];
-    const isSelf = tc === meCompact || (kind === 'first' && t === selfFirst && !staffNameCache.people.full.has(tc));
-    if (!isSelf && (staffNameCache.people.full.has(tc) || (kind === 'prefix' && staffNameCache.people.first.has(t)))) return 'taken';
+    const isSelf = tc === meCompact || (kind === 'first' && t === selfFirst && !ownerFull.has(tc));
+    // Two people share the name ("Pavithra" and "Pavithra N"): when the one whose full
+    // name it is works in another branch, records are given out by branch instead.
+    const exactOwnerInOtherBranch = () => {
+      const owners = staffNameCache.staff.filter((x) => x.compact === tc);
+      return Boolean(myBranchKey && owners.length && owners.every((x) => x.branchKey && x.branchKey !== myBranchKey));
+    };
+    if (!isSelf && ownerFull.has(tc) && !exactOwnerInOtherBranch()) return 'taken';
+    if (!isSelf && kind === 'prefix' && staffNameCache.people.first.has(t)) return 'taken';
     // A cut-off spelling that also starts another person's first name ("Sindh" →
     // Sindhu or Sindhuja?) is ambiguous: give it to nobody.
     if (kind === 'prefix') {
@@ -4338,7 +4350,8 @@ function looseTokenScope(token, self, kind, selfBranch = '') {
   if (conflicts.length === 0) return 'free';
   // The short form IS another staff member's full name ("Sindhu" while matching
   // for "Sindhuja"): those records are theirs — never borrow them.
-  if (kind !== 'word' && conflicts.some((s) => s.compact !== meCompact && s.compact === t.replace(/\s+/g, ''))) return 'taken';
+  if (kind !== 'word' && conflicts.some((s) => s.compact !== meCompact && s.compact === t.replace(/\s+/g, '')
+    && (!myBranchKey || !s.branchKey || s.branchKey === myBranchKey))) return 'taken';
   if (!myBranchKey) return 'taken';
   const sameOrUnknown = conflicts.some((s) => !s.branchKey || s.branchKey === myBranchKey);
   return sameOrUnknown ? 'taken' : 'branch';
@@ -4515,9 +4528,24 @@ const ownerFieldCond = (f, rx, ownerFields) => {
   const others = ownerFields.filter((o) => o !== 'spokenBy');
   return { $and: [{ spokenBy: rx }, ...others.map((o) => ({ [o]: EMPTY_VAL }))] };
 };
+// Student IDs carry the branch as their 3rd letter (TFH… = Hopes) — see generateStandardStudentId
+const STUDENT_ID_BRANCH_CODES = {
+  S: 'Saravanampatti', H: 'Hopes', T: 'Tirupati', V: 'Trivandrum', D: 'Hyderabad', C: 'Trichy', K: 'Kochi',
+  M: 'Salem', R: 'DSNR', Z: 'VIZAG', G: 'GPM', P: 'Pune', L: 'Kollapur', N: 'Theni'
+};
+const studentIdBranchRx = (branchRx) => {
+  if (!branchRx) return null;
+  const letters = Object.entries(STUDENT_ID_BRANCH_CODES).filter(([, n]) => branchRx.test(n)).map(([l]) => l);
+  return letters.length ? new RegExp(`^\\s*TF[${letters.join('')}]`, 'i') : null;
+};
+const isEmptyCond = (f) => ({ $or: [{ [f]: { $exists: false } }, { [f]: null }, { [f]: '' }, { [f]: /^\s*(not\s*mentioned)?\s*$/i }] });
+
 const ownerSingleBranchConditions = (name, branch, ownerFields, branchFields) => {
   const { strictRx, unconditionalRx, branchScopedRx, strictIsBranchScoped, branchRx } = analyzeCounselorName(name, branch);
   const conds = [];
+  // Students: the Student ID's branch letter counts as the branch too
+  const idRx = branchFields.includes('leadBranch') ? studentIdBranchRx(branchRx) : null;
+  const branchOr = [...branchFields.map((f) => ({ [f]: branchRx })), ...(idRx ? [{ studentId: idRx }] : [])];
   if (unconditionalRx) {
     conds.push({ $or: ownerFields.map((f) => ownerFieldCond(f, unconditionalRx, ownerFields)) });
   } else if (!strictIsBranchScoped) {
@@ -4527,9 +4555,19 @@ const ownerSingleBranchConditions = (name, branch, ownerFields, branchFields) =>
     conds.push({
       $and: [
         { $or: ownerFields.map((f) => ownerFieldCond(f, branchScopedRx, ownerFields)) },
-        { $or: branchFields.map((f) => ({ [f]: branchRx })) }
+        { $or: branchOr }
       ]
     });
+    // A record with this exact name and no branch anywhere stays with the person whose full name it is
+    if (strictIsBranchScoped) {
+      conds.push({
+        $and: [
+          { $or: ownerFields.map((f) => ownerFieldCond(f, strictRx, ownerFields)) },
+          ...branchFields.map(isEmptyCond),
+          ...(branchFields.includes('leadBranch') ? [{ studentId: { $not: /^\s*TF[A-Z]/i } }] : [])
+        ]
+      });
+    }
   } else if (branchScopedRx && !conds.length) {
     conds.push({ $or: ownerFields.map((f) => ownerFieldCond(f, strictRx, ownerFields)) });
   }
@@ -19253,28 +19291,35 @@ router.get('/question-bank/meta', async (req, res) => {
   }
 });
 
+// Question List filters (also used to relabel "all matching questions")
+function bankFilterQuery(p = {}) {
+  const str = (v) => String(v || '').trim();
+  const q = {};
+  const testId = str(p.testId);
+  if (testId === 'none') q.testId = '';
+  else if (testId) q.testId = testId;
+  if (str(p.subject)) q.subject = str(p.subject);
+  if (str(p.topic)) q.topic = str(p.topic);
+  if (str(p.difficulty)) q.difficulty = str(p.difficulty);
+  if (str(p.importBatch)) q.importBatch = str(p.importBatch);
+  if (p.qType === 'True/False') q.qType = 'True/False';
+  else if (p.qType === 'MCQ') q.qType = { $ne: 'True/False' };
+  const lang = str(p.language);
+  if (lang) q.language = lang === 'English' ? { $in: ['English', '', null] } : lang;
+  if (p.reported === 'true' || p.reported === true) q.reportCount = { $gt: 0 };
+  const search = str(p.search).toLowerCase().slice(0, 100);
+  if (search) q.searchText = { $regex: escapeRegex(search) };
+  return q;
+}
+
 router.get('/question-bank', async (req, res) => {
   try {
     if (!staffOnly(req, res)) return;
     await ensureBankMigrated();
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 10));
-    const str = (v) => String(v || '').trim();
-    const q = {};
-    const testId = str(req.query.testId);
-    if (testId === 'none') q.testId = '';
-    else if (testId) q.testId = testId;
-    if (str(req.query.subject)) q.subject = str(req.query.subject);
-    if (str(req.query.topic)) q.topic = str(req.query.topic);
-    if (str(req.query.difficulty)) q.difficulty = str(req.query.difficulty);
-    if (str(req.query.importBatch)) q.importBatch = str(req.query.importBatch);
-    if (req.query.qType === 'True/False') q.qType = 'True/False';
-    else if (req.query.qType === 'MCQ') q.qType = { $ne: 'True/False' };
-    const lang = str(req.query.language);
-    if (lang) q.language = lang === 'English' ? { $in: ['English', '', null] } : lang;
-    if (req.query.reported === 'true') q.reportCount = { $gt: 0 };
-    const search = str(req.query.search).toLowerCase().slice(0, 100);
-    if (search) q.searchText = { $regex: escapeRegex(search) };
+    const q = bankFilterQuery(req.query);
+    const testId = String(req.query.testId || '').trim();
     const sort = testId && testId !== 'none' ? { order: 1, createdAt: 1 } : { createdAt: -1, _id: -1 };
     const [rows, total] = await Promise.all([
       BankQuestion.find(q).select('-searchText').sort(sort).skip((page - 1) * limit).limit(limit).lean(),
@@ -19447,9 +19492,32 @@ router.delete('/question-bank/:id', async (req, res) => {
 router.post('/question-bank/bulk-action', async (req, res) => {
   try {
     if (!bankCanManage(req, res)) return;
+    const action = req.body?.action;
+    // Set Topic / Subject / Type on the ticked questions, or on every question matching the list filters
+    if (action === 'relabel') {
+      const set = {};
+      const lab = req.body?.labels || {};
+      ['topic', 'subject'].forEach((k) => { const v = String(lab[k] ?? '').trim().slice(0, 200); if (v) set[k] = v; });
+      if (lab.qType === 'MCQ' || lab.qType === 'True/False') set.qType = lab.qType;
+      if (!Object.keys(set).length) return res.status(400).json({ error: 'Enter a Topic, Subject or Type to set' });
+      const pick = (Array.isArray(req.body?.ids) ? req.body.ids : []).filter((id) => mongoose.isValidObjectId(id)).slice(0, 1000);
+      const where = pick.length ? { _id: { $in: pick } } : bankFilterQuery(req.body?.filter || {});
+      if (!pick.length && !Object.keys(where).length) return res.status(400).json({ error: 'Pick a filter (test, subject, topic, search…) or tick questions first, so the whole bank is not changed by mistake.' });
+      const docs = await BankQuestion.find(where).select('_id testId q options rationale subject topic').lean();
+      if (docs.length) {
+        await BankQuestion.bulkWrite(docs.map((d) => {
+          const next = { ...d, ...set };
+          const searchText = [next.q, ...(next.options || []), next.rationale, next.subject, next.topic]
+            .map((x) => String(x || '').replace(/<[^>]*>/g, ' ')).join(' ').toLowerCase().replace(/\s+/g, ' ').trim();
+          return { updateOne: { filter: { _id: d._id }, update: { $set: { ...set, searchText, updatedBy: req.user?.name || '' } } } };
+        }));
+      }
+      for (const testId of new Set(docs.map((d) => d.testId).filter(Boolean))) await syncTestFromBank(testId);
+      bankChanged();
+      return res.json({ success: true, changed: docs.length });
+    }
     const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).filter((id) => mongoose.isValidObjectId(id)).slice(0, 1000);
     if (!ids.length) return res.status(400).json({ error: 'Select questions first' });
-    const action = req.body?.action;
     const rows = await BankQuestion.find({ _id: { $in: ids } }).select('_id testId createdAt').sort({ createdAt: 1 }).lean();
     const touched = new Set(rows.map((r) => r.testId).filter(Boolean));
     let changed = 0;

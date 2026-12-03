@@ -10,7 +10,8 @@
     "sync:placement": "node scripts/sync-placement-stages.js",
     "check:zoom": "node scripts/check-zoom-hosts.js",
     "fix:guru-vignesh-names": "node scripts/fix-guru-vignesh-owner-names.js",
-    "remove:seed-students": "node scripts/remove-seed-students.js"
+    "remove:seed-students": "node scripts/remove-seed-students.js",
+    "relabel:digestive": "node scripts/relabel-digestive-system.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1152.0",
