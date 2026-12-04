@@ -126,7 +126,8 @@ const STAFF_RULES = [
   ['DELETE', /^\/leads\/[^/]+$/, ['hr']],
   ['POST', /^\/leads\/[^/]+\/whatsapp$/, ['hr']],
   ['POST', /^\/students$/, ['hr', 'training', 'marketing', 'cccp', 'admissions']],
-  ['DELETE', /^\/students\/[^/]+$/, []],
+  // HR may delete only their own admissions (owner / team / branch check is in the route)
+  ['DELETE', /^\/students\/[^/]+$/, ['hr']],
   ['POST', /^\/students\/[^/]+\/reset-login$/, ['hr']],
   ['PUT', /^\/students\/[^/]+$/, ['hr', 'cccp', 'training']],
   ['POST', /^\/students\/[^/]+\/handover(-to-head)?$/, ['hr']],
