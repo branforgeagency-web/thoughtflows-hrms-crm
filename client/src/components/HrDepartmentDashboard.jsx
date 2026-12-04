@@ -11,6 +11,9 @@ import {
   Calendar, 
   CheckCircle2, 
   UserPlus,
+  Briefcase,
+  UserCircle,
+  MessageSquareWarning,
   Award,
   TrendingUp,
   Home,
@@ -61,12 +64,15 @@ import HrScoreboard from './HrScoreboard';
 // Payroll (Branch Head / Business Lead / Department Head) and every employee's own payslips
 const PayrollDesk = React.lazy(() => import('./staffdesk/PayrollDesk'));
 const MyPayslips = React.lazy(() => import('./staffdesk/MyPayslips'));
+// HR Portal: IJP, Grievance, Increments (every HR desk role)
+const HrPortal = React.lazy(() => import('./staffdesk/HrPortal'));
+const MyProfileModal = React.lazy(() => import('./staffdesk/MyProfileModal'));
 import { Inbox as InboxIcon } from 'lucide-react';
 import LeadCallModal from './LeadCallModal';
 import BookNewDemoModal from './BookNewDemoModal';
 import AddLeadModal from './AddLeadModal';
 import CompleteRegistrationModal from './CompleteRegistrationModal';
-import { getStudents, getLeads, getHrLeadCounts, createLead, updateLead, updateStudent, getDemos, createDemo, createStudent, getRecordings, getTodayClosure, saveDailyClosure, onDataUpdate, getNotifications, markNotificationRead, markNotificationsRead, getStudentRequests, getStudentTickets, getMyAttendance, setMyAttendance, startMyWork, closeMyWork, updateMyAttendanceLocation, logCall, getTodayCallLog, getHrTargets, setAdminViewAsTl, getHrMonthSummary } from '../services/api';
+import { getStudents, getLeads, getHrLeadCounts, createLead, updateLead, updateStudent, getDemos, createDemo, createStudent, getRecordings, getTodayClosure, saveDailyClosure, onDataUpdate, getNotifications, markNotificationRead, markNotificationsRead, getStudentRequests, getStudentTickets, getMyAttendance, setMyAttendance, startMyWork, closeMyWork, updateMyAttendanceLocation, logCall, getTodayCallLog, getHrTargets, setAdminViewAsTl, getHrMonthSummary, getMyProfile } from '../services/api';
 import { fetchCurrentLocation } from '../utils/geolocation';
 import { redirectToWhatsAppWeb } from '../utils/whatsapp';
 import { useIncentivePolicy, progressiveIncentive } from '../utils/incentive';
@@ -96,6 +102,13 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
     return () => setAdminViewAsTl(null);
   }, [adminViewTlId]);
   const isHrHeadDesk = viewScope?.mode === 'all' || isAdminViewing;
+  // My Profile (navbar): own photo on the avatar + the profile editor
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [myPhoto, setMyPhoto] = useState('');
+  useEffect(() => {
+    if (isAdminViewing) return;
+    getMyProfile().then((r) => setMyPhoto(r?.photo || '')).catch(() => {});
+  }, [isAdminViewing]);
   // Persist active tab across browser refresh within this session
   const [activeTab, setActiveTab] = useState(() => {
     try {
@@ -1508,6 +1521,10 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
       { name: 'Handover', badge: handoverCount, icon: Repeat, iconBg: 'bg-orange-600', badgeBg: 'bg-orange-500', color: 'orange' },
       { name: 'Student Requests', badge: studentInboxCount > 0 ? String(studentInboxCount) : null, icon: InboxIcon, iconBg: 'bg-indigo-600', badgeBg: 'bg-rose-500', color: 'indigo' },
       { name: 'My Payslips', badge: null, icon: IndianRupee, iconBg: 'bg-emerald-600', color: 'emerald' },
+      // HR Portal sections (every HR desk): requests go to the Department Head & Management
+      { name: 'IJP', badge: null, icon: Briefcase, iconBg: 'bg-indigo-700', color: 'indigo' },
+      { name: 'Grievance', badge: null, icon: MessageSquareWarning, iconBg: 'bg-rose-600', color: 'pink' },
+      { name: 'Increments', badge: null, icon: TrendingUp, iconBg: 'bg-emerald-700', color: 'emerald' },
     ];
   }, [scopedLeads, scopedStudents, scopedDemos, studentInboxCount, pendingFeesStats.count, scopedRecordings.length, scopeKind]);
 
@@ -1954,8 +1971,28 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             <span className="hidden xl:inline capitalize">{barTheme} Theme</span>
           </button>
 
-          {/* User Profile */}
-          <div className={`flex items-center gap-2.5 px-3 py-1 rounded-xl ${
+          {/* My Profile button — personal details & photo */}
+          <button type="button"
+            onClick={() => !isAdminViewing && setProfileOpen(true)}
+            disabled={isAdminViewing}
+            title={isAdminViewing ? 'Admin view: each person updates their own profile' : 'My Profile — update your personal details & photo'}
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${isAdminViewing ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'} ${
+              barTheme === 'clay'
+                ? 'clay-btn clay-btn-secondary text-[#0b6b66] border-teal-100'
+                : barTheme === 'turquoise'
+                  ? 'border bg-white/90 hover:bg-white border-white/70 text-[#073138] shadow-xs'
+                  : barTheme === 'slate'
+                    ? 'border bg-slate-800/90 hover:bg-slate-700 border-slate-700/80 text-teal-300'
+                    : barTheme === 'teal'
+                      ? 'border bg-white/15 hover:bg-white/25 border-white/20 text-white'
+                      : 'border bg-teal-50 hover:bg-teal-100 border-teal-200 text-teal-800'
+            }`}>
+            <UserCircle className="w-4 h-4" />
+            <span>Profile</span>
+          </button>
+
+          {/* User Profile — click to open My Profile (personal details & photo) */}
+          <button type="button" onClick={() => !isAdminViewing && setProfileOpen(true)} disabled={isAdminViewing} title={isAdminViewing ? '' : 'My Profile — update your personal details & photo'} className={`flex items-center gap-2.5 px-3 py-1 rounded-xl text-left transition-all ${isAdminViewing ? 'cursor-default' : 'cursor-pointer hover:ring-2 hover:ring-teal-300/60'} ${
             barTheme === 'clay'
               ? 'clay-pill text-[#073734]'
               : barTheme === 'turquoise'
@@ -1973,7 +2010,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
                   ? 'bg-[#08363e] text-[#73C1CC]'
                   : 'bg-gradient-to-br from-teal-400 to-emerald-600 text-white'
             }`}>
-              {userFirstName[0]}
+              {myPhoto ? <img src={myPhoto} alt="" className="w-6 h-6 rounded-lg object-cover" /> : userFirstName[0]}
             </div>
             <div className="text-left text-[11px] leading-tight hidden sm:block">
               <div className="font-bold">{userName}</div>
@@ -2003,7 +2040,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
                 {(branchShort || currentUser?.department || 'HR').toUpperCase()}
               </div>
             </div>
-          </div>
+          </button>
 
 {isAdminViewing && (
           <button type="button" disabled title="Admin view: breaks are recorded for the person who is logged in, so this is a preview only"
@@ -2368,6 +2405,22 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
                 <p className="text-xs text-slate-500">Salaries worked out from attendance &amp; leave — set salaries, generate the month, add incentives, submit for approval.</p>
               </div>
               <PayrollDesk />
+            </div>
+          </React.Suspense>
+        ) : (activeTab === 'IJP' || activeTab === 'Grievance' || activeTab === 'Increments') ? (
+          <React.Suspense fallback={<div className="p-8 text-center text-sm text-slate-500">Loading…</div>}>
+            <div className="space-y-3">
+              <div>
+                <h2 className="text-xl font-black text-slate-800">
+                  {activeTab === 'IJP' ? 'IJP — Internal Job Posting' : activeTab === 'Grievance' ? 'Grievance' : 'Increments'}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {activeTab === 'IJP' ? 'Apply for internal openings with your current details, achievements and roles & responsibilities.'
+                    : activeTab === 'Grievance' ? 'Raise an issue — it goes to the HR Department Head and Management.'
+                      : 'Apply for a salary increment — reviewed by the HR Department Head and Management.'}
+                </p>
+              </div>
+              <HrPortal key={activeTab} section={activeTab === 'IJP' ? 'ijp' : activeTab === 'Grievance' ? 'grievance' : 'increment'} showToast={showToast} viewAs={isAdminViewing && viewScope?.mode !== 'all' ? { email: currentUser?.email || '', name: currentUser?.name || '' } : null} />
             </div>
           </React.Suspense>
         ) : activeTab === 'My Payslips' ? (
@@ -3128,6 +3181,13 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
           </div>
         )}
       </main>
+
+      {/* My Profile (navbar) */}
+      {profileOpen && (
+        <React.Suspense fallback={null}>
+          <MyProfileModal onClose={() => setProfileOpen(false)} onSaved={(u) => { if (u && 'photo' in u) setMyPhoto(u.photo || ''); }} />
+        </React.Suspense>
+      )}
 
       {/* Home KPI card drill-down */}
       {kpiDrill && kpiDrillData && (

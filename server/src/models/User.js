@@ -75,6 +75,30 @@ const userSchema = new mongoose.Schema({
     default: '',
     select: false
   },
+  // Personal details the employee keeps up to date from "My Profile" (navbar).
+  // The login name above stays as it is (leads, admissions and targets are
+  // matched on it); fullName is the name as on their documents.
+  profile: {
+    fullName: { type: String, default: '' },
+    dateOfJoining: { type: String, default: '' }, // YYYY-MM-DD
+    dob: { type: String, default: '' },
+    gender: { type: String, default: '' },
+    bloodGroup: { type: String, default: '' },
+    maritalStatus: { type: String, default: '' },
+    fatherName: { type: String, default: '' },
+    nativePlace: { type: String, default: '' },
+    currentAddress: { type: String, default: '' },
+    permanentAddress: { type: String, default: '' },
+    alternatePhone: { type: String, default: '' },
+    personalEmail: { type: String, default: '' },
+    qualification: { type: String, default: '' },
+    languages: { type: String, default: '' },
+    previousExperience: { type: String, default: '' },
+    emergencyContactName: { type: String, default: '' },
+    emergencyContactRelation: { type: String, default: '' },
+    emergencyContactPhone: { type: String, default: '' },
+    updatedAt: { type: Date, default: null }
+  },
   avatarBg: {
     type: String,
     default: 'bg-indigo-600'

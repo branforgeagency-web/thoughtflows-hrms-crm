@@ -6,6 +6,7 @@ import AppSetting from '../models/AppSetting.js';
 import LeaveRequest from '../models/LeaveRequest.js';
 import { zonedParts, addDays, weekdayOf } from '../utils/trainerAvailability.js';
 import { registerPayrollRoutes, payrollAccess } from './payroll.js';
+import { registerHrPortalRoutes } from './hrportal.js';
 
 // ============================================================================
 // ATTENDANCE & LEAVE — one desk for every employee (Trainers, HR, Marketing,
@@ -110,7 +111,7 @@ function attMinutes(a) {
   return s && e ? Math.max(0, Math.round((new Date(e) - new Date(s)) / 60000) - (a.breakMinutes || 0)) : 0;
 }
 
-export function registerStaffDeskRoutes(router, { pushNotification }) {
+export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanceFor }) {
   const notify = (p) => Promise.resolve().then(() => pushNotification(p)).catch(() => {});
 
   async function me(req) {
@@ -436,4 +437,6 @@ export function registerStaffDeskRoutes(router, { pushNotification }) {
 
   // Payroll (salary structures, monthly runs, payslips) — uses this desk's attendance engine
   registerPayrollRoutes(router, { me, dayContext, dayStatus, deptOf, DEPT_LABEL, notify });
+  // HR Portal: IJP, Grievance, Increments
+  registerHrPortalRoutes(router, { me, notify, isOrg, DEPT_LABEL, hrPerformanceFor });
 }

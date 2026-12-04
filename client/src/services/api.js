@@ -1057,6 +1057,9 @@ export const getHrLeaderboard = async (params) => (await api.get('/hr/leaderboar
 export const getHrToppers = async () => (await api.get('/hr/toppers', { skipCache: true })).data;
 // photo: small data URL ('' removes); name: another employee (heads / Branch Head only)
 export const setStaffPhoto = async (photo, name) => (await api.put('/staff/photo', { photo, ...(name ? { name } : {}) })).data;
+// My Profile (navbar): own personal details
+export const getMyProfile = async () => (await api.get('/staff/profile', { skipCache: true })).data;
+export const saveMyProfile = async (body) => (await api.put('/staff/profile', body)).data;
 
 export const getHrTargets = async (params) => {
   const res = await api.get('/hr/targets', { params });
@@ -2172,6 +2175,19 @@ export const getStaffLeaves = async (params) => (await api.get('/staff-desk/leav
 export const applyStaffLeave = async (body) => (await api.post('/staff-desk/leaves', body)).data;
 export const decideStaffLeave = async (id, action, note) => (await api.post(`/staff-desk/leaves/${id}/decision`, { action, note })).data;
 export const cancelStaffLeave = async (id, note) => (await api.post(`/staff-desk/leaves/${id}/cancel`, { note })).data;
+
+// HR Portal: IJP (internal job posting), Grievance, Increments
+export const getHrPortalMe = async () => (await api.get('/hr-portal/me', { skipCache: true })).data;
+export const getIjpPostings = async () => (await api.get('/hr-portal/postings', { skipCache: true })).data;
+export const getIjpEligibility = async (params) => (await api.get('/hr-portal/ijp/eligibility', { params, skipCache: true })).data;
+export const getIjpPolicy = async () => (await api.get('/hr-portal/ijp/policy', { skipCache: true })).data;
+export const saveIjpPolicy = async (policy) => (await api.put('/hr-portal/ijp/policy', { policy })).data;
+export const createIjpPosting = async (body) => (await api.post('/hr-portal/postings', body)).data;
+export const updateIjpPosting = async (id, body) => (await api.put(`/hr-portal/postings/${id}`, body)).data;
+export const getHrPortalRequests = async (params) => (await api.get('/hr-portal/requests', { params, skipCache: true })).data;
+export const createHrPortalRequest = async (body) => (await api.post('/hr-portal/requests', body)).data;
+export const decideHrPortalRequest = async (id, body) => (await api.post(`/hr-portal/requests/${id}/decision`, body)).data;
+export const cancelHrPortalRequest = async (id, note) => (await api.post(`/hr-portal/requests/${id}/cancel`, { note })).data;
 export const saveLeavePolicy = async (body) => (await api.put('/staff-desk/policy', body)).data;
 
 // ============================================

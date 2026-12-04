@@ -43,6 +43,7 @@ import ClassFeedback from '../models/ClassFeedback.js';
 import { canonicalLeadSource } from '../constants/leadSourceCanon.js';
 import LmsProgress from '../models/LmsProgress.js';
 import CallLog from '../models/CallLog.js';
+import SalaryStructure from '../models/SalaryStructure.js';
 import { MANDATORY_MODULES, MODULE_ITEMS, PASS_MARK, COURSE_PASS_MARK, QUESTION_BANK, courseQuestions, courseModuleFor } from '../constants/hrLms.js';
 import { requireAuth, normalizeDept, signToken, signFileToken, signMaterialViewToken, checkPassword, hashPassword, hashIfPlain } from '../middleware/auth.js';
 import { queueHtml5Conversion, resumeHtml5Queue, isAsposeConfigured, isPresentationMaterial, contentTypeFor, html5QueueLength } from '../utils/materialHtml5.js';
@@ -95,7 +96,7 @@ const setHrCache = (key, data) => {
   return data;
 };
 router.use((req, res, next) => {
-  if (req.method !== 'GET' && /^\/(leads|students|demos|team|users|hr\/targets|closures|calls)/i.test(req.path)) {
+  if (req.method !== 'GET' && /^\/(leads|students|demos|team|users|hr\/targets|closures|calls|branches|admin\/users)/i.test(req.path)) {
     res.on('finish', () => { if (res.statusCode < 400) clearHrDashboardCache(); });
   }
   next();
@@ -2457,30 +2458,48 @@ router.get('/departments', async (req, res) => {
 // Branches with live student / lead / staff counts
 router.get('/branches', async (req, res) => {
   try {
-    const [list, students, leads, users] = await Promise.all([
+    // Counted in the database (grouped by branch text) instead of loading every
+    // student and lead into memory, and cached for a few seconds — this list is
+    // read by every dashboard on open.
+    const cachedBranches = getHrCache('branches-live');
+    if (cachedBranches) return res.json(cachedBranches);
+    const monthStart = monthStartIST();
+    const [list, studentGroups, leadGroups, users] = await Promise.all([
       branchList(),
-      Student.find().select('branch leadBranch location statusGroup createdAt').lean(),
-      StudentLead.find().select('branch stage createdAt').lean(),
+      Student.aggregate([
+        { $group: {
+          _id: { branch: '$branch', leadBranch: '$leadBranch', location: '$location' },
+          active: { $sum: { $cond: [{ $ne: ['$statusGroup', 'on_hold'] }, 1, 0] } },
+          month: { $sum: { $cond: [{ $gte: ['$createdAt', monthStart] }, 1, 0] } }
+        } }
+      ]),
+      StudentLead.aggregate([
+        { $group: {
+          _id: '$branch',
+          total: { $sum: 1 },
+          admitted: { $sum: { $cond: [{ $eq: ['$stage', 'admitted'] }, 1, 0] } },
+          open: { $sum: { $cond: [{ $and: [{ $ne: ['$stage', 'admitted'] }, { $ne: ['$stage', 'closed'] }] }, 1, 0] } }
+        } }
+      ]),
       User.find().select('name role department branch status').lean()
     ]);
-    const monthStart = monthStartIST();
     const stats = new Map(list.map((b) => [String(b._id), {
       activeStudents: 0, admissionsThisMonth: 0, leadCount: 0, openLeads: 0, admittedLeads: 0, staffCount: 0, managers: []
     }]));
-    for (const s of students) {
-      const b = matchBranch(studentBranchText(s), list);
+    for (const g of studentGroups) {
+      const b = matchBranch(studentBranchText(g._id || {}), list);
       if (!b) continue;
       const x = stats.get(String(b._id));
-      if (s.statusGroup !== 'on_hold') x.activeStudents += 1;
-      if (s.createdAt && new Date(s.createdAt) >= monthStart) x.admissionsThisMonth += 1;
+      x.activeStudents += g.active || 0;
+      x.admissionsThisMonth += g.month || 0;
     }
-    for (const l of leads) {
-      const b = matchBranch(l.branch, list);
+    for (const g of leadGroups) {
+      const b = matchBranch(g._id, list);
       if (!b) continue;
       const x = stats.get(String(b._id));
-      x.leadCount += 1;
-      if (l.stage === 'admitted') x.admittedLeads += 1;
-      else if (l.stage !== 'closed') x.openLeads += 1;
+      x.leadCount += g.total || 0;
+      x.admittedLeads += g.admitted || 0;
+      x.openLeads += g.open || 0;
     }
     for (const u of users) {
       if (!isStaffUser(u)) continue;
@@ -2490,7 +2509,7 @@ router.get('/branches', async (req, res) => {
       x.staffCount += 1;
       if (/branch manager/i.test(u.role || '')) x.managers.push(u.name);
     }
-    res.json(list.map((b) => {
+    res.json(setHrCache('branches-live', list.map((b) => {
       const { managers, ...x } = stats.get(String(b._id));
       return {
         ...b,
@@ -2498,7 +2517,7 @@ router.get('/branches', async (req, res) => {
         manager: managers[0] || b.manager || '',
         conversionPct: x.leadCount ? Math.round((x.admittedLeads / x.leadCount) * 100) : null
       };
-    }));
+    })));
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -3237,6 +3256,74 @@ router.get('/hr/toppers', async (req, res) => {
     res.json({ ...data, me: { name: req.user?.name || '', hasPhoto }, canSetPhotos: canAssignHrTargets(req) });
   } catch (e) {
     res.status(500).json({ error: e.message });
+  }
+});
+
+// ---- My Profile (navbar): every staff login reads / updates their own personal details ----
+const PROFILE_FIELDS = {
+  fullName: 120, dateOfJoining: 10, dob: 10, gender: 20, bloodGroup: 10, maritalStatus: 20, fatherName: 120,
+  nativePlace: 120, currentAddress: 400, permanentAddress: 400, alternatePhone: 20, personalEmail: 120,
+  qualification: 200, languages: 200, previousExperience: 600,
+  emergencyContactName: 120, emergencyContactRelation: 60, emergencyContactPhone: 20
+};
+async function ownUserDoc(req, withPhoto = false) {
+  const or = [];
+  if (mongoose.isValidObjectId(req.user?.sub)) or.push({ _id: req.user.sub });
+  if (mongoose.isValidObjectId(req.user?.id)) or.push({ _id: req.user.id });
+  if (req.user?.email) or.push({ email: String(req.user.email).trim().toLowerCase() });
+  if (!or.length) return null;
+  const q = User.findOne({ $or: or });
+  return withPhoto ? q.select('+photo') : q;
+}
+const profileView = (u) => ({
+  name: u.name, email: u.email, phone: u.phone || '', role: u.role || '', department: u.department || '', branch: u.branch || '',
+  managerName: u.managerName || '', photo: u.photo || '', joinedOn: u.createdAt || null,
+  profile: Object.fromEntries(Object.keys(PROFILE_FIELDS).map((k) => [k, u.profile?.[k] || ''])),
+  profileUpdatedAt: u.profile?.updatedAt || null
+});
+router.get('/staff/profile', async (req, res) => {
+  try {
+    const u = await ownUserDoc(req, true);
+    if (!u) return res.status(404).json({ error: 'Your login account was not found.' });
+    const sal = await SalaryStructure.findOne({ email: u.email }).select('joiningDate designation').lean().catch(() => null);
+    res.json({ ...profileView(u), payrollJoiningDate: sal?.joiningDate || '', designation: sal?.designation || '' });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+router.put('/staff/profile', async (req, res) => {
+  try {
+    const u = await ownUserDoc(req, true);
+    if (!u) return res.status(404).json({ error: 'Your login account was not found.' });
+    const b = req.body || {};
+    const p = b.profile || {};
+    const next = { ...(u.profile?.toObject ? u.profile.toObject() : u.profile || {}) };
+    for (const [k, max] of Object.entries(PROFILE_FIELDS)) {
+      if (p[k] === undefined) continue;
+      next[k] = String(p[k] ?? '').trim().slice(0, max);
+    }
+    for (const k of ['dob', 'dateOfJoining']) {
+      if (next[k] && !/^\d{4}-\d{2}-\d{2}$/.test(next[k])) return res.status(400).json({ error: `Enter a valid ${k === 'dob' ? 'date of birth' : 'date of joining'}.` });
+    }
+    const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+    if (next.dob && next.dob >= today) return res.status(400).json({ error: 'Date of birth must be in the past.' });
+    if (next.dateOfJoining && next.dateOfJoining > today) return res.status(400).json({ error: 'Date of joining cannot be in the future.' });
+    for (const k of ['alternatePhone', 'emergencyContactPhone']) {
+      if (next[k] && !normalizeMobile(next[k])) return res.status(400).json({ error: `Enter a valid ${k === 'alternatePhone' ? 'alternate' : 'emergency contact'} number.` });
+      if (next[k]) next[k] = normalizeMobile(next[k]);
+    }
+    if (next.personalEmail && !EMAIL_RX.test(next.personalEmail)) return res.status(400).json({ error: 'Enter a valid personal email.' });
+    if (b.phone !== undefined) {
+      const ph = String(b.phone || '').trim();
+      if (ph && !normalizeMobile(ph)) return res.status(400).json({ error: 'Enter a valid mobile number.' });
+      u.phone = ph ? normalizeMobile(ph) : '';
+    }
+    next.updatedAt = new Date();
+    u.profile = next;
+    await u.save();
+    res.json(profileView(u));
+  } catch (e) {
+    res.status(400).json({ error: e.message });
   }
 });
 
@@ -20561,7 +20648,62 @@ registerSchedulingRoutes(router, {
 });
 
 // Attendance & Leave desk for every employee
-registerStaffDeskRoutes(router, { pushNotification });
+// One HR's performance over the last few FULL months (IJP / promotion eligibility):
+// admissions per month vs that month's admissions target, average AI call score
+// (last 90 days). Same admission rule as the leaderboard: registeredAt →
+// admissionDate → createdAt, owner = hrName / counselor / counselorName.
+async function hrPerformanceFor({ name, branch = '', months = 3 }) {
+  const who = String(name || '').trim();
+  if (!who) return null;
+  await ensureStaffNamesLoaded();
+  const nowKey = monthKeyIst();
+  const [cy, cm] = nowKey.split('-').map(Number);
+  const monthList = Array.from({ length: months }, (_, i) => {
+    const d = new Date(Date.UTC(cy, cm - 2 - i, 1));
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+  }).reverse();
+  const [fy, fm] = monthList[0].split('-').map(Number);
+  const startUtc = new Date(Date.UTC(fy, fm - 1, 1) - 330 * 60000);
+  // Admissions: exactly the rule of the HR's own Admitted Students page —
+  // owner = ownerQueryWithBranch(name, branch) and the "Admitted month" date
+  // (registeredAt → admissionDate → createdAt, IST)
+  const endUtc = new Date(Date.UTC(cy, cm - 1, 1) - 330 * 60000); // start of this month
+  const [byMonth, recsAll, policyDoc, targets] = await Promise.all([
+    Student.aggregate([
+      { $match: { $and: [
+        ownerQueryWithBranch(who, branch, STUDENT_OWNER_FIELDS, BRANCH_FIELDS_STUDENT),
+        { $expr: { $and: [{ $gte: [STUDENT_ADMISSION_DATE, startUtc] }, { $lt: [STUDENT_ADMISSION_DATE, endUtc] }] } }
+      ] } },
+      { $group: { _id: { $dateToString: { format: '%Y-%m', date: STUDENT_ADMISSION_DATE, timezone: 'Asia/Kolkata' } }, n: { $sum: 1 } } }
+    ]),
+    CallRecording.find({ isDeleted: { $ne: true }, 'ai.status': 'done', 'ai.scored': true, createdAt: { $gte: new Date(Date.now() - 90 * 86400000) } }).select('counselorName ai.score').lean(),
+    AppSetting.findOne({ key: 'incentive_policy' }).lean(),
+    HrTarget.find({ month: { $in: monthList }, metric: 'admissions' }).select('month assignedTo branch target createdAt').sort({ createdAt: -1 }).lean()
+  ]);
+  const admittedIn = new Map(byMonth.map((r) => [r._id, r.n]));
+  const recs = recsAll.filter((r) => r.counselorName && namesMatch(who, r.counselorName, branch, ''));
+  const defaultTarget = Number(policyDoc?.value?.defaultTarget) || 0;
+  const bKey = (v) => branchShort(v || '').toLowerCase();
+  const rows = monthList.map((month) => {
+    const admissions = admittedIn.get(month) || 0;
+    const ts = targets.filter((t) => t.month === month);
+    const own = ts.find((t) => exactNameRx(who).test(String(t.assignedTo || '')));
+    const all = ts.find((t) => /^all\s*hr$/i.test(String(t.assignedTo || '')) && (!t.branch || !branch || bKey(t.branch) === bKey(branch)));
+    const target = Number((own || all)?.target) || defaultTarget || 0;
+    return { month, admissions, target, pct: target ? Math.round((admissions / target) * 100) : null };
+  });
+  const totalAdm = rows.reduce((a, r) => a + r.admissions, 0);
+  const totalTarget = rows.reduce((a, r) => a + (r.target || 0), 0);
+  const scores = recs.map((r) => Number(r.ai?.score)).filter((n) => Number.isFinite(n));
+  return {
+    months: rows,
+    avgAdmissions: Math.round((totalAdm / months) * 10) / 10,
+    targetPct: totalTarget ? Math.round((totalAdm / totalTarget) * 100) : null,
+    callScore: scores.length ? Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 10) / 10 : null,
+    scoredCalls: scores.length
+  };
+}
+registerStaffDeskRoutes(router, { pushNotification, hrPerformanceFor });
 
 router.use('/wiseapp', wiseappRouter);
 

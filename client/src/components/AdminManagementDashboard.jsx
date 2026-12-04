@@ -237,12 +237,14 @@ export default function AdminManagementDashboard({
   const [policySaved, setPolicySaved] = useState(null); // { updatedBy, updatedAt } of the saved version
   const [auditLogs, setAuditLogs] = useState([]);
 
+  // Audit logs are read only once the Audit tab has been opened (not on dashboard open)
+  const [auditWanted, setAuditWanted] = useState(false);
   useEffect(() => {
     let isMounted = true;
     const fetchPolicyAndLogs = async () => {
       const [policyDoc, logsData] = await Promise.all([
         getSetting('incentive_policy').catch(() => null),
-        getAuditLogs().catch(() => null)
+        auditWanted ? getAuditLogs().catch(() => null) : Promise.resolve(null)
       ]);
       if (!isMounted) return;
       if (policyDoc?.value && Array.isArray(policyDoc.value.bands)) {
@@ -259,21 +261,30 @@ export default function AdminManagementDashboard({
       isMounted = false;
       unsub();
     };
-  }, []);
+  }, [auditWanted]);
 
   // Admissions per counsellor this month — drives the policy preview
   const [monthAdmissions, setMonthAdmissions] = useState({});
   const [allStudents, setAllStudents] = useState([]);
   const [partnerCount, setPartnerCount] = useState(null);
+  // Partner count is shown on the Founders tab only — read it when that tab opens
+  const [partnersWanted, setPartnersWanted] = useState(false);
   useEffect(() => {
+    if (!partnersWanted) return;
     getCompanies().then((list) => setPartnerCount(Array.isArray(list) ? list.length : 0)).catch(() => setPartnerCount(null));
-  }, []);
+  }, [partnersWanted]);
   const [previewHr, setPreviewHr] = useState('');
   // The full student list is heavy — load it only when a tab that uses it is opened
   // (Incentive Slabs: admissions per HR this month · Founders: revenue / certification)
   const needsStudents = activeModule === 'slabs' || activeModule === 'founders';
   const [studentsWanted, setStudentsWanted] = useState(false);
   useEffect(() => { if (needsStudents) setStudentsWanted(true); }, [needsStudents]);
+  // Tab-only data is fetched the first time its tab is opened
+  useEffect(() => {
+    if (activeModule === 'audit') setAuditWanted(true);
+    if (activeModule === 'founders') setPartnersWanted(true);
+    if (activeModule === 'catalog') setRatesWanted(true);
+  }, [activeModule]);
   useEffect(() => {
     if (!studentsWanted) return undefined;
     const load = () => getStudents().then((list) => {
@@ -387,8 +398,10 @@ export default function AdminManagementDashboard({
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  // Fetch course fee rates
+  // Fetch course fee rates (Course Catalog tab only — when it is first opened)
+  const [ratesWanted, setRatesWanted] = useState(false);
   useEffect(() => {
+    if (!ratesWanted) return;
     setLoadingRates(true);
     axios.get('/api/fees/rates')
       .then(res => {
@@ -410,7 +423,7 @@ export default function AdminManagementDashboard({
         })));
         setLoadingRates(false);
       });
-  }, []);
+  }, [ratesWanted]);
 
   // The server stamps the user and IP on every audit entry
   const logAdminAction = async (logData) => {
