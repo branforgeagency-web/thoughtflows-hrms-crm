@@ -5517,7 +5517,7 @@ router.get('/students/filter-options', async (req, res) => {
 router.get('/students/check-duplicate', async (req, res) => {
   try {
     const { phone, whatsappNumber, email, leadId, excludeStudentId } = req.query;
-    const dup = await checkDuplicateRegistration({ phone, whatsappNumber, email, leadId, excludeStudentId });
+    const dup = await checkDuplicateRegistration({ phone, whatsappNumber, email, leadId, excludeStudentId, ignoreLeads: !isStaffCaller(req) });
     if (dup) {
       // Public (self-registration) callers only learn that the contact is
       // already registered — never whose record it is or which HR owns it.
@@ -5899,7 +5899,11 @@ async function buildDuplicateInfo({ matchedStudent, matchedLead, digits, mail, f
   };
 }
 
-async function checkDuplicateRegistration({ phone, whatsappNumber, email, leadId = '', excludeStudentId = '', excludeLeadIds = [] }) {
+// ignoreLeads: the student's own self-registration (shared /register link). Their
+// enquiry is expected to exist already — the HR added it and then sent the link —
+// so only an already-admitted Student record blocks them; the enquiry is linked
+// to the new admission afterwards.
+async function checkDuplicateRegistration({ phone, whatsappNumber, email, leadId = '', excludeStudentId = '', excludeLeadIds = [], ignoreLeads = false }) {
   const skipLeadIds = new Set([leadId, ...(excludeLeadIds || [])].filter(Boolean).map(String));
   const digits = phoneDigits(phone || whatsappNumber);
   const mail = String(email || '').trim().toLowerCase();
@@ -5924,7 +5928,7 @@ async function checkDuplicateRegistration({ phone, whatsappNumber, email, leadId
   });
 
   // 2. Search existing StudentLead records
-  const existingLeads = await StudentLead.find(contactFilter(StudentLead, contact)).select('-whatsappMessages').sort({ createdAt: -1 }).limit(100);
+  const existingLeads = ignoreLeads ? [] : await StudentLead.find(contactFilter(StudentLead, contact)).select('-whatsappMessages').sort({ createdAt: -1 }).limit(100);
   const matchedLead = existingLeads.find((l) => {
     if (skipLeadIds.has(String(l._id))) return false;
     const lPhone = phoneDigits(l.phone);
@@ -6058,7 +6062,8 @@ async function admitStudentRecordNow(req, rawBody, opts = {}) {
       whatsappNumber: payload.whatsappNumber,
       email: payload.email,
       leadId: payload.leadId,
-      excludeLeadIds: sameContactLeadIds
+      excludeLeadIds: sameContactLeadIds,
+      ignoreLeads: !staff
     });
     if (dup) {
       // A returning student (already admitted) joining a DIFFERENT course is a
@@ -6115,6 +6120,8 @@ async function admitStudentRecordNow(req, rawBody, opts = {}) {
     }
     if (lead) {
       payload.leadId = String(lead._id);
+      // Self-registration through a link without ?hr= → credit the HR who owns the enquiry
+      if (!staff && !payload.hrName) payload.hrName = lead.counselorAssigned || lead.allocatedTo || '';
       if (!payload.leadBranch && lead.branch) payload.leadBranch = lead.branch;
       if (!payload.branch && lead.branch) payload.branch = lead.branch;
       // Carry the enquiry month/date set on the lead (from its bulk-upload
