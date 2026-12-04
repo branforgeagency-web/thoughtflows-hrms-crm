@@ -7223,6 +7223,92 @@ router.get('/leads/filter-options', async (req, res) => {
   }
 });
 
+// Month-wise overall totals for the Branch Head / HR Department Head Home page:
+// enquiries, calls, demos booked, admissions and fees for one month (default:
+// this month, IST). Branch Head → their branch; Department Head / Admin → all
+// branches (or ?branch=). Individual counsellors and Team Leads are refused.
+router.get('/hr/month-summary', async (req, res) => {
+  try {
+    if (isScopedHr(req) || (req.hrTeamNames && !isScopedBranchManager(req))) {
+      return res.status(403).json({ error: 'Month summary is for Branch Heads and the HR Department Head' });
+    }
+    await ensureStaffNamesLoaded();
+    const month = /^\d{4}-\d{2}$/.test(String(req.query.month || '')) ? String(req.query.month) : todayStr().slice(0, 7);
+    const branch = isScopedBranchManager(req) ? getBranchManagerBranch(req) : String(req.query.branch || '').trim();
+    const useBranch = branch && branch !== 'all';
+    const cacheKey = `ms:${month}|${useBranch ? branch : 'all'}`;
+    const cached = getHrCache(cacheKey);
+    if (cached) return res.json(cached);
+
+    const [y, m] = month.split('-').map(Number);
+    const startUtc = new Date(Date.UTC(y, m - 1, 1) - 330 * 60000);
+    const endUtc = new Date(Date.UTC(y, m, 1) - 330 * 60000);
+    const inMonth = (v) => String(dayKeyIst(v) || '').slice(0, 7) === month;
+    const and = (...conds) => { const c = conds.filter(Boolean); return c.length ? (c.length === 1 ? c[0] : { $and: c }) : {}; };
+
+    const leadScope = useBranch ? await branchAllocationQuery(branch) : null;
+    const studentScope = useBranch ? await branchStudentQuery(branch) : null;
+    const bRx = useBranch ? new RegExp(escapeRegex(branchShort(branch)), 'i') : null;
+    const demoScope = bRx ? { $or: [{ location: bRx }, { branch: bRx }] } : null;
+    let callScope = null;
+    if (useBranch) {
+      const staff = (await User.find({ $and: [HR_STAFF, { branch: bRx }, ACTIVE_USER] }).select('name role').lean())
+        .filter((u) => !isDeptHeadRole(u.role));
+      callScope = { counselorName: { $in: [...(isScopedBranchManager(req) ? [req.user?.name] : []), ...staff.map((u) => u.name)].filter(Boolean).map((n) => exactNameRx(n)) } };
+    }
+
+    const enquiryCond = { $or: [
+      { enquiryMonth: month },
+      { enquiryMonth: { $in: [null, ''] }, createdAt: { $gte: startUtc, $lt: endUtc } }
+    ] };
+    const startIso = startUtc.toISOString();
+    const endIso = endUtc.toISOString();
+    const studentCand = { $or: [
+      { registeredAt: { $gte: startUtc, $lt: endUtc } },
+      { admissionDate: { $gte: startUtc, $lt: endUtc } },
+      { createdAt: { $gte: startUtc, $lt: endUtc } },
+      { 'receipts.date': { $regex: `^${month}` } },
+      { 'receipts.at': { $gte: startUtc, $lt: endUtc } },
+      { 'receipts.at': { $gte: startIso, $lt: endIso } }
+    ] };
+
+    const [enquiries, demoList, students, calls, connected] = await Promise.all([
+      StudentLead.countDocuments(and(leadScope, enquiryCond)),
+      Demo.find(and(demoScope, { createdAt: { $gte: startUtc, $lt: endUtc } })).select('status').lean(),
+      Student.find(and(studentScope, studentCand)).select('registeredAt admissionDate createdAt receipts paidAmount').lean(),
+      CallLog.countDocuments(and(callScope, { date: { $regex: `^${month}` } })),
+      CallLog.countDocuments(and(callScope, { date: { $regex: `^${month}` }, connected: true }))
+    ]);
+
+    let admissions = 0;
+    let fees = 0;
+    for (const s of students) {
+      const admittedThisMonth = inMonth(s.registeredAt || s.admissionDate || s.createdAt);
+      if (admittedThisMonth) admissions += 1;
+      const receipts = Array.isArray(s.receipts) ? s.receipts : [];
+      if (receipts.length) {
+        for (const r of receipts) if (inMonth(r.date || r.at)) fees += Number(r.amount) || 0;
+      } else if (admittedThisMonth) fees += Number(s.paidAmount) || 0;
+    }
+    const demosAttended = demoList.filter((d) => ['attended', 'completed', 'fee'].includes(String(d.status || '').toLowerCase())).length;
+
+    res.json(setHrCache(cacheKey, {
+      month,
+      branch: useBranch ? branch : 'all',
+      enquiries,
+      calls,
+      connected,
+      demosBooked: demoList.length,
+      demosAttended,
+      admissions,
+      fees,
+      conversion: enquiries ? Math.round((admissions / enquiries) * 1000) / 10 : 0
+    }));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 router.get('/hr/lead-counts', async (req, res) => {
   try {
     await ensureStaffNamesLoaded();

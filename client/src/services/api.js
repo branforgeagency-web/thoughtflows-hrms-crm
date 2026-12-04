@@ -758,6 +758,13 @@ export const getLeadFilterOptions = async (params) => {
   return res.data;
 };
 
+// Branch Head / HR Department Head Home: one month's overall totals (enquiries,
+// calls, demos, admissions, fees) for the desk's scope
+export const getHrMonthSummary = async (params) => {
+  const res = await api.get('/hr/month-summary', { params });
+  return res.data;
+};
+
 export const getHrLeadCounts = async (params) => {
   const res = await api.get('/hr/lead-counts', { params });
   return res.data;

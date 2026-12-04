@@ -10,6 +10,7 @@ import {
   Clock, 
   Calendar, 
   CheckCircle2, 
+  UserPlus,
   Award,
   TrendingUp,
   Home,
@@ -65,7 +66,7 @@ import LeadCallModal from './LeadCallModal';
 import BookNewDemoModal from './BookNewDemoModal';
 import AddLeadModal from './AddLeadModal';
 import CompleteRegistrationModal from './CompleteRegistrationModal';
-import { getStudents, getLeads, getHrLeadCounts, createLead, updateLead, updateStudent, getDemos, createDemo, createStudent, getRecordings, getTodayClosure, saveDailyClosure, onDataUpdate, getNotifications, markNotificationRead, markNotificationsRead, getStudentRequests, getStudentTickets, getMyAttendance, setMyAttendance, startMyWork, closeMyWork, updateMyAttendanceLocation, logCall, getTodayCallLog, getHrTargets, setAdminViewAsTl } from '../services/api';
+import { getStudents, getLeads, getHrLeadCounts, createLead, updateLead, updateStudent, getDemos, createDemo, createStudent, getRecordings, getTodayClosure, saveDailyClosure, onDataUpdate, getNotifications, markNotificationRead, markNotificationsRead, getStudentRequests, getStudentTickets, getMyAttendance, setMyAttendance, startMyWork, closeMyWork, updateMyAttendanceLocation, logCall, getTodayCallLog, getHrTargets, setAdminViewAsTl, getHrMonthSummary } from '../services/api';
 import { fetchCurrentLocation } from '../utils/geolocation';
 import { redirectToWhatsAppWeb } from '../utils/whatsapp';
 import { useIncentivePolicy, progressiveIncentive } from '../utils/incentive';
@@ -1160,6 +1161,38 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
   const monthlyTarget = { value: headTarget || policyTarget, fromHead: Boolean(headTarget) };
 
   const monthPrefix = todayKey.slice(0, 7);
+
+  // Branch Head / HR Department Head Home: month-wise overall totals for the
+  // whole desk (no daily counts, no target banner)
+  const isHeadHome = scopeKind === 'branch' || scopeKind === 'all';
+  const [headMonth, setHeadMonth] = useState(() => localDateKey().slice(0, 7));
+  const [headMonthSummary, setHeadMonthSummary] = useState(null);
+  const [headMonthLoading, setHeadMonthLoading] = useState(false);
+  const headDeskBranch = scopeKind === 'branch' ? (viewScope?.branch || currentUser?.branch || '') : '';
+  useEffect(() => {
+    if (!isHeadHome) return undefined;
+    let alive = true;
+    const load = (silent = false) => {
+      if (!silent) setHeadMonthLoading(true);
+      getHrMonthSummary({ month: headMonth, ...(headDeskBranch ? { branch: headDeskBranch } : {}) })
+        .then((r) => { if (alive) setHeadMonthSummary(r && typeof r === 'object' ? r : null); })
+        .catch(() => { if (alive) setHeadMonthSummary(null); })
+        .finally(() => { if (alive) setHeadMonthLoading(false); });
+    };
+    load();
+    const off = onDataUpdate((entity) => {
+      if (['leads', 'students', 'demos', 'calls', 'recordings', 'closures'].includes(entity)) load(true);
+    });
+    return () => { alive = false; off(); };
+  }, [isHeadHome, headMonth, headDeskBranch]);
+  const headMonthOptions = useMemo(() => {
+    const [cy, cm] = todayKey.slice(0, 7).split('-').map(Number);
+    return Array.from({ length: 12 }, (_, i) => {
+      const d = new Date(cy, cm - 1 - i, 1);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      return { key, label: d.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }) };
+    });
+  }, [todayKey]);
   // Home Golden Target & KPI card 4: strictly this logged-in person's closed admissions
   const admissionsThisMonth = useMemo(() => myStudents.filter(s => {
     if (myName && !matchesMyName(s.hrName, myName, s.branch || s.leadBranch || s.location || '', branchName)) return false;
@@ -1984,7 +2017,6 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
           <BreakControl
             ref={breakRef}
             branch={currentUser?.branch}
-            idleTracking={sessionStatus === 'In Progress' || isHrHeadDesk}
             onState={onBreakState}
             idleClassName={(barTheme === 'clay'
                   ? 'clay-btn clay-btn-secondary text-[#073734]'
@@ -2521,6 +2553,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
         </div>
         </>)}
 
+        {!isHeadHome && (<>
         {/* Golden Target Progress Banner — click to open the Targets section
             (Branch Head / HR Department Head assign targets there; roster from the HR Roster tab) */}
         <div role="button" tabIndex={0}
@@ -2665,6 +2698,58 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
           </div>
         </div>
 
+        </>)}
+
+        {isHeadHome && (
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-xs text-left">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+            <div>
+              <h3 className="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-[#0e6977]" />
+                Monthly Overview • {scopeKind === 'branch' ? (branchShort || headDeskBranch || 'Branch') : 'All Branches'}
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">Overall totals for the selected month across every HR on this desk.</p>
+            </div>
+            <div className="flex items-center gap-2">
+              {headMonthLoading && <span className="text-[11px] text-slate-400">Loading…</span>}
+              <select
+                value={headMonth}
+                onChange={(e) => setHeadMonth(e.target.value)}
+                className="px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-200 cursor-pointer"
+              >
+                {headMonthOptions.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+              </select>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+            {[
+              { label: 'Enquiries', value: headMonthSummary?.enquiries, sub: 'new leads this month', icon: UserPlus, tone: 'text-slate-900', bg: 'bg-slate-100 text-slate-600', tab: 'Pipeline & Follow-ups' },
+              { label: 'Calls Made', value: headMonthSummary?.calls, sub: `${(headMonthSummary?.connected ?? 0).toLocaleString('en-IN')} connected`, icon: Phone, tone: 'text-slate-900', bg: 'bg-sky-50 text-sky-600' },
+              { label: 'Demos Booked', value: headMonthSummary?.demosBooked, sub: `${(headMonthSummary?.demosAttended ?? 0).toLocaleString('en-IN')} attended`, icon: Calendar, tone: 'text-violet-700', bg: 'bg-violet-50 text-violet-600', tab: 'Demo Desk' },
+              { label: 'Admissions', value: headMonthSummary?.admissions, sub: `${headMonthSummary?.conversion ?? 0}% of enquiries`, icon: CheckCircle2, tone: 'text-[#0e6977]', bg: 'bg-[#e6f7f9] text-[#0e6977]', tab: 'Admitted Students' },
+              { label: 'Fees Collected', value: headMonthSummary ? `₹${Number(headMonthSummary.fees || 0).toLocaleString('en-IN')}` : undefined, sub: 'receipts this month', icon: IndianRupee, tone: 'text-emerald-700', bg: 'bg-emerald-50 text-emerald-600', tab: 'Fees' },
+              { label: 'Conversion', value: headMonthSummary ? `${headMonthSummary.conversion ?? 0}%` : undefined, sub: 'admissions ÷ enquiries', icon: TrendingUp, tone: 'text-amber-700', bg: 'bg-amber-50 text-amber-600' }
+            ].map((c) => {
+              const Icon = c.icon;
+              return (
+                <div key={c.label}
+                  onClick={c.tab ? () => handleTabChange(c.tab) : undefined}
+                  className={`rounded-2xl border border-slate-200/80 p-4 bg-white ${c.tab ? 'cursor-pointer hover:shadow-md hover:border-teal-300' : ''} transition-all`}>
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider">{c.label}</span>
+                    <div className={`w-7 h-7 rounded-full flex items-center justify-center ${c.bg}`}><Icon className="w-3.5 h-3.5" /></div>
+                  </div>
+                  <div className={`text-2xl sm:text-3xl font-extrabold ${c.tone}`}>
+                    {c.value === undefined || c.value === null ? '—' : (typeof c.value === 'number' ? c.value.toLocaleString('en-IN') : c.value)}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-1 font-semibold">{c.sub}</div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        )}
+
         {/* Two Column Middle Section: Priority Queue & Recent Activity */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           
@@ -2774,6 +2859,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
           </div>
         </div>
 
+        {!isHeadHome && (<>
         {/* Bottom Banner: End-of-Day Closure Card */}
         <div className="bg-[#082228] text-white rounded-2xl p-5 sm:p-6 shadow-xl border border-[#12424b] text-left">
           {/* Header */}
@@ -3012,6 +3098,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             </div>
           </div>
         </div>
+        </>)}
         </>
         ) : (
           <div className="bg-white rounded-3xl p-12 text-center border border-slate-200/80 shadow-xs max-w-xl mx-auto space-y-4">
