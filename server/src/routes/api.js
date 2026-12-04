@@ -5545,6 +5545,21 @@ router.get('/students', async (req, res) => {
     // branchOnly=true (Fees desk of a branch): only students whose own branch is
     // this branch (branch → leadBranch → location), not other branches' students
     // that this branch's HRs admitted
+    // ?scope=training — Trainer dashboards: only students HR handed over to
+    // training (or already with a trainer), without the heavy fields. The full
+    // list was too slow through the live proxy and the dashboards came up empty.
+    const trainingScope = req.query.scope === 'training';
+    if (trainingScope) {
+      andConditions.push({
+        $or: [
+          { handoverStatus: { $in: ['Sent to Training', 'Handed Over to Head of Trainer', 'Handed Over to Department Head of Training'] } },
+          { headOfTrainer: { $nin: ['', null] } },
+          { trainerId: { $nin: ['', null] } },
+          { trainerName: { $nin: ['', null] } },
+          { allocatedTrainerAt: { $ne: null } }
+        ]
+      });
+    }
     const strictBranch = req.query.branchOnly === 'true' ? (scope.userBranch || branchShort(req.query.branch || '')) : '';
     if (strictBranch && !/^all/i.test(strictBranch)) andConditions.push(await strictBranchStudentCond(strictBranch));
 
@@ -5577,7 +5592,11 @@ router.get('/students', async (req, res) => {
     const pageNum = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limitNum = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 50));
     const skip = (pageNum - 1) * limitNum;
-    const projection = req.query.includeDocuments === 'true' ? '' : '-documents';
+    const projection = req.query.includeDocuments === 'true'
+      ? ''
+      : trainingScope
+        ? '-documents -receipts -certificates -mockInterviewAttempts -batchHistory -studentModuleProgress -interviews -address -preferredLocations -skills'
+        : '-documents';
 
     let students;
     let totalCount = null;

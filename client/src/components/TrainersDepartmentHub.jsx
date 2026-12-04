@@ -267,7 +267,7 @@ export default function TrainersDepartmentHub({
     getBatches().then((d) => setBatches(Array.isArray(d) ? d : [])).catch(() => {});
     getDemos().then((d) => setDemos(Array.isArray(d) ? d : [])).catch(() => {});
     getBranches().then((d) => setBranches(Array.isArray(d) ? d : [])).catch(() => {});
-    getStudents()
+    getStudents({ scope: 'training' })
       .then((d) => setStudents(handedOverOnly(d)))
       .catch(() => {})
       .finally(() => setLoading(false));

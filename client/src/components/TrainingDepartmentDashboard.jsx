@@ -401,7 +401,7 @@ export default function TrainingDepartmentDashboard({
       // the student list; everything above streams in behind them.
       const [rosterRes, stRes] = await Promise.all([
         getTrainerSettings().catch(() => []),
-        getStudents().catch(() => [])
+        getStudents({ scope: 'training' }).catch(() => [])
       ]);
 
       const mergedRoster = [...(Array.isArray(rosterRes) ? rosterRes : [])];

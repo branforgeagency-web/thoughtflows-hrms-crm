@@ -286,7 +286,7 @@ export default function TrainerHeadDashboard({
   const loadDashboardData = useCallback(() => {
     // --- Wave 1: trainers, batches, branches, students -> first paint ---
     Promise.all([
-      getStudents().catch(() => []),
+      getStudents({ scope: 'training' }).catch(() => []),
       getBatches().catch(() => []),
       getBranches().catch(() => []),
       getTrainerSettings().catch(() => [])
