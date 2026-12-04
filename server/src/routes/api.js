@@ -20648,10 +20648,14 @@ registerSchedulingRoutes(router, {
 });
 
 // Attendance & Leave desk for every employee
-// One HR's performance over the last few FULL months (IJP / promotion eligibility):
-// admissions per month vs that month's admissions target, average AI call score
-// (last 90 days). Same admission rule as the leaderboard: registeredAt →
-// admissionDate → createdAt, owner = hrName / counselor / counselorName.
+// One HR's performance over the last few FULL months (IJP / promotion eligibility).
+// Targets are the ones their heads set in My Targets (Team Lead / Branch Head /
+// Department Head → one HR, or "All HR" of a branch / the organisation): each
+// task's achievement = done ÷ target, NOT capped — beating the target counts
+// (e.g. 30 admissions on a target of 20 = 150%). A month's achievement is the
+// average of its tasks; the overall figure is the average of months that had
+// targets. Counting follows My Targets, except admissions, which follow the HR's
+// own Admitted Students page.
 async function hrPerformanceFor({ name, branch = '', months = 3 }) {
   const who = String(name || '').trim();
   if (!who) return null;
@@ -20664,43 +20668,92 @@ async function hrPerformanceFor({ name, branch = '', months = 3 }) {
   }).reverse();
   const [fy, fm] = monthList[0].split('-').map(Number);
   const startUtc = new Date(Date.UTC(fy, fm - 1, 1) - 330 * 60000);
-  // Admissions: exactly the rule of the HR's own Admitted Students page —
-  // owner = ownerQueryWithBranch(name, branch) and the "Admitted month" date
-  // (registeredAt → admissionDate → createdAt, IST)
   const endUtc = new Date(Date.UTC(cy, cm - 1, 1) - 330 * 60000); // start of this month
-  const [byMonth, recsAll, policyDoc, targets] = await Promise.all([
+  const firstDay = `${monthList[0]}-01`;
+  const endDay = `${nowKey}-01`;
+  const ninetyAgo = new Date(Date.now() - 90 * 86400000);
+  const nameHit = new Map();
+  const isMine = (n, recBranch = '') => {
+    if (!n) return false;
+    const k = `${n}\u0001${recBranch}`;
+    if (!nameHit.has(k)) nameHit.set(k, namesMatch(who, n, branch, recBranch));
+    return nameHit.get(k);
+  };
+  const bKey = (v) => branchShort(v || '').toLowerCase();
+
+  // Head-set targets that apply to this HR
+  const allTasks = await HrTarget.find({ month: { $in: monthList } }).sort({ createdAt: -1 }).lean();
+  const tasks = allTasks.filter((t) => {
+    const isAll = /^all\s*hr$/i.test(String(t.assignedTo || '').trim());
+    if (isAll) return !t.branch || !branch || bKey(t.branch) === bKey(branch);
+    return isMine(t.assignedTo, t.branch || '');
+  });
+  const metrics = new Set(tasks.map((t) => t.metric || 'custom'));
+  const ownerStudents = ownerQueryWithBranch(who, branch, STUDENT_OWNER_FIELDS, BRANCH_FIELDS_STUDENT);
+
+  const [admAgg, feeStudents, logs, demos, leads, recs] = await Promise.all([
     Student.aggregate([
-      { $match: { $and: [
-        ownerQueryWithBranch(who, branch, STUDENT_OWNER_FIELDS, BRANCH_FIELDS_STUDENT),
-        { $expr: { $and: [{ $gte: [STUDENT_ADMISSION_DATE, startUtc] }, { $lt: [STUDENT_ADMISSION_DATE, endUtc] }] } }
-      ] } },
+      { $match: { $and: [ownerStudents, { $expr: { $and: [{ $gte: [STUDENT_ADMISSION_DATE, startUtc] }, { $lt: [STUDENT_ADMISSION_DATE, endUtc] }] } }] } },
       { $group: { _id: { $dateToString: { format: '%Y-%m', date: STUDENT_ADMISSION_DATE, timezone: 'Asia/Kolkata' } }, n: { $sum: 1 } } }
     ]),
-    CallRecording.find({ isDeleted: { $ne: true }, 'ai.status': 'done', 'ai.scored': true, createdAt: { $gte: new Date(Date.now() - 90 * 86400000) } }).select('counselorName ai.score').lean(),
-    AppSetting.findOne({ key: 'incentive_policy' }).lean(),
-    HrTarget.find({ month: { $in: monthList }, metric: 'admissions' }).select('month assignedTo branch target createdAt').sort({ createdAt: -1 }).lean()
+    metrics.has('fees')
+      ? Student.find({ $and: [ownerStudents, { $or: [{ 'receipts.0': { $exists: true } }, { createdAt: { $gte: startUtc } }, { registeredAt: { $gte: startUtc } }] }] }).select('receipts paidAmount registeredAt admissionDate createdAt').lean()
+      : [],
+    CallLog.find({ date: { $gte: firstDay, $lt: endDay } }).select('counselorName date').lean(),
+    metrics.has('demos') ? Demo.find({ createdAt: { $gte: startUtc, $lt: endUtc } }).select('bookedBy counselor counselorName hrName allocatedTo branch location createdAt').lean() : [],
+    metrics.has('leads') ? StudentLead.find({ createdAt: { $gte: startUtc, $lt: endUtc } }).select('counselorAssigned allocatedTo branch createdAt').lean() : [],
+    CallRecording.find({ isDeleted: { $ne: true }, 'ai.status': 'done', 'ai.scored': true, createdAt: { $gte: ninetyAgo } }).select('counselorName ai.score').lean()
   ]);
-  const admittedIn = new Map(byMonth.map((r) => [r._id, r.n]));
-  const recs = recsAll.filter((r) => r.counselorName && namesMatch(who, r.counselorName, branch, ''));
-  const defaultTarget = Number(policyDoc?.value?.defaultTarget) || 0;
-  const bKey = (v) => branchShort(v || '').toLowerCase();
-  const rows = monthList.map((month) => {
-    const admissions = admittedIn.get(month) || 0;
-    const ts = targets.filter((t) => t.month === month);
-    const own = ts.find((t) => exactNameRx(who).test(String(t.assignedTo || '')));
-    const all = ts.find((t) => /^all\s*hr$/i.test(String(t.assignedTo || '')) && (!t.branch || !branch || bKey(t.branch) === bKey(branch)));
-    const target = Number((own || all)?.target) || defaultTarget || 0;
-    return { month, admissions, target, pct: target ? Math.round((admissions / target) * 100) : null };
+
+  // Done per metric per month
+  const done = new Map(); // `${metric}|${month}` → number
+  const bump = (metric, month, n = 1) => { if (monthList.includes(month)) done.set(`${metric}|${month}`, (done.get(`${metric}|${month}`) || 0) + n); };
+  admAgg.forEach((r) => bump('admissions', r._id, r.n));
+  logs.forEach((c) => { if (isMine(c.counselorName)) bump('calls', String(c.date).slice(0, 7)); });
+  demos.forEach((d) => { if ([d.bookedBy, d.counselor, d.counselorName, d.hrName, d.allocatedTo].some((c) => isMine(c, d.branch || d.location || ''))) bump('demos', String(dayKeyIst(d.createdAt)).slice(0, 7)); });
+  leads.forEach((l) => { if ([l.counselorAssigned, l.allocatedTo].some((c) => isMine(c, l.branch || ''))) bump('leads', String(dayKeyIst(l.createdAt)).slice(0, 7)); });
+  feeStudents.forEach((st) => {
+    const receipts = Array.isArray(st.receipts) ? st.receipts : [];
+    if (receipts.length) receipts.forEach((r) => bump('fees', String(dayKeyIst(r.date || r.at)).slice(0, 7), Number(r.amount) || 0));
+    else bump('fees', String(dayKeyIst(st.registeredAt || st.admissionDate || st.createdAt)).slice(0, 7), Number(st.paidAmount) || 0);
   });
-  const totalAdm = rows.reduce((a, r) => a + r.admissions, 0);
-  const totalTarget = rows.reduce((a, r) => a + (r.target || 0), 0);
-  const scores = recs.map((r) => Number(r.ai?.score)).filter((n) => Number.isFinite(n));
+
+  const rows = monthList.map((month) => {
+    // One target per metric: the HR's own task beats an "All HR" one
+    const byMetric = new Map();
+    tasks.filter((t) => t.month === month).forEach((t) => {
+      const metric = t.metric || 'custom';
+      const key = metric === 'custom' ? `custom:${t._id}` : metric;
+      const own = !/^all\s*hr$/i.test(String(t.assignedTo || '').trim());
+      const cur = byMetric.get(key);
+      if (!cur || (own && !cur.own)) byMetric.set(key, { t, own });
+    });
+    const items = [...byMetric.values()].map(({ t }) => {
+      const metric = t.metric || 'custom';
+      const target = Number(t.target) || 0;
+      const got = metric === 'custom'
+        ? (t.entries || []).filter((e) => isMine(e.hr) && String(e.date || '').slice(0, 7) === month).reduce((a, e) => a + (Number(e.count) || 0), 0)
+        : (done.get(`${metric}|${month}`) || 0);
+      return { title: t.title, metric, label: TARGET_METRICS[metric] || t.title || 'Task', target, done: got, pct: target ? Math.round((got / target) * 100) : null, setBy: t.assignedBy || '' };
+    }).filter((x) => x.target > 0);
+    const pcts = items.map((x) => x.pct).filter((v) => v !== null);
+    return {
+      month,
+      admissions: done.get(`admissions|${month}`) || 0,
+      calls: done.get(`calls|${month}`) || 0,
+      targets: items,
+      pct: pcts.length ? Math.round(pcts.reduce((a, b) => a + b, 0) / pcts.length) : null
+    };
+  });
+  const withTargets = rows.filter((r) => r.pct !== null);
+  const myScores = recs.filter((r) => isMine(r.counselorName)).map((r) => Number(r.ai?.score)).filter((n) => Number.isFinite(n));
   return {
     months: rows,
-    avgAdmissions: Math.round((totalAdm / months) * 10) / 10,
-    targetPct: totalTarget ? Math.round((totalAdm / totalTarget) * 100) : null,
-    callScore: scores.length ? Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 10) / 10 : null,
-    scoredCalls: scores.length
+    avgAdmissions: Math.round((rows.reduce((a, r) => a + r.admissions, 0) / months) * 10) / 10,
+    targetPct: withTargets.length ? Math.round(withTargets.reduce((a, r) => a + r.pct, 0) / withTargets.length) : null,
+    monthsWithTargets: withTargets.length,
+    callScore: myScores.length ? Math.round((myScores.reduce((a, b) => a + b, 0) / myScores.length) * 10) / 10 : null,
+    scoredCalls: myScores.length
   };
 }
 registerStaffDeskRoutes(router, { pushNotification, hrPerformanceFor });

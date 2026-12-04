@@ -53,6 +53,9 @@ const levelOf = (role = '') => {
 };
 // Promotion criteria per target role; 0 = not checked
 const IJP_POLICY_KEY = 'ijp_policy';
+// Above-target advantage: achieving at least this % of the head-set targets
+// (last 3 months) halves the time-with-ThoughtFlows requirement. 0 = off.
+const DEFAULT_FAST_TRACK = { pct: 120 };
 const DEFAULT_IJP_POLICY = {
   tl: { minTenureMonths: 6, minAvgAdmissions: 8, minTargetPct: 80, minCallScore: 6 },
   branch_head: { minTenureMonths: 12, minAvgAdmissions: 12, minTargetPct: 90, minCallScore: 6.5 },
@@ -65,6 +68,7 @@ async function loadIjpPolicy() {
   const v = doc?.value || {};
   const out = {};
   for (const k of Object.keys(DEFAULT_IJP_POLICY)) out[k] = { ...DEFAULT_IJP_POLICY[k], ...(v[k] || {}) };
+  out.fastTrack = { ...DEFAULT_FAST_TRACK, ...(v.fastTrack || {}) };
   return out;
 }
 const monthsBetween = (fromDate, to = new Date()) => {
@@ -144,9 +148,13 @@ export function registerHrPortalRoutes(router, { me, notify, isOrg, DEPT_LABEL, 
       User.findOne({ email: m.email }).select('createdAt profile.dateOfJoining').lean(),
       loadIjpPolicy()
     ]);
-    const joinedOn = sal?.joiningDate || user?.profile?.dateOfJoining || user?.createdAt || null;
+    // Date of joining: what the employee entered in My Profile, else Payroll's, else when the login was made
+    const joinedOn = user?.profile?.dateOfJoining || sal?.joiningDate || user?.createdAt || null;
     const tenureMonths = joinedOn ? monthsBetween(joinedOn) : null;
     const perf = hrPerformanceFor ? await hrPerformanceFor({ name: m.name, branch: m.branch, months: 3 }).catch(() => null) : null;
+    // Beating the head-set targets is an advantage: the tenure rule is halved
+    const fastPct = Number(policy.fastTrack?.pct) || 0;
+    const fastTrack = Boolean(fastPct && perf && perf.targetPct !== null && perf.targetPct >= fastPct);
     const rules = next ? policy[next.key] : null;
     const checks = [];
     if (rules) {
@@ -155,9 +163,10 @@ export function registerHrPortalRoutes(router, { me, notify, isOrg, DEPT_LABEL, 
         const status = actual === null || actual === undefined ? 'na' : actual >= need ? 'pass' : 'fail';
         checks.push({ key, label, actual, need, unit, status });
       };
-      add('minTenureMonths', 'Time with ThoughtFlows', tenureMonths, rules.minTenureMonths, 'months');
+      const tenureNeed = fastTrack && rules.minTenureMonths ? Math.ceil(rules.minTenureMonths / 2) : rules.minTenureMonths;
+      add('minTenureMonths', fastTrack ? `Time with ThoughtFlows (halved — ${perf.targetPct}% of targets achieved)` : 'Time with ThoughtFlows', tenureMonths, tenureNeed, 'months');
       add('minAvgAdmissions', 'Average admissions / month (last 3 months)', perf ? perf.avgAdmissions : null, rules.minAvgAdmissions);
-      add('minTargetPct', 'Target achieved (last 3 months)', perf ? perf.targetPct : null, rules.minTargetPct, '%');
+      add('minTargetPct', 'Targets achieved — set by your head (last 3 months)', perf && perf.monthsWithTargets ? perf.targetPct : null, rules.minTargetPct, '%');
       add('minCallScore', 'AI call score (last 90 days)', perf && perf.scoredCalls >= 5 ? perf.callScore : null, rules.minCallScore, '/10');
     }
     // A missing number (no joining date / no target set / under 5 scored calls) does not block
@@ -165,7 +174,8 @@ export function registerHrPortalRoutes(router, { me, notify, isOrg, DEPT_LABEL, 
     return {
       current: { key: current.key, label: current.label }, next: next ? { key: next.key, label: next.label } : null,
       joinedOn: joinedOn ? new Date(joinedOn).toISOString().slice(0, 10) : '', tenureMonths, performance: perf, checks, eligible,
-      designation: sal?.designation || m.role || current.label
+      designation: sal?.designation || m.role || current.label,
+      advantage: { fastTrack, pct: fastPct }
     };
   }
 
@@ -206,6 +216,8 @@ export function registerHrPortalRoutes(router, { me, notify, isOrg, DEPT_LABEL, 
       if (!isFinal(m)) throw httpErr(403, 'Only the HR Department Head or Management can change the promotion criteria.');
       const body = req.body?.policy || {};
       const clean = {};
+      const fp = Number(body?.fastTrack?.pct);
+      clean.fastTrack = { pct: Number.isFinite(fp) && fp >= 0 ? Math.min(500, Math.round(fp)) : DEFAULT_FAST_TRACK.pct };
       for (const k of Object.keys(DEFAULT_IJP_POLICY)) {
         clean[k] = {};
         for (const c of CRITERIA) {

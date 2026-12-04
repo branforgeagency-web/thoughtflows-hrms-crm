@@ -167,7 +167,7 @@ function PromotionPanel({ me, viewAs, showToast, onChanged, onOpenMine }) {
             <div className="text-[10px] font-bold text-indigo-600 uppercase">Next role</div>
             <div className="font-extrabold text-indigo-900">{el.next ? el.next.label : 'Top of the HR ladder'}</div>
           </div>
-          <div className="text-xs text-slate-500 ml-auto">{el.joinedOn ? `Joined ${prettyDate(el.joinedOn)} · ${el.tenureMonths} month${el.tenureMonths === 1 ? '' : 's'}` : 'Joining date not on record'}</div>
+          <div className="text-xs text-slate-500 ml-auto">{el.joinedOn ? `Joined ${prettyDate(el.joinedOn)} · ${el.tenureMonths} month${el.tenureMonths === 1 ? '' : 's'}` : 'Add your date of joining in Profile (navbar)'}</div>
         </div>
 
         {el.next && (
@@ -187,16 +187,42 @@ function PromotionPanel({ me, viewAs, showToast, onChanged, onOpenMine }) {
           </>
         )}
 
-        {perf && (
-          <div className="mt-4 grid grid-cols-3 gap-2">
-            {perf.months.map((mo) => (
-              <div key={mo.month} className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-center">
-                <div className="text-[10px] font-bold text-slate-500 uppercase">{monthName(mo.month)}</div>
-                <div className="text-lg font-black text-slate-900">{mo.admissions}<span className="text-xs text-slate-400 font-bold"> / {mo.target || '—'}</span></div>
-                <div className="text-[10px] text-slate-500">admissions / target</div>
-              </div>
-            ))}
+        {el.advantage?.fastTrack && (
+          <div className="mt-4 p-3 rounded-xl bg-amber-50 border border-amber-300 text-sm text-amber-900 font-semibold">
+            ⭐ Above target — you achieved {perf?.targetPct}% of your targets, so the time-with-ThoughtFlows requirement is halved.
           </div>
+        )}
+        {perf && (
+          <>
+            <div className="mt-4 text-[11px] text-slate-500">
+              Targets set by your head in My Targets · achieving more than 100% counts in your favour
+              {el.advantage?.pct ? ` · ${el.advantage.pct}%+ halves the time requirement` : ''}
+            </div>
+            <div className="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {perf.months.map((mo) => (
+                <div key={mo.month} className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                  <div className="flex items-center justify-between">
+                    <div className="text-[10px] font-bold text-slate-500 uppercase">{monthName(mo.month)}</div>
+                    <div className={`text-[12px] font-black ${mo.pct === null ? 'text-slate-400' : mo.pct >= 100 ? 'text-emerald-700' : mo.pct >= 70 ? 'text-amber-700' : 'text-rose-600'}`}>
+                      {mo.pct === null ? 'No target set' : `${mo.pct}%${mo.pct > 100 ? ' ▲' : ''}`}
+                    </div>
+                  </div>
+                  <div className="mt-1.5 space-y-1">
+                    {(mo.targets || []).map((t, idx) => (
+                      <div key={idx} className="flex items-center justify-between text-[11px] text-slate-700 gap-2">
+                        <span className="truncate">{t.label}</span>
+                        <span className="font-bold whitespace-nowrap">{t.metric === 'fees' ? `₹${Number(t.done).toLocaleString('en-IN')} / ₹${Number(t.target).toLocaleString('en-IN')}` : `${t.done} / ${t.target}`}</span>
+                      </div>
+                    ))}
+                    {(!mo.targets || mo.targets.length === 0) && <div className="text-[11px] text-slate-400">Your head has not set targets for this month.</div>}
+                  </div>
+                  <div className="flex justify-between text-[10.5px] text-slate-500 mt-1.5 pt-1.5 border-t border-slate-200/70">
+                    <span>{mo.calls} calls</span><span>{mo.admissions} admissions</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
         )}
 
         <div className="mt-4">
@@ -271,7 +297,7 @@ function IjpApplyForm({ el, me, onClose, onSaved }) {
 const CRITERIA_FIELDS = [
   ['minTenureMonths', 'Min. months with ThoughtFlows'],
   ['minAvgAdmissions', 'Min. avg admissions / month (last 3 months)'],
-  ['minTargetPct', 'Min. target achieved %'],
+  ['minTargetPct', 'Min. % of head-set targets achieved'],
   ['minCallScore', 'Min. AI call score (out of 10)']
 ];
 function CriteriaEditor({ showToast }) {
@@ -284,6 +310,7 @@ function CriteriaEditor({ showToast }) {
   if (!policy) return <Loading />;
   const targets = (data.ladder || []).slice(1);
   const set = (role, k) => (e) => setPolicy({ ...policy, [role]: { ...policy[role], [k]: e.target.value } });
+  const setFast = (e) => setPolicy({ ...policy, fastTrack: { ...(policy.fastTrack || {}), pct: e.target.value } });
   const save = async () => {
     setBusy(true); setErr('');
     try { const r = await saveIjpPolicy(policy); setPolicy(r.policy); showToast('✓ Promotion criteria saved'); } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
@@ -294,7 +321,13 @@ function CriteriaEditor({ showToast }) {
         <Settings2 className="w-4 h-4 text-indigo-600" />
         <div className="font-extrabold text-slate-900">Promotion criteria</div>
       </div>
-      <p className="text-xs text-slate-500">HR staff can apply for the next role only when they meet every rule below. Set a value to 0 to skip that rule. A rule with no data yet (no joining date, no target, under 5 AI-scored calls) does not block.</p>
+      <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center gap-2 text-sm">
+        <span className="font-bold text-slate-800">⭐ Above-target advantage:</span>
+        <span className="text-slate-700">achieving</span>
+        <input type="number" min={0} className={`${inputCls} w-20`} value={policy.fastTrack?.pct ?? 120} onChange={setFast} />
+        <span className="text-slate-700">% or more of the head-set targets halves the time-with-ThoughtFlows rule (0 = off).</span>
+      </div>
+      <p className="text-xs text-slate-500">Targets come from My Targets — set by each HR's Team Lead, Branch Head or Department Head. Achievement is not capped at 100%, so beating targets counts. HR staff can apply for the next role only when they meet every rule below. Set a value to 0 to skip that rule. A rule with no data yet (no joining date, no targets set, under 5 AI-scored calls) does not block.</p>
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
@@ -546,7 +579,7 @@ function RequestCard({ r, showOwner, actions = [], onAct, onWithdraw }) {
                   <div className="text-[11px] font-bold text-indigo-800 uppercase">Performance when applied</div>
                   {Array.isArray(r.performance.months) && (
                     <div className="grid grid-cols-3 gap-2 text-xs">
-                      {r.performance.months.map((mo) => <Info key={mo.month} k={monthName(mo.month)} v={`${mo.admissions} / ${mo.target || '—'} admissions`} />)}
+                      {r.performance.months.map((mo) => <Info key={mo.month} k={monthName(mo.month)} v={`${mo.pct === null || mo.pct === undefined ? 'No target' : `${mo.pct}% of target`} · ${mo.admissions} adm. · ${mo.calls ?? 0} calls`} />)}
                     </div>
                   )}
                   <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-700">

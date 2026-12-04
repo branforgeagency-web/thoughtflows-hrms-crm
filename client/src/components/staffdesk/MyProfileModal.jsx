@@ -132,7 +132,7 @@ export default function MyProfileModal({ onClose, onSaved }) {
 
               <Section icon={User} title="Personal details">
                 <Field label="Full name (as on documents)" hint={`Login name stays "${data.name}" — ask Admin to change it`}><input className={inputCls} value={f.fullName || ''} onChange={set('fullName')} /></Field>
-                <Field label="Date of joining (DOJ)" hint={data.payrollJoiningDate ? `On payroll record: ${data.payrollJoiningDate}` : ''}><input type="date" className={inputCls} value={f.dateOfJoining || ''} onChange={set('dateOfJoining')} /></Field>
+                <Field label="Date of joining (DOJ)" hint="Used to count your months with ThoughtFlows for IJP promotion"><input type="date" className={inputCls} value={f.dateOfJoining || ''} onChange={set('dateOfJoining')} /></Field>
                 <Field label="Date of birth"><input type="date" className={inputCls} value={f.dob || ''} onChange={set('dob')} /></Field>
                 <Field label="Native place"><input className={inputCls} value={f.nativePlace || ''} onChange={set('nativePlace')} placeholder="e.g. Madurai" /></Field>
                 <Field label="Gender">
