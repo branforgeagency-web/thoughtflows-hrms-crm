@@ -984,13 +984,20 @@ router.get('/recordings', async (req, res) => {
       const pageNum = Math.max(1, parseInt(req.query.page, 10) || 1);
       const limitNum = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 50));
       const skip = (pageNum - 1) * limitNum;
-      const [recordings, totalCount] = await Promise.all([
+      // Totals for the summary cards cover every recording in scope, not just this page
+      const [recordings, totalCount, statsAgg] = await Promise.all([
         CallRecording.find(query).select('-ai.transcript').sort({ createdAt: -1 }).skip(skip).limit(limitNum).lean(),
-        CallRecording.countDocuments(query)
+        CallRecording.countDocuments(query),
+        CallRecording.aggregate([
+          { $match: query },
+          { $group: { _id: null, totalDurationSec: { $sum: { $ifNull: ['$durationSeconds', 0] } }, phones: { $addToSet: '$leadPhone' }, counsellors: { $addToSet: '$counselorName' } } },
+          { $project: { _id: 0, totalDurationSec: 1, uniqueLeads: { $size: { $filter: { input: '$phones', cond: { $gt: [{ $strLenCP: { $ifNull: ['$$this', ''] } }, 0] } } } }, counsellors: { $size: '$counsellors' } } }
+        ]).catch(() => [])
       ]);
       return res.json({
         recordings: recordings.map(enrichRecording),
         totalCount,
+        stats: { totalCount, totalDurationSec: statsAgg[0]?.totalDurationSec || 0, uniqueLeads: statsAgg[0]?.uniqueLeads || 0, counsellors: statsAgg[0]?.counsellors || 0 },
         page: pageNum,
         limit: limitNum,
         totalPages: Math.max(1, Math.ceil(totalCount / limitNum))

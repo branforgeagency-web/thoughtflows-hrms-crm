@@ -154,6 +154,8 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aiWaiting, page, pageLimit]);
 
+  // Server totals for every recording in scope (the list itself is one page)
+  const [serverStats, setServerStats] = useState(null);
   const loadRecordings = async (targetPage = page, targetLimit = pageLimit) => {
     try {
       setLoading(true);
@@ -166,6 +168,7 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
         setRecordings(data.recordings);
         setTotalCount(data.totalCount ?? data.recordings.length);
         setTotalPages(data.totalPages || 1);
+        setServerStats(data.stats || null);
       } else {
         setRecordings([]);
       }
@@ -241,12 +244,19 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
       dur += Number(r.durationSeconds) || 0;
       if (r.leadPhone) leadsSet.add(r.leadPhone);
     });
+    if (serverStats) {
+      return {
+        totalCalls: serverStats.totalCount ?? totalCount,
+        totalDurationSec: serverStats.totalDurationSec || 0,
+        uniqueLeads: serverStats.uniqueLeads || 0
+      };
+    }
     return {
-      totalCalls: recordings.length,
+      totalCalls: Math.max(totalCount || 0, recordings.length),
       totalDurationSec: dur,
       uniqueLeads: leadsSet.size
     };
-  }, [recordings]);
+  }, [recordings, serverStats, totalCount]);
 
   const formatSec = (sec) => {
     const s = Number(sec) || 0;
@@ -371,7 +381,7 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
         <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-xs border-l-4 border-l-[#0e6977] flex flex-col justify-between">
           <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 font-mono">
-            TOTAL CALL RECORDINGS
+            TOTAL CALL RECORDINGS · ALL TIME
           </div>
           <div className="text-2xl sm:text-3xl font-black text-slate-900 my-1 font-mono">
             {totalCalls}
@@ -398,10 +408,10 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
             ACTIVE COUNSELLORS
           </div>
           <div className="text-2xl sm:text-3xl font-black text-emerald-800 my-1 font-mono">
-            {currentUser?.name || ''}
+            {serverStats?.counsellors ? serverStats.counsellors : (currentUser?.name || '')}
           </div>
           <div className="text-xs text-emerald-600 font-mono font-medium">
-            auto-recording on dial & call now
+            {serverStats?.counsellors ? 'HRs with recorded calls' : 'auto-recording on dial & call now'}
           </div>
         </div>
       </div>
@@ -445,7 +455,7 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
               Recorded Calls Table
             </span>
             <span className="text-[10px] bg-teal-100 text-teal-900 px-2 py-0.5 rounded font-mono font-bold">
-              {filteredRecordings.length} Recordings
+              {totalCount > filteredRecordings.length ? `${filteredRecordings.length} of ${totalCount}` : filteredRecordings.length} Recordings
             </span>
           </div>
           <span className="text-[11px] text-slate-400 font-mono">
