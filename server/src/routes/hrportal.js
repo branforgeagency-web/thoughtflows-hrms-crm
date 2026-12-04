@@ -11,8 +11,8 @@ import User from '../models/User.js';
 //   • IJP (Internal Job Posting) = promotion to the next role on the HR ladder
 //     (HR Executive → HR Team Lead → Branch Head → Business Lead → Department
 //     Head). The Apply button opens only when the person meets the promotion
-//     criteria for that role (time in company, average admissions, target
-//     achievement, AI call score) — set by the Department Head. They apply with
+//     criteria for that role (time in company + monthly target completion —
+//     targets set by their head in Monthly Tasks) — set by the Department Head. They apply with
 //     current details, achievements and roles & responsibilities; the
 //     Department Head shortlists → selects / rejects.
 //   • Grievance: raising an issue → Department Head resolves / closes.
@@ -60,7 +60,10 @@ const DEFAULT_IJP_POLICY = {
   tl: { minTenureMonths: 6, minAvgAdmissions: 8, minTargetPct: 80, minCallScore: 6 },
   branch_head: { minTenureMonths: 12, minAvgAdmissions: 12, minTargetPct: 90, minCallScore: 6.5 },
   business_lead: { minTenureMonths: 18, minAvgAdmissions: 15, minTargetPct: 100, minCallScore: 7 },
-  dept_head: { minTenureMonths: 24, minAvgAdmissions: 15, minTargetPct: 100, minCallScore: 7 }
+  dept_head: { minTenureMonths: 24, minAvgAdmissions: 15, minTargetPct: 100, minCallScore: 7 },
+  // Salary increment: months since joining / since the last approved increment,
+  // the same performance rules, and the largest raise one request may ask for
+  increment: { minTenureMonths: 12, minAvgAdmissions: 5, minTargetPct: 90, minCallScore: 6, maxRaisePct: 30 }
 };
 const CRITERIA = ['minTenureMonths', 'minAvgAdmissions', 'minTargetPct', 'minCallScore'];
 async function loadIjpPolicy() {
@@ -154,7 +157,7 @@ export function registerHrPortalRoutes(router, { me, notify, isOrg, DEPT_LABEL, 
     const perf = hrPerformanceFor ? await hrPerformanceFor({ name: m.name, branch: m.branch, months: 3 }).catch(() => null) : null;
     // Beating the head-set targets is an advantage: the tenure rule is halved
     const fastPct = Number(policy.fastTrack?.pct) || 0;
-    const fastTrack = Boolean(fastPct && perf && perf.targetPct !== null && perf.targetPct >= fastPct);
+    const fastTrack = false; // achievement is capped at 100% — no above-target advantage
     const rules = next ? policy[next.key] : null;
     const checks = [];
     if (rules) {
@@ -165,9 +168,7 @@ export function registerHrPortalRoutes(router, { me, notify, isOrg, DEPT_LABEL, 
       };
       const tenureNeed = fastTrack && rules.minTenureMonths ? Math.ceil(rules.minTenureMonths / 2) : rules.minTenureMonths;
       add('minTenureMonths', fastTrack ? `Time with ThoughtFlows (halved — ${perf.targetPct}% of targets achieved)` : 'Time with ThoughtFlows', tenureMonths, tenureNeed, 'months');
-      add('minAvgAdmissions', 'Average admissions / month (last 3 months)', perf ? perf.avgAdmissions : null, rules.minAvgAdmissions);
-      add('minTargetPct', 'Targets achieved — set by your head (last 3 months)', perf && perf.monthsWithTargets ? perf.targetPct : null, rules.minTargetPct, '%');
-      add('minCallScore', 'AI call score (last 90 days)', perf && perf.scoredCalls >= 5 ? perf.callScore : null, rules.minCallScore, '/10');
+      add('minTargetPct', 'Monthly target completed — set by your head (last 3 months)', perf && perf.monthsWithTargets ? perf.targetPct : null, rules.minTargetPct, '%');
     }
     // A missing number (no joining date / no target set / under 5 scored calls) does not block
     const eligible = Boolean(next) && checks.every((c) => c.status !== 'fail');
@@ -178,6 +179,70 @@ export function registerHrPortalRoutes(router, { me, notify, isOrg, DEPT_LABEL, 
       advantage: { fastTrack, pct: fastPct }
     };
   }
+
+  // Salary increment eligibility — same performance rules as promotion; time is
+  // counted from the last approved increment (else from joining)
+  async function incrementEligibilityFor(m) {
+    const [sal, user, policy, lastInc] = await Promise.all([
+      SalaryStructure.findOne({ email: m.email }).lean(),
+      User.findOne({ email: m.email }).select('createdAt profile.dateOfJoining').lean(),
+      loadIjpPolicy(),
+      HrPortalRequest.findOne({ kind: 'increment', email: m.email, status: 'approved' }).sort({ updatedAt: -1 }).select('effectiveFrom approvedSalary hrDecision updatedAt').lean()
+    ]);
+    const joinedOn = user?.profile?.dateOfJoining || sal?.joiningDate || user?.createdAt || null;
+    const lastOn = lastInc ? (lastInc.effectiveFrom ? `${lastInc.effectiveFrom}-01` : (lastInc.hrDecision?.at || lastInc.updatedAt)) : null;
+    const since = lastOn || joinedOn;
+    const months = since ? monthsBetween(since) : null;
+    const perf = hrPerformanceFor ? await hrPerformanceFor({ name: m.name, branch: m.branch, months: 3 }).catch(() => null) : null;
+    const fastPct = Number(policy.fastTrack?.pct) || 0;
+    const fastTrack = false; // achievement is capped at 100% — no above-target advantage
+    const rules = policy.increment || DEFAULT_IJP_POLICY.increment;
+    const checks = [];
+    const add = (key, label, actual, need, unit = '') => {
+      if (!(Number(need) > 0)) return;
+      const status = actual === null || actual === undefined ? 'na' : actual >= need ? 'pass' : 'fail';
+      checks.push({ key, label, actual, need, unit, status });
+    };
+    const tenureNeed = fastTrack && rules.minTenureMonths ? Math.ceil(rules.minTenureMonths / 2) : rules.minTenureMonths;
+    const sinceLabel = lastOn ? 'Time since your last increment' : 'Time with ThoughtFlows';
+    add('minTenureMonths', fastTrack ? `${sinceLabel} (halved — ${perf.targetPct}% of targets achieved)` : sinceLabel, months, tenureNeed, 'months');
+    add('minTargetPct', 'Monthly target completed — set by your head (last 3 months)', perf && perf.monthsWithTargets ? perf.targetPct : null, rules.minTargetPct, '%');
+    return {
+      checks, eligible: checks.every((c) => c.status !== 'fail'), performance: perf, tenureMonths: months,
+      joinedOn: joinedOn ? new Date(joinedOn).toISOString().slice(0, 10) : '',
+      lastIncrement: lastInc ? { effectiveFrom: lastInc.effectiveFrom || '', approvedSalary: lastInc.approvedSalary || 0 } : null,
+      currentSalary: grossOf(sal), maxRaisePct: Number(rules.maxRaisePct) || 0,
+      advantage: { fastTrack, pct: fastPct }
+    };
+  }
+
+  // Whose eligibility to show: the signed-in person, or (HR Department Head / Admin)
+  // the HR named in ?email= / ?name= — Admin "view dashboard"
+  async function eligibilitySubject(req) {
+    const viewer = await me(req);
+    const asEmail = norm(req.query.email || '');
+    const asName = String(req.query.name || '').trim();
+    if ((asEmail || asName) && isFinal(viewer) && asEmail !== viewer.email) {
+      const u = asEmail
+        ? await User.findOne({ email: asEmail }).select('name email role department branch').lean()
+        : await User.findOne({ name: new RegExp(`^\\s*${asName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'i') }).select('name email role department branch').lean();
+      if (!u) throw httpErr(404, 'That staff member was not found');
+      return { viewer, viewing: true, m: { name: u.name || '', email: norm(u.email), role: u.role || '', department: u.department || '', branch: u.branch || '', id: String(u._id) } };
+    }
+    return { viewer, viewing: false, m: viewer };
+  }
+
+  router.get('/hr-portal/increment/eligibility', async (req, res) => {
+    try {
+      const { viewer, viewing, m } = await eligibilitySubject(req);
+      if (!viewing && isOrg(viewer) && !DEPT_HEAD_RX.test(viewer.role || '')) {
+        return res.json({ notApplicable: true, message: 'Salary increments are for HR staff. Open an HR\'s dashboard to see their eligibility, or review requests under "All requests".' });
+      }
+      const el = await incrementEligibilityFor(m);
+      const open = await HrPortalRequest.findOne({ kind: 'increment', email: m.email, status: { $in: OPEN_STATUS.increment } }).select('status requestedSalary').lean();
+      res.json({ ...el, viewing: viewing ? { name: m.name, role: m.role, branch: m.branch } : null, openRequest: open ? { id: String(open._id), status: open.status } : null });
+    } catch (e) { fail(res, e); }
+  });
 
   router.get('/hr-portal/ijp/eligibility', async (req, res) => {
     try {
@@ -223,6 +288,10 @@ export function registerHrPortalRoutes(router, { me, notify, isOrg, DEPT_LABEL, 
         for (const c of CRITERIA) {
           const n = Number(body?.[k]?.[c]);
           clean[k][c] = Number.isFinite(n) && n >= 0 ? Math.min(c === 'minTargetPct' ? 500 : 1000, Math.round(n * 10) / 10) : DEFAULT_IJP_POLICY[k][c];
+        }
+        if (k === 'increment') {
+          const mx = Number(body?.increment?.maxRaisePct);
+          clean.increment.maxRaisePct = Number.isFinite(mx) && mx >= 0 ? Math.min(500, Math.round(mx)) : DEFAULT_IJP_POLICY.increment.maxRaisePct;
         }
       }
       await AppSetting.findOneAndUpdate({ key: IJP_POLICY_KEY }, { key: IJP_POLICY_KEY, value: clean, updatedBy: m.name }, { upsert: true });
@@ -349,6 +418,13 @@ export function registerHrPortalRoutes(router, { me, notify, isOrg, DEPT_LABEL, 
       } else {
         const open = await HrPortalRequest.findOne({ kind: 'increment', email: m.email, status: { $in: OPEN_STATUS.increment } }).lean();
         if (open) throw httpErr(409, 'You already have an increment request in progress.');
+        // Same kind of gate as promotion: performance rules must be met
+        const incEl = await incrementEligibilityFor(m);
+        if (!incEl.eligible) {
+          const miss = incEl.checks.filter((c) => c.status === 'fail').map((c) => `${c.label}: ${c.actual ?? '—'}${c.unit === '%' ? '%' : ''} (need ${c.need}${c.unit === '%' ? '%' : c.unit ? ` ${c.unit}` : ''})`);
+          throw httpErr(400, `Not eligible for an increment yet — ${miss.join('; ')}`);
+        }
+        doc.performance = { ...incEl.performance, tenureMonths: incEl.tenureMonths, joinedOn: incEl.joinedOn, checks: incEl.checks };
         const sal = await SalaryStructure.findOne({ email: m.email }).lean();
         const current = grossOf(sal) || money(b.currentSalary);
         Object.assign(doc, {
@@ -358,6 +434,10 @@ export function registerHrPortalRoutes(router, { me, notify, isOrg, DEPT_LABEL, 
         });
         if (!doc.requestedSalary) throw httpErr(400, 'Enter the monthly salary you are requesting');
         if (current && doc.requestedSalary <= current) throw httpErr(400, 'Requested salary must be more than your current salary');
+        const capPct = Number(incEl.maxRaisePct) || 0;
+        if (current && capPct && doc.requestedSalary > Math.round(current * (1 + capPct / 100))) {
+          throw httpErr(400, `You can ask for at most ${capPct}% more — up to ₹${Math.round(current * (1 + capPct / 100)).toLocaleString('en-IN')} a month.`);
+        }
         if (!doc.justification) throw httpErr(400, 'Tell us why you deserve the increment');
       }
       const r = await HrPortalRequest.create(doc);

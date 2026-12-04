@@ -635,18 +635,41 @@ export default function TrainerHeadDashboard({
   }, [batches, roleType, scopedTrainerNames, scopedTrainerIds, scopedBranchNames]);
 
   // 4. Scoped Students (students handled by scoped trainers or in scoped batches/branches)
+  // Who "me" is for a handover: HR picks a Department Head of Training / Manager
+  // by name (headOfTrainer) and sometimes id (headOfTrainerId)
+  const myLeaderKeys = useMemo(() => {
+    const ids = [currentUser?._id, currentUser?.id, currentUser?.leaderId, activeLeaderId].filter(Boolean).map((v) => String(v).toLowerCase());
+    const nm = String(currentUser?.name || currentUser?.userName || '').trim().toLowerCase();
+    return { ids, name: nm, first: nm.split(/\s+/)[0] || '' };
+  }, [currentUser, activeLeaderId]);
+  const isHandedToMe = useCallback((s) => {
+    const hid = String(s.headOfTrainerId || '').toLowerCase();
+    if (hid && myLeaderKeys.ids.includes(hid)) return true;
+    const h = String(s.headOfTrainer || '').trim().toLowerCase();
+    if (!h || !myLeaderKeys.name) return false;
+    const hFirst = h.split(/\s+/)[0];
+    return h === myLeaderKeys.name || myLeaderKeys.name.includes(h) || h.includes(myLeaderKeys.name) || (hFirst.length >= 4 && hFirst === myLeaderKeys.first);
+  }, [myLeaderKeys]);
+
   const scopedStudents = useMemo(() => {
     if (roleType === 'head') return students;
     return students.filter((s) => {
+      // Students HR handed over to this Manager / TL by name
+      if (isHandedToMe(s)) return true;
       if (s.trainerId && scopedTrainerIds.includes(s.trainerId)) return true;
       const sTrainer = String(s.trainer || s.faculty || '').toLowerCase();
       if (scopedTrainerNames.some((stn) => sTrainer.includes(stn.toLowerCase()))) return true;
       const sBatch = String(s.batch || s.batchName || s.batchId || '').toLowerCase();
       if (scopedBatches.some((sb) => String(sb.name || sb.batchId || '').toLowerCase() === sBatch)) return true;
-      const sBranch = String(s.branch || s.location || s.leadBranch || '').toLowerCase();
-      return scopedBranchNames.some((sbn) => sbn.toLowerCase() === sBranch || sBranch.includes(sbn.toLowerCase()));
+      // Branch can sit in branch, location or leadBranch, and be written short or long
+      // ("Ameerpet" vs "Hyderabad - Ameerpet")
+      const sBranches = [s.branch, s.location, s.leadBranch].map((b) => String(b || '').trim().toLowerCase()).filter(Boolean);
+      return scopedBranchNames.some((sbn) => {
+        const b = String(sbn || '').trim().toLowerCase();
+        return b && sBranches.some((x) => x === b || x.includes(b) || b.includes(x));
+      });
     });
-  }, [students, roleType, scopedTrainerIds, scopedTrainerNames, scopedBatches, scopedBranchNames]);
+  }, [students, roleType, scopedTrainerIds, scopedTrainerNames, scopedBatches, scopedBranchNames, isHandedToMe]);
 
   // Milestone Status Classifiers
   const isStudentPlaced = useCallback((s) => {

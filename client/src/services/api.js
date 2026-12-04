@@ -2181,6 +2181,7 @@ export const getHrPortalMe = async () => (await api.get('/hr-portal/me', { skipC
 export const getIjpPostings = async () => (await api.get('/hr-portal/postings', { skipCache: true })).data;
 export const getIjpEligibility = async (params) => (await api.get('/hr-portal/ijp/eligibility', { params, skipCache: true })).data;
 export const getIjpPolicy = async () => (await api.get('/hr-portal/ijp/policy', { skipCache: true })).data;
+export const getIncrementEligibility = async (params) => (await api.get('/hr-portal/increment/eligibility', { params, skipCache: true })).data;
 export const saveIjpPolicy = async (policy) => (await api.put('/hr-portal/ijp/policy', { policy })).data;
 export const createIjpPosting = async (body) => (await api.post('/hr-portal/postings', body)).data;
 export const updateIjpPosting = async (id, body) => (await api.put(`/hr-portal/postings/${id}`, body)).data;

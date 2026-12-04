@@ -11,6 +11,7 @@ import {
 // calls, leads); "Custom" tasks are logged by the HR with "+ Log".
 
 const METRICS = [
+  { key: 'daily', label: 'Daily Target (any one option)' },
   { key: 'admissions', label: 'Admissions' },
   { key: 'fees', label: 'Fees Collected (₹)' },
   { key: 'demos', label: 'Demos Booked' },
@@ -22,7 +23,8 @@ const norm = (v) => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
 const istNow = () => new Date(Date.now() + 330 * 60000);
 const thisMonthKey = () => istNow().toISOString().slice(0, 7);
 const todayKey = () => istNow().toISOString().slice(0, 10);
-const fmtNum = (n, unit) => (unit === '₹' ? `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}` : (Number(n) || 0).toLocaleString('en-IN'));
+const fmtNum = (n, unit) => (unit === '₹' ? `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}` : unit === '%' ? `${Math.round(Number(n) || 0)}%` : (Number(n) || 0).toLocaleString('en-IN'));
+const DEFAULT_OPTIONS = [{ calls: '60', admissions: '' }, { calls: '', admissions: '5' }, { calls: '40', admissions: '2' }];
 const fmtDay = (k) => new Date(`${k}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 const monthLabel = (m) => new Date(`${m}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
 const pctTone = (p) => (p >= 100 ? 'bg-emerald-500' : p >= 60 ? 'bg-teal-500' : p >= 30 ? 'bg-amber-500' : 'bg-rose-500');
@@ -36,7 +38,8 @@ export default function HrMonthlyTasks({ currentUser, scopeKind = null, branch =
   const [error, setError] = useState('');
   const [roster, setRoster] = useState([]);
   const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState({ assignedTo: 'All HR', metric: 'admissions', title: '', target: '', notes: '' });
+  const [form, setForm] = useState({ assignedTo: 'All HR', metric: 'daily', title: '', target: '', notes: '', options: DEFAULT_OPTIONS });
+  const setOption = (i, k, v) => setForm((f) => ({ ...f, options: f.options.map((o, j) => (j === i ? { ...o, [k]: v } : o)) }));
   const [saving, setSaving] = useState(false);
   const [logFor, setLogFor] = useState(null); // row being logged
   const [logCount, setLogCount] = useState('1');
@@ -97,7 +100,10 @@ export default function HrMonthlyTasks({ currentUser, scopeKind = null, branch =
 
   const submit = async (e) => {
     e.preventDefault();
-    const target = Number(form.target);
+    const isDaily = form.metric === 'daily';
+    const options = (form.options || []).map((o) => ({ calls: Number(o.calls) || 0, admissions: Number(o.admissions) || 0 })).filter((o) => o.calls > 0 || o.admissions > 0);
+    if (isDaily && !options.length) return say('Add at least one option — calls and / or admissions per day');
+    const target = isDaily ? 100 : Number(form.target);
     if (!target || target < 0) return say('Enter the target number');
     if (form.metric === 'custom' && !form.title.trim()) return say('Enter the task name');
     setSaving(true);
@@ -107,13 +113,14 @@ export default function HrMonthlyTasks({ currentUser, scopeKind = null, branch =
         metric: form.metric,
         title: form.title.trim() || METRICS.find((m) => m.key === form.metric)?.label.replace(/ \(.*\)$/, ''),
         target,
-        unit: form.metric === 'fees' ? '₹' : 'Count',
+        unit: isDaily ? '%' : form.metric === 'fees' ? '₹' : 'Count',
+        ...(isDaily ? { options } : {}),
         assignedTo: form.assignedTo,
         branch: activeBranch,
         notes: form.notes.trim()
       });
       say(`✓ Task assigned for ${monthLabel(month)}`);
-      setForm((f) => ({ ...f, title: '', target: '', notes: '' }));
+      setForm((f) => ({ ...f, title: '', target: '', notes: '', options: DEFAULT_OPTIONS }));
       setShowForm(false);
       load();
     } catch (err) {
@@ -161,12 +168,12 @@ export default function HrMonthlyTasks({ currentUser, scopeKind = null, branch =
     const lines = rows.map((r) => [
       r.hr,
       r.hrBranch || r.taskBranch || '',
-      r.title,
+      r.metric === 'daily' ? `${r.title} (per day: ${r.optionsText || ''})` : r.title,
       r.metricLabel,
       /^all\s*hr$/i.test(r.assignedTo) ? 'All HRs' : r.assignedTo,
       r.assignedBy,
       r.notes,
-      r.target,
+      r.metric === 'daily' ? '100% daily' : r.target,
       ...weeks.map((w, i) => r.weeks[i] || 0),
       r.monthDone,
       `${r.percent}%`,
@@ -250,17 +257,48 @@ export default function HrMonthlyTasks({ currentUser, scopeKind = null, branch =
                 placeholder={form.metric === 'custom' ? 'e.g. College visits, Walk-in follow-ups' : METRICS.find((m) => m.key === form.metric)?.label} />
             </div>
             <div className="md:col-span-1">
-              <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Monthly target {form.metric === 'fees' ? '(₹)' : ''}</label>
-              <input type="number" min="1" value={form.target} onChange={(e) => setForm({ ...form, target: e.target.value })} className={input} placeholder="e.g. 20" />
+              {form.metric === 'daily' ? (
+                <div className="text-[11px] text-slate-500 pb-2">Set the per-day options below ↓</div>
+              ) : (
+                <>
+                  <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Monthly target {form.metric === 'fees' ? '(₹)' : ''}</label>
+                  <input type="number" min="1" value={form.target} onChange={(e) => setForm({ ...form, target: e.target.value })} className={input} placeholder="e.g. 20" />
+                </>
+              )}
             </div>
             <button type="submit" disabled={saving} className="md:col-span-1 px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold disabled:opacity-60 cursor-pointer">
               {saving ? 'Saving…' : `Assign for ${new Date(`${month}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'short' })}`}
             </button>
+            {form.metric === 'daily' && (
+              <div className="md:col-span-6 p-3 rounded-xl bg-teal-50/60 border border-teal-200 space-y-2">
+                <div className="text-[11px] font-bold text-teal-900 uppercase tracking-wide">Per day — the HR must complete ANY ONE option</div>
+                {(form.options || []).map((o, i) => (
+                  <div key={i} className="flex flex-wrap items-center gap-2 text-sm">
+                    <span className="text-xs font-bold text-slate-500 w-16">{i === 0 ? 'Option 1' : `OR opt. ${i + 1}`}</span>
+                    <input type="number" min="0" value={o.calls} onChange={(e) => setOption(i, 'calls', e.target.value)} className={`${input} w-24`} placeholder="0" />
+                    <span className="text-slate-600">calls +</span>
+                    <input type="number" min="0" value={o.admissions} onChange={(e) => setOption(i, 'admissions', e.target.value)} className={`${input} w-24`} placeholder="0" />
+                    <span className="text-slate-600">admissions</span>
+                    {form.options.length > 1 && (
+                      <button type="button" onClick={() => setForm((f) => ({ ...f, options: f.options.filter((_, j) => j !== i) }))} className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer" title="Remove option">
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {(form.options || []).length < 6 && (
+                  <button type="button" onClick={() => setForm((f) => ({ ...f, options: [...f.options, { calls: '', admissions: '' }] }))} className="text-xs font-bold text-teal-800 hover:underline cursor-pointer">+ Add option</button>
+                )}
+                <p className="text-[11px] text-slate-500">Leave a box at 0 to skip it. Each working day (Mon–Sat, approved leave excluded): any option met = 100% for that day, otherwise the best option's %. The month = average of the days.</p>
+              </div>
+            )}
             <div className="md:col-span-6">
               <input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className={input} placeholder="Notes for the HR (optional)" />
               <p className="text-[11px] text-slate-500 mt-1.5">
                 {form.metric === 'custom'
                   ? 'Custom tasks are updated by the HR with "+ Log".'
+                  : form.metric === 'daily'
+                  ? 'Calls and admissions are counted automatically from the HR\'s own records, day by day.'
                   : 'Counted automatically from the HR\'s own records — no manual update needed.'}
               </p>
             </div>
@@ -331,12 +369,13 @@ export default function HrMonthlyTasks({ currentUser, scopeKind = null, branch =
                     <tr key={`${r.taskId}-${r.hr}`} className="border-t border-slate-100">
                       <td className="px-4 py-2.5">
                         <div className="font-semibold text-slate-800">{r.title}</div>
+                        {r.metric === 'daily' && r.optionsText && <div className="text-[11.5px] font-semibold text-teal-800">Per day: {r.optionsText}</div>}
                         <div className="text-[11px] text-slate-500">
                           {r.metricLabel}{/^all\s*hr$/i.test(r.assignedTo) ? ' · all HRs' : ''}{r.assignedBy ? ` · by ${r.assignedBy}` : ''}
                           {r.notes ? ` · ${r.notes}` : ''}
                         </div>
                       </td>
-                      <td className="px-3 py-2.5 text-right font-bold text-slate-800 whitespace-nowrap">{fmtNum(r.target, r.unit)}</td>
+                      <td className="px-3 py-2.5 text-right font-bold text-slate-800 whitespace-nowrap">{r.metric === 'daily' ? '100% daily' : fmtNum(r.target, r.unit)}</td>
                       {weeks.map((w, i) => (
                         <td key={w.week} className={`px-2 py-2.5 text-center whitespace-nowrap ${curWeek === w.week ? 'bg-teal-50/40' : ''}`}>
                           <span className={`inline-block px-2 py-0.5 rounded-md font-bold ${r.weeks[i] ? 'text-slate-900' : 'text-slate-300'}`}>
@@ -345,8 +384,17 @@ export default function HrMonthlyTasks({ currentUser, scopeKind = null, branch =
                         </td>
                       ))}
                       <td className="px-3 py-2.5 text-center whitespace-nowrap">
-                        <span className="font-black text-slate-900">{fmtNum(r.monthDone, r.unit)}</span>
-                        <span className="text-slate-400"> / {fmtNum(r.target, r.unit)}</span>
+                        {r.metric === 'daily' ? (
+                          <>
+                            <span className="font-black text-slate-900">{r.percent >= 100 ? '100% ✓' : `${r.percent}%`}</span>
+                            <div className="text-[10.5px] text-slate-500">{r.daysMet}/{r.daysCounted} days met</div>
+                          </>
+                        ) : (
+                          <>
+                            <span className="font-black text-slate-900">{fmtNum(r.monthDone, r.unit)}</span>
+                            <span className="text-slate-400"> / {fmtNum(r.target, r.unit)}</span>
+                          </>
+                        )}
                       </td>
                       <td className="px-3 py-2.5">
                         <div className="flex items-center gap-2">

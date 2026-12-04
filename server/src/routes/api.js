@@ -35,6 +35,7 @@ import { getPerfStats, resetPerfStats } from '../middleware/timing.js';
 import { analyseRecording, isCallAiConfigured, MISTAKE_LABELS, OBJECTION_LABELS, SCORE_AREAS } from '../utils/callAnalysis.js';
 import DailyClosure from '../models/DailyClosure.js';
 import HrTarget from '../models/HrTarget.js';
+import LeaveRequest from '../models/LeaveRequest.js';
 import ClassAttendance from '../models/ClassAttendance.js';
 import TrainingMaterial from '../models/TrainingMaterial.js';
 import TrainingFolder from '../models/TrainingFolder.js';
@@ -1845,7 +1846,69 @@ const TARGET_METRICS = {
   demos: 'Demos Booked',
   calls: 'Calls Made',
   leads: 'Leads Added',
+  daily: 'Daily Target (any one option)',
   custom: 'Custom Task'
+};
+// ---- Daily target with options (metric "daily") ----
+// The head sets per-day options, e.g. 60 calls OR 5 admissions OR 40 calls + 2
+// admissions. Each working day: any option fully met = 100%; otherwise the best
+// option's score (an option's score = average of its parts, each capped at 100%).
+// The month's achievement = average of its working days (Mon–Sat, excluding the
+// HR's approved full-day leave), so a fully met month shows exactly 100%.
+const cleanDailyOptions = (raw) => (Array.isArray(raw) ? raw : [])
+  .map((o) => ({ calls: Math.max(0, Math.round(Number(o?.calls) || 0)), admissions: Math.max(0, Math.round(Number(o?.admissions) || 0)) }))
+  .filter((o) => o.calls > 0 || o.admissions > 0)
+  .slice(0, 6);
+const describeDailyOptions = (options = []) => options
+  .map((o) => [o.calls ? `${o.calls} calls` : '', o.admissions ? `${o.admissions} admission${o.admissions === 1 ? '' : 's'}` : ''].filter(Boolean).join(' + '))
+  .filter(Boolean).join(' OR ');
+const dailyDayPct = (options = [], calls = 0, admissions = 0) => {
+  let best = 0;
+  for (const o of options) {
+    const parts = [];
+    if (o.calls > 0) parts.push(Math.min(1, calls / o.calls));
+    if (o.admissions > 0) parts.push(Math.min(1, admissions / o.admissions));
+    if (!parts.length) continue;
+    const pct = (parts.reduce((a, b) => a + b, 0) / parts.length) * 100;
+    if (pct > best) best = pct;
+    if (best >= 100) return 100;
+  }
+  return best;
+};
+// Working days of a month (Mon–Sat) up to and including `uptoDay` ("YYYY-MM-DD"), minus `skip` days
+const workingDaysOf = (month, uptoDay = '', skip = new Set()) => {
+  const [y, m] = month.split('-').map(Number);
+  const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const out = [];
+  for (let d = 1; d <= days; d += 1) {
+    const key = `${month}-${String(d).padStart(2, '0')}`;
+    if (uptoDay && key > uptoDay) break;
+    if (new Date(Date.UTC(y, m - 1, d)).getUTCDay() === 0) continue; // Sunday
+    if (skip.has(key)) continue;
+    out.push(key);
+  }
+  return out;
+};
+// Approved full-day leave days per person name in [fromDay, toDay]
+async function approvedLeaveDays(fromDay, toDay) {
+  const list = await LeaveRequest.find({ status: 'approved', from: { $lte: toDay }, to: { $gte: fromDay } }).select('employeeName from to halfDay').lean().catch(() => []);
+  return list.filter((l) => !l.halfDay).map((l) => {
+    const set = new Set();
+    const d = new Date(`${l.from}T00:00:00Z`);
+    const end = new Date(`${l.to}T00:00:00Z`);
+    for (let i = 0; d <= end && i < 400; i += 1) { set.add(d.toISOString().slice(0, 10)); d.setUTCDate(d.getUTCDate() + 1); }
+    return { name: l.employeeName, days: set };
+  });
+}
+// Score one HR's month against a daily task: per-day counts come as Maps day → n
+const scoreDailyMonth = ({ options, month, uptoDay, leave = new Set(), callsByDay, admByDay }) => {
+  const days = workingDaysOf(month, uptoDay, leave);
+  const perDay = days.map((day) => {
+    const pct = dailyDayPct(options, callsByDay.get(day) || 0, admByDay.get(day) || 0);
+    return { day, pct };
+  });
+  const pct = perDay.length ? Math.round(perDay.reduce((a, d) => a + d.pct, 0) / perDay.length) : null;
+  return { perDay, pct, daysCounted: perDay.length, daysMet: perDay.filter((d) => d.pct >= 100).length };
 };
 const monthKeyIst = (d = new Date()) => new Date(new Date(d).getTime() + 330 * 60000).toISOString().slice(0, 7);
 const dayKeyIst = (v) => {
@@ -1886,11 +1949,14 @@ router.post('/hr/targets', async (req, res) => {
         }
       }
     }
+    const options = metricKey === 'daily' ? cleanDailyOptions(req.body.options) : [];
+    if (metricKey === 'daily' && !options.length) return res.status(400).json({ error: 'Add at least one option (calls and / or admissions per day).' });
     const newTarget = await HrTarget.create({
-      title: title || (metricKey ? TARGET_METRICS[metricKey] : 'New Target'),
-      target: Number(target) || 0,
+      title: metricKey === 'daily' ? (String(title || '').trim() || 'Daily target') : (title || (metricKey ? TARGET_METRICS[metricKey] : 'New Target')),
+      target: metricKey === 'daily' ? 100 : (Number(target) || 0),
       achieved: Number(achieved) || 0,
-      unit: unit || (metricKey === 'fees' ? '₹' : 'Count'),
+      unit: metricKey === 'daily' ? '%' : (unit || (metricKey === 'fees' ? '₹' : 'Count')),
+      options,
       period: month ? 'month' : (period || 'today'),
       assignedTo: who,
       assignedBy: assignedBy || req.user?.name || '',
@@ -1923,6 +1989,13 @@ router.put('/hr/targets/:id', async (req, res) => {
     delete update._id; delete update.entries; delete update.assignedBy;
     if (isScopedBranchManager(req)) { delete update.branch; delete update.assignedTo; }
     if (update.target !== undefined) update.target = Number(update.target) || 0;
+    if (existing.metric === 'daily') {
+      update.target = 100;
+      if (update.options !== undefined) {
+        update.options = cleanDailyOptions(update.options);
+        if (!update.options.length) return res.status(400).json({ error: 'Add at least one option (calls and / or admissions per day).' });
+      }
+    } else delete update.options;
     const updated = await HrTarget.findByIdAndUpdate(req.params.id, update, { new: true });
     res.json(updated);
   } catch (err) {
@@ -2033,7 +2106,8 @@ router.get('/hr/targets/progress', async (req, res) => {
 
     const hrNames = Array.from(new Set(rowsSeed.map((r) => r.hr)));
     const metricsNeeded = new Set(rowsSeed.map((r) => r.t.metric || 'custom'));
-    const empty = () => ({ total: 0, weeks: weeks.map(() => 0) });
+    const empty = () => ({ total: 0, weeks: weeks.map(() => 0), days: new Map() });
+    const needDaily = metricsNeeded.has('daily');
     const tally = new Map(); // `${metric}::${hrKey}` → { total, weeks[] }
     const add = (metric, hr, dayKey, amount = 1) => {
       if (!dayKey || dayKey.slice(0, 7) !== month) return;
@@ -2042,20 +2116,21 @@ router.get('/hr/targets/progress', async (req, res) => {
       const bucket = tally.get(k);
       bucket.total += amount;
       bucket.weeks[weekOfMonth(dayKey) - 1] += amount;
+      bucket.days.set(dayKey, (bucket.days.get(dayKey) || 0) + amount);
     };
     const ownerOf = (candidates, recBranch, hrBranchOf) => hrNames.find((hr) => candidates.some((c) => c && namesMatch(hr, c, hrBranchOf(hr), recBranch)));
     const hrBranchOf = (hr) => poolByKey.get(normName(hr))?.branch || '';
 
     if (hrNames.length) {
       const jobs = [];
-      if (metricsNeeded.has('admissions') || metricsNeeded.has('fees')) {
+      if (metricsNeeded.has('admissions') || metricsNeeded.has('fees') || needDaily) {
         jobs.push(Student.find({ $or: [{ registeredAt: { $gte: startUtc } }, { createdAt: { $gte: startUtc } }, { admissionDate: { $gte: startUtc } }, { 'receipts.0': { $exists: true } }] })
           .select('hrName counselor counselorName branch leadBranch location registeredAt admissionDate createdAt receipts paidAmount').lean()
           .then((list) => list.forEach((s) => {
             const recBranch = s.branch || s.leadBranch || s.location || '';
             const owner = ownerOf([s.hrName, s.counselor, s.counselorName], recBranch, hrBranchOf);
             if (!owner) return;
-            if (metricsNeeded.has('admissions')) add('admissions', owner, dayKeyIst(s.registeredAt || s.admissionDate || s.createdAt));
+            if (metricsNeeded.has('admissions') || needDaily) add('admissions', owner, dayKeyIst(s.registeredAt || s.admissionDate || s.createdAt));
             if (metricsNeeded.has('fees')) {
               const receipts = Array.isArray(s.receipts) ? s.receipts : [];
               if (receipts.length) receipts.forEach((r) => add('fees', owner, dayKeyIst(r.date || r.at), Number(r.amount) || 0));
@@ -2071,7 +2146,7 @@ router.get('/hr/targets/progress', async (req, res) => {
             if (owner) add('demos', owner, dayKeyIst(d.createdAt));
           })));
       }
-      if (metricsNeeded.has('calls')) {
+      if (metricsNeeded.has('calls') || needDaily) {
         jobs.push(CallLog.find({ date: { $gte: `${month}-01`, $lte: `${month}-31` } }).select('counselorName date').lean()
           .then((list) => list.forEach((c) => {
             const owner = ownerOf([c.counselorName], '', hrBranchOf);
@@ -2088,9 +2163,39 @@ router.get('/hr/targets/progress', async (req, res) => {
       }
       await Promise.all(jobs);
     }
+    // Daily tasks: count working days up to today (this month), none for a future month
+    const todayIst = dayKeyIst(new Date());
+    const uptoDay = month < todayIst.slice(0, 7) ? '' : month === todayIst.slice(0, 7) ? todayIst : `${month}-00`;
+    const leaves = needDaily ? await approvedLeaveDays(`${month}-01`, `${month}-31`) : [];
+    const leaveOf = (hr) => {
+      const set = new Set();
+      leaves.forEach((l) => { if (namesMatch(hr, l.name)) l.days.forEach((d) => set.add(d)); });
+      return set;
+    };
 
     const rows = rowsSeed.map(({ t, hr, hrBranch }) => {
       const metric = t.metric || 'custom';
+      if (metric === 'daily') {
+        const options = cleanDailyOptions(t.options);
+        const sc = scoreDailyMonth({
+          options, month, uptoDay, leave: leaveOf(hr),
+          callsByDay: (tally.get(`calls::${normName(hr)}`) || empty()).days,
+          admByDay: (tally.get(`admissions::${normName(hr)}`) || empty()).days
+        });
+        const weekPct = weeks.map((w) => {
+          const ds = sc.perDay.filter((d) => d.day >= w.from && d.day <= w.to);
+          return ds.length ? Math.round(ds.reduce((a, d) => a + d.pct, 0) / ds.length) : 0;
+        });
+        return {
+          taskId: String(t._id), title: t.title, metric, metricLabel: TARGET_METRICS.daily,
+          unit: '%', notes: t.notes || '', assignedTo: t.assignedTo, assignedBy: t.assignedBy || '',
+          taskBranch: t.branch || '', hr, hrBranch,
+          options, optionsText: describeDailyOptions(options),
+          target: 100, weeklyTargets: weeks.map(() => 100), weeks: weekPct,
+          monthDone: sc.pct ?? 0, percent: sc.pct ?? 0,
+          daysMet: sc.daysMet, daysCounted: sc.daysCounted
+        };
+      }
       let got;
       if (metric === 'custom') {
         got = empty();
@@ -5314,8 +5419,16 @@ async function studentRoleScope(req, q = req.query) {
       const allowedBranches = (req.user.branches || []).map((b) => new RegExp(escapeRegex(b), 'i'));
       const scopeConds = [];
       if (allowedTrainers.length) scopeConds.push({ trainerId: { $in: allowedTrainers } });
-      if (allowedBranches.length) scopeConds.push({ branch: { $in: allowedBranches } });
-      if (scopeConds.length) andConditions.push({ $or: scopeConds });
+      if (allowedBranches.length) {
+        scopeConds.push({ branch: { $in: allowedBranches } }, { leadBranch: { $in: allowedBranches } }, { location: { $in: allowedBranches } });
+      }
+      if (scopeConds.length) {
+        // Students HR handed over to this Manager / TL by name or id
+        const myIds = [req.user.id, req.user.sub, req.user.leaderId].filter(Boolean).map(String);
+        if (myIds.length) scopeConds.push({ headOfTrainerId: { $in: myIds } });
+        if (req.user.name) scopeConds.push({ headOfTrainer: new RegExp(`^\\s*${escapeRegex(String(req.user.name).trim())}\\s*$`, 'i') });
+        andConditions.push({ $or: scopeConds });
+      }
     }
 
     if (isBM && userBranch) {
@@ -5429,6 +5542,11 @@ router.get('/students', async (req, res) => {
     const scope = await studentRoleScope(req);
     andConditions.push(...scope.andConditions);
     andConditions.push(...studentTableFilters(req.query));
+    // branchOnly=true (Fees desk of a branch): only students whose own branch is
+    // this branch (branch → leadBranch → location), not other branches' students
+    // that this branch's HRs admitted
+    const strictBranch = req.query.branchOnly === 'true' ? (scope.userBranch || branchShort(req.query.branch || '')) : '';
+    if (strictBranch && !/^all/i.test(strictBranch)) andConditions.push(await strictBranchStudentCond(strictBranch));
 
     if (search) {
       const sRx = { $regex: escapeRegex(String(search).trim()), $options: 'i' };
@@ -7324,6 +7442,27 @@ router.get('/leads/filter-options', async (req, res) => {
   }
 });
 
+// Students whose OWN branch is `branch` (branch → leadBranch → location) — not
+// other branches' students that this branch's HRs admitted. Used by the Fees
+// ledger (branchOnly=true) and the branch Home page.
+async function strictBranchStudentCond(branch) {
+  // Every spelling of this branch: the Branch record's name, code and aliases
+  // ("Saravanampatti (CBE)", "SVM" …) — same words matchBranch() uses
+  const list = await branchList();
+  const b = matchBranch(branch, list) || matchBranch(branchShort(branch), list);
+  const keys = Array.from(new Set((b ? [b.name, b.code, ...(b.aliases || [])] : [branchShort(branch)])
+    .map((k) => String(k || '').trim().toLowerCase()).filter(Boolean)));
+  const pattern = `(^|[^a-z0-9])(${keys.map((k) => escapeRegex(k)).join('|')})([^a-z0-9]|$)`;
+  const str = (f) => ({ $convert: { input: f, to: 'string', onError: '', onNull: '' } });
+  return { $expr: { $regexMatch: {
+    input: { $toLower: { $let: {
+      vars: { b: str('$branch'), lb: str('$leadBranch'), loc: str('$location') },
+      in: { $cond: [{ $ne: ['$$b', ''] }, '$$b', { $cond: [{ $ne: ['$$lb', ''] }, '$$lb', '$$loc'] }] }
+    } } },
+    regex: pattern
+  } } };
+}
+
 // Month-wise overall totals for the Branch Head / HR Department Head Home page:
 // enquiries, calls, demos booked, admissions and fees for one month (default:
 // this month, IST). Branch Head → their branch; Department Head / Admin → all
@@ -7348,6 +7487,8 @@ router.get('/hr/month-summary', async (req, res) => {
     const and = (...conds) => { const c = conds.filter(Boolean); return c.length ? (c.length === 1 ? c[0] : { $and: c }) : {}; };
 
     const leadScope = useBranch ? await branchAllocationQuery(branch) : null;
+    // Same students as the branch's Admitted Students page: admitted by this
+    // branch's HRs, or with this branch on the record
     const studentScope = useBranch ? await branchStudentQuery(branch) : null;
     const bRx = useBranch ? new RegExp(escapeRegex(branchShort(branch)), 'i') : null;
     const demoScope = bRx ? { $or: [{ location: bRx }, { branch: bRx }] } : null;
@@ -7373,24 +7514,96 @@ router.get('/hr/month-summary', async (req, res) => {
       { 'receipts.at': { $gte: startIso, $lt: endIso } }
     ] };
 
-    const [enquiries, demoList, students, calls, connected] = await Promise.all([
+    // Outstanding balance of a student: pendingBalance, else course fee − paid
+    const BAL = { $max: [0, { $ifNull: ['$pendingBalance', { $subtract: [{ $convert: { input: '$courseFee', to: 'double', onError: 0, onNull: 0 } }, { $convert: { input: '$paidAmount', to: 'double', onError: 0, onNull: 0 } }] }] }] };
+    const todayKey = todayStr();
+    const [enquiries, demoList, students, calls, connected, studentTotals, pendingAgg, dueThisMonth, enquiryDays] = await Promise.all([
       StudentLead.countDocuments(and(leadScope, enquiryCond)),
       Demo.find(and(demoScope, { createdAt: { $gte: startUtc, $lt: endUtc } })).select('status').lean(),
-      Student.find(and(studentScope, studentCand)).select('registeredAt admissionDate createdAt receipts paidAmount').lean(),
+      Student.find(and(studentScope, studentCand)).select('registeredAt admissionDate createdAt receipts paidAmount mode').lean(),
       CallLog.countDocuments(and(callScope, { date: { $regex: `^${month}` } })),
-      CallLog.countDocuments(and(callScope, { date: { $regex: `^${month}` }, connected: true }))
+      CallLog.countDocuments(and(callScope, { date: { $regex: `^${month}` }, connected: true })),
+      // All students of the branch (not just this month): online vs offline (classroom)
+      Student.aggregate([
+        { $match: and(studentScope) },
+        { $group: { _id: null, total: { $sum: 1 }, online: { $sum: { $cond: [{ $eq: ['$mode', 'Classroom'] }, 0, 1] } }, offline: { $sum: { $cond: [{ $eq: ['$mode', 'Classroom'] }, 1, 0] } } } }
+      ]),
+      // Fees still to collect (all students of the branch) and the overdue part
+      Student.aggregate([
+        { $match: and(studentScope) },
+        { $project: { bal: BAL, due: { $ifNull: ['$nextDueDate', ''] } } },
+        { $match: { bal: { $gt: 0 } } },
+        { $group: {
+          _id: null, amount: { $sum: '$bal' }, count: { $sum: 1 },
+          overdueAmount: { $sum: { $cond: [{ $and: [{ $ne: ['$due', ''] }, { $lt: ['$due', todayKey] }] }, '$bal', 0] } },
+          overdueCount: { $sum: { $cond: [{ $and: [{ $ne: ['$due', ''] }, { $lt: ['$due', todayKey] }] }, 1, 0] } }
+        } }
+      ]),
+      // Instalments falling due on each day of the month (still unpaid)
+      Student.aggregate([
+        { $match: and(studentScope, { nextDueDate: { $regex: `^${month}` } }) },
+        { $project: { bal: BAL, due: '$nextDueDate' } },
+        { $match: { bal: { $gt: 0 } } },
+        { $group: { _id: '$due', amount: { $sum: '$bal' }, count: { $sum: 1 } } }
+      ]),
+      // Enquiries per day: the enquiry date when it is in this month, else the day it was added
+      StudentLead.aggregate([
+        { $match: and(leadScope, enquiryCond) },
+        { $project: { d: { $cond: [
+          { $regexMatch: { input: { $convert: { input: '$enquiryDate', to: 'string', onError: '', onNull: '' } }, regex: `^${month}-\\d{2}` } },
+          { $substrCP: [{ $convert: { input: '$enquiryDate', to: 'string', onError: '', onNull: '' } }, 0, 10] },
+          { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'Asia/Kolkata' } }
+        ] } } },
+        { $group: { _id: '$d', n: { $sum: 1 } } }
+      ])
     ]);
 
     let admissions = 0;
+    let admissionsOnline = 0;
+    let admissionsOffline = 0;
     let fees = 0;
+    let feesNew = 0; // paid by students admitted this month
+    const days = new Map(); // YYYY-MM-DD → { admissions, online, offline, collected }
+    const day = (k) => { if (!days.has(k)) days.set(k, { admissions: 0, online: 0, offline: 0, collected: 0 }); return days.get(k); };
     for (const s of students) {
-      const admittedThisMonth = inMonth(s.registeredAt || s.admissionDate || s.createdAt);
-      if (admittedThisMonth) admissions += 1;
+      const admKey = dayKeyIst(s.registeredAt || s.admissionDate || s.createdAt);
+      const admittedThisMonth = String(admKey).slice(0, 7) === month;
+      if (admittedThisMonth) {
+        const offline = s.mode === 'Classroom';
+        admissions += 1;
+        if (offline) admissionsOffline += 1; else admissionsOnline += 1;
+        const d = day(admKey);
+        d.admissions += 1;
+        if (offline) d.offline += 1; else d.online += 1;
+      }
       const receipts = Array.isArray(s.receipts) ? s.receipts : [];
       if (receipts.length) {
-        for (const r of receipts) if (inMonth(r.date || r.at)) fees += Number(r.amount) || 0;
-      } else if (admittedThisMonth) fees += Number(s.paidAmount) || 0;
+        for (const r of receipts) {
+          if (!inMonth(r.date || r.at)) continue;
+          const amt = Number(r.amount) || 0;
+          fees += amt;
+          if (admittedThisMonth) feesNew += amt;
+          day(dayKeyIst(r.date || r.at)).collected += amt;
+        }
+      } else if (admittedThisMonth) {
+        fees += Number(s.paidAmount) || 0;
+        feesNew += Number(s.paidAmount) || 0;
+        day(admKey).collected += Number(s.paidAmount) || 0;
+      }
     }
+    const dueBy = new Map(dueThisMonth.map((r) => [r._id, r]));
+    const enqBy = new Map(enquiryDays.map((r) => [r._id, r.n]));
+    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const dayRows = [];
+    for (let d = 1; d <= lastDay; d++) {
+      const k = `${month}-${String(d).padStart(2, '0')}`;
+      if (k > todayKey && !dueBy.has(k) && !enqBy.has(k)) continue; // future days only when something falls due
+      const row = days.get(k) || { admissions: 0, online: 0, offline: 0, collected: 0 };
+      const due = dueBy.get(k);
+      dayRows.push({ date: k, enquiries: enqBy.get(k) || 0, ...row, dueAmount: Math.round(due?.amount || 0), dueCount: due?.count || 0 });
+    }
+    const st = studentTotals[0] || {};
+    const pd = pendingAgg[0] || {};
     const demosAttended = demoList.filter((d) => ['attended', 'completed', 'fee'].includes(String(d.status || '').toLowerCase())).length;
 
     res.json(setHrCache(cacheKey, {
@@ -7402,8 +7615,15 @@ router.get('/hr/month-summary', async (req, res) => {
       demosBooked: demoList.length,
       demosAttended,
       admissions,
+      admissionsOnline,
+      admissionsOffline,
       fees,
-      conversion: enquiries ? Math.round((admissions / enquiries) * 1000) / 10 : 0
+      feesNew,
+      feesInstalments: fees - feesNew,
+      conversion: enquiries ? Math.round((admissions / enquiries) * 1000) / 10 : 0,
+      students: { total: st.total || 0, online: st.online || 0, offline: st.offline || 0 },
+      pending: { amount: Math.round(pd.amount || 0), count: pd.count || 0, overdueAmount: Math.round(pd.overdueAmount || 0), overdueCount: pd.overdueCount || 0 },
+      days: dayRows
     }));
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -20651,11 +20871,12 @@ registerSchedulingRoutes(router, {
 // One HR's performance over the last few FULL months (IJP / promotion eligibility).
 // Targets are the ones their heads set in My Targets (Team Lead / Branch Head /
 // Department Head → one HR, or "All HR" of a branch / the organisation): each
-// task's achievement = done ÷ target, NOT capped — beating the target counts
-// (e.g. 30 admissions on a target of 20 = 150%). A month's achievement is the
+// task's achievement = done ÷ target, capped at 100% (target completed = 100%). A month's achievement is the
 // average of its tasks; the overall figure is the average of months that had
 // targets. Counting follows My Targets, except admissions, which follow the HR's
-// own Admitted Students page.
+// own Admitted Students page. Each task is capped at 100% — completing the
+// target shows 100%; below it the actual % is compared. "Daily" tasks (any one
+// of the head's per-day options) score each working day and average them.
 async function hrPerformanceFor({ name, branch = '', months = 3 }) {
   const who = String(name || '').trim();
   if (!who) return null;
@@ -20691,10 +20912,10 @@ async function hrPerformanceFor({ name, branch = '', months = 3 }) {
   const metrics = new Set(tasks.map((t) => t.metric || 'custom'));
   const ownerStudents = ownerQueryWithBranch(who, branch, STUDENT_OWNER_FIELDS, BRANCH_FIELDS_STUDENT);
 
-  const [admAgg, feeStudents, logs, demos, leads, recs] = await Promise.all([
+  const [admAgg, feeStudents, logs, demos, leads, recs, leaveList] = await Promise.all([
     Student.aggregate([
       { $match: { $and: [ownerStudents, { $expr: { $and: [{ $gte: [STUDENT_ADMISSION_DATE, startUtc] }, { $lt: [STUDENT_ADMISSION_DATE, endUtc] }] } }] } },
-      { $group: { _id: { $dateToString: { format: '%Y-%m', date: STUDENT_ADMISSION_DATE, timezone: 'Asia/Kolkata' } }, n: { $sum: 1 } } }
+      { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: STUDENT_ADMISSION_DATE, timezone: 'Asia/Kolkata' } }, n: { $sum: 1 } } }
     ]),
     metrics.has('fees')
       ? Student.find({ $and: [ownerStudents, { $or: [{ 'receipts.0': { $exists: true } }, { createdAt: { $gte: startUtc } }, { registeredAt: { $gte: startUtc } }] }] }).select('receipts paidAmount registeredAt admissionDate createdAt').lean()
@@ -20702,13 +20923,21 @@ async function hrPerformanceFor({ name, branch = '', months = 3 }) {
     CallLog.find({ date: { $gte: firstDay, $lt: endDay } }).select('counselorName date').lean(),
     metrics.has('demos') ? Demo.find({ createdAt: { $gte: startUtc, $lt: endUtc } }).select('bookedBy counselor counselorName hrName allocatedTo branch location createdAt').lean() : [],
     metrics.has('leads') ? StudentLead.find({ createdAt: { $gte: startUtc, $lt: endUtc } }).select('counselorAssigned allocatedTo branch createdAt').lean() : [],
-    CallRecording.find({ isDeleted: { $ne: true }, 'ai.status': 'done', 'ai.scored': true, createdAt: { $gte: ninetyAgo } }).select('counselorName ai.score').lean()
+    CallRecording.find({ isDeleted: { $ne: true }, 'ai.status': 'done', 'ai.scored': true, createdAt: { $gte: ninetyAgo } }).select('counselorName ai.score').lean(),
+    metrics.has('daily') ? approvedLeaveDays(firstDay, `${monthList[monthList.length - 1]}-31`) : []
   ]);
+  // Per-day calls & admissions (for "daily" targets)
+  const callsByDay = new Map();
+  const admByDay = new Map();
+  admAgg.forEach((r) => admByDay.set(r._id, (admByDay.get(r._id) || 0) + r.n));
+  logs.forEach((c) => { if (isMine(c.counselorName)) { const d = String(c.date).slice(0, 10); callsByDay.set(d, (callsByDay.get(d) || 0) + 1); } });
+  const myLeave = new Set();
+  leaveList.forEach((l) => { if (namesMatch(who, l.name)) l.days.forEach((d) => myLeave.add(d)); });
 
   // Done per metric per month
   const done = new Map(); // `${metric}|${month}` → number
   const bump = (metric, month, n = 1) => { if (monthList.includes(month)) done.set(`${metric}|${month}`, (done.get(`${metric}|${month}`) || 0) + n); };
-  admAgg.forEach((r) => bump('admissions', r._id, r.n));
+  admAgg.forEach((r) => bump('admissions', String(r._id).slice(0, 7), r.n));
   logs.forEach((c) => { if (isMine(c.counselorName)) bump('calls', String(c.date).slice(0, 7)); });
   demos.forEach((d) => { if ([d.bookedBy, d.counselor, d.counselorName, d.hrName, d.allocatedTo].some((c) => isMine(c, d.branch || d.location || ''))) bump('demos', String(dayKeyIst(d.createdAt)).slice(0, 7)); });
   leads.forEach((l) => { if ([l.counselorAssigned, l.allocatedTo].some((c) => isMine(c, l.branch || ''))) bump('leads', String(dayKeyIst(l.createdAt)).slice(0, 7)); });
@@ -20730,12 +20959,20 @@ async function hrPerformanceFor({ name, branch = '', months = 3 }) {
     });
     const items = [...byMetric.values()].map(({ t }) => {
       const metric = t.metric || 'custom';
+      if (metric === 'daily') {
+        const options = cleanDailyOptions(t.options);
+        const sc = scoreDailyMonth({ options, month, uptoDay: '', leave: myLeave, callsByDay, admByDay });
+        return {
+          title: t.title, metric, label: describeDailyOptions(options) ? `Daily: ${describeDailyOptions(options)}` : 'Daily target',
+          target: sc.daysCounted, done: sc.daysMet, pct: sc.pct, daily: true, setBy: t.assignedBy || ''
+        };
+      }
       const target = Number(t.target) || 0;
       const got = metric === 'custom'
         ? (t.entries || []).filter((e) => isMine(e.hr) && String(e.date || '').slice(0, 7) === month).reduce((a, e) => a + (Number(e.count) || 0), 0)
         : (done.get(`${metric}|${month}`) || 0);
-      return { title: t.title, metric, label: TARGET_METRICS[metric] || t.title || 'Task', target, done: got, pct: target ? Math.round((got / target) * 100) : null, setBy: t.assignedBy || '' };
-    }).filter((x) => x.target > 0);
+      return { title: t.title, metric, label: TARGET_METRICS[metric] || t.title || 'Task', target, done: got, pct: target ? Math.min(100, Math.round((got / target) * 100)) : null, setBy: t.assignedBy || '' };
+    }).filter((x) => x.target > 0 || x.daily);
     const pcts = items.map((x) => x.pct).filter((v) => v !== null);
     return {
       month,

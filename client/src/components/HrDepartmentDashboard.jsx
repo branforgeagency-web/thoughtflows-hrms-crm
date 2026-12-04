@@ -10,7 +10,6 @@ import {
   Clock, 
   Calendar, 
   CheckCircle2, 
-  UserPlus,
   Briefcase,
   UserCircle,
   MessageSquareWarning,
@@ -114,6 +113,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
     try {
       const saved = sessionStorage.getItem('thoughtflows_hr_active_tab');
       // The Google Sheet tab was removed — a saved one falls back to Home
+      if (saved === 'IJP' || saved === 'Increments') return 'IJP / Increments';
       return saved && saved !== 'Google Sheet' ? saved : 'Home';
     } catch {
       return 'Home';
@@ -1522,9 +1522,8 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
       { name: 'Student Requests', badge: studentInboxCount > 0 ? String(studentInboxCount) : null, icon: InboxIcon, iconBg: 'bg-indigo-600', badgeBg: 'bg-rose-500', color: 'indigo' },
       { name: 'My Payslips', badge: null, icon: IndianRupee, iconBg: 'bg-emerald-600', color: 'emerald' },
       // HR Portal sections (every HR desk): requests go to the Department Head & Management
-      { name: 'IJP', badge: null, icon: Briefcase, iconBg: 'bg-indigo-700', color: 'indigo' },
+      { name: 'IJP / Increments', badge: null, icon: Briefcase, iconBg: 'bg-indigo-700', color: 'indigo' },
       { name: 'Grievance', badge: null, icon: MessageSquareWarning, iconBg: 'bg-rose-600', color: 'pink' },
-      { name: 'Increments', badge: null, icon: TrendingUp, iconBg: 'bg-emerald-700', color: 'emerald' },
     ];
   }, [scopedLeads, scopedStudents, scopedDemos, studentInboxCount, pendingFeesStats.count, scopedRecordings.length, scopeKind]);
 
@@ -2359,6 +2358,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             students={scopedStudents} 
             onRefreshStudents={loadAllData} 
             currentUser={currentUser} 
+            feeScope={scopeKind === 'branch' || scopeKind === 'all' ? { kind: scopeKind, branch: scopeKind === 'branch' ? (viewScope?.branch || currentUser?.branch || '') : '' } : null}
           />
 ) : activeTab === 'Student Requests' ? (
           <HrStudentRequestsDesk currentUser={currentUser} onCountChange={setStudentInboxCount} />
@@ -2407,20 +2407,19 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
               <PayrollDesk />
             </div>
           </React.Suspense>
-        ) : (activeTab === 'IJP' || activeTab === 'Grievance' || activeTab === 'Increments') ? (
+        ) : (activeTab === 'IJP / Increments' || activeTab === 'Grievance') ? (
           <React.Suspense fallback={<div className="p-8 text-center text-sm text-slate-500">Loading…</div>}>
             <div className="space-y-3">
               <div>
                 <h2 className="text-xl font-black text-slate-800">
-                  {activeTab === 'IJP' ? 'IJP — Internal Job Posting' : activeTab === 'Grievance' ? 'Grievance' : 'Increments'}
+                  {activeTab === 'Grievance' ? 'Grievance' : 'IJP / Increments'}
                 </h2>
                 <p className="text-xs text-slate-500">
-                  {activeTab === 'IJP' ? 'Apply for internal openings with your current details, achievements and roles & responsibilities.'
-                    : activeTab === 'Grievance' ? 'Raise an issue — it goes to the HR Department Head and Management.'
-                      : 'Apply for a salary increment — reviewed by the HR Department Head and Management.'}
+                  {activeTab === 'Grievance' ? 'Raise an issue — it goes to the HR Department Head and Management.'
+                    : 'Apply for a promotion (IJP) or a salary increment — reviewed by the HR Department Head and Management.'}
                 </p>
               </div>
-              <HrPortal key={activeTab} section={activeTab === 'IJP' ? 'ijp' : activeTab === 'Grievance' ? 'grievance' : 'increment'} showToast={showToast} viewAs={isAdminViewing && viewScope?.mode !== 'all' ? { email: currentUser?.email || '', name: currentUser?.name || '' } : null} />
+              <HrPortal key={activeTab} section={activeTab === 'Grievance' ? 'grievance' : 'growth'} showToast={showToast} viewAs={isAdminViewing && viewScope?.mode !== 'all' ? { email: currentUser?.email || '', name: currentUser?.name || '' } : null} />
             </div>
           </React.Suspense>
         ) : activeTab === 'My Payslips' ? (
@@ -2774,32 +2773,98 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
               </select>
             </div>
           </div>
-          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
-            {[
-              { label: 'Enquiries', value: headMonthSummary?.enquiries, sub: 'new leads this month', icon: UserPlus, tone: 'text-slate-900', bg: 'bg-slate-100 text-slate-600', tab: 'Pipeline & Follow-ups' },
-              { label: 'Calls Made', value: headMonthSummary?.calls, sub: `${(headMonthSummary?.connected ?? 0).toLocaleString('en-IN')} connected`, icon: Phone, tone: 'text-slate-900', bg: 'bg-sky-50 text-sky-600' },
-              { label: 'Demos Booked', value: headMonthSummary?.demosBooked, sub: `${(headMonthSummary?.demosAttended ?? 0).toLocaleString('en-IN')} attended`, icon: Calendar, tone: 'text-violet-700', bg: 'bg-violet-50 text-violet-600', tab: 'Demo Desk' },
-              { label: 'Admissions', value: headMonthSummary?.admissions, sub: `${headMonthSummary?.conversion ?? 0}% of enquiries`, icon: CheckCircle2, tone: 'text-[#0e6977]', bg: 'bg-[#e6f7f9] text-[#0e6977]', tab: 'Admitted Students' },
-              { label: 'Fees Collected', value: headMonthSummary ? `₹${Number(headMonthSummary.fees || 0).toLocaleString('en-IN')}` : undefined, sub: 'receipts this month', icon: IndianRupee, tone: 'text-emerald-700', bg: 'bg-emerald-50 text-emerald-600', tab: 'Fees' },
-              { label: 'Conversion', value: headMonthSummary ? `${headMonthSummary.conversion ?? 0}%` : undefined, sub: 'admissions ÷ enquiries', icon: TrendingUp, tone: 'text-amber-700', bg: 'bg-amber-50 text-amber-600' }
-            ].map((c) => {
-              const Icon = c.icon;
-              return (
-                <div key={c.label}
-                  onClick={c.tab ? () => handleTabChange(c.tab) : undefined}
-                  className={`rounded-2xl border border-slate-200/80 p-4 bg-white ${c.tab ? 'cursor-pointer hover:shadow-md hover:border-teal-300' : ''} transition-all`}>
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider">{c.label}</span>
-                    <div className={`w-7 h-7 rounded-full flex items-center justify-center ${c.bg}`}><Icon className="w-3.5 h-3.5" /></div>
-                  </div>
-                  <div className={`text-2xl sm:text-3xl font-extrabold ${c.tone}`}>
-                    {c.value === undefined || c.value === null ? '—' : (typeof c.value === 'number' ? c.value.toLocaleString('en-IN') : c.value)}
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-1 font-semibold">{c.sub}</div>
+          {/* Branch students (online / offline) and fees still to collect */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3">
+            <div onClick={() => handleTabChange('Pipeline & Follow-ups')} className="rounded-2xl border border-slate-200/80 p-4 bg-white cursor-pointer hover:shadow-md transition-all">
+              <div className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider">Enquiries · {headMonthOptions.find((o) => o.key === headMonth)?.label || headMonth}</div>
+              <div className="text-2xl font-extrabold text-slate-900 mt-1">{headMonthSummary ? (headMonthSummary.enquiries ?? 0).toLocaleString('en-IN') : '—'}</div>
+              <div className="text-xs text-slate-500 mt-2 font-semibold">new leads this month</div>
+            </div>
+            <div className="rounded-2xl border border-slate-200/80 p-4 bg-white">
+              <div className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider">Students · {scopeKind === 'branch' ? 'this branch' : 'all branches'}</div>
+              <div className="text-2xl font-extrabold text-slate-900 mt-1">{headMonthSummary ? (headMonthSummary.students?.total ?? 0).toLocaleString('en-IN') : '—'}</div>
+              <div className="flex gap-2 mt-2 text-xs font-bold">
+                <span className="px-2 py-0.5 rounded-lg bg-sky-50 text-sky-800 border border-sky-200">Online {headMonthSummary ? (headMonthSummary.students?.online ?? 0).toLocaleString('en-IN') : '—'}</span>
+                <span className="px-2 py-0.5 rounded-lg bg-violet-50 text-violet-800 border border-violet-200">Offline {headMonthSummary ? (headMonthSummary.students?.offline ?? 0).toLocaleString('en-IN') : '—'}</span>
+              </div>
+            </div>
+            <div className="rounded-2xl border border-slate-200/80 p-4 bg-white">
+              <div className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider">Admissions · {headMonthOptions.find((o) => o.key === headMonth)?.label || headMonth}</div>
+              <div className="text-2xl font-extrabold text-[#0e6977] mt-1">{headMonthSummary ? headMonthSummary.admissions : '—'}</div>
+              <div className="flex gap-2 mt-2 text-xs font-bold">
+                <span className="px-2 py-0.5 rounded-lg bg-sky-50 text-sky-800 border border-sky-200">Online {headMonthSummary?.admissionsOnline ?? '—'}</span>
+                <span className="px-2 py-0.5 rounded-lg bg-violet-50 text-violet-800 border border-violet-200">Offline {headMonthSummary?.admissionsOffline ?? '—'}</span>
+              </div>
+            </div>
+            <div onClick={() => handleTabChange('Fees')} className="rounded-2xl border border-emerald-200 p-4 bg-emerald-50/40 cursor-pointer hover:shadow-md transition-all">
+              <div className="text-[10.5px] font-bold text-emerald-800 uppercase tracking-wider">Fees collected · {headMonthOptions.find((o) => o.key === headMonth)?.label || headMonth}</div>
+              <div className="text-2xl font-extrabold text-emerald-700 mt-1">{headMonthSummary ? `₹${Math.round(headMonthSummary.fees || 0).toLocaleString('en-IN')}` : '—'}</div>
+              {headMonthSummary && (
+                <div className="text-[11px] text-emerald-900 mt-1 font-semibold leading-snug">
+                  ₹{Math.round(headMonthSummary.feesNew || 0).toLocaleString('en-IN')} from this month's admissions
+                  <br />₹{Math.round(headMonthSummary.feesInstalments || 0).toLocaleString('en-IN')} instalments of earlier students
                 </div>
-              );
-            })}
+              )}
+            </div>
+            <div onClick={() => handleTabChange('Fees')} className="rounded-2xl border border-amber-200 p-4 bg-amber-50/50 cursor-pointer hover:shadow-md transition-all">
+              <div className="text-[10.5px] font-bold text-amber-800 uppercase tracking-wider">Pending fees (to collect)</div>
+              <div className="text-2xl font-extrabold text-amber-800 mt-1">{headMonthSummary ? `₹${(headMonthSummary.pending?.amount || 0).toLocaleString('en-IN')}` : '—'}</div>
+              <div className="text-xs text-amber-900 mt-1 font-semibold">
+                {headMonthSummary ? `${headMonthSummary.pending?.count || 0} students · ₹${(headMonthSummary.pending?.overdueAmount || 0).toLocaleString('en-IN')} overdue (${headMonthSummary.pending?.overdueCount || 0})` : ''}
+              </div>
+            </div>
           </div>
+
+          {/* Day-wise: admissions (online / offline), fees collected, fees falling due */}
+          {headMonthSummary?.days?.length > 0 && (
+            <div className="mt-3 rounded-2xl border border-slate-200/80 overflow-hidden">
+              <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 text-xs font-extrabold text-slate-700 uppercase tracking-wider">Day-wise</div>
+              <div className="max-h-80 overflow-y-auto">
+                <table className="w-full text-sm">
+                  <thead className="sticky top-0 bg-white shadow-[0_1px_0_#e2e8f0]">
+                    <tr className="text-left text-[10.5px] uppercase text-slate-500">
+                      <th className="px-4 py-2">Date</th>
+                      <th className="px-3 py-2 text-right">Enquiries</th>
+                      <th className="px-3 py-2 text-right">Admissions</th>
+                      <th className="px-3 py-2 text-right">Online</th>
+                      <th className="px-3 py-2 text-right">Offline</th>
+                      <th className="px-3 py-2 text-right">Fees collected</th>
+                      <th className="px-4 py-2 text-right">Fees due (pending)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {[...headMonthSummary.days].reverse().map((d) => {
+                      const past = d.date < todayKey;
+                      return (
+                        <tr key={d.date} className={d.date === todayKey ? 'bg-teal-50/60' : ''}>
+                          <td className="px-4 py-1.5 font-semibold text-slate-700 whitespace-nowrap">{new Date(`${d.date}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', weekday: 'short' })}{d.date === todayKey ? ' · Today' : ''}</td>
+                          <td className="px-3 py-1.5 text-right text-slate-700">{d.enquiries || '—'}</td>
+                          <td className="px-3 py-1.5 text-right font-bold text-slate-900">{d.admissions || '—'}</td>
+                          <td className="px-3 py-1.5 text-right text-sky-700">{d.online || '—'}</td>
+                          <td className="px-3 py-1.5 text-right text-violet-700">{d.offline || '—'}</td>
+                          <td className="px-3 py-1.5 text-right font-bold text-emerald-700">{d.collected ? `₹${Math.round(d.collected).toLocaleString('en-IN')}` : '—'}</td>
+                          <td className={`px-4 py-1.5 text-right font-bold ${d.dueAmount ? (past ? 'text-rose-600' : 'text-amber-700') : 'text-slate-300'}`}>
+                            {d.dueAmount ? `₹${d.dueAmount.toLocaleString('en-IN')} (${d.dueCount})${past ? ' overdue' : ''}` : '—'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot className="bg-slate-50 border-t border-slate-200 text-sm font-extrabold">
+                    <tr>
+                      <td className="px-4 py-2 text-slate-700">Total</td>
+                      <td className="px-3 py-2 text-right text-slate-700">{(headMonthSummary.enquiries ?? 0).toLocaleString('en-IN')}</td>
+                      <td className="px-3 py-2 text-right">{headMonthSummary.admissions}</td>
+                      <td className="px-3 py-2 text-right text-sky-700">{headMonthSummary.admissionsOnline}</td>
+                      <td className="px-3 py-2 text-right text-violet-700">{headMonthSummary.admissionsOffline}</td>
+                      <td className="px-3 py-2 text-right text-emerald-700">₹{Math.round(headMonthSummary.fees || 0).toLocaleString('en-IN')}</td>
+                      <td className="px-4 py-2 text-right text-amber-700">₹{headMonthSummary.days.reduce((a, d) => a + (d.dueAmount || 0), 0).toLocaleString('en-IN')}</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
         )}
 

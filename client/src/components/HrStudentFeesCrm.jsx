@@ -21,7 +21,27 @@ import { localDateKey } from '../utils/dateUtils';
 import AddCourseRateModal from './AddCourseRateModal';
 import EditStudentFeeModal from './EditStudentFeeModal';
 
-export default function HrStudentFeesCrm({ students: propStudents, onRefreshStudents, currentUser }) {
+// Latest fee activity of a student: the newest receipt (date / at), else nothing
+const lastFeeUpdateOf = (s) => {
+  let best = '';
+  (Array.isArray(s?.receipts) ? s.receipts : []).forEach((r) => {
+    const v = r?.date || r?.at || '';
+    const d = v ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? `${v}T12:00:00` : v) : null;
+    if (d && !Number.isNaN(d.getTime())) { const iso = d.toISOString(); if (iso > best) best = iso; }
+  });
+  return best;
+};
+const monthOfReceipt = (r) => {
+  const v = r?.date || r?.at || '';
+  if (/^\d{4}-\d{2}/.test(String(v))) return String(v).slice(0, 7);
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? '' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+};
+
+// feeScope (Branch Head / Department Head desks): { kind: 'branch' | 'all', branch }
+// → the ledger loads EVERY student of that branch itself (only students whose own
+// branch is this branch), instead of the one page the dashboard has loaded.
+export default function HrStudentFeesCrm({ students: propStudents, onRefreshStudents, currentUser, feeScope = null }) {
   const [toastMsg, setToastMsg] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [showAddModal, setShowAddModal] = useState(false);
@@ -30,7 +50,8 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
   const [editingFeeStudent, setEditingFeeStudent] = useState(null);
   const [viewingReceiptsStudent, setViewingReceiptsStudent] = useState(null);
   const [copiedTxnId, setCopiedTxnId] = useState(null);
-  const [feeStatusFilter, setFeeStatusFilter] = useState('all'); // 'all' | 'pending' | 'overdue' | 'cleared'
+  const [feeStatusFilter, setFeeStatusFilter] = useState('all'); // 'all' | 'pending' | 'overdue' | 'cleared' | 'collected'
+  const [collectedMonth, setCollectedMonth] = useState(''); // '' = any time, else YYYY-MM (Collected filter)
 
   const showToast = (msg) => {
     setToastMsg(msg);
@@ -41,7 +62,31 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
   const [courseRates, setCourseRates] = useState([]);
   const [students, setStudents] = useState(propStudents || []);
 
+  const ownScope = Boolean(feeScope && (feeScope.kind === 'branch' || feeScope.kind === 'all'));
+  const [loadingAll, setLoadingAll] = useState(false);
+  // Branch / all-branch desks: read every page of students for this ledger
+  const loadScopeStudents = async () => {
+    setLoadingAll(true);
+    try {
+      // Same students as the branch's Admitted Students page
+      const base = feeScope.kind === 'branch' && feeScope.branch ? { branch: feeScope.branch } : {};
+      const all = [];
+      for (let page = 1; page <= 40; page++) {
+        const res = await getStudents({ ...base, page, limit: 500 });
+        const list = Array.isArray(res) ? res : (res?.students || []);
+        all.push(...list);
+        if (Array.isArray(res) || !res?.totalPages || page >= res.totalPages) break;
+      }
+      setStudents(all);
+    } catch (err) {
+      console.error('Error fetching fee ledger students:', err);
+    } finally {
+      setLoadingAll(false);
+    }
+  };
+
   const refreshStudents = async () => {
+    if (ownScope) return loadScopeStudents();
     try {
       const params = currentUser?.name ? { hrName: currentUser.name } : undefined;
       const res = await getStudents(params);
@@ -62,16 +107,22 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
   }, []);
 
   useEffect(() => {
+    if (ownScope) return;
     if (propStudents !== undefined) {
       setStudents(propStudents);
     } else {
       refreshStudents();
     }
-  }, [propStudents, currentUser?.name]);
+  }, [propStudents, currentUser?.name, ownScope]);
+  useEffect(() => {
+    if (ownScope) loadScopeStudents();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ownScope, feeScope?.kind, feeScope?.branch]);
 
   useEffect(() => {
     const unsub = onDataUpdate((entity) => {
       if (entity === 'students') {
+        if (ownScope) loadScopeStudents();
         if (onRefreshStudents) {
           onRefreshStudents();
         } else {
@@ -80,7 +131,8 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
       }
     });
     return () => unsub();
-  }, [onRefreshStudents]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onRefreshStudents, ownScope]);
 
   // Unique admitted students with valid IDs for the selector
   const admittedStudentsList = useMemo(() => {
@@ -186,8 +238,11 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
     let pending = 0;
     let overdue = 0;
     let cleared = 0;
+    let collected = 0;
     students.forEach(s => {
       const bal = balanceOf(s);
+      const receipts = Array.isArray(s.receipts) ? s.receipts : [];
+      if (collectedMonth ? receipts.some((r) => monthOfReceipt(r) === collectedMonth) : (Number(s.paidAmount) > 0 || receipts.length > 0)) collected++;
       if (bal > 0) {
         pending++;
         if (s.nextDueDate && s.nextDueDate <= today) overdue++;
@@ -195,8 +250,21 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
         cleared++;
       }
     });
-    return { pending, overdue, cleared, total: students.length };
-  }, [students]);
+    return { pending, overdue, cleared, collected, total: students.length };
+  }, [students, collectedMonth]);
+  // Fees collected (in the picked month, or all time) across the listed students
+  const collectedAmountOf = (s) => {
+    const receipts = Array.isArray(s.receipts) ? s.receipts : [];
+    if (!collectedMonth) return Number(s.paidAmount) || receipts.reduce((a, r) => a + (Number(r.amount) || 0), 0);
+    return receipts.filter((r) => monthOfReceipt(r) === collectedMonth).reduce((a, r) => a + (Number(r.amount) || 0), 0);
+  };
+  const monthChoices = useMemo(() => {
+    const now = new Date();
+    return Array.from({ length: 12 }, (_, i) => {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      return { key: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`, label: d.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }) };
+    });
+  }, []);
 
   // Filtered Students (Supports Fee Status, Student ID, Name, Phone, Course, Counsellor, Txn ID / Reference, Receipt No)
   const filteredStudents = useMemo(() => {
@@ -207,6 +275,7 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
       if (feeStatusFilter === 'pending' && bal <= 0) return false;
       if (feeStatusFilter === 'overdue' && !isOverdue) return false;
       if (feeStatusFilter === 'cleared' && (bal > 0 || !(Number(s.courseFee) > 0))) return false;
+      if (feeStatusFilter === 'collected' && !(collectedAmountOf(s) > 0)) return false;
 
       if (!searchQuery.trim()) return true;
       const q = searchQuery.toLowerCase().trim();
@@ -227,7 +296,8 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
         (r.mode || '').toLowerCase().includes(q)
       );
     });
-  }, [students, searchQuery, feeStatusFilter]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [students, searchQuery, feeStatusFilter, collectedMonth]);
 
   // Calculations for Summary
   const { totalCourseFee, totalExamFee, grandTotal, totalPaid, totalBalance } = useMemo(() => {
@@ -463,6 +533,38 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
             {feeStatusCounts.cleared}
           </span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setFeeStatusFilter('collected')}
+          className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
+            feeStatusFilter === 'collected'
+              ? 'bg-sky-600 text-white shadow-xs'
+              : 'bg-sky-50 text-sky-800 border border-sky-200 hover:bg-sky-100/70'
+          }`}
+        >
+          <span>Fees Collected</span>
+          <span className={`text-[10px] px-1.5 py-0.2 rounded-md font-black ${
+            feeStatusFilter === 'collected' ? 'bg-white/25 text-white' : 'bg-sky-200 text-sky-900'
+          }`}>
+            {feeStatusCounts.collected}
+          </span>
+        </button>
+        <select
+          value={collectedMonth}
+          onChange={(e) => { setCollectedMonth(e.target.value); if (e.target.value) setFeeStatusFilter('collected'); }}
+          className="px-3 py-1.5 rounded-full text-xs font-bold border border-slate-200 bg-white text-slate-700 cursor-pointer"
+          title="Fees collected in this month"
+        >
+          <option value="">Collected: any time</option>
+          {monthChoices.map((m) => <option key={m.key} value={m.key}>Collected in {m.label}</option>)}
+        </select>
+        {feeStatusFilter === 'collected' && (
+          <span className="text-xs font-bold text-sky-800 whitespace-nowrap">
+            ₹{filteredStudents.reduce((a, s) => a + collectedAmountOf(s), 0).toLocaleString('en-IN')} collected{collectedMonth ? ` in ${monthChoices.find((m) => m.key === collectedMonth)?.label || collectedMonth}` : ''}
+          </span>
+        )}
+        {loadingAll && <span className="text-xs text-slate-400 whitespace-nowrap">Loading all students…</span>}
       </div>
 
       {/* TABLE 1: STUDENT FEE LEDGER */}
@@ -472,7 +574,7 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
             <h3 className="font-extrabold text-sm sm:text-base text-slate-900 flex items-center gap-2">
               <span>Student Fee Ledger</span>
               <span className="text-slate-400 font-normal">·</span>
-              <span className="text-slate-500 text-xs font-semibold">{students.length} admissions · pulled from CRM</span>
+              <span className="text-slate-500 text-xs font-semibold">{students.length} admissions{feeScope?.kind === 'branch' && feeScope.branch ? ` · ${feeScope.branch} branch` : ' · pulled from CRM'}</span>
             </h3>
           </div>
         </div>
@@ -490,6 +592,7 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
                 <th className="py-3 px-4 text-right">TOTAL FEE</th>
                 <th className="py-3 px-4 text-right">PAID</th>
                 <th className="py-3 px-4 text-right">BALANCE</th>
+                <th className="py-3 px-4 whitespace-nowrap">LAST FEE UPDATE</th>
                 <th className="py-3 px-4 text-center">ACTION</th>
               </tr>
             </thead>
@@ -550,6 +653,20 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
                       {balance > 0 ? `₹${balance.toLocaleString('en-IN')}` : 'Cleared'}
                       {balance > 0 && stu.nextDueDate && <div className="text-[9.5px] font-semibold text-slate-400">due {stu.nextDueDate}</div>}
                     </td>
+                    <td className="py-3 px-4 text-[11px] text-slate-600 whitespace-nowrap">
+                      {(() => {
+                        const last = lastFeeUpdateOf(stu);
+                        if (!last) return <span className="text-slate-300">—</span>;
+                        const d = new Date(last);
+                        const days = Math.floor((Date.now() - d.getTime()) / 86400000);
+                        return (
+                          <>
+                            <div className="font-bold text-slate-700">{d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</div>
+                            <div className={`text-[10px] ${days > 30 && balance > 0 ? 'text-rose-500 font-bold' : 'text-slate-400'}`}>{days <= 0 ? 'today' : `${days} day${days === 1 ? '' : 's'} ago`}</div>
+                          </>
+                        );
+                      })()}
+                    </td>
                     <td className="py-3 px-4 text-center">
                       <div className="flex items-center justify-center gap-1.5">
                         <button
@@ -608,6 +725,7 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
                 <td className="py-3.5 px-4 text-right text-amber-700 font-mono font-black">
                   ₹{totalBalance.toLocaleString('en-IN')}
                 </td>
+                <td />
                 <td />
               </tr>
             </tfoot>
