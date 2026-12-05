@@ -5454,9 +5454,12 @@ async function studentRoleScope(req, q = req.query) {
   const isBM = isScopedBranchManager(req);
   const requestedBranch = (q.branch && q.branch !== 'all') ? branchShort(q.branch) : '';
   const isLeadershipOrHead = isTrainerHeadUser(req) || isHrLeaderUser(req) || ['admin', 'leadership'].includes(req.user?.department) || ['Admin', 'Super Admin'].includes(req.user?.role);
+  // CCCP (Placement · Exam · College & Company cells) is one central team for every
+  // branch — a branch written on a CCCP account must not narrow its student list
+  const isCccpUser = String(req.user?.department || '').toLowerCase() === 'cccp';
   const userBranch = isBM 
     ? getBranchManagerBranch(req) 
-    : (requestedBranch || (!isLeadershipOrHead && !isTrainerTLUser(req) && !isTrainerManagerUser(req) && !isIndividualTrainerUser(req) ? branchShort(req.user?.branch) : ''));
+    : (requestedBranch || (!isLeadershipOrHead && !isCccpUser && !isTrainerTLUser(req) && !isTrainerManagerUser(req) && !isIndividualTrainerUser(req) ? branchShort(req.user?.branch) : ''));
   const andConditions = [];
 
     // Role-based scoping for Trainer Department roles
