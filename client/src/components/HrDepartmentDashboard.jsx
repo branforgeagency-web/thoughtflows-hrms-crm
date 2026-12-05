@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import BranchSwitcher from './BranchSwitcher';
 import { localDateKey } from '../utils/dateUtils';
 import { 
   Search, 
@@ -2772,6 +2773,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
               <p className="text-xs text-slate-500 mt-0.5">Overall totals for the selected month across every HR on this desk.</p>
             </div>
             <div className="flex items-center gap-2">
+              {scopeKind === 'branch' && <BranchSwitcher />}
               {headMonthLoading && <span className="text-[11px] text-slate-400">Loading…</span>}
               <select
                 value={headMonth}

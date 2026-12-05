@@ -53,7 +53,7 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin', 'X-View-As-Tl']
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin', 'X-View-As-Tl', 'X-Active-Branch']
 }));
 app.options('*', cors());
 // Compress JSON responses before anything else writes a body. Dashboard list

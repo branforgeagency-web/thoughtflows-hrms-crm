@@ -38,6 +38,13 @@ const userSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
+  // Branch Head / Business Lead looking after more than one branch: the extra
+  // branches (besides `branch`, their home branch). They switch between them
+  // on their desk; every branch-limited screen then follows the chosen one.
+  managedBranches: {
+    type: [String],
+    default: []
+  },
   // Training org-chart assignment (Head of Trainer settable) — which zone a
   // Trainer Manager/TL covers, and which Manager a Trainer TL reports to.
   zone: {

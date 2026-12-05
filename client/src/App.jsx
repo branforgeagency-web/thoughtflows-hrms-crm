@@ -184,6 +184,7 @@ export default function App() {
   };
 
   const handleLoginSuccess = (user) => {
+    try { sessionStorage.removeItem('tf_active_branch'); } catch (_) {} // new sign-in starts on the home branch
     setCurrentUser(user);
     sessionStorage.setItem('thoughtflows_user', JSON.stringify(user));
     if (user?.trainerRole || user?.trainerId || user?.department === 'training') {

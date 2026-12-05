@@ -186,6 +186,32 @@ const trainerTierOf = (role) => {
   return hit ? hit.key : 'trainer';
 };
 
+// Branch Head / Business Lead may look after more than one branch
+const isMultiBranchRole = (role) => /branch\s*(head|manager)|business\s*(lead|head)/i.test(String(role || ''));
+function ExtraBranchesPicker({ branches = [], home = '', value = [], onChange }) {
+  const sel = new Set((value || []).map((b) => b.toLowerCase()));
+  const options = branches.map((b) => b.name).filter((n) => n && n.toLowerCase() !== String(home || '').toLowerCase());
+  const toggle = (n) => onChange(sel.has(n.toLowerCase()) ? value.filter((b) => b.toLowerCase() !== n.toLowerCase()) : [...value, n]);
+  return (
+    <div className="sm:col-span-2">
+      <label className="text-[#2563eb] font-extrabold text-[11px] tracking-wider uppercase mb-1.5 block">
+        ALSO MANAGES BRANCHES <span className="text-slate-400 normal-case font-semibold">(optional · switches between them on their desk)</span>
+      </label>
+      {!home && <p className="text-[11px] text-amber-700 font-semibold mb-1">Pick the home branch above first.</p>}
+      <div className="flex flex-wrap gap-1.5 p-2 rounded-xl border border-slate-200 bg-slate-50 max-h-40 overflow-y-auto">
+        {options.map((n) => (
+          <button key={n} type="button" onClick={() => toggle(n)}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all ${sel.has(n.toLowerCase()) ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-200 hover:border-blue-300'}`}>
+            {sel.has(n.toLowerCase()) ? '✓ ' : ''}{n}
+          </button>
+        ))}
+        {!options.length && <span className="text-[11px] text-slate-400">No other branches</span>}
+      </div>
+      {value.length > 0 && <p className="text-[10.5px] text-slate-500 mt-1">Manages {1 + value.length} branches: {[home, ...value].filter(Boolean).join(', ')}</p>}
+    </div>
+  );
+}
+
 export default function AdminManagementDashboard({ 
   onClose, 
   currentUser, 
@@ -348,6 +374,7 @@ export default function AdminManagementDashboard({
     role: 'HR',
     department: 'Admissions & Counseling',
     branch: '',
+    managedBranches: [], // Branch Head / Business Lead: extra branches
     managerName: '', // HR only: the HR TL this counsellor reports to
     password: '',
     // Trainer-only fields — shown when role === 'Trainer' and used to
@@ -373,6 +400,7 @@ export default function AdminManagementDashboard({
     role: 'HR',
     department: 'Admissions & Counseling',
     branch: '',
+    managedBranches: [],
     managerName: '',
     password: '',
     status: 'Active'
@@ -546,6 +574,7 @@ export default function AdminManagementDashboard({
       role: newUserForm.role,
       department: newUserForm.department,
       branch: newUserForm.branch,
+      managedBranches: isMultiBranchRole(newUserForm.role) ? (newUserForm.managedBranches || []) : [],
       managerName: newUserForm.role === 'HR' ? (newUserForm.managerName || '') : '',
       status: 'Active',
       lastLogin: 'Never',
@@ -620,6 +649,7 @@ export default function AdminManagementDashboard({
       role: 'HR',
       department: 'Admissions & Counseling',
       branch: '',
+      managedBranches: [],
       password: '',
       trainerId: '',
       zoomEmail: '',
@@ -690,6 +720,7 @@ export default function AdminManagementDashboard({
       role: u.role || 'HR',
       department: u.department || ROLE_TO_DEPARTMENT[u.role] || 'Leadership & Operations',
       branch: u.branch || '',
+      managedBranches: Array.isArray(u.managedBranches) ? u.managedBranches : [],
       managerName: u.managerName || '',
       password: '',
       status: u.status || 'Active'
@@ -715,6 +746,7 @@ export default function AdminManagementDashboard({
         role: editUserForm.role,
         department: editUserForm.department || ROLE_TO_DEPARTMENT[editUserForm.role] || 'Leadership & Operations',
         branch: editUserForm.branch || '',
+        managedBranches: isMultiBranchRole(editUserForm.role) ? (editUserForm.managedBranches || []).filter((b) => b.toLowerCase() !== String(editUserForm.branch || '').toLowerCase()) : [],
         managerName: editUserForm.role === 'HR' ? (editUserForm.managerName || '') : '',
         status: editUserForm.status || 'Active'
       };
@@ -1708,7 +1740,14 @@ export default function AdminManagementDashboard({
                               </span>
                             </td>
                             <td className="p-4 text-slate-700 font-medium">{u.department}</td>
-                            <td className="p-4 text-slate-500">{u.branch}</td>
+                            <td className="p-4 text-slate-500">
+                              {u.branch}
+                              {Array.isArray(u.managedBranches) && u.managedBranches.length > 0 && (
+                                <span className="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200" title={`Also manages: ${u.managedBranches.join(', ')}`}>
+                                  +{u.managedBranches.length} branch{u.managedBranches.length > 1 ? 'es' : ''}
+                                </span>
+                              )}
+                            </td>
 
                             {/* Password Column with Mask/Unmask, Copy, Edit */}
                             <td className="p-4">
@@ -2851,6 +2890,15 @@ export default function AdminManagementDashboard({
                 </div>
               </div>
 
+              {isMultiBranchRole(newUserForm.role) && (
+                <ExtraBranchesPicker
+                  branches={branchesList}
+                  home={newUserForm.branch}
+                  value={newUserForm.managedBranches || []}
+                  onChange={(v) => setNewUserForm({ ...newUserForm, managedBranches: v })}
+                />
+              )}
+
               {newUserForm.role === 'HR' && (
                 <div>
                   <label className="text-[#2563eb] font-extrabold text-[11px] tracking-wider uppercase mb-1.5 block">
@@ -3226,6 +3274,15 @@ export default function AdminManagementDashboard({
                   </select>
                 </div>
               </div>
+
+              {isMultiBranchRole(editUserForm.role) && (
+                <ExtraBranchesPicker
+                  branches={branchesList}
+                  home={editUserForm.branch}
+                  value={editUserForm.managedBranches || []}
+                  onChange={(v) => setEditUserForm({ ...editUserForm, managedBranches: v })}
+                />
+              )}
 
               {editUserForm.role === 'HR' && (
                 <div>

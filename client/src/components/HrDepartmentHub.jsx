@@ -123,6 +123,7 @@ export default function HrDepartmentHub({ onClose, currentUser, onLogout, onHrAu
 
   const handleLoginSuccess = (user) => {
     const roleKey = user.hrRole || loginModalRole || 'hr';
+    try { sessionStorage.removeItem('tf_active_branch'); } catch (_) {} // new sign-in starts on the home branch
     try {
       sessionStorage.setItem('thoughtflows_user', JSON.stringify(user)); // API token
       sessionStorage.setItem(SS_USER, JSON.stringify(user));

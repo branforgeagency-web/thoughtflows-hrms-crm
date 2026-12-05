@@ -10689,6 +10689,7 @@ router.post('/auth/login', async (req, res) => {
           role: dbUser.role,
           trainerRole: trainerRole || undefined,
           branch: dbUser.branch || '',
+          managedBranches: Array.isArray(dbUser.managedBranches) && dbUser.managedBranches.length ? dbUser.managedBranches : undefined,
           status: dbUser.status || 'Active',
           department: mapping.department,
           departmentCode: mapping.departmentCode,
@@ -10896,7 +10897,7 @@ router.get('/admin/users', async (req, res) => {
       return res.json(adminUsersCache.data);
     }
     const users = await User.find()
-      .select('name username email password phone role department branch status lastLogin avatarBg managerName createdAt')
+      .select('name username email password phone role department branch managedBranches status lastLogin avatarBg managerName createdAt')
       .sort({ createdAt: -1 })
       .lean();
     const formatted = users.map(u => ({
@@ -10911,6 +10912,7 @@ router.get('/admin/users', async (req, res) => {
       role: u.role,
       department: u.department,
       branch: u.branch,
+      managedBranches: u.managedBranches || [],
       status: u.status || 'Active',
       lastLogin: u.lastLogin || 'Never',
       avatarBg: u.avatarBg || 'bg-indigo-600',
@@ -10923,9 +10925,18 @@ router.get('/admin/users', async (req, res) => {
   }
 });
 
+// Extra branches a Branch Head / Business Lead manages: trimmed, unique, never the home branch
+function cleanManagedBranches(list, home) {
+  const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const seen = new Set([norm(home)]);
+  return (Array.isArray(list) ? list : String(list || '').split(','))
+    .map((b) => String(b || '').trim())
+    .filter((b) => { const k = norm(b); if (!k || seen.has(k)) return false; seen.add(k); return true; });
+}
+
 router.post('/admin/users', async (req, res) => {
   try {
-    const { name, username, email, phone, password, role, department, branch, status, avatarBg, managerId, managerName } = req.body;
+    const { name, username, email, phone, password, role, department, branch, status, avatarBg, managerId, managerName, managedBranches } = req.body;
     const cleanUsername = String(username || '').trim().toLowerCase();
     const isWiseAppUser = /wiseapp/i.test(String(role || '')) || /wiseapp/i.test(String(department || ''));
     const rawEmail = String(email || '').trim().toLowerCase();
@@ -10959,6 +10970,7 @@ router.post('/admin/users', async (req, res) => {
       role: role || 'Staff',
       department: department || 'Medical Coding Faculty',
       branch: branch || '',
+      managedBranches: cleanManagedBranches(managedBranches, branch),
       status: status || 'Active',
       lastLogin: 'Never',
       avatarBg: avatarBg || 'bg-indigo-600',
@@ -10977,6 +10989,7 @@ router.post('/admin/users', async (req, res) => {
       role: user.role,
       department: user.department,
       branch: user.branch,
+      managedBranches: user.managedBranches || [],
       status: user.status,
       lastLogin: user.lastLogin,
       avatarBg: user.avatarBg
@@ -10991,6 +11004,7 @@ router.put('/admin/users/:id', async (req, res) => {
     const { id } = req.params;
     const update = { ...req.body };
     delete update._id;
+    if ('managedBranches' in update) update.managedBranches = cleanManagedBranches(update.managedBranches, update.branch);
     if ('password' in update) {
       if (!update.password || String(update.password).trim().length === 0) return res.status(400).json({ error: 'Password cannot be empty' });
       update.password = String(update.password).trim();
@@ -11014,6 +11028,7 @@ router.put('/admin/users/:id', async (req, res) => {
       role: user.role,
       department: user.department,
       branch: user.branch,
+      managedBranches: user.managedBranches || [],
       status: user.status,
       lastLogin: user.lastLogin,
       avatarBg: user.avatarBg

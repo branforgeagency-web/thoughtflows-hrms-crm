@@ -22,6 +22,16 @@ import {
 import { getTeamRoster, setTeamMemberShift, onDataUpdate, getTrainerSettings, getLeaderLeaves } from '../services/api';
 import { getCurrentWeekScheduleDays, localDateKey, getMonthDays, getMonthWeeks } from '../utils/dateUtils';
 
+// "1 Dec" for a roster day — from the day number or the YYYY-MM-DD date (saved
+// rosters only carry fullDate)
+const ROSTER_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const rosterDateLabel = (item = {}) => {
+  const m = String(item.fullDate || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${Number(m[3])} ${ROSTER_MONTHS[Number(m[2]) - 1]}`;
+  if (item.dateStr) return item.dateStr;
+  return item.dayNum ?? item.day ?? '';
+};
+
 export default function TeamRosterBoard({ 
   customMembers = null, 
   onRosterChange = null,
@@ -56,6 +66,8 @@ export default function TeamRosterBoard({
   const now = new Date();
   const [selectedYear, setSelectedYear] = useState(now.getFullYear());
   const [selectedMonth, setSelectedMonth] = useState(now.getMonth()); // 0-indexed (0=Jan, 10=Nov)
+  // Dates of the current week (Mon–Sun) for the 7-day roster chips
+  const thisWeekDays = getCurrentWeekScheduleDays();
   const currentMonthKey = `${selectedYear}-${String(selectedMonth + 1).padStart(2, '0')}`;
   const currentMonthName = new Date(selectedYear, selectedMonth, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 
@@ -807,19 +819,23 @@ export default function TeamRosterBoard({
                     <div className="mt-2 flex items-center gap-1 overflow-x-auto py-0.5">
                       {(Array.isArray(m.weeklySchedule) && m.weeklySchedule.length ? m.weeklySchedule : getCurrentWeekScheduleDays()).map((dayItem, dIdx) => {
                         const isOff = dayItem.timing === 'Week Off' || dayItem.timing === 'On Leave' || dayItem.type === 'off' || dayItem.isOff;
+                        // This week's real date for the day (a saved weekly pattern has no date of its own)
+                        const dayShort = String(dayItem.day || dayItem.dayName || '').slice(0, 3).toLowerCase();
+                        const cal = thisWeekDays.find((w) => String(w.dayName || '').slice(0, 3).toLowerCase() === dayShort) || thisWeekDays[dIdx];
+                        const isTodayChip = cal ? Boolean(cal.isToday) : Boolean(dayItem.isToday);
                         return (
                           <span
                             key={dIdx}
                             className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border ${
-                              dayItem.isToday
+                              isTodayChip
                                 ? 'bg-teal-600 text-white border-teal-700 ring-1 ring-teal-400 shadow-2xs'
                                 : isOff
                                   ? 'bg-rose-50 text-rose-700 border-rose-200'
                                   : 'bg-slate-100 text-slate-700 border-slate-200'
                             }`}
-                            title={`${dayItem.day || dayItem.dayName || ''}: ${dayItem.timing || (isOff ? 'Week Off' : 'Work')}`}
+                            title={`${dayItem.day || dayItem.dayName || ''}${cal?.dateStr ? ` ${cal.dateStr}` : ''}: ${dayItem.timing || (isOff ? 'Week Off' : 'Work')}`}
                           >
-                            {String(dayItem.day || dayItem.dayName || '').slice(0, 3)}: {isOff ? 'OFF' : (dayItem.timing || '10–7')}
+                            {String(dayItem.day || dayItem.dayName || '').slice(0, 3)}{cal?.dateStr ? ` ${cal.dateStr}` : ''}: {isOff ? 'OFF' : (dayItem.timing || '10–7')}
                           </span>
                         );
                       })}
@@ -1021,7 +1037,7 @@ export default function TeamRosterBoard({
                         >
                           <div className="min-w-0">
                             <div className="text-xs font-black text-slate-900 flex items-center gap-1.5">
-                              <span>{item.dayName}, {item.day}</span>
+                              <span>{item.dayName}, {rosterDateLabel(item)}</span>
                               {item.isToday && (
                                 <span className="text-[9px] bg-purple-600 text-white px-1.5 py-0.2 rounded font-mono">Today</span>
                               )}
@@ -1109,7 +1125,7 @@ export default function TeamRosterBoard({
                         >
                           <div>
                             <div className="text-xs font-black text-slate-900 flex items-center gap-2">
-                              <span>{item.dayName}, {item.day} {modalMonthName}</span>
+                              <span>{item.dayName}, {rosterDateLabel(item)}</span>
                               {item.isToday && (
                                 <span className="text-[9px] bg-purple-600 text-white px-1.5 py-0.2 rounded font-mono">Today</span>
                               )}

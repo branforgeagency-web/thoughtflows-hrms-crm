@@ -213,11 +213,55 @@ export const downloadRecordingAudio = async (recOrUrl, customFilename, storageKe
   }
 };
 
+// ---- Branch switcher (Branch Head / Business Lead managing several branches) ----
+const ACTIVE_BRANCH_KEY = 'tf_active_branch';
+const readStoredUser = () => { try { return JSON.parse(sessionStorage.getItem('thoughtflows_user') || 'null'); } catch (_) { return null; } };
+export const getActiveBranch = () => {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(ACTIVE_BRANCH_KEY) || 'null');
+    const u = readStoredUser();
+    return v && u && v.email && String(v.email).toLowerCase() === String(u.email || '').toLowerCase() ? v.branch : '';
+  } catch (_) { return ''; }
+};
+// Branches this signed-in account may switch between (home branch first)
+export const getSwitchableBranches = () => {
+  const u = readStoredUser();
+  const extra = Array.isArray(u?.managedBranches) ? u.managedBranches : [];
+  if (!u || !extra.length) return [];
+  const home = u.homeBranch || u.branch || '';
+  return [home, ...extra].filter(Boolean).filter((b, i, a) => a.findIndex((x) => x.toLowerCase() === b.toLowerCase()) === i);
+};
+// Open another of my branches: every desk reloads scoped to it
+export const switchActiveBranch = (branch) => {
+  const u = readStoredUser();
+  if (!u) return;
+  const home = u.homeBranch || u.branch || '';
+  try {
+    sessionStorage.setItem(ACTIVE_BRANCH_KEY, JSON.stringify({ email: u.email || '', branch }));
+    ['thoughtflows_user', 'thoughtflows_hr_user'].forEach((k) => {
+      const raw = sessionStorage.getItem(k);
+      if (!raw) return;
+      const obj = JSON.parse(raw);
+      if (!obj || String(obj.email || '').toLowerCase() !== String(u.email || '').toLowerCase()) return;
+      sessionStorage.setItem(k, JSON.stringify({ ...obj, homeBranch: obj.homeBranch || home, branch }));
+    });
+  } catch (_) {}
+  window.location.reload();
+};
+export const clearActiveBranch = () => { try { sessionStorage.removeItem(ACTIVE_BRANCH_KEY); } catch (_) {} };
+
 const attachToken = (config) => {
   const t = getAuthToken();
   if (t && !config.headers?.Authorization) {
     config.headers = config.headers || {};
     config.headers.Authorization = `Bearer ${t}`;
+  }
+  // Multi-branch Branch Head: tell the server which of their branches is open
+  // (the server only accepts the account's own assigned branches)
+  const ab = getActiveBranch();
+  if (t && ab) {
+    config.headers = config.headers || {};
+    config.headers['X-Active-Branch'] = ab;
   }
   // Warm the short-lived file-link token once per session instead of spamming on every request
   if (

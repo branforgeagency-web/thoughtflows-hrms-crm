@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import BranchSwitcher from './BranchSwitcher';
 import HrBranchWiseReport from './HrBranchWiseReport';
 import {
   ChevronLeft,
@@ -672,10 +673,14 @@ export default function BranchManagerDashboard({
           <div className="space-y-5">
             {/* Header Title & Meta */}
             <div>
-              <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-                <span>{branchName}</span>
-                <span className="text-purple-600">Branch</span>
-              </h1>
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight flex items-center gap-2">
+                  <span>{branchName}</span>
+                  <span className="text-purple-600">Branch</span>
+                </h1>
+                {/* Branch Head managing several branches: pick which one to open */}
+                <BranchSwitcher />
+              </div>
               <p className="text-xs font-mono text-slate-500 mt-1 tracking-wide">
                 {branchCode} &nbsp;·&nbsp; {branchCity} &nbsp;·&nbsp; {counsellors.length} HR staff &nbsp;·&nbsp; {leadsList.length} active leads &nbsp;·&nbsp; {admittedCount} enrolled students
               </p>

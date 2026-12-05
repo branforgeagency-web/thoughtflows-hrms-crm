@@ -29,6 +29,7 @@ export function signToken(user) {
     trainerRole: user.trainerRole || undefined,
     leaderId: user.leaderId || undefined,
     branches: user.branches || undefined,
+    managedBranches: Array.isArray(user.managedBranches) && user.managedBranches.length ? user.managedBranches : undefined,
     supervisedTrainers: user.supervisedTrainers || undefined
   };
   return jwt.sign(payload, secret(), { expiresIn: TOKEN_TTL });
@@ -345,6 +346,16 @@ export function requireAuth(req, res, next) {
   }
   if (req.query.token) delete req.query.token;
   req.user = user;
+
+  // Multi-branch Branch Head: the desk sends the branch picked in its switcher
+  // (X-Active-Branch). Only the home branch or one of the account's assigned
+  // branches is accepted; anything else is ignored and the home branch is used.
+  const activeBranch = String(req.headers['x-active-branch'] || '').trim();
+  if (activeBranch && Array.isArray(user.managedBranches) && user.managedBranches.length) {
+    const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const allowed = [user.branch, ...user.managedBranches].find((b) => b && norm(b) === norm(activeBranch));
+    if (allowed) req.user = { ...user, branch: allowed, homeBranch: user.branch };
+  }
 
   const normDept = normalizeDept(user.department, user.role);
   if (normDept === 'student') {
