@@ -7,20 +7,20 @@ import {
 import { errMsg, prettyDate } from './deskUtils';
 
 // HR Portal — every HR desk login (HR, TL, Branch Head, Business Lead, Department Head)
-// gets three sidebar sections: IJP (Internal Job Posting) · Grievance (raising issues) ·
+// gets three sidebar sections: IJP (Internal Job Promotion) · Grievance (raising issues) ·
 // Increments (applying for salary increment). Pass `section` to show just one.
 // Everyone sees their own requests; the HR Department Head and Management
 // (Admin / Leadership) also get the Review list of everybody's requests.
 
 const SECTIONS = [
-  { key: 'ijp', label: 'IJP', full: 'Internal Job Posting — promotion', icon: Briefcase, tone: 'text-indigo-700 bg-indigo-50 border-indigo-200' },
+  { key: 'ijp', label: 'IJP', full: 'Internal Job Promotion — apply for promotion', icon: Briefcase, tone: 'text-indigo-700 bg-indigo-50 border-indigo-200' },
   { key: 'grievance', label: 'Grievance', full: 'Raise an issue', icon: MessageSquareWarning, tone: 'text-rose-700 bg-rose-50 border-rose-200' },
   { key: 'increment', label: 'Increments', full: 'Apply for salary increment', icon: TrendingUp, tone: 'text-emerald-700 bg-emerald-50 border-emerald-200' }
 ];
 const STATUS = {
   pending_head: { label: 'Submitted', cls: 'bg-amber-100 text-amber-800' },
   pending_hr: { label: 'Submitted', cls: 'bg-amber-100 text-amber-800' },
-  shortlisted: { label: 'Shortlisted', cls: 'bg-sky-100 text-sky-800' },
+  shortlisted: { label: 'Under review', cls: 'bg-sky-100 text-sky-800' },
   selected: { label: 'Selected', cls: 'bg-emerald-100 text-emerald-800' },
   approved: { label: 'Approved', cls: 'bg-emerald-100 text-emerald-800' },
   rejected: { label: 'Rejected', cls: 'bg-rose-100 text-rose-700' },
@@ -116,9 +116,9 @@ export default function HrPortal({ showToast = () => {}, section: fixedSection =
       <div className="flex flex-wrap items-center gap-2">
         {isGrowth && <Tab active={mode === 'apply'} onClick={() => { setMode('apply'); setApplyKind(''); }}>Apply</Tab>}
         {section === 'ijp' && <Tab active={mode === 'promotion'} onClick={() => setMode('promotion')}>My promotion</Tab>}
-        <Tab active={mode === 'mine'} onClick={() => setMode('mine')}>{section === 'grievance' ? 'My grievances' : section === 'ijp' ? 'My applications' : 'My requests'}</Tab>
+        <Tab active={mode === 'mine'} onClick={() => setMode('mine')}>{section === 'grievance' ? 'My grievances' : section === 'ijp' ? 'My promotion requests' : 'My requests'}</Tab>
         {reviewerFor(section) && <Tab active={mode === 'review'} onClick={() => setMode('review')}>All requests (review){pendingFor(section) ? ` · ${pendingFor(section)} open` : ''}</Tab>}
-        {(section === 'ijp' || isGrowth) && reviewerFor(section) && <Tab active={mode === 'criteria'} onClick={() => setMode('criteria')}>Promotion criteria</Tab>}
+        {(section === 'ijp' || isGrowth) && reviewerFor(section) && <Tab active={mode === 'criteria'} onClick={() => setMode('criteria')}>Eligibility criteria</Tab>}
       </div>
 
       {isGrowth && mode === 'apply' && (
@@ -141,6 +141,25 @@ const CHECK_ICON = {
 };
 const fmtVal = (v, unit) => (v === null || v === undefined ? '—' : unit === '%' ? `${v}%` : unit === '/10' ? `${v}/10` : unit ? `${v} ${unit}` : String(v));
 const monthName = (k) => (k ? new Date(`${k}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' }) : '');
+
+// Both rules must be met to apply (promotion and increment use the same rules).
+// 'na' = not on record → counts as not met.
+function EligibilityChecks({ checks = [] }) {
+  return (
+    <div className="divide-y divide-slate-100 border border-slate-100 rounded-xl">
+      {checks.map((c) => (
+        <div key={c.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 text-sm">
+          {c.status === 'na' ? <XCircle className="w-4 h-4 text-rose-500" /> : CHECK_ICON[c.status]}
+          <span className="flex-1 text-slate-700">{c.label}</span>
+          <span className={`font-bold ${c.status === 'pass' ? 'text-emerald-700' : 'text-rose-600'}`}>{c.status === 'na' ? 'Not on record' : fmtVal(c.actual, c.unit)}</span>
+          <span className="text-xs text-slate-400 w-24 text-right">need {fmtVal(c.need, c.unit)}</span>
+          {c.status === 'na' && c.missing && <div className="w-full pl-7 text-[11px] text-rose-600">{c.missing}</div>}
+        </div>
+      ))}
+    </div>
+  );
+}
+const notMet = (checks = []) => checks.filter((c) => c.status !== 'pass').map((c) => (c.status === 'na' ? c.missing || c.label : c.label)).join(' · ');
 
 function PromotionPanel({ me, viewAs, showToast, onChanged, onOpenMine }) {
   const [el, setEl] = useState(null);
@@ -166,35 +185,14 @@ function PromotionPanel({ me, viewAs, showToast, onChanged, onOpenMine }) {
         </div>
       )}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="px-3 py-2 rounded-xl bg-slate-100 border border-slate-200">
-            <div className="text-[10px] font-bold text-slate-500 uppercase">Current role</div>
-            <div className="font-extrabold text-slate-900">{el.current.label}</div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="font-extrabold text-slate-900">Promotion eligibility</div>
+            <div className="text-xs text-slate-500">Based only on your time of service at ThoughtFlows and your monthly target achievement. Both must be met.</div>
           </div>
-          <ArrowRight className="w-5 h-5 text-slate-400" />
-          <div className={`px-3 py-2 rounded-xl border ${el.next ? 'bg-indigo-50 border-indigo-200' : 'bg-slate-50 border-slate-200'}`}>
-            <div className="text-[10px] font-bold text-indigo-600 uppercase">Next role</div>
-            <div className="font-extrabold text-indigo-900">{el.next ? el.next.label : 'Top of the HR ladder'}</div>
-          </div>
-          <div className="text-xs text-slate-500 ml-auto">{el.joinedOn ? `Joined ${prettyDate(el.joinedOn)} · ${el.tenureMonths} month${el.tenureMonths === 1 ? '' : 's'}` : 'Add your date of joining in Profile (navbar)'}</div>
+          <div className="text-xs text-slate-500">{el.joinedOn ? `Joined ${prettyDate(el.joinedOn)}` : 'Date of joining not on record'}{el.last ? ` · last promotion ${prettyDate(String(el.last.at || '').slice(0, 10))}` : ''}</div>
         </div>
-
-        {el.next && (
-          <>
-            <div className="mt-4 text-xs font-extrabold text-slate-800 uppercase tracking-wider">Promotion criteria for {el.next.label}</div>
-            <div className="mt-2 divide-y divide-slate-100 border border-slate-100 rounded-xl">
-              {(el.checks || []).map((c) => (
-                <div key={c.key} className="flex items-center gap-3 px-3 py-2.5 text-sm">
-                  {CHECK_ICON[c.status]}
-                  <span className="flex-1 text-slate-700">{c.label}</span>
-                  <span className={`font-bold ${c.status === 'fail' ? 'text-rose-600' : c.status === 'pass' ? 'text-emerald-700' : 'text-slate-400'}`}>{c.status === 'na' ? 'No data yet' : fmtVal(c.actual, c.unit)}</span>
-                  <span className="text-xs text-slate-400 w-24 text-right">need {fmtVal(c.need, c.unit)}</span>
-                </div>
-              ))}
-              {(el.checks || []).length === 0 && <div className="px-3 py-2.5 text-sm text-slate-500">No criteria set — you can apply.</div>}
-            </div>
-          </>
-        )}
+        <div className="mt-3"><EligibilityChecks checks={el.checks} /></div>
 
         {el.advantage?.fastTrack && (
           <div className="mt-4 p-3 rounded-xl bg-amber-50 border border-amber-300 text-sm text-amber-900 font-semibold">
@@ -236,17 +234,17 @@ function PromotionPanel({ me, viewAs, showToast, onChanged, onOpenMine }) {
         <div className="mt-4">
           {el.openApplication ? (
             <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-sm text-sky-900 flex flex-wrap items-center justify-between gap-2">
-              <span>Your application for <b>{el.openApplication.role}</b> is in progress.</span>
-              <button type="button" onClick={onOpenMine} className="px-3 py-1 rounded-lg bg-white border border-sky-200 text-xs font-bold text-sky-800 cursor-pointer">View application</button>
+              <span>Your promotion request is with Management ({STATUS[el.openApplication.status]?.label || el.openApplication.status}).</span>
+              <button type="button" onClick={onOpenMine} className="px-3 py-1 rounded-lg bg-white border border-sky-200 text-xs font-bold text-sky-800 cursor-pointer">View request</button>
             </div>
-          ) : !el.next ? null : el.eligible ? (
+          ) : el.eligible ? (
             <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-sm text-emerald-900 font-semibold">{viewing ? `${el.viewing.name} is` : 'You are'} eligible to apply for promotion to {el.next.label}.</span>
-              {!viewing && <button type="button" onClick={() => setApplying(true)} className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold flex items-center gap-1.5 cursor-pointer"><Send className="w-4 h-4" />Apply for {el.next.label}</button>}
+              <span className="text-sm text-emerald-900 font-semibold">{viewing ? `${el.viewing.name} is` : 'You are'} eligible to apply for promotion.</span>
+              {!viewing && <button type="button" onClick={() => setApplying(true)} className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold flex items-center gap-1.5 cursor-pointer"><Send className="w-4 h-4" />Apply for promotion</button>}
             </div>
           ) : (
             <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-sm text-rose-900"><b>Not eligible yet.</b> Improve: {failing.map((c) => c.label.replace(/ \(.*\)$/, '')).join(', ')}.</span>
+              <span className="text-sm text-rose-900"><b>Not eligible yet.</b> {notMet(el.checks)}.</span>
               <button type="button" disabled className="px-4 py-2 rounded-xl bg-slate-300 text-slate-600 text-sm font-bold flex items-center gap-1.5 cursor-not-allowed"><Lock className="w-4 h-4" />Apply</button>
             </div>
           )}
@@ -254,7 +252,7 @@ function PromotionPanel({ me, viewAs, showToast, onChanged, onOpenMine }) {
       </div>
       {applying && (
         <IjpApplyForm el={el} me={me} onClose={() => setApplying(false)}
-          onSaved={() => { setApplying(false); load(); onChanged(); showToast('✓ Promotion application sent to the Department Head'); }} />
+          onSaved={() => { setApplying(false); load(); onChanged(); showToast('✓ Promotion request sent to Management'); }} />
       )}
     </div>
   );
@@ -262,7 +260,6 @@ function PromotionPanel({ me, viewAs, showToast, onChanged, onOpenMine }) {
 
 function IjpApplyForm({ el, me, onClose, onSaved }) {
   const [f, setF] = useState({
-    designation: el.designation || me.role || '', joiningDate: el.joinedOn || '', experience: el.tenureMonths !== null && el.tenureMonths !== undefined ? `${el.tenureMonths} months` : '',
     reportingTo: '', notes: '', achievements: '', responsibilities: ''
   });
   const [busy, setBusy] = useState(false);
@@ -273,75 +270,75 @@ function IjpApplyForm({ el, me, onClose, onSaved }) {
     try {
       await createHrPortalRequest({
         kind: 'ijp',
-        currentDetails: { designation: f.designation, joiningDate: f.joiningDate, experience: f.experience, reportingTo: f.reportingTo, notes: f.notes },
+        currentDetails: { reportingTo: f.reportingTo, notes: f.notes },
         achievements: f.achievements, responsibilities: f.responsibilities
       });
       onSaved();
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
   return (
-    <Modal title={`Apply for promotion: ${el.current.label} → ${el.next.label}`} onClose={onClose} wide>
-      <div className="text-xs font-extrabold text-slate-800 uppercase tracking-wider">Current details</div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <Field label="Current designation" required><input className={inputCls} value={f.designation} onChange={set('designation')} /></Field>
-        <Field label="Joining date"><input type="date" className={inputCls} value={f.joiningDate} onChange={set('joiningDate')} /></Field>
-        <Field label="Experience with ThoughtFlows"><input className={inputCls} value={f.experience} onChange={set('experience')} /></Field>
-        <Field label="Reporting to"><input className={inputCls} value={f.reportingTo} onChange={set('reportingTo')} /></Field>
+    <Modal title="Apply for promotion" onClose={onClose} wide>
+      <div className="text-xs font-extrabold text-slate-800 uppercase tracking-wider">Your details (from records)</div>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+        <Info k="Current designation" v={el.designation || me.role} />
+        <Info k="Date of joining" v={el.joinedOn ? prettyDate(el.joinedOn) : ''} />
+        <Info k="Target achieved (last 3 months)" v={el.performance?.targetPct != null ? `${el.performance.targetPct}%` : ''} />
       </div>
+      <Field label="Reporting to"><input className={inputCls} value={f.reportingTo} onChange={set('reportingTo')} /></Field>
       <Field label="Anything else about your current role"><textarea rows={2} className={inputCls} value={f.notes} onChange={set('notes')} /></Field>
       <Field label="Achievements" required hint="Admissions, targets met, awards — anything you are proud of"><textarea rows={4} className={inputCls} value={f.achievements} onChange={set('achievements')} /></Field>
       <Field label="Current roles & responsibilities" required><textarea rows={4} className={inputCls} value={f.responsibilities} onChange={set('responsibilities')} /></Field>
-      <p className="text-[11px] text-slate-500">Your monthly target completion is attached automatically. The application goes to the HR Department Head.</p>
+      <p className="text-[11px] text-slate-500">Your service time and monthly target achievement are attached automatically. Management reviews your performance and decides; you will see the decision here and get a notification.</p>
       <ErrorBox msg={err} />
       <div className="flex justify-end gap-2 pt-1">
         <button type="button" onClick={onClose} className={btnGhost}>Cancel</button>
-        <button type="button" disabled={busy} onClick={submit} className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold disabled:opacity-60 flex items-center gap-1.5 cursor-pointer"><Send className="w-3.5 h-3.5" />{busy ? 'Submitting…' : 'Submit application'}</button>
+        <button type="button" disabled={busy} onClick={submit} className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold disabled:opacity-60 flex items-center gap-1.5 cursor-pointer"><Send className="w-3.5 h-3.5" />{busy ? 'Submitting…' : 'Submit promotion request'}</button>
       </div>
     </Modal>
   );
 }
 
-// Department Head / Management: what each promotion needs (0 = not checked)
+// Management: eligibility rules for promotion and increment. Both rules always
+// apply (minimum 1) — an employee must meet both to apply.
 const CRITERIA_FIELDS = [
-  ['minTenureMonths', 'Min. months (with ThoughtFlows · for increment: since last increment)'],
-  ['minTargetPct', 'Min. % of monthly target completed (last 3 months)']
+  ['minTenureMonths', 'Months of service required', 'at ThoughtFlows · or since the last approved one'],
+  ['minTargetPct', 'Target achieved — min. %', 'average of the last 3 months']
 ];
 function CriteriaEditor({ showToast }) {
-  const [data, setData] = useState(null);
   const [policy, setPolicy] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  useEffect(() => { getIjpPolicy().then((r) => { setData(r); setPolicy(r.policy); }).catch((e) => setErr(errMsg(e))); }, []);
+  useEffect(() => { getIjpPolicy().then((r) => setPolicy(r.policy)).catch((e) => setErr(errMsg(e))); }, []);
   if (err && !policy) return <ErrorBox msg={err} />;
   if (!policy) return <Loading />;
-  const targets = [...(data.ladder || []).slice(1), { key: 'increment', label: 'Salary increment' }];
-  const set = (role, k) => (e) => setPolicy({ ...policy, [role]: { ...policy[role], [k]: e.target.value } });
+  const rows = [{ key: 'promotion', label: 'Promotion (IJP)' }, { key: 'increment', label: 'Salary increment' }];
+  const set = (row, k) => (e) => setPolicy({ ...policy, [row]: { ...policy[row], [k]: e.target.value } });
   const save = async () => {
     setBusy(true); setErr('');
-    try { const r = await saveIjpPolicy(policy); setPolicy(r.policy); showToast('✓ Promotion criteria saved'); } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+    try { const r = await saveIjpPolicy(policy); setPolicy(r.policy); showToast('✓ Eligibility criteria saved'); } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
   return (
     <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3">
       <div className="flex items-center gap-2">
         <Settings2 className="w-4 h-4 text-indigo-600" />
-        <div className="font-extrabold text-slate-900">Promotion &amp; increment criteria</div>
+        <div className="font-extrabold text-slate-900">Promotion &amp; increment eligibility</div>
       </div>
-      <p className="text-xs text-slate-500">Targets come from Monthly Tasks — set by each HR's Branch Head or Department Head (e.g. a daily target of 60 calls OR 5 admissions OR 40 calls + 2 admissions). Completing the target counts as 100%; otherwise the actual % is compared with the minimum below. HR staff can apply for the next role only when they meet every rule below. Set a value to 0 to skip that rule. A rule with no data yet (no joining date, no targets set) does not block.</p>
+      <p className="text-xs text-slate-500">An employee can apply only when they meet <b>both</b> rules: the time of service at ThoughtFlows (counted from the date of joining, or from their last approved promotion / increment) <b>and</b> the average monthly target achievement over the last 3 months (targets set by their head in Monthly Tasks). If the joining date or targets are not on record, they cannot apply. No promotion roles are set here — Management decides the role when approving.</p>
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="text-left text-[11px] uppercase text-slate-500">
-              <th className="py-2 pr-3">Promotion to</th>
-              {CRITERIA_FIELDS.map(([k, l]) => <th key={k} className="py-2 px-2 font-bold">{l}</th>)}
-              <th className="py-2 px-2 font-bold">Max raise % (increment)</th>
+              <th className="py-2 pr-3">For</th>
+              {CRITERIA_FIELDS.map(([k, l, h]) => <th key={k} className="py-2 px-2 font-bold">{l}<div className="normal-case font-normal text-slate-400">{h}</div></th>)}
+              <th className="py-2 px-2 font-bold">Max raise %</th>
             </tr>
           </thead>
           <tbody>
-            {targets.map((t) => (
+            {rows.map((t) => (
               <tr key={t.key} className="border-t border-slate-100">
                 <td className="py-2 pr-3 font-bold text-slate-800 whitespace-nowrap">{t.label}</td>
                 {CRITERIA_FIELDS.map(([k]) => (
-                  <td key={k} className="py-2 px-2"><input type="number" min={0} step={k === 'minCallScore' ? 0.5 : 1} className={`${inputCls} w-24`} value={policy[t.key]?.[k] ?? 0} onChange={set(t.key, k)} /></td>
+                  <td key={k} className="py-2 px-2"><input type="number" min={1} max={k === 'minTargetPct' ? 100 : 240} className={`${inputCls} w-24`} value={policy[t.key]?.[k] ?? ''} onChange={set(t.key, k)} /></td>
                 ))}
                 <td className="py-2 px-2">{t.key === 'increment'
                   ? <input type="number" min={0} className={`${inputCls} w-24`} value={policy.increment?.maxRaisePct ?? 30} onChange={set('increment', 'maxRaisePct')} />
@@ -450,7 +447,7 @@ function ApplyChooser({ kind, onPick, me, viewAs, showToast, onChanged, onOpenMi
     <div className="space-y-3">
       <div className="text-sm font-bold text-slate-700">What would you like to apply for?</div>
       <div className="flex flex-wrap gap-3">
-        {choice('promotion', Briefcase, 'Promotion (IJP)', 'Move up to the next role — based on your performance', 'text-indigo-700 bg-indigo-50 border-indigo-200')}
+        {choice('promotion', Briefcase, 'Promotion (IJP)', 'Ask Management to consider you for promotion', 'text-indigo-700 bg-indigo-50 border-indigo-200')}
         {choice('increment', TrendingUp, 'Salary increment', 'Ask for a raise in your monthly salary', 'text-emerald-700 bg-emerald-50 border-emerald-200')}
       </div>
       {kind === 'promotion' && <PromotionPanel me={me} viewAs={viewAs} showToast={showToast} onChanged={onChanged} onOpenMine={onOpenMine} />}
@@ -474,18 +471,8 @@ function ApplyChooser({ kind, onPick, me, viewAs, showToast, onChanged, onOpenMi
                 ⭐ Above target — you achieved {inc.performance?.targetPct}% of your targets, so the time requirement is halved.
               </div>
             )}
-            <div className="text-xs font-extrabold text-slate-800 uppercase tracking-wider">Increment criteria</div>
-            <div className="divide-y divide-slate-100 border border-slate-100 rounded-xl">
-              {(inc.checks || []).map((c) => (
-                <div key={c.key} className="flex items-center gap-3 px-3 py-2.5 text-sm">
-                  {CHECK_ICON[c.status]}
-                  <span className="flex-1 text-slate-700">{c.label}</span>
-                  <span className={`font-bold ${c.status === 'fail' ? 'text-rose-600' : c.status === 'pass' ? 'text-emerald-700' : 'text-slate-400'}`}>{c.status === 'na' ? 'No data yet' : fmtVal(c.actual, c.unit)}</span>
-                  <span className="text-xs text-slate-400 w-24 text-right">need {fmtVal(c.need, c.unit)}</span>
-                </div>
-              ))}
-              {(inc.checks || []).length === 0 && <div className="px-3 py-2.5 text-sm text-slate-500">No criteria set — you can apply.</div>}
-            </div>
+            <div className="text-xs font-extrabold text-slate-800 uppercase tracking-wider">Increment eligibility — both must be met</div>
+            <EligibilityChecks checks={inc.checks} />
             {inc.openRequest ? (
               <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-sm text-sky-900 flex flex-wrap items-center justify-between gap-2">
                 <span>An increment request is already in progress ({STATUS[inc.openRequest.status]?.label || inc.openRequest.status}).</span>
@@ -498,7 +485,7 @@ function ApplyChooser({ kind, onPick, me, viewAs, showToast, onChanged, onOpenMi
               </div>
             ) : (
               <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-sm text-rose-900"><b>Not eligible yet.</b> Improve: {(inc.checks || []).filter((c) => c.status === 'fail').map((c) => c.label.replace(/ \(.*\)$/, '')).join(', ')}.</span>
+                <span className="text-sm text-rose-900"><b>Not eligible yet.</b> {notMet(inc.checks)}.</span>
                 <button type="button" disabled className="px-4 py-2 rounded-xl bg-slate-300 text-slate-600 text-sm font-bold flex items-center gap-1.5 cursor-not-allowed"><Lock className="w-4 h-4" />Apply</button>
               </div>
             )}
@@ -579,7 +566,7 @@ function ReviewList({ kind, me, showToast, onChanged }) {
 // Buttons for a request waiting on this reviewer: [action, label, tone]
 function actionsFor(r, me) {
   if (r.kind === 'grievance') return [...(r.status === 'open' ? [['review', 'Mark under review', 'sky']] : []), ['resolve', 'Resolve', 'emerald'], ['close', 'Close', 'slate']];
-  if (r.kind === 'ijp') return [...(r.status !== 'shortlisted' ? [['shortlist', 'Shortlist', 'sky']] : []), ['select', 'Select', 'emerald'], ['reject', 'Reject', 'rose']];
+  if (r.kind === 'ijp') return [...(r.status !== 'shortlisted' ? [['review', 'Mark under review', 'sky']] : []), ['approve', 'Approve promotion', 'emerald'], ['reject', 'Reject', 'rose']];
   return [['approve', 'Approve', 'emerald'], ['reject', 'Reject', 'rose']];
 }
 
@@ -587,13 +574,13 @@ function DecisionModal({ acting, me, onClose, onDone }) {
   const { r, action } = acting;
   // The HR head's approval of an increment records the approved salary and month
   const finalIncrement = r.kind === 'increment' && action === 'approve' && me.isFinal;
-  const noteRequired = r.kind === 'grievance' && (action === 'resolve' || action === 'close');
+  const noteRequired = (r.kind === 'grievance' && (action === 'resolve' || action === 'close')) || (r.kind === 'ijp' && (action === 'approve' || action === 'reject'));
   const [note, setNote] = useState('');
   const [amount, setAmount] = useState(r.requestedSalary || '');
   const [from, setFrom] = useState(monthNow());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const label = { approve: 'Approve', reject: 'Reject', shortlist: 'Shortlist', select: 'Select', review: 'Mark under review', resolve: 'Resolve', close: 'Close' }[action];
+  const label = { approve: r.kind === 'ijp' ? 'Approve promotion' : 'Approve', reject: 'Reject', shortlist: 'Shortlist', select: 'Select', review: 'Mark under review', resolve: 'Resolve', close: 'Close' }[action];
   const submit = async () => {
     setBusy(true); setErr('');
     try {
@@ -613,7 +600,10 @@ function DecisionModal({ acting, me, onClose, onDone }) {
           <Field label="Effective from" required><input type="month" className={inputCls} value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
         </div>
       )}
-      <Field label={noteRequired ? 'Response to the employee' : 'Note (optional)'} required={noteRequired}>
+      {r.kind === 'ijp' && (action === 'approve' || action === 'reject') && (
+        <p className="text-xs text-slate-600">The employee sees this note in the portal and gets a notification.{action === 'approve' ? ' Mention the new role / designation and when it starts.' : ' Explain the reason and what to work on.'}</p>
+      )}
+      <Field label={noteRequired ? 'Message to the employee' : 'Note (optional)'} required={noteRequired}>
         <textarea rows={4} className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} />
       </Field>
       {finalIncrement && <p className="text-[11px] text-slate-500">This records the decision. Update the employee's salary in Payroll from the effective month.</p>}
@@ -628,7 +618,7 @@ function DecisionModal({ acting, me, onClose, onDone }) {
 
 function Empty({ kind, mine }) {
   const text = mine
-    ? { ijp: 'No promotion applications yet. Check "My promotion" to see if you are eligible.', grievance: 'No grievances raised.', increment: 'No increment requests yet.', growth: 'No promotion or increment requests yet. Use "Apply" to start one.' }[kind]
+    ? { ijp: 'No promotion requests yet. Check "My promotion" to see if you are eligible.', grievance: 'No grievances raised.', increment: 'No increment requests yet.', growth: 'No promotion or increment requests yet. Use "Apply" to start one.' }[kind]
     : 'Nothing here.';
   return <div className="p-10 bg-white rounded-2xl border border-slate-200 text-center text-slate-500 text-sm"><Inbox className="w-8 h-8 mx-auto mb-2 text-slate-300" />{text}</div>;
 }
@@ -640,7 +630,7 @@ const Block = ({ k, v }) => (v ? <div><div className="text-[11px] font-bold text
 function RequestCard({ r, showOwner, actions = [], onAct, onWithdraw }) {
   const [open, setOpen] = useState(false);
   const salaryHidden = r.kind === 'increment' && r.requestedSalary === null; // Team Leads don't see salary figures
-  const title = r.kind === 'ijp' ? (r.targetRoleLabel ? `Promotion: ${r.currentRoleLabel || '—'} → ${r.targetRoleLabel}` : r.postingTitle) : r.kind === 'grievance' ? r.subject : salaryHidden ? 'Salary increment request' : `Increment to ${rupees(r.requestedSalary)}`;
+  const title = r.kind === 'ijp' ? 'Promotion request' : r.kind === 'grievance' ? r.subject : salaryHidden ? 'Salary increment request' : `Increment to ${rupees(r.requestedSalary)}`;
   const pct = r.currentSalary && r.requestedSalary ? Math.round(((r.requestedSalary - r.currentSalary) / r.currentSalary) * 1000) / 10 : null;
   const sub = r.kind === 'grievance'
     ? `${r.category}${r.priority ? ` · ${r.priority} priority` : ''}`
@@ -680,8 +670,16 @@ function RequestCard({ r, showOwner, actions = [], onAct, onWithdraw }) {
                     </div>
                   )}
                   <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-700">
-                    {(r.performance.checks || []).map((c) => <span key={c.key} className="flex items-center gap-1">{CHECK_ICON[c.status]}{c.label.replace(/ \(.*\)$/, '')}: <b>{c.status === 'na' ? 'no data' : fmtVal(c.actual, c.unit)}</b> (need {fmtVal(c.need, c.unit)})</span>)}
+                    {(r.performance.checks || []).map((c) => <span key={c.key} className="flex items-center gap-1">{CHECK_ICON[c.status]}{c.label.replace(/ \(.*\)$/, '')}: <b>{c.status === 'na' ? 'not on record' : fmtVal(c.actual, c.unit)}</b> (need {fmtVal(c.need, c.unit)})</span>)}
                   </div>
+                </div>
+              )}
+              {['approved', 'selected', 'rejected'].includes(r.status) && r.hrDecision && (
+                <div className={`p-3 rounded-xl border ${r.status === 'rejected' ? 'bg-rose-50 border-rose-200' : 'bg-emerald-50 border-emerald-200'}`}>
+                  <div className={`text-[11px] font-bold uppercase ${r.status === 'rejected' ? 'text-rose-800' : 'text-emerald-800'}`}>
+                    Management's decision · {r.status === 'rejected' ? 'Rejected' : 'Approved'} by {r.hrDecision.by}{r.hrDecision.at ? ` · ${when(r.hrDecision.at)}` : ''}
+                  </div>
+                  {r.hrDecision.note && <p className="text-sm text-slate-800 whitespace-pre-line mt-1">{r.hrDecision.note}</p>}
                 </div>
               )}
               <Block k="About current role" v={r.currentDetails?.notes} />
@@ -714,7 +712,7 @@ function RequestCard({ r, showOwner, actions = [], onAct, onWithdraw }) {
                 <div className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-100 space-y-1.5">
                   <div className="text-[11px] font-bold text-emerald-800 uppercase">Performance when applied</div>
                   <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-700">
-                    {r.performance.checks.map((c) => <span key={c.key} className="flex items-center gap-1">{CHECK_ICON[c.status]}{c.label.replace(/ \(.*\)$/, '')}: <b>{c.status === 'na' ? 'no data' : fmtVal(c.actual, c.unit)}</b> (need {fmtVal(c.need, c.unit)})</span>)}
+                    {r.performance.checks.map((c) => <span key={c.key} className="flex items-center gap-1">{CHECK_ICON[c.status]}{c.label.replace(/ \(.*\)$/, '')}: <b>{c.status === 'na' ? 'not on record' : fmtVal(c.actual, c.unit)}</b> (need {fmtVal(c.need, c.unit)})</span>)}
                   </div>
                 </div>
               )}

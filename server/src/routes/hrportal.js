@@ -8,13 +8,18 @@ import User from '../models/User.js';
 // ============================================================================
 // HR PORTAL — for every HR desk login (HR, Team Lead, Branch Head, Business
 // Lead, Department Head) and Admin / Leadership:
-//   • IJP (Internal Job Posting) = promotion to the next role on the HR ladder
-//     (HR Executive → HR Team Lead → Branch Head → Business Lead → Department
-//     Head). The Apply button opens only when the person meets the promotion
-//     criteria for that role (time in company + monthly target completion —
-//     targets set by their head in Monthly Tasks) — set by the Department Head. They apply with
-//     current details, achievements and roles & responsibilities; the
-//     Department Head shortlists → selects / rejects.
+//   • IJP (Internal Job Promotion) = a promotion request. No role ladder and no
+//     target role / designation is shown or asked for: the employee only asks to
+//     be considered for promotion. Management decides the new role themselves.
+//   • Promotion and salary increment use the SAME eligibility rule, and BOTH
+//     parts must be met — missing data counts as not met:
+//       1. required time of service at ThoughtFlows (from the date of joining, or
+//          from the last approved promotion / increment), and
+//       2. average monthly target achievement over the last 3 full months
+//          (targets set by their head in Monthly Tasks).
+//     Only eligible employees can submit. Management (HR Department Head +
+//     Admin / Leadership) reviews, then approves or rejects; the employee sees
+//     the decision and its note in the portal and gets a notification.
 //   • Grievance: raising an issue → Department Head resolves / closes.
 //   • Increments: applying for a salary increment → Department Head approves
 //     (with the approved salary and effective month) / rejects.
@@ -39,39 +44,24 @@ const OPEN_STATUS = {
 };
 const GRIEVANCE_CATEGORIES = ['Work & workload', 'Reporting head / team', 'Salary & payroll', 'Attendance & leave', 'Workplace & facilities', 'Policy', 'Harassment / misconduct', 'Other'];
 
-// HR promotion ladder (by role name)
-const LADDER = [
-  { key: 'executive', label: 'HR Executive' },
-  { key: 'tl', label: 'HR Team Lead', rx: /\btl\b|team\s*lead/i },
-  { key: 'branch_head', label: 'Branch Head', rx: /branch\s*(head|manager)|branch\s*hr\s*head|\bbm\b/i },
-  { key: 'business_lead', label: 'Business Lead', rx: /business\s*(lead|head)/i },
-  { key: 'dept_head', label: 'Department Head', rx: /dept\.?\s*head|department\s*head|head\s+of\s+hr|\bhod\b/i }
-];
-const levelOf = (role = '') => {
-  for (let i = LADDER.length - 1; i > 0; i--) if (LADDER[i].rx.test(role)) return i;
-  return 0;
-};
-// Promotion criteria per target role; 0 = not checked
+// Eligibility rules (editable by Management): promotion and increment each have
+//   minTenureMonths  required months of service (since joining / last approval)
+//   minTargetPct     required average % of monthly target achieved (last 3 months)
+// Both must be at least 1 — a rule can't be switched off.
 const IJP_POLICY_KEY = 'ijp_policy';
-// Above-target advantage: achieving at least this % of the head-set targets
-// (last 3 months) halves the time-with-ThoughtFlows requirement. 0 = off.
-const DEFAULT_FAST_TRACK = { pct: 120 };
 const DEFAULT_IJP_POLICY = {
-  tl: { minTenureMonths: 6, minAvgAdmissions: 8, minTargetPct: 80, minCallScore: 6 },
-  branch_head: { minTenureMonths: 12, minAvgAdmissions: 12, minTargetPct: 90, minCallScore: 6.5 },
-  business_lead: { minTenureMonths: 18, minAvgAdmissions: 15, minTargetPct: 100, minCallScore: 7 },
-  dept_head: { minTenureMonths: 24, minAvgAdmissions: 15, minTargetPct: 100, minCallScore: 7 },
-  // Salary increment: months since joining / since the last approved increment,
-  // the same performance rules, and the largest raise one request may ask for
-  increment: { minTenureMonths: 12, minAvgAdmissions: 5, minTargetPct: 90, minCallScore: 6, maxRaisePct: 30 }
+  promotion: { minTenureMonths: 12, minTargetPct: 90 },
+  increment: { minTenureMonths: 12, minTargetPct: 90, maxRaisePct: 30 }
 };
-const CRITERIA = ['minTenureMonths', 'minAvgAdmissions', 'minTargetPct', 'minCallScore'];
+const CRITERIA = ['minTenureMonths', 'minTargetPct'];
 async function loadIjpPolicy() {
   const doc = await AppSetting.findOne({ key: IJP_POLICY_KEY }).lean();
   const v = doc?.value || {};
   const out = {};
-  for (const k of Object.keys(DEFAULT_IJP_POLICY)) out[k] = { ...DEFAULT_IJP_POLICY[k], ...(v[k] || {}) };
-  out.fastTrack = { ...DEFAULT_FAST_TRACK, ...(v.fastTrack || {}) };
+  for (const k of Object.keys(DEFAULT_IJP_POLICY)) {
+    out[k] = { ...DEFAULT_IJP_POLICY[k] };
+    for (const c of [...CRITERIA, 'maxRaisePct']) if (Number(v[k]?.[c]) > 0 && c in out[k]) out[k][c] = Number(v[k][c]);
+  }
   return out;
 }
 const monthsBetween = (fromDate, to = new Date()) => {
@@ -95,7 +85,8 @@ export function registerHrPortalRoutes(router, { me, notify, isOrg, DEPT_LABEL, 
       employeeName: r.employeeName, email: r.email, department: r.department, deptLabel: DEPT_LABEL[r.department] || r.department,
       role: r.role, branch: r.branch, createdAt: r.createdAt, updatedAt: r.updatedAt,
       postingId: r.postingId, postingTitle: r.postingTitle, currentDetails: r.currentDetails || {},
-      currentRoleLabel: r.currentRoleLabel, targetRole: r.targetRole, targetRoleLabel: r.targetRoleLabel, performance: r.performance || null,
+      // No target role is ever shown for a promotion request
+      currentRoleLabel: r.currentRoleLabel, performance: r.performance || null,
       achievements: r.achievements, responsibilities: r.responsibilities,
       category: r.category, subject: r.subject, description: r.description, priority: r.priority, response: r.response,
       currentSalary: r.currentSalary, requestedSalary: r.requestedSalary, justification: r.justification,
@@ -111,7 +102,7 @@ export function registerHrPortalRoutes(router, { me, notify, isOrg, DEPT_LABEL, 
     if (!r) throw httpErr(404, 'Request not found');
     return r;
   };
-  const kindLabel = { ijp: 'Promotion (IJP) application', grievance: 'Grievance', increment: 'Increment request' };
+  const kindLabel = { ijp: 'Promotion request', grievance: 'Grievance', increment: 'Increment request' };
 
   // Who am I here: what I may do + my current salary for the increment form
   router.get('/hr-portal/me', async (req, res) => {
@@ -141,80 +132,63 @@ export function registerHrPortalRoutes(router, { me, notify, isOrg, DEPT_LABEL, 
     return ['open', 'in_review', 'pending_head', 'pending_hr', 'shortlisted'].includes(r.status);
   }
 
-  // ---- IJP: promotion eligibility ----
-  async function eligibilityFor(m) {
-    const level = levelOf(m.role);
-    const current = LADDER[level];
-    const next = LADDER[level + 1] || null;
-    const [sal, user, policy] = await Promise.all([
-      SalaryStructure.findOne({ email: m.email }).select('joiningDate designation').lean(),
-      User.findOne({ email: m.email }).select('createdAt profile.dateOfJoining').lean(),
-      loadIjpPolicy()
-    ]);
-    // Date of joining: what the employee entered in My Profile, else Payroll's, else when the login was made
-    const joinedOn = user?.profile?.dateOfJoining || sal?.joiningDate || user?.createdAt || null;
-    const tenureMonths = joinedOn ? monthsBetween(joinedOn) : null;
-    const perf = hrPerformanceFor ? await hrPerformanceFor({ name: m.name, branch: m.branch, months: 3 }).catch(() => null) : null;
-    // Beating the head-set targets is an advantage: the tenure rule is halved
-    const fastPct = Number(policy.fastTrack?.pct) || 0;
-    const fastTrack = false; // achievement is capped at 100% — no above-target advantage
-    const rules = next ? policy[next.key] : null;
-    const checks = [];
-    if (rules) {
-      const add = (key, label, actual, need, unit = '') => {
-        if (!(Number(need) > 0)) return;
-        const status = actual === null || actual === undefined ? 'na' : actual >= need ? 'pass' : 'fail';
-        checks.push({ key, label, actual, need, unit, status });
-      };
-      const tenureNeed = fastTrack && rules.minTenureMonths ? Math.ceil(rules.minTenureMonths / 2) : rules.minTenureMonths;
-      add('minTenureMonths', fastTrack ? `Time with ThoughtFlows (halved — ${perf.targetPct}% of targets achieved)` : 'Time with ThoughtFlows', tenureMonths, tenureNeed, 'months');
-      add('minTargetPct', 'Monthly target completed — set by your head (last 3 months)', perf && perf.monthsWithTargets ? perf.targetPct : null, rules.minTargetPct, '%');
-    }
-    // A missing number (no joining date / no target set / under 5 scored calls) does not block
-    const eligible = Boolean(next) && checks.every((c) => c.status !== 'fail');
-    return {
-      current: { key: current.key, label: current.label }, next: next ? { key: next.key, label: next.label } : null,
-      joinedOn: joinedOn ? new Date(joinedOn).toISOString().slice(0, 10) : '', tenureMonths, performance: perf, checks, eligible,
-      designation: sal?.designation || m.role || current.label,
-      advantage: { fastTrack, pct: fastPct }
-    };
-  }
-
-  // Salary increment eligibility — same performance rules as promotion; time is
-  // counted from the last approved increment (else from joining)
-  async function incrementEligibilityFor(m) {
-    const [sal, user, policy, lastInc] = await Promise.all([
+  // ---- Eligibility (promotion and increment share it) ----
+  // kind: 'promotion' | 'increment'. Time is counted from the last approved request
+  // of the same kind, else from the date of joining.
+  async function serviceEligibility(m, kind) {
+    const reqKind = kind === 'promotion' ? 'ijp' : 'increment';
+    const [sal, user, policy, last] = await Promise.all([
       SalaryStructure.findOne({ email: m.email }).lean(),
       User.findOne({ email: m.email }).select('createdAt profile.dateOfJoining').lean(),
       loadIjpPolicy(),
-      HrPortalRequest.findOne({ kind: 'increment', email: m.email, status: 'approved' }).sort({ updatedAt: -1 }).select('effectiveFrom approvedSalary hrDecision updatedAt').lean()
+      HrPortalRequest.findOne({ kind: reqKind, email: m.email, status: { $in: ['approved', 'selected'] } })
+        .sort({ updatedAt: -1 }).select('effectiveFrom approvedSalary hrDecision updatedAt').lean()
     ]);
-    const joinedOn = user?.profile?.dateOfJoining || sal?.joiningDate || user?.createdAt || null;
-    const lastOn = lastInc ? (lastInc.effectiveFrom ? `${lastInc.effectiveFrom}-01` : (lastInc.hrDecision?.at || lastInc.updatedAt)) : null;
+    // Date of joining: what the employee entered in My Profile, else Payroll's
+    // (the login creation date is NOT used — it is not a joining date)
+    const joinedOn = user?.profile?.dateOfJoining || sal?.joiningDate || null;
+    const lastOn = last ? (last.effectiveFrom ? `${last.effectiveFrom}-01` : (last.hrDecision?.at || last.updatedAt)) : null;
     const since = lastOn || joinedOn;
     const months = since ? monthsBetween(since) : null;
     const perf = hrPerformanceFor ? await hrPerformanceFor({ name: m.name, branch: m.branch, months: 3 }).catch(() => null) : null;
-    const fastPct = Number(policy.fastTrack?.pct) || 0;
-    const fastTrack = false; // achievement is capped at 100% — no above-target advantage
-    const rules = policy.increment || DEFAULT_IJP_POLICY.increment;
-    const checks = [];
-    const add = (key, label, actual, need, unit = '') => {
-      if (!(Number(need) > 0)) return;
-      const status = actual === null || actual === undefined ? 'na' : actual >= need ? 'pass' : 'fail';
-      checks.push({ key, label, actual, need, unit, status });
-    };
-    const tenureNeed = fastTrack && rules.minTenureMonths ? Math.ceil(rules.minTenureMonths / 2) : rules.minTenureMonths;
-    const sinceLabel = lastOn ? 'Time since your last increment' : 'Time with ThoughtFlows';
-    add('minTenureMonths', fastTrack ? `${sinceLabel} (halved — ${perf.targetPct}% of targets achieved)` : sinceLabel, months, tenureNeed, 'months');
-    add('minTargetPct', 'Monthly target completed — set by your head (last 3 months)', perf && perf.monthsWithTargets ? perf.targetPct : null, rules.minTargetPct, '%');
+    const targetPct = perf && perf.monthsWithTargets ? perf.targetPct : null;
+    const rules = policy[kind];
+    const lastLabel = kind === 'promotion' ? 'Time since your last promotion' : 'Time since your last increment';
+    const checks = [
+      {
+        key: 'minTenureMonths',
+        label: lastOn ? lastLabel : 'Time of service at ThoughtFlows',
+        actual: months, need: rules.minTenureMonths, unit: 'months',
+        missing: 'Date of joining is not on record — add it in My Profile or ask HR to update Payroll'
+      },
+      {
+        key: 'minTargetPct',
+        label: 'Monthly target achieved — average of the last 3 months',
+        actual: targetPct, need: rules.minTargetPct, unit: '%',
+        missing: 'No monthly targets set by your head in the last 3 months'
+      }
+    ].map((c) => ({ ...c, status: c.actual === null || c.actual === undefined ? 'na' : c.actual >= c.need ? 'pass' : 'fail' }));
     return {
-      checks, eligible: checks.every((c) => c.status !== 'fail'), performance: perf, tenureMonths: months,
+      kind, checks,
+      // BOTH rules must be met; no data = not met
+      eligible: checks.every((c) => c.status === 'pass'),
+      performance: perf, tenureMonths: months,
       joinedOn: joinedOn ? new Date(joinedOn).toISOString().slice(0, 10) : '',
-      lastIncrement: lastInc ? { effectiveFrom: lastInc.effectiveFrom || '', approvedSalary: lastInc.approvedSalary || 0 } : null,
-      currentSalary: grossOf(sal), maxRaisePct: Number(rules.maxRaisePct) || 0,
-      advantage: { fastTrack, pct: fastPct }
+      designation: sal?.designation || m.role || '',
+      last: last ? { effectiveFrom: last.effectiveFrom || '', approvedSalary: last.approvedSalary || 0, at: last.hrDecision?.at || last.updatedAt } : null,
+      currentSalary: grossOf(sal),
+      maxRaisePct: kind === 'increment' ? Number(rules.maxRaisePct) || 0 : 0
     };
   }
+  const eligibilityFor = (m) => serviceEligibility(m, 'promotion');
+  const incrementEligibilityFor = async (m) => {
+    const el = await serviceEligibility(m, 'increment');
+    return { ...el, lastIncrement: el.last ? { effectiveFrom: el.last.effectiveFrom, approvedSalary: el.last.approvedSalary } : null };
+  };
+  // "Not eligible" message listing every rule not met
+  const notMetText = (el) => el.checks.filter((c) => c.status !== 'pass')
+    .map((c) => (c.status === 'na' ? c.missing : `${c.label}: ${c.actual}${c.unit === '%' ? '%' : ` ${c.unit}`} (need ${c.need}${c.unit === '%' ? '%' : ` ${c.unit}`})`))
+    .join('; ');
 
   // Whose eligibility to show: the signed-in person, or (HR Department Head / Admin)
   // the HR named in ?email= / ?name= — Admin "view dashboard"
@@ -260,19 +234,19 @@ export function registerHrPortalRoutes(router, { me, notify, isOrg, DEPT_LABEL, 
         m = { name: u.name || '', email: norm(u.email), role: u.role || '', department: u.department || '', branch: u.branch || '', id: String(u._id) };
         viewing = true;
       }
-      // Admin / Leadership are not on the HR promotion ladder
+      // Management themselves review promotion requests
       if (!viewing && isOrg(viewer) && !DEPT_HEAD_RX.test(viewer.role || '')) {
-        return res.json({ notApplicable: true, message: 'Promotion (IJP) is for HR staff. Open an HR\'s dashboard to see their eligibility, or review applications under "All requests".' });
+        return res.json({ notApplicable: true, message: 'Promotion requests are reviewed by Management. Open an HR\'s dashboard to see their eligibility, or review requests under "All requests".' });
       }
       const el = await eligibilityFor(m);
-      const open = await HrPortalRequest.findOne({ kind: 'ijp', email: m.email, status: { $in: OPEN_STATUS.ijp } }).select('targetRoleLabel postingTitle status').lean();
-      res.json({ ...el, viewing: viewing ? { name: m.name, role: m.role, branch: m.branch } : null, openApplication: open ? { id: String(open._id), role: open.targetRoleLabel || open.postingTitle, status: open.status } : null });
+      const open = await HrPortalRequest.findOne({ kind: 'ijp', email: m.email, status: { $in: OPEN_STATUS.ijp } }).select('status').lean();
+      res.json({ ...el, viewing: viewing ? { name: m.name, role: m.role, branch: m.branch } : null, openApplication: open ? { id: String(open._id), status: open.status } : null });
     } catch (e) { fail(res, e); }
   });
   router.get('/hr-portal/ijp/policy', async (req, res) => {
     try {
       await me(req);
-      res.json({ ladder: LADDER.map(({ key, label }) => ({ key, label })), policy: await loadIjpPolicy() });
+      res.json({ policy: await loadIjpPolicy() });
     } catch (e) { fail(res, e); }
   });
   router.put('/hr-portal/ijp/policy', async (req, res) => {
@@ -281,19 +255,17 @@ export function registerHrPortalRoutes(router, { me, notify, isOrg, DEPT_LABEL, 
       if (!isFinal(m)) throw httpErr(403, 'Only the HR Department Head or Management can change the promotion criteria.');
       const body = req.body?.policy || {};
       const clean = {};
-      const fp = Number(body?.fastTrack?.pct);
-      clean.fastTrack = { pct: Number.isFinite(fp) && fp >= 0 ? Math.min(500, Math.round(fp)) : DEFAULT_FAST_TRACK.pct };
       for (const k of Object.keys(DEFAULT_IJP_POLICY)) {
         clean[k] = {};
         for (const c of CRITERIA) {
-          const n = Number(body?.[k]?.[c]);
-          clean[k][c] = Number.isFinite(n) && n >= 0 ? Math.min(c === 'minTargetPct' ? 500 : 1000, Math.round(n * 10) / 10) : DEFAULT_IJP_POLICY[k][c];
-        }
-        if (k === 'increment') {
-          const mx = Number(body?.increment?.maxRaisePct);
-          clean.increment.maxRaisePct = Number.isFinite(mx) && mx >= 0 ? Math.min(500, Math.round(mx)) : DEFAULT_IJP_POLICY.increment.maxRaisePct;
+          const n = Math.round(Number(body?.[k]?.[c]));
+          // Both rules always apply: at least 1 month / 1%
+          if (!(n >= 1)) throw httpErr(400, `${k === 'promotion' ? 'Promotion' : 'Increment'}: ${c === 'minTenureMonths' ? 'months of service' : 'target %'} must be at least 1.`);
+          clean[k][c] = Math.min(c === 'minTargetPct' ? 100 : 240, n);
         }
       }
+      const mx = Number(body?.increment?.maxRaisePct);
+      clean.increment.maxRaisePct = Number.isFinite(mx) && mx >= 0 ? Math.min(500, Math.round(mx)) : DEFAULT_IJP_POLICY.increment.maxRaisePct;
       await AppSetting.findOneAndUpdate({ key: IJP_POLICY_KEY }, { key: IJP_POLICY_KEY, value: clean, updatedBy: m.name }, { upsert: true });
       res.json({ policy: clean });
     } catch (e) { fail(res, e); }
@@ -387,20 +359,18 @@ export function registerHrPortalRoutes(router, { me, notify, isOrg, DEPT_LABEL, 
         history: [{ by: m.name, byEmail: m.email, at: new Date(), action: 'submitted', note: '' }]
       };
       if (kind === 'ijp') {
-        // Promotion to the next role — only when the criteria are met
+        // Promotion request — only when BOTH service time and target achievement are met.
+        // No target role / designation: Management decides the new role.
         const el = await eligibilityFor(m);
-        if (!el.next) throw httpErr(400, 'You are already at the top of the HR ladder.');
-        if (!el.eligible) {
-          const miss = el.checks.filter((c) => c.status === 'fail').map((c) => `${c.label}: ${c.actual ?? '—'}${c.unit === '%' ? '%' : ''} (need ${c.need}${c.unit === '%' ? '%' : c.unit ? ` ${c.unit}` : ''})`);
-          throw httpErr(400, `Not eligible for ${el.next.label} yet — ${miss.join('; ')}`);
-        }
+        if (!el.eligible) throw httpErr(400, `Not eligible for promotion yet — ${notMetText(el)}`);
         const dup = await HrPortalRequest.findOne({ kind: 'ijp', email: m.email, status: { $in: OPEN_STATUS.ijp } }).lean();
-        if (dup) throw httpErr(409, 'You already have a promotion application in progress.');
+        if (dup) throw httpErr(409, 'You already have a promotion request in progress.');
         const cd = b.currentDetails || {};
         Object.assign(doc, {
-          currentRoleLabel: el.current.label, targetRole: el.next.key, targetRoleLabel: el.next.label, postingTitle: el.next.label,
+          currentRoleLabel: el.designation, targetRole: '', targetRoleLabel: '', postingTitle: 'Promotion request',
           performance: { ...el.performance, tenureMonths: el.tenureMonths, joinedOn: el.joinedOn, checks: el.checks },
-          currentDetails: { designation: txt(cd.designation, 120) || el.designation, joiningDate: txt(cd.joiningDate, 20) || el.joinedOn, experience: txt(cd.experience, 120), reportingTo: txt(cd.reportingTo, 120), notes: txt(cd.notes, 1000) },
+          // Designation and joining date come from the records (eligibility is based on them)
+          currentDetails: { designation: el.designation, joiningDate: el.joinedOn, experience: el.tenureMonths !== null ? `${el.tenureMonths} months` : '', reportingTo: txt(cd.reportingTo, 120), notes: txt(cd.notes, 1000) },
           achievements: txt(b.achievements, 4000), responsibilities: txt(b.responsibilities, 4000),
           status: 'pending_hr'
         });
@@ -420,10 +390,7 @@ export function registerHrPortalRoutes(router, { me, notify, isOrg, DEPT_LABEL, 
         if (open) throw httpErr(409, 'You already have an increment request in progress.');
         // Same kind of gate as promotion: performance rules must be met
         const incEl = await incrementEligibilityFor(m);
-        if (!incEl.eligible) {
-          const miss = incEl.checks.filter((c) => c.status === 'fail').map((c) => `${c.label}: ${c.actual ?? '—'}${c.unit === '%' ? '%' : ''} (need ${c.need}${c.unit === '%' ? '%' : c.unit ? ` ${c.unit}` : ''})`);
-          throw httpErr(400, `Not eligible for an increment yet — ${miss.join('; ')}`);
-        }
+        if (!incEl.eligible) throw httpErr(400, `Not eligible for an increment yet — ${notMetText(incEl)}`);
         doc.performance = { ...incEl.performance, tenureMonths: incEl.tenureMonths, joinedOn: incEl.joinedOn, checks: incEl.checks };
         const sal = await SalaryStructure.findOne({ email: m.email }).lean();
         const current = grossOf(sal) || money(b.currentSalary);
@@ -441,13 +408,21 @@ export function registerHrPortalRoutes(router, { me, notify, isOrg, DEPT_LABEL, 
         if (!doc.justification) throw httpErr(400, 'Tell us why you deserve the increment');
       }
       const r = await HrPortalRequest.create(doc);
+      if (kind !== 'grievance') {
+        notify({
+          audience: 'leadership', type: 'hr_portal',
+          title: `${kindLabel[kind]}: ${m.name}`,
+          message: `${m.name}${m.branch ? ` (${m.branch})` : ''} meets the eligibility rules and has asked for ${kind === 'ijp' ? 'a promotion' : 'a salary increment'}. Review it in HR Portal → All requests.`,
+          createdBy: m.name
+        });
+      }
       notify({
         audience: 'hr', type: 'hr_portal',
         title: `${kindLabel[kind]}: ${m.name}`,
         message: kind === 'grievance'
           ? `${doc.category} · ${doc.subject} — for the Department Head.`
           : kind === 'ijp'
-            ? `Applied for promotion: ${doc.currentRoleLabel} → ${doc.targetRoleLabel} — waiting for the Department Head.`
+            ? 'Promotion request — waiting for Management\'s review.'
             : 'Increment request — waiting for the Department Head.',
         createdBy: m.name
       });
@@ -480,10 +455,12 @@ export function registerHrPortalRoutes(router, { me, notify, isOrg, DEPT_LABEL, 
         {
           if (r.kind === 'ijp') {
             if (!['pending_head', 'pending_hr', 'shortlisted'].includes(r.status)) throw httpErr(409, `This application is already ${r.status}.`);
-            if (action === 'reject') r.status = 'rejected';
-            else if (action === 'shortlist' && r.status !== 'shortlisted') r.status = 'shortlisted';
-            else if (action === 'select') r.status = 'selected';
-            else throw httpErr(400, 'Shortlist, select or reject');
+            // review → 'shortlisted' (shown as "Under review"), then approve / reject
+            if (action === 'reject' || action === 'approve') {
+              if (!note) throw httpErr(400, `Write a note for the employee explaining the decision`);
+              r.status = action === 'reject' ? 'rejected' : 'approved';
+            } else if ((action === 'review' || action === 'shortlist') && r.status !== 'shortlisted') r.status = 'shortlisted';
+            else throw httpErr(400, 'Mark under review, approve or reject');
           } else {
             if (!['pending_head', 'pending_hr'].includes(r.status)) throw httpErr(409, `This request is already ${r.status}.`);
             if (action === 'reject') r.status = 'rejected';
@@ -501,11 +478,11 @@ export function registerHrPortalRoutes(router, { me, notify, isOrg, DEPT_LABEL, 
       }
       r.history.push(d);
       await r.save();
-      const label = { shortlisted: 'shortlisted', selected: 'selected', approved: 'approved', rejected: 'rejected', in_review: 'under review', resolved: 'resolved', closed: 'closed' }[r.status] || r.status;
+      const label = { shortlisted: r.kind === 'ijp' ? 'under review' : 'shortlisted', selected: 'selected', approved: 'approved', rejected: 'rejected', in_review: 'under review', resolved: 'resolved', closed: 'closed' }[r.status] || r.status;
       notify({
         audience: r.department || 'hr', recipientName: r.employeeName, type: 'hr_portal',
         title: `${kindLabel[r.kind]} ${label}`,
-        message: `${r.kind === 'ijp' ? r.postingTitle : r.kind === 'grievance' ? r.subject : 'Salary increment'} — ${label} by ${m.name}${note ? `: ${note}` : ''}`,
+        message: `${r.kind === 'ijp' ? 'Your promotion request' : r.kind === 'grievance' ? r.subject : 'Salary increment'} — ${label} by ${m.name}${note ? `: ${note}` : ''}. See HR Portal for details.`,
         createdBy: m.name
       });
       res.json(view(r.toObject(), m));

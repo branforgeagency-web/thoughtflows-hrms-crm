@@ -50,6 +50,7 @@ import HrDemoDesk from './HrDemoDesk';
 import HrAdmittedStudentsCrm from './HrAdmittedStudentsCrm';
 import HrMyTargets from './HrMyTargets';
 import HrMySchedule from './HrMySchedule';
+import DailyTargetCard from './DailyTargetCard';
 import HrLmsSection from './HrLmsSection';
 import HrStudentFeesCrm from './HrStudentFeesCrm';
 import HrHandoverDesk from './HrHandoverDesk';
@@ -2465,6 +2466,9 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
           </div>
         </div>
 
+        {/* Today's combined daily-target achievement — target picked by the employee's role / individual assignment */}
+        <DailyTargetCard hideWhenNone={isHrHeadDesk} />
+
         {/* Admissions Scoreboard — this month's gold / silver / bronze (every HR desk) */}
         <HrScoreboard currentUser={currentUser} compact onOpenFull={() => handleTabChange('Scoreboard')} />
 
@@ -2818,56 +2822,6 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             </div>
           </div>
 
-          {/* Day-wise: admissions (online / offline), fees collected, fees falling due */}
-          {headMonthSummary?.days?.length > 0 && (
-            <div className="mt-3 rounded-2xl border border-slate-200/80 overflow-hidden">
-              <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 text-xs font-extrabold text-slate-700 uppercase tracking-wider">Day-wise</div>
-              <div className="max-h-80 overflow-y-auto">
-                <table className="w-full text-sm">
-                  <thead className="sticky top-0 bg-white shadow-[0_1px_0_#e2e8f0]">
-                    <tr className="text-left text-[10.5px] uppercase text-slate-500">
-                      <th className="px-4 py-2">Date</th>
-                      <th className="px-3 py-2 text-right">Enquiries</th>
-                      <th className="px-3 py-2 text-right">Admissions</th>
-                      <th className="px-3 py-2 text-right">Online</th>
-                      <th className="px-3 py-2 text-right">Offline</th>
-                      <th className="px-3 py-2 text-right">Fees collected</th>
-                      <th className="px-4 py-2 text-right">Fees due (pending)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {[...headMonthSummary.days].reverse().map((d) => {
-                      const past = d.date < todayKey;
-                      return (
-                        <tr key={d.date} className={d.date === todayKey ? 'bg-teal-50/60' : ''}>
-                          <td className="px-4 py-1.5 font-semibold text-slate-700 whitespace-nowrap">{new Date(`${d.date}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', weekday: 'short' })}{d.date === todayKey ? ' · Today' : ''}</td>
-                          <td className="px-3 py-1.5 text-right text-slate-700">{d.enquiries || '—'}</td>
-                          <td className="px-3 py-1.5 text-right font-bold text-slate-900">{d.admissions || '—'}</td>
-                          <td className="px-3 py-1.5 text-right text-sky-700">{d.online || '—'}</td>
-                          <td className="px-3 py-1.5 text-right text-violet-700">{d.offline || '—'}</td>
-                          <td className="px-3 py-1.5 text-right font-bold text-emerald-700">{d.collected ? `₹${Math.round(d.collected).toLocaleString('en-IN')}` : '—'}</td>
-                          <td className={`px-4 py-1.5 text-right font-bold ${d.dueAmount ? (past ? 'text-rose-600' : 'text-amber-700') : 'text-slate-300'}`}>
-                            {d.dueAmount ? `₹${d.dueAmount.toLocaleString('en-IN')} (${d.dueCount})${past ? ' overdue' : ''}` : '—'}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                  <tfoot className="bg-slate-50 border-t border-slate-200 text-sm font-extrabold">
-                    <tr>
-                      <td className="px-4 py-2 text-slate-700">Total</td>
-                      <td className="px-3 py-2 text-right text-slate-700">{(headMonthSummary.enquiries ?? 0).toLocaleString('en-IN')}</td>
-                      <td className="px-3 py-2 text-right">{headMonthSummary.admissions}</td>
-                      <td className="px-3 py-2 text-right text-sky-700">{headMonthSummary.admissionsOnline}</td>
-                      <td className="px-3 py-2 text-right text-violet-700">{headMonthSummary.admissionsOffline}</td>
-                      <td className="px-3 py-2 text-right text-emerald-700">₹{Math.round(headMonthSummary.fees || 0).toLocaleString('en-IN')}</td>
-                      <td className="px-4 py-2 text-right text-amber-700">₹{headMonthSummary.days.reduce((a, d) => a + (d.dueAmount || 0), 0).toLocaleString('en-IN')}</td>
-                    </tr>
-                  </tfoot>
-                </table>
-              </div>
-            </div>
-          )}
           <HrBranchWiseReport
             month={headMonth}
             monthLabel={headMonthOptions.find((o) => o.key === headMonth)?.label || headMonth}

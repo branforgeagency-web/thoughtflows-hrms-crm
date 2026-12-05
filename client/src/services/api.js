@@ -1125,6 +1125,12 @@ export const setStaffPhoto = async (photo, name) => (await api.put('/staff/photo
 export const getMyProfile = async () => (await api.get('/staff/profile', { skipCache: true })).data;
 export const saveMyProfile = async (body) => (await api.put('/staff/profile', body)).data;
 
+// Role-based daily target: one combined achievement % (server routes/dailyTargets.js)
+export const getMyDailyTarget = async (params) => (await api.get('/hr/daily-target/me', { params })).data;
+export const getDailyTargetConfig = async () => (await api.get('/hr/daily-target/config')).data;
+export const saveRoleDailyTarget = async (role, items) => (await api.put('/hr/daily-target/config/role', { role, items })).data;
+export const savePersonDailyTarget = async (person, items) => (await api.put('/hr/daily-target/config/person', { name: person.name, email: person.email, items })).data;
+
 export const getHrTargets = async (params) => {
   const res = await api.get('/hr/targets', { params });
   return res.data;
@@ -2240,7 +2246,7 @@ export const applyStaffLeave = async (body) => (await api.post('/staff-desk/leav
 export const decideStaffLeave = async (id, action, note) => (await api.post(`/staff-desk/leaves/${id}/decision`, { action, note })).data;
 export const cancelStaffLeave = async (id, note) => (await api.post(`/staff-desk/leaves/${id}/cancel`, { note })).data;
 
-// HR Portal: IJP (internal job posting), Grievance, Increments
+// HR Portal: IJP (internal job promotion), Grievance, Increments
 export const getHrPortalMe = async () => (await api.get('/hr-portal/me', { skipCache: true })).data;
 export const getIjpPostings = async () => (await api.get('/hr-portal/postings', { skipCache: true })).data;
 export const getIjpEligibility = async (params) => (await api.get('/hr-portal/ijp/eligibility', { params, skipCache: true })).data;

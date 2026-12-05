@@ -1,8 +1,9 @@
 import mongoose from 'mongoose';
 
 // HR Portal requests raised by staff:
-//   ijp        Internal Job Posting application — current details, achievements, roles & responsibilities
-//              pending_head → pending_hr → shortlisted → selected | rejected
+//   ijp        Internal Job Promotion request — no target role; only when the person meets
+//              BOTH the service-time and target-achievement rules (same as increments)
+//              pending_hr → shortlisted (under review) → approved | rejected  (old records: selected)
 //   increment  Salary increment request
 //              pending_head → pending_hr → approved | rejected
 //   grievance  Raising an issue — goes straight to the HR Department Head / Admin (never the reporting head)
@@ -24,8 +25,8 @@ const hrPortalRequestSchema = new mongoose.Schema(
     branch: { type: String, default: '' },
     status: { type: String, required: true },
 
-    // IJP = promotion request to the next role, allowed only when the person meets
-    // the promotion criteria; their performance at the time is kept with it
+    // IJP = promotion request (no role ladder); their eligibility at the time is kept
+    // with it. targetRole / targetRoleLabel are only on old records and never shown.
     currentRoleLabel: { type: String, default: '' },
     targetRole: { type: String, default: '' }, // tl | branch_head | business_lead | dept_head
     targetRoleLabel: { type: String, default: '' },

@@ -74,6 +74,7 @@ import { DEFAULT_WORK_SLOTS } from '../constants/trainerHierarchy.js';
 import wiseappRouter from './wiseapp.js';
 import { registerSchedulingRoutes, matchDemoTrainers } from './scheduling.js';
 import { registerStaffDeskRoutes } from './staffdesk.js';
+import { registerDailyTargetRoutes } from './dailyTargets.js';
 import { isS3Configured, copyRemoteRecordingToS3, putRecordingBuffer, streamS3Object, signedUrlForStoredFile, streamS3File, getObjectBuffer, deleteObjectIn, s3Bucket, presignPutUrl, headObject, checkObject, streamRecording, checkRecordingObject } from '../utils/s3Storage.js';
 import { livekitConfigured, livekitUrl, livekitToken, classRoomName, endLivekitRoom, LIVEKIT_NOT_CONFIGURED, classRecordingEnabled, startRoomRecording, stopRoomRecording } from '../utils/livekit.js';
 import { randomInt as cryptoRandomInt } from 'crypto';
@@ -21523,6 +21524,11 @@ async function hrPerformanceFor({ name, branch = '', months = 3 }) {
   };
 }
 registerStaffDeskRoutes(router, { pushNotification, hrPerformanceFor });
+// Role-based daily targets: one combined achievement % per employee (routes/dailyTargets.js)
+registerDailyTargetRoutes(router, {
+  canAssignHrTargets, isScopedBranchManager, getBranchManagerBranch, branchHrNames,
+  counselorNameRx, exactNameRx, escapeRegex, HR_STAFF, ACTIVE_USER, dayKeyIst, todayStr
+});
 
 router.use('/wiseapp', wiseappRouter);
 

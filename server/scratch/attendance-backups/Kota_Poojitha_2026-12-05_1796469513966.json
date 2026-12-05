@@ -1,0 +1,37 @@
+[
+  {
+    "_id": "6b13e3d9c62c632399b1aa19",
+    "branchName": "Tirupati",
+    "employeeName": "Kota Poojitha",
+    "userEmail": "poojitha.thoughtflows@gmail.com",
+    "date": "2026-12-05",
+    "status": "out",
+    "hoursWorked": 0,
+    "breakMinutes": 0,
+    "breakStartedAt": null,
+    "breakType": "",
+    "breakPlannedMins": 0,
+    "department": "hr",
+    "staffRole": "",
+    "trainerId": "",
+    "startSource": "login",
+    "endSource": "manual",
+    "workStartTime": "2026-12-05T10:13:45.343Z",
+    "workEndTime": "2026-12-05T10:15:26.231Z",
+    "workingMinutes": 2,
+    "sessionStatus": "Completed",
+    "loginAddress": "",
+    "loginTime": "2026-12-05T10:13:45.343Z",
+    "logoutAddress": "",
+    "logoutTime": "2026-12-05T10:15:26.231Z",
+    "breakLog": [],
+    "checkIn": "03:43 pm",
+    "createdAt": "2026-12-05T10:13:45.456Z",
+    "updatedAt": "2026-12-05T10:15:26.304Z",
+    "__v": 0,
+    "checkOut": "03:45 pm",
+    "logoutLocation": {
+      "address": ""
+    }
+  }
+]

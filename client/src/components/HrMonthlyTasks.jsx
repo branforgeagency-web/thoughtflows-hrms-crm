@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Target, Plus, Trash2, Calendar, Users, CheckCircle2, X, Download } from 'lucide-react';
+import DailyTargetSettings from './DailyTargetSettings';
 import {
   getHrTargetProgress, createHrTarget, deleteHrTarget, logHrTargetProgress, onDataUpdate
 } from '../services/api';
@@ -196,6 +197,9 @@ export default function HrMonthlyTasks({ currentUser, scopeKind = null, branch =
 
   return (
     <div className="space-y-4 text-left">
+      {/* Role-based daily targets (one combined % on each employee's home page) */}
+      {canAssign && <DailyTargetSettings showToast={say} />}
+
       {/* Header */}
       <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-xs">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
