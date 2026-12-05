@@ -4,6 +4,7 @@ import { localDateKey } from '../utils/dateUtils';
 import { Play, Clock, CheckSquare, Users, MessageSquare, Send, Copy, X, RefreshCw, ExternalLink, Maximize2, Minimize2, BookOpen } from 'lucide-react';
 import LiveClassroom from './LiveClassroom';
 import LmsMaterialViewer from './LmsMaterialViewer';
+import ClassroomProjectorMode, { isClassroomBatch } from './ClassroomProjectorMode';
 import {
   getLiveClasses,
   startLiveClass,
@@ -41,6 +42,8 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
   const [endReview, setEndReview] = useState(null); // { session, batch, marks }
   const [savingAtt, setSavingAtt] = useState(false);
   const [isFullView, setIsFullView] = useState(false);
+  // Classroom (offline) batches: projector view for marking Present / Absent in class
+  const [projectorOpen, setProjectorOpen] = useState(false);
   const [showRosterDrawer, setShowRosterDrawer] = useState(false);
   const [showMaterialsDrawer, setShowMaterialsDrawer] = useState(false);
   // ONE classroom call for the whole room. Full View only re-positions it over the
@@ -233,6 +236,8 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
     );
   }
 
+  const classroomBatch = !live && isClassroomBatch(batch);
+
   const joinedMap = Object.fromEntries((live?.joins || []).map((j) => [j.studentId, j]));
   const roster = roomBatch?.students || [];
 
@@ -262,6 +267,31 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
             </label>
           </div>
 
+          {classroomBatch ? (
+            <>
+              <div className="bg-white rounded-2xl p-6 border border-slate-200/90 shadow-sm">
+                <div className="flex items-center gap-2 pb-2">
+                  <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200">🏫 CLASSROOM BATCH</span>
+                  <h3 className="text-sm font-bold text-slate-900">How this class runs</h3>
+                </div>
+                <ol className="text-xs text-slate-600 space-y-1.5 list-decimal pl-4">
+                  <li>Students attend this batch in the classroom only — no online link is sent.</li>
+                  <li>Connect this dashboard to the classroom projector and click <b>Start Classroom Session</b>. It opens full screen with your {batch.students.length} students.</li>
+                  <li>Mark each student <b>Present</b> or <b>Absent</b> (tap a name to switch), then click <b>Save attendance</b>. You can save again later in class if someone comes in late.</li>
+                  <li>Saving updates attendance % on the student's portal, HR's student CRM and the Leadership view, and ticks today's topic in the syllabus tracker.</li>
+                </ol>
+                {classWindow?.start && (
+                  <div className="text-xs text-slate-500 mt-3">Class time today: <b className="text-slate-800">{classWindow.start} – {classWindow.end}</b></div>
+                )}
+              </div>
+              <button onClick={() => setProjectorOpen(true)}
+                className="w-full py-4 rounded-2xl bg-[#009688] hover:bg-[#00897b] text-white text-sm font-bold flex items-center justify-center gap-2 shadow-md">
+                <Maximize2 className="w-4 h-4" />
+                <span>Start Classroom Session · Projector View</span>
+              </button>
+            </>
+          ) : (
+          <>
           <div className="bg-white rounded-2xl p-6 border border-slate-200/90 shadow-sm">
             <h3 className="text-sm font-bold text-slate-900 pb-2">How this class runs</h3>
             <ol className="text-xs text-slate-600 space-y-1.5 list-decimal pl-4">
@@ -295,6 +325,18 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
                 <span>{starting ? 'Opening classroom…' : 'Start Class'}</span>
               </button>
             </>
+          )}
+          </>
+          )}
+          {projectorOpen && batch && (
+            <ClassroomProjectorMode
+              trainerId={trainerId}
+              trainerName={trainerName}
+              batch={batch}
+              initialTopic={topic.trim() || batch.module || ''}
+              onClose={() => setProjectorOpen(false)}
+              onSaved={() => onAttendanceSaved?.()}
+            />
           )}
         </div>
       ) : (

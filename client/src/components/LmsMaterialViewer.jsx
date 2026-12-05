@@ -571,6 +571,12 @@ export default function LmsMaterialViewer({ material, canDownload: _downloadIgno
 
   const containerRef = useRef(null);
   const stageRef = useRef(null);
+  // iSpring decks: the player has a fixed native size. Its page reports that
+  // size (tf-ispring-size) and we scale the whole frame so it fills the screen.
+  const html5BoxRef = useRef(null);
+  const html5FrameRef = useRef(null);
+  const [html5Box, setHtml5Box] = useState({ w: 0, h: 0 });
+  const [playerSize, setPlayerSize] = useState(null); // { w, h } at scale 1
 
   const ext = String(material?.fileName || '').split('.').pop()?.toLowerCase() || '';
   const mime = String(material?.mimeType || '').toLowerCase();
@@ -851,6 +857,11 @@ export default function LmsMaterialViewer({ material, canDownload: _downloadIgno
       if (e.key === 'Escape' && !document.fullscreenElement) {
         onClose?.();
       }
+      if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
+        e.preventDefault();
+        if (!document.fullscreenElement) containerRef.current?.requestFullscreen?.().catch(() => {});
+        else document.exitFullscreen().catch(() => {});
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -872,6 +883,40 @@ export default function LmsMaterialViewer({ material, canDownload: _downloadIgno
     } catch (_) {}
   };
 
+  useEffect(() => { setPlayerSize(null); }, [html5Url]);
+
+  useEffect(() => {
+    const el = html5BoxRef.current;
+    if (!el) return undefined;
+    const update = () => setHtml5Box({ w: el.clientWidth, h: el.clientHeight });
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [viewerMode, html5Url, isFullscreen]);
+
+  useEffect(() => {
+    const onMsg = (e) => {
+      const d = e.data;
+      if (!d || d.type !== 'tf-ispring-size' || e.source !== html5FrameRef.current?.contentWindow) return;
+      if (!d.w || !d.h) return;
+      setPlayerSize((prev) => {
+        // Only trust a measurement taken while the frame was unscaled (frame = box)
+        if (prev) return prev;
+        if (Math.abs(d.vw - html5Box.w) > 4 || Math.abs(d.vh - html5Box.h) > 4) return prev;
+        return { w: d.w, h: d.h };
+      });
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, [html5Box.w, html5Box.h]);
+
+  let html5Scale = 1;
+  if (playerSize && html5Box.w && html5Box.h) {
+    const s = Math.min(html5Box.w / playerSize.w, html5Box.h / playerSize.h);
+    html5Scale = Math.abs(s - 1) < 0.02 ? 1 : Math.max(0.4, Math.min(3, s));
+  }
+
   // Compute responsive scale in px/pt (1pt = 1.3333px)
   const slideWidthPx = (deck?.size?.width || 960) * (96 / 72);
   const slideHeightPx = (deck?.size?.height || 540) * (96 / 72);
@@ -887,11 +932,32 @@ export default function LmsMaterialViewer({ material, canDownload: _downloadIgno
     <div
       ref={containerRef}
       onContextMenu={!canDownload ? (e) => e.preventDefault() : undefined}
-      className="fixed inset-0 z-[95] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 animate-fadeIn"
+      className={`fixed inset-0 z-[95] flex items-center justify-center animate-fadeIn ${isFullscreen ? 'bg-black p-0' : 'bg-slate-950/80 backdrop-blur-sm p-2 sm:p-4'}`}
     >
-      <div className="bg-[#0f172a] rounded-2xl w-full max-w-7xl h-[92vh] shadow-2xl border border-slate-700/80 flex flex-col overflow-hidden text-white">
+      <div className={`bg-[#0f172a] flex flex-col overflow-hidden text-white relative ${isFullscreen ? 'w-screen h-screen' : 'rounded-2xl w-full max-w-7xl h-[92vh] shadow-2xl border border-slate-700/80'}`}>
+        {/* Full laptop view: the slides get the whole screen; only two small buttons float top-right */}
+        {isFullscreen && (
+          <div className="absolute top-2 right-2 z-50 flex items-center gap-1.5 opacity-30 hover:opacity-100 transition-opacity">
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              className="p-2 rounded-xl bg-slate-900/90 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer"
+              title="Exit full screen (Esc)"
+            >
+              <Minimize2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={async () => { try { if (document.fullscreenElement) await document.exitFullscreen(); } catch (_) {} onClose?.(); }}
+              className="p-2 rounded-xl bg-slate-900/90 hover:bg-rose-600 border border-slate-700 text-slate-200 cursor-pointer"
+              title="Close Viewer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
         {/* Top LMS Viewer Bar */}
-        <div className="px-4 py-3 bg-[#09131c] border-b border-slate-800 flex items-center justify-between gap-3 flex-wrap">
+        <div className={`px-4 py-3 bg-[#09131c] border-b border-slate-800 flex items-center justify-between gap-3 flex-wrap ${isFullscreen ? 'hidden' : ''}`}>
           <div className="flex items-center gap-3 min-w-0">
             <span className="px-2.5 py-1 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-black uppercase tracking-wider shrink-0">
               {material?.fileFormat || ext.toUpperCase() || 'FILE'}
@@ -1137,7 +1203,7 @@ export default function LmsMaterialViewer({ material, canDownload: _downloadIgno
           )}
 
           {!loading && !error && viewerMode === 'html5' && html5Url && (
-            <div className="w-full h-full bg-black relative">
+            <div ref={html5BoxRef} className="w-full h-full bg-black relative overflow-hidden">
               {html5Loading && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-slate-300 pointer-events-none">
                   <Loader2 className="w-8 h-8 animate-spin text-teal-400" />
@@ -1147,13 +1213,22 @@ export default function LmsMaterialViewer({ material, canDownload: _downloadIgno
               {/* allow-scripts allow-same-origin allow-forms: needed for interactive iSpring/HTML5 players */}
               <iframe
                 key={html5Url}
+                ref={html5FrameRef}
                 title={material?.title || 'Presentation'}
                 src={html5Url}
                 onLoad={() => setHtml5Loading(false)}
                 sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
                 allow="fullscreen; autoplay"
                 allowFullScreen
-                className="w-full h-full border-0"
+                className="border-0 absolute top-0 left-0"
+                style={html5Scale === 1 || !html5Box.w
+                  ? { width: '100%', height: '100%' }
+                  : {
+                      width: `${html5Box.w / html5Scale}px`,
+                      height: `${html5Box.h / html5Scale}px`,
+                      transform: `scale(${html5Scale})`,
+                      transformOrigin: 'top left'
+                    }}
               />
             </div>
           )}

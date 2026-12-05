@@ -2118,14 +2118,19 @@ router.get('/hr/targets/progress', async (req, res) => {
       bucket.weeks[weekOfMonth(dayKey) - 1] += amount;
       bucket.days.set(dayKey, (bucket.days.get(dayKey) || 0) + amount);
     };
-    const ownerOf = (candidates, recBranch, hrBranchOf) => hrNames.find((hr) => candidates.some((c) => c && namesMatch(hr, c, hrBranchOf(hr), recBranch)));
+    const ownerHit = new Map();
+    const ownerOf = (candidates, recBranch, hrBranchOf) => {
+      const k = `${candidates.join('|')}|${recBranch}`;
+      if (!ownerHit.has(k)) ownerHit.set(k, hrNames.find((hr) => candidates.some((c) => c && namesMatch(hr, c, hrBranchOf(hr), recBranch))));
+      return ownerHit.get(k);
+    };
     const hrBranchOf = (hr) => poolByKey.get(normName(hr))?.branch || '';
 
     if (hrNames.length) {
       const jobs = [];
       if (metricsNeeded.has('admissions') || metricsNeeded.has('fees') || needDaily) {
-        jobs.push(Student.find({ $or: [{ registeredAt: { $gte: startUtc } }, { createdAt: { $gte: startUtc } }, { admissionDate: { $gte: startUtc } }, { 'receipts.0': { $exists: true } }] })
-          .select('hrName counselor counselorName branch leadBranch location registeredAt admissionDate createdAt receipts paidAmount').lean()
+        jobs.push(Student.find(studentsSinceQuery(startUtc))
+          .select('hrName counselor counselorName branch leadBranch location registeredAt admissionDate createdAt receipts.date receipts.at receipts.amount paidAmount').lean()
           .then((list) => list.forEach((s) => {
             const recBranch = s.branch || s.leadBranch || s.location || '';
             const owner = ownerOf([s.hrName, s.counselor, s.counselorName], recBranch, hrBranchOf);
@@ -3124,6 +3129,21 @@ const scoreboardRole = (r) => {
   return !/\bhead\b|manager/i.test(role);
 };
 
+// Students admitted since `startUtc`, or with a fee receipt since then — used by the
+// Scoreboard and Toppers. Matching only receipts from that date (not every student
+// who ever paid) and loading just date / at / amount of each receipt keeps this to
+// this month's records instead of the whole student collection.
+function studentsSinceQuery(startUtc) {
+  const firstDay = new Date(startUtc.getTime() + 330 * 60000).toISOString().slice(0, 10);
+  return { $or: [
+    { registeredAt: { $gte: startUtc } }, { createdAt: { $gte: startUtc } }, { admissionDate: { $gte: startUtc } },
+    { 'receipts.date': { $gte: firstDay } }, { 'receipts.date': { $gte: startUtc } },
+    { 'receipts.at': { $gte: startUtc } }, { 'receipts.at': { $gte: startUtc.toISOString() } }
+  ] };
+}
+// Last good Scoreboard per month/branch: served instantly while a fresh one is built
+const leaderboardStale = new Map();
+
 router.get('/hr/leaderboard', async (req, res) => {
   try {
     const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(req.query.month || '')) ? req.query.month : monthKeyIst();
@@ -3132,9 +3152,22 @@ router.get('/hr/leaderboard', async (req, res) => {
     const branchFilter = branchShort(String(req.query.branch || '').replace(/^all$/i, ''));
     const cacheKey = `lb:${month}:${branchFilter || 'all'}`;
     let base = getHrCache(cacheKey);
-    if (!base && leaderboardInFlight.has(cacheKey)) base = await leaderboardInFlight.get(cacheKey);
+    if (!base && leaderboardInFlight.has(cacheKey)) {
+      const stale = leaderboardStale.get(cacheKey);
+      base = stale && Date.now() - stale.at < 15 * 60000 ? stale.data : await leaderboardInFlight.get(cacheKey);
+    }
+    // Cache expired but a recent board exists: answer with it now and rebuild in the background
+    let background = false;
     if (!base) {
+      const stale = leaderboardStale.get(cacheKey);
+      if (stale && Date.now() - stale.at < 15 * 60000) { base = stale.data; background = true; }
+    }
+    if (!base || background) {
+     const staleBase = base;
+     base = null;
      let doneLb;
+     const build = async () => {
+     let base = null;
      leaderboardInFlight.set(cacheKey, new Promise((r) => { doneLb = r; }));
      try {
       const bKey = (b) => branchShort(b).toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -3157,8 +3190,8 @@ router.get('/hr/leaderboard', async (req, res) => {
       const stats = new Map(hrs.map((h) => [normName(h.name), { ...h, admissions: 0, fees: 0, courses: {} }]));
 
       // Admission date = registeredAt (bulk upload: the batch / joining date), else when the record was made
-      const students = await Student.find({ $or: [{ registeredAt: { $gte: startUtc } }, { createdAt: { $gte: startUtc } }, { admissionDate: { $gte: startUtc } }, { 'receipts.0': { $exists: true } }] })
-        .select('hrName counselor counselorName branch leadBranch location registeredAt admissionDate createdAt receipts course').lean();
+      const students = await Student.find(studentsSinceQuery(startUtc))
+        .select('hrName counselor counselorName branch leadBranch location registeredAt admissionDate createdAt receipts.date receipts.at receipts.amount course').lean();
       const ownerMemo = new Map();
       const ownerOf = (s) => {
         const recBranch = s.branch || s.leadBranch || s.location || '';
@@ -3196,9 +3229,18 @@ router.get('/hr/leaderboard', async (req, res) => {
         totals: { hrs: rows.length, admissions: rows.reduce((t, r) => t + r.admissions, 0), fees: rows.reduce((t, r) => t + r.fees, 0) },
         updatedAt: new Date().toISOString()
       });
+      leaderboardStale.set(cacheKey, { at: Date.now(), data: base });
      } finally {
       doneLb(base || null);
       leaderboardInFlight.delete(cacheKey);
+     }
+     return base;
+     };
+     if (background) {
+      base = staleBase;
+      if (!leaderboardInFlight.has(cacheKey)) build().catch(() => {});
+     } else {
+      base = await build();
      }
     }
     if (!base) return res.status(500).json({ error: 'Could not build the scoreboard' });
@@ -3257,14 +3299,17 @@ async function computeHrToppers(today) {
   const stats = new Map(hrs.map((h) => [normName(h.name), { ...h, day: 0, dayFees: 0, yday: 0, ydayFees: 0, month: 0, monthFees: 0 }]));
 
   const [students, tasks] = await Promise.all([
-    Student.find({ $or: [{ registeredAt: { $gte: startUtc } }, { createdAt: { $gte: startUtc } }, { admissionDate: { $gte: startUtc } }, { 'receipts.0': { $exists: true } }] })
-      .select('hrName counselor counselorName branch leadBranch location registeredAt admissionDate createdAt receipts').lean(),
+    Student.find(studentsSinceQuery(startUtc))
+      .select('hrName counselor counselorName branch leadBranch location registeredAt admissionDate createdAt receipts.date receipts.at receipts.amount').lean(),
     HrTarget.find({ metric: 'admissions', $or: [{ month: { $in: [month, yMonth] } }, { month: { $in: ['', null] }, period: 'month' }] })
       .select('assignedTo branch target month').lean()
   ]);
+  const ownerMemo = new Map();
   for (const s of students) {
     const recBranch = s.branch || s.leadBranch || s.location || '';
-    const owner = hrs.find((h) => [s.hrName, s.counselor, s.counselorName].some((c) => c && namesMatch(h.name, c, h.branch, recBranch)));
+    const ok = `${s.hrName || ''}|${s.counselor || ''}|${s.counselorName || ''}|${recBranch}`;
+    if (!ownerMemo.has(ok)) ownerMemo.set(ok, hrs.find((h) => [s.hrName, s.counselor, s.counselorName].some((c) => c && namesMatch(h.name, c, h.branch, recBranch))) || null);
+    const owner = ownerMemo.get(ok);
     if (!owner) continue;
     const row = stats.get(normName(owner.name));
     const admDay = String(dayKeyIst(s.registeredAt || s.admissionDate || s.createdAt) || '');
@@ -3339,7 +3384,10 @@ router.get('/hr/toppers', async (req, res) => {
   try {
     const today = dayKeyIst(new Date());
     let data = toppersCache.data;
-    if (!data || toppersCache.day !== today || Date.now() - toppersCache.at > TOPPERS_TTL_MS) {
+    const fresh = data && toppersCache.day === today && Date.now() - toppersCache.at <= TOPPERS_TTL_MS;
+    // Same day, just older than a minute: answer with it now, refresh in the background
+    const usable = data && toppersCache.day === today && Date.now() - toppersCache.at <= 15 * 60000;
+    if (!fresh) {
       if (!toppersInFlight) {
         toppersInFlight = computeHrToppers(today)
           .then((resData) => {
@@ -3349,8 +3397,9 @@ router.get('/hr/toppers', async (req, res) => {
             return resData;
           })
           .finally(() => { toppersInFlight = null; });
+        toppersInFlight.catch(() => {});
       }
-      data = await toppersInFlight;
+      if (!usable) data = await toppersInFlight;
     }
     // Per-viewer bits (never cached): does the viewer have a photo, may they set others' photos
     let hasPhoto = false;
@@ -7565,11 +7614,16 @@ router.get('/hr/month-summary', async (req, res) => {
         { $match: { bal: { $gt: 0 } } },
         { $group: { _id: '$due', amount: { $sum: '$bal' }, count: { $sum: 1 } } }
       ]),
-      // Enquiries per day: the enquiry date when it is in this month, else the day it was added
+      // Enquiries per day: the enquiry date when it is in this month and not in
+      // the future (a mistyped / mis-read sheet date like "Dec 20" must not land
+      // on a day that hasn't happened yet), else the day it was added
       StudentLead.aggregate([
         { $match: and(leadScope, enquiryCond) },
         { $project: { d: { $cond: [
-          { $regexMatch: { input: { $convert: { input: '$enquiryDate', to: 'string', onError: '', onNull: '' } }, regex: `^${month}-\\d{2}` } },
+          { $and: [
+            { $regexMatch: { input: { $convert: { input: '$enquiryDate', to: 'string', onError: '', onNull: '' } }, regex: `^${month}-\\d{2}` } },
+            { $lte: [{ $substrCP: [{ $convert: { input: '$enquiryDate', to: 'string', onError: '', onNull: '' } }, 0, 10] }, todayKey] }
+          ] },
           { $substrCP: [{ $convert: { input: '$enquiryDate', to: 'string', onError: '', onNull: '' } }, 0, 10] },
           { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'Asia/Kolkata' } }
         ] } } },
@@ -7644,6 +7698,188 @@ router.get('/hr/month-summary', async (req, res) => {
       pending: { amount: Math.round(pd.amount || 0), count: pd.count || 0, overdueAmount: Math.round(pd.overdueAmount || 0), overdueCount: pd.overdueCount || 0 },
       days: dayRows
     }));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---- Branch-wise report (HR Department Head & Branch Head Home) ----
+// Splits every student two ways:
+//   • study branch  = the student's own branch (branch → leadBranch → location)
+//   • HR branch     = the branch of the HR who admitted them (hrName / counsellor)
+// Per branch: own students, students its HRs admitted into OTHER branches
+// (outgoing) and students other branches' HRs admitted into it (incoming).
+// Department Head / Admin → every branch; Branch Head → their branch only.
+// Totals are counted in the database (grouped), the student list is loaded
+// separately only when someone opens it — keeps the Home page fast.
+const hrBranchMapCache = { at: 0, map: null };
+async function hrBranchByNameMap(list) {
+  if (hrBranchMapCache.map && Date.now() - hrBranchMapCache.at < 120000) return hrBranchMapCache.map;
+  const [users, team] = await Promise.all([
+    // every HR-side person ever (incl. relieved) so old admissions still map to a branch
+    User.find({ $and: [{ branch: { $nin: [null, ''] } }, { $or: [HR_STAFF, { role: /branch\s*(head|manager)|business\s*(lead|head)/i }] }] }).select('name role branch').lean(),
+    TeamMember.find({ $and: [deptCodeQuery('DEP-HR-001'), { branchName: { $nin: [null, ''] } }] }).select('name role branchName').lean()
+  ]);
+  const map = new Map();
+  const add = (name, role, branchText) => {
+    const k = normName(name);
+    if (!k || isDeptHeadRole(role) || map.has(k)) return;
+    const b = matchBranch(branchText, list);
+    if (b) map.set(k, b);
+  };
+  users.forEach((u) => add(u.name, u.role, u.branch));
+  team.forEach((t) => add(t.name, t.role, t.branchName));
+  hrBranchMapCache.at = Date.now();
+  hrBranchMapCache.map = map;
+  return map;
+}
+const BR_STR = (f) => ({ $convert: { input: f, to: 'string', onError: '', onNull: '' } });
+const BR_OWNER = { $let: {
+  vars: { a: BR_STR('$hrName'), b: BR_STR('$counselorName'), c: BR_STR('$counselor'), d: BR_STR('$counselorAssigned') },
+  in: { $cond: [{ $ne: ['$$a', ''] }, '$$a', { $cond: [{ $ne: ['$$b', ''] }, '$$b', { $cond: [{ $ne: ['$$c', ''] }, '$$c', '$$d'] }] }] }
+} };
+const BR_ADM_DAY = { $dateToString: { format: '%Y-%m-%d', timezone: 'Asia/Kolkata', onNull: '',
+  date: { $convert: { input: { $ifNull: ['$registeredAt', { $ifNull: ['$admissionDate', '$createdAt'] }] }, to: 'date', onError: null, onNull: null } } } };
+// "YYYY-MM" of one receipt (its date text, else its timestamp in IST)
+const BR_RECEIPT_MONTH = { $let: {
+  vars: { t: { $cond: [{ $ne: [BR_STR('$$r.date'), ''] }, BR_STR('$$r.date'), BR_STR('$$r.at')] } },
+  in: { $cond: [
+    { $regexMatch: { input: '$$t', regex: /^\d{4}-\d{2}-\d{2}$/ } },
+    { $substrCP: ['$$t', 0, 7] },
+    { $dateToString: { format: '%Y-%m', timezone: 'Asia/Kolkata', onNull: '', date: { $convert: { input: { $ifNull: ['$$r.at', '$$r.date'] }, to: 'date', onError: null, onNull: null } } } }
+  ] }
+} };
+const BR_BAL = { $max: [0, { $ifNull: ['$pendingBalance', { $subtract: [{ $convert: { input: '$courseFee', to: 'double', onError: 0, onNull: 0 } }, { $convert: { input: '$paidAmount', to: 'double', onError: 0, onNull: 0 } }] }] }] };
+
+router.get('/hr/branch-report', async (req, res) => {
+  try {
+    if (isScopedHr(req) || (req.hrTeamNames && !isScopedBranchManager(req))) {
+      return res.status(403).json({ error: 'Branch report is for Branch Heads and the HR Department Head' });
+    }
+    const month = /^\d{4}-\d{2}$/.test(String(req.query.month || '')) ? String(req.query.month) : todayStr().slice(0, 7);
+    const pinned = isScopedBranchManager(req) ? getBranchManagerBranch(req) : String(req.query.branch || '').trim();
+    const cacheKey = `br:${month}|${pinned || 'all'}`;
+    const cached = getHrCache(cacheKey);
+    if (cached) return res.json(cached);
+
+    const list = await branchList();
+    const pb = pinned ? (matchBranch(pinned, list) || matchBranch(branchShort(pinned), list)) : null;
+    if (pinned && !pb) return res.json(setHrCache(cacheKey, { month, branch: pinned, rows: [], unassigned: null }));
+    const [hrMap, scope] = await Promise.all([
+      hrBranchByNameMap(list),
+      pb ? branchStudentQuery(pb.name) : Promise.resolve(null)
+    ]);
+
+    const groups = await Student.aggregate([
+      ...(scope ? [{ $match: scope }] : []),
+      { $project: {
+        b: BR_STR('$branch'), lb: BR_STR('$leadBranch'), loc: BR_STR('$location'),
+        owner: BR_OWNER,
+        off: { $cond: [{ $eq: ['$mode', 'Classroom'] }, 1, 0] },
+        adm: { $cond: [{ $eq: [{ $substrCP: [BR_ADM_DAY, 0, 7] }, month] }, 1, 0] },
+        fees: { $cond: [
+          { $gt: [{ $size: { $ifNull: ['$receipts', []] } }, 0] },
+          { $reduce: {
+            input: { $filter: { input: '$receipts', as: 'r', cond: { $eq: [BR_RECEIPT_MONTH, month] } } },
+            initialValue: 0,
+            in: { $add: ['$$value', { $convert: { input: '$$this.amount', to: 'double', onError: 0, onNull: 0 } }] }
+          } },
+          { $cond: [{ $eq: [{ $substrCP: [BR_ADM_DAY, 0, 7] }, month] }, { $convert: { input: '$paidAmount', to: 'double', onError: 0, onNull: 0 } }, 0] }
+        ] },
+        bal: BR_BAL
+      } },
+      { $group: {
+        _id: { b: '$b', lb: '$lb', loc: '$loc', owner: '$owner' },
+        n: { $sum: 1 }, off: { $sum: '$off' }, adm: { $sum: '$adm' }, fees: { $sum: '$fees' }, bal: { $sum: '$bal' }
+      } }
+    ]).allowDiskUse(true);
+
+    const blank = () => ({ students: 0, online: 0, offline: 0, admissions: 0, fees: 0, pending: 0 });
+    const rows = new Map(list.map((b) => [String(b._id), {
+      branchId: String(b._id), branch: b.name,
+      own: blank(), ownByOurHr: 0, incoming: blank(), outgoing: blank(), admittedByOurHr: 0
+    }]));
+    const unassigned = blank();
+    const add = (bucket, g) => {
+      bucket.students += g.n; bucket.offline += g.off; bucket.online += g.n - g.off;
+      bucket.admissions += g.adm; bucket.fees += g.fees; bucket.pending += g.bal;
+    };
+    for (const g of groups) {
+      const study = matchBranch(g._id.b || g._id.lb || g._id.loc || '', list);
+      const hrB = hrMap.get(normName(g._id.owner)) || null;
+      if (hrB) rows.get(String(hrB._id)).admittedByOurHr += g.n;
+      if (!study) { add(unassigned, g); continue; }
+      const row = rows.get(String(study._id));
+      add(row.own, g);
+      if (!hrB) continue;
+      if (String(hrB._id) === String(study._id)) row.ownByOurHr += g.n;
+      else { add(row.incoming, g); add(rows.get(String(hrB._id)).outgoing, g); }
+    }
+    const round = (b) => ({ ...b, fees: Math.round(b.fees), pending: Math.round(b.pending) });
+    let out = [...rows.values()].map((r) => ({ ...r, own: round(r.own), incoming: round(r.incoming), outgoing: round(r.outgoing) }));
+    out = pb ? out.filter((r) => r.branchId === String(pb._id)) : out.filter((r) => r.own.students || r.admittedByOurHr);
+    out.sort((a, b) => b.own.students - a.own.students);
+
+    res.json(setHrCache(cacheKey, { month, branch: pb ? pb.name : 'all', rows: out, unassigned: pb ? null : round(unassigned) }));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// The cross-branch students of one branch — loaded only when the list is opened.
+//   dir=outgoing → admitted by this branch's HRs, studying in another branch
+//   dir=incoming → studying here, admitted by another branch's HR
+router.get('/hr/branch-report/students', async (req, res) => {
+  try {
+    if (isScopedHr(req) || (req.hrTeamNames && !isScopedBranchManager(req))) {
+      return res.status(403).json({ error: 'Branch report is for Branch Heads and the HR Department Head' });
+    }
+    const month = /^\d{4}-\d{2}$/.test(String(req.query.month || '')) ? String(req.query.month) : todayStr().slice(0, 7);
+    const dir = req.query.dir === 'incoming' ? 'incoming' : 'outgoing';
+    const want = isScopedBranchManager(req) ? getBranchManagerBranch(req) : String(req.query.branch || '').trim();
+    const cacheKey = `brs:${month}|${want}|${dir}`;
+    const cached = getHrCache(cacheKey);
+    if (cached) return res.json(cached);
+    const list = await branchList();
+    const b = matchBranch(want, list) || matchBranch(branchShort(want), list);
+    if (!b) return res.json([]);
+    const hrMap = await hrBranchByNameMap(list);
+    let cond;
+    if (dir === 'outgoing') {
+      const names = [...hrMap.entries()].filter(([, hb]) => String(hb._id) === String(b._id)).map(([k]) => k);
+      if (!names.length) return res.json(setHrCache(cacheKey, []));
+      const rxs = names.map((n) => exactNameRx(n));
+      cond = { $or: ['hrName', 'counselorName', 'counselor', 'counselorAssigned'].map((f) => ({ [f]: { $in: rxs } })) };
+    } else {
+      cond = await strictBranchStudentCond(b.name);
+    }
+    const students = await Student.find(cond)
+      .select('studentId name phone course mode statusGroup hrName counselor counselorName counselorAssigned branch leadBranch location registeredAt admissionDate createdAt receipts paidAmount courseFee pendingBalance')
+      .lean();
+    const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+    const inMonth = (v) => String(dayKeyIst(v) || '').slice(0, 7) === month;
+    const out = [];
+    for (const s of students) {
+      const study = matchBranch(studentBranchText(s), list);
+      const owner = s.hrName || s.counselorName || s.counselor || s.counselorAssigned || '';
+      const hrB = hrMap.get(normName(owner)) || null;
+      if (!study || !hrB || String(study._id) === String(hrB._id)) continue;
+      if (dir === 'outgoing' ? String(hrB._id) !== String(b._id) : String(study._id) !== String(b._id)) continue;
+      const admKey = dayKeyIst(s.registeredAt || s.admissionDate || s.createdAt);
+      const admitted = String(admKey || '').slice(0, 7) === month;
+      const receipts = Array.isArray(s.receipts) ? s.receipts : [];
+      const fees = receipts.length ? receipts.filter((r) => inMonth(r.date || r.at)).reduce((a, r) => a + num(r.amount), 0) : (admitted ? num(s.paidAmount) : 0);
+      out.push({
+        id: String(s._id), studentId: s.studentId || '', name: s.name || '', phone: s.phone || '',
+        course: s.course || '', mode: s.mode || '', status: s.statusGroup || '',
+        hrName: owner, hrBranch: hrB.name, studyBranch: study.name,
+        admissionDate: admKey || '', admittedThisMonth: admitted,
+        paid: num(s.paidAmount), feesThisMonth: fees,
+        pending: Math.max(0, s.pendingBalance != null ? num(s.pendingBalance) : num(s.courseFee) - num(s.paidAmount))
+      });
+    }
+    out.sort((a, c) => String(c.admissionDate).localeCompare(String(a.admissionDate)));
+    res.json(setHrCache(cacheKey, out));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -14855,6 +15091,38 @@ const SLIDE_FIT_SNIPPET = `
 })();</script>
 `;
 
+// iSpring exports keep the player at its native size (e.g. 1200×675) with grey
+// space around it. This zooms the whole page so the player fills the viewer /
+// laptop screen. It measures the player box (walking up from the centre of the
+// page to the largest element smaller than the window), then sets CSS zoom.
+const ISPRING_FIT_SNIPPET = `
+<script>(function(){
+  // Only MEASURES the fixed-size iSpring player and tells the LMS viewer;
+  // the viewer scales the whole frame so the player fills the screen.
+  if(window.parent===window) return;
+  var html=document.documentElement;
+  html.style.overflow='hidden';
+  function box(){
+    var W=window.innerWidth, H=window.innerHeight;
+    var el=document.elementFromPoint(W/2,H/2), best=null;
+    while(el && el!==document.body && el!==html){
+      var r=el.getBoundingClientRect();
+      if(r.width<W*0.97 || r.height<H*0.97){ if(r.width>200 && r.height>150) best=r; } else break;
+      el=el.parentElement;
+    }
+    return best;
+  }
+  function send(){
+    var r=box();
+    try{ window.parent.postMessage({ type:'tf-ispring-size', w:r?Math.ceil(r.width):0, h:r?Math.ceil(r.height):0, vw:window.innerWidth, vh:window.innerHeight }, '*'); }catch(e){}
+  }
+  var t=null;
+  window.addEventListener('resize', function(){ clearTimeout(t); t=setTimeout(send,250); });
+  window.addEventListener('load', function(){ setTimeout(send,300); });
+  var n=0, iv=setInterval(function(){ send(); if(++n>12) clearInterval(iv); }, 700);
+})();</script>
+`;
+
 // Files of the animated slideshow (the token in the path was checked by requireAuth)
 router.get('/training/materials/:id/html5/:token/*', async (req, res) => {
   try {
@@ -14869,6 +15137,9 @@ router.get('/training/materials/:id/html5/:token/*', async (req, res) => {
       const isIspringOrScorm = html.includes('ispring') || html.includes('PresentationPlayer') || html.includes('scorm') || html.includes('lms.js');
       if (!isIspringOrScorm) {
         html = /<\/body>/i.test(html) ? html.replace(/<\/body>(?![\s\S]*<\/body>)/i, `${SLIDE_FIT_SNIPPET}</body>`) : html + SLIDE_FIT_SNIPPET;
+      } else if (/ispring/i.test(html) && !/[?&]nofit=1/.test(req.originalUrl || '')) {
+        // iSpring: zoom the fixed-size player up to fill the window (?nofit=1 turns it off)
+        html = /<\/body>/i.test(html) ? html.replace(/<\/body>(?![\s\S]*<\/body>)/i, `${ISPRING_FIT_SNIPPET}</body>`) : html + ISPRING_FIT_SNIPPET;
       }
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       // Same link is reused for the session (viewer keeps it), so let the browser keep the page
@@ -18402,7 +18673,11 @@ async function batchClassWindow(batch, trainerId) {
   // No readable time slot → never block (old / one-off batches keep working)
   if (startMin == null || endMin == null || endMin <= startMin) return { slot, state: 'unknown' };
   const now = istNowMinutes();
-  const takenToday = await LiveClassSession.exists({ batch, startedAt: { $gte: istTodayStart() } });
+  // Online batches are "taken" when a live class was started; classroom (offline)
+  // batches when the trainer saved today's attendance from the projector view.
+  const istToday = new Date(Date.now() + IST_OFFSET_MIN * 60000).toISOString().slice(0, 10);
+  const takenToday = (await LiveClassSession.exists({ batch, startedAt: { $gte: istTodayStart() } }))
+    || (await ClassAttendance.exists({ batch, date: istToday }));
   const state = now >= endMin ? (takenToday ? 'completed' : 'not_taken') : now < startMin ? 'upcoming' : 'open';
   return { slot, startMin, endMin, start: fmtSlotMin(startMin), end: fmtSlotMin(endMin), state, takenToday: Boolean(takenToday) };
 }

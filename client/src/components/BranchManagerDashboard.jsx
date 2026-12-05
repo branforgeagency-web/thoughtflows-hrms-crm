@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import HrBranchWiseReport from './HrBranchWiseReport';
 import {
   ChevronLeft,
   ArrowLeftRight,
@@ -1030,6 +1031,9 @@ export default function BranchManagerDashboard({
                     </div>
                   </div>
                 )}
+
+                {/* Branch-wise report: own branch students vs our HRs' students in other branches */}
+                <HrBranchWiseReport branch={branchName} />
 
               </div>
             )}

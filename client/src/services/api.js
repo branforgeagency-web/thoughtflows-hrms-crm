@@ -765,6 +765,18 @@ export const getHrMonthSummary = async (params) => {
   return res.data;
 };
 
+// Branch-wise report: each branch's own students vs students its HRs admitted
+// into other branches (and other branches' HRs into it)
+export const getHrBranchReport = async (params) => {
+  const res = await api.get('/hr/branch-report', { params });
+  return res.data;
+};
+// Cross-branch students of one branch (dir: 'outgoing' | 'incoming') — loaded when the list is opened
+export const getHrBranchReportStudents = async (params) => {
+  const res = await api.get('/hr/branch-report/students', { params });
+  return res.data;
+};
+
 export const getHrLeadCounts = async (params) => {
   const res = await api.get('/hr/lead-counts', { params });
   return res.data;

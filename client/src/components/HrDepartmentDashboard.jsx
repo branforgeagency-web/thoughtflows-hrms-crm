@@ -71,6 +71,7 @@ import LeadCallModal from './LeadCallModal';
 import BookNewDemoModal from './BookNewDemoModal';
 import AddLeadModal from './AddLeadModal';
 import CompleteRegistrationModal from './CompleteRegistrationModal';
+import HrBranchWiseReport from './HrBranchWiseReport';
 import { getStudents, getLeads, getHrLeadCounts, createLead, updateLead, updateStudent, getDemos, createDemo, createStudent, getRecordings, getTodayClosure, saveDailyClosure, onDataUpdate, getNotifications, markNotificationRead, markNotificationsRead, getStudentRequests, getStudentTickets, getMyAttendance, setMyAttendance, startMyWork, closeMyWork, updateMyAttendanceLocation, logCall, getTodayCallLog, getHrTargets, setAdminViewAsTl, getHrMonthSummary, getMyProfile } from '../services/api';
 import { fetchCurrentLocation } from '../utils/geolocation';
 import { redirectToWhatsAppWeb } from '../utils/whatsapp';
@@ -2773,20 +2774,12 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
               </select>
             </div>
           </div>
-          {/* Branch students (online / offline) and fees still to collect */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3">
+          {/* Enquiries, admissions, fees collected and fees still to collect */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
             <div onClick={() => handleTabChange('Pipeline & Follow-ups')} className="rounded-2xl border border-slate-200/80 p-4 bg-white cursor-pointer hover:shadow-md transition-all">
               <div className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider">Enquiries · {headMonthOptions.find((o) => o.key === headMonth)?.label || headMonth}</div>
               <div className="text-2xl font-extrabold text-slate-900 mt-1">{headMonthSummary ? (headMonthSummary.enquiries ?? 0).toLocaleString('en-IN') : '—'}</div>
               <div className="text-xs text-slate-500 mt-2 font-semibold">new leads this month</div>
-            </div>
-            <div className="rounded-2xl border border-slate-200/80 p-4 bg-white">
-              <div className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider">Students · {scopeKind === 'branch' ? 'this branch' : 'all branches'}</div>
-              <div className="text-2xl font-extrabold text-slate-900 mt-1">{headMonthSummary ? (headMonthSummary.students?.total ?? 0).toLocaleString('en-IN') : '—'}</div>
-              <div className="flex gap-2 mt-2 text-xs font-bold">
-                <span className="px-2 py-0.5 rounded-lg bg-sky-50 text-sky-800 border border-sky-200">Online {headMonthSummary ? (headMonthSummary.students?.online ?? 0).toLocaleString('en-IN') : '—'}</span>
-                <span className="px-2 py-0.5 rounded-lg bg-violet-50 text-violet-800 border border-violet-200">Offline {headMonthSummary ? (headMonthSummary.students?.offline ?? 0).toLocaleString('en-IN') : '—'}</span>
-              </div>
             </div>
             <div className="rounded-2xl border border-slate-200/80 p-4 bg-white">
               <div className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider">Admissions · {headMonthOptions.find((o) => o.key === headMonth)?.label || headMonth}</div>
@@ -2865,6 +2858,11 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
               </div>
             </div>
           )}
+          <HrBranchWiseReport
+            month={headMonth}
+            monthLabel={headMonthOptions.find((o) => o.key === headMonth)?.label || headMonth}
+            branch={headDeskBranch}
+          />
         </div>
         )}
 

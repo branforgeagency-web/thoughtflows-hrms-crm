@@ -68,6 +68,7 @@ import TrainingShiftAvailability from './TrainingShiftAvailability';
 import TrainerQualityBoard from './TrainerQualityBoard';
 import TrainerStudentDesk from './TrainerStudentDesk';
 import ClassSessionRoom from './ClassSessionRoom';
+import ClassroomProjectorMode, { isClassroomBatch } from './ClassroomProjectorMode';
 import UtilizationDashboard from './UtilizationDashboard';
 import {
   getStudents,
@@ -274,6 +275,7 @@ export default function TrainingDepartmentDashboard({
   const [showNotifPanel, setShowNotifPanel] = useState(false);
   const [inspectBatchTarget, setInspectBatchTarget] = useState(null);
   const [attendanceBatchId, setAttendanceBatchId] = useState('');
+  const [attendanceProjectorOpen, setAttendanceProjectorOpen] = useState(false);
   const [attendanceSavedToast, setAttendanceSavedToast] = useState(null);
   const [attendanceTopic, setAttendanceTopic] = useState('');
   const [batchSyllabusDoc, setBatchSyllabusDoc] = useState(null);
@@ -3067,6 +3069,15 @@ export default function TrainingDepartmentDashboard({
                         {batches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
                       </select>
                     )}
+                    {attendanceList.length > 0 && isClassroomBatch(attendanceBatch) && (
+                      <button
+                        onClick={() => setAttendanceProjectorOpen(true)}
+                        title="Classroom batch — open full screen on the projector and mark Present / Absent"
+                        className="px-3.5 py-1.5 rounded-xl bg-[#0f212d] hover:bg-[#172b38] text-white text-xs font-bold shadow-sm transition-all active:scale-[0.98]"
+                      >
+                        🏫 Projector View
+                      </button>
+                    )}
                     {attendanceList.length > 0 && (
                       <button
                         onClick={() => {
@@ -3254,6 +3265,17 @@ export default function TrainingDepartmentDashboard({
                 )}
               </div>
             </div>
+          )}
+
+          {attendanceProjectorOpen && attendanceBatch && (
+            <ClassroomProjectorMode
+              trainerId={trainerId}
+              trainerName={trainerName}
+              batch={attendanceBatch}
+              initialTopic={attendanceTopic.trim() || todaysSession?.topic || attendanceBatch.module || ''}
+              onClose={() => setAttendanceProjectorOpen(false)}
+              onSaved={() => loadRealData?.()}
+            />
           )}
 
           {/* ================= TAB 4: DEMOS (SUBJECT MATTER EXPERT AUTO-ROUTING) ================= */}

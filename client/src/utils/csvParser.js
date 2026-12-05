@@ -124,7 +124,11 @@ function parseDateCell(raw) {
     const [, monText, d] = m;
     const mi = MONTH_NAMES.indexOf(monText.toLowerCase().slice(0, 3));
     if (mi >= 0 && Number(d) >= 1 && Number(d) <= 31) {
-      const y = new Date().getFullYear();
+      // No year in the cell: this year, unless that date is still in the future —
+      // then it's last year's sheet (e.g. "Dec 20" uploaded on 5 Dec → last December)
+      const now = new Date();
+      let y = now.getFullYear();
+      if (new Date(y, mi, Number(d)) > now) y -= 1;
       const mo = String(mi + 1).padStart(2, '0');
       return { date: `${y}-${mo}-${d.padStart(2, '0')}`, month: `${y}-${mo}` };
     }
