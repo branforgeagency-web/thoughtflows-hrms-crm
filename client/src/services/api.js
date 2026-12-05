@@ -1003,6 +1003,14 @@ export const acknowledgeCallAudit = async (id, reply = '') => {
   return res.data;
 };
 
+// Change a recording's call type (New enquiry / Follow-up / Fees collection …) and
+// analyse it again with that type's scorecard
+export const setRecordingCategory = async (id, callCategory, reanalyse = true) => {
+  const res = await api.patch(`/recordings/${id}/category`, { callCategory, reanalyse }, { timeout: 180000 });
+  notifyDataUpdate('recordings');
+  return res.data;
+};
+
 export const getRecordingAi = async (id) => {
   const res = await api.get(`/recordings/${id}/ai`);
   return res.data;

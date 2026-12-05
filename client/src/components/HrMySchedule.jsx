@@ -12,10 +12,12 @@ import {
   FileText,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Lock
 } from 'lucide-react';
 import { createApproval, getApprovals, getTeamRoster, onDataUpdate } from '../services/api';
-import { getCurrentWeekScheduleDays, getWeekRangeString } from '../utils/dateUtils';
+import { getCurrentWeekScheduleDays, getWeekRangeString, getMonthDays, localDateKey } from '../utils/dateUtils';
 
 export default function HrMySchedule({
   isOnBreak,
@@ -95,6 +97,9 @@ export default function HrMySchedule({
             return {
               id: a._id || a.id,
               date: dateStr,
+              // Leave dates (YYYY-MM-DD) — marked on the monthly roster when approved
+              leaveFrom: a.leaveFrom || '',
+              leaveTo: a.leaveTo || a.leaveFrom || '',
               title: a.description || a.title,
               status: isApproved ? 'APPROVED' : isRejected ? 'REJECTED' : 'PENDING',
               statusClass: isApproved
@@ -128,38 +133,86 @@ export default function HrMySchedule({
     return unsub;
   }, [userName]);
 
-  // Compute weekly shift days (Read-only, updated by HR Head)
-  const shiftDays = useMemo(() => {
-    // Roster set by the Head of HR in Leadership → Team Roster (server record)
-    const customSchedule = Array.isArray(teamRosterData?.weeklySchedule) && teamRosterData.weeklySchedule.length
-      ? teamRosterData.weeklySchedule
-      : null;
+  // ---- Roster for any date: month-wise roster → weekly roster → default ----
+  // Set by the Head of HR / Branch Head / TL in the HR Roster (TeamRosterBoard)
+  const isOffTiming = (d) => d && (d.type === 'off' || d.timing === 'Week Off' || d.timing === 'On Leave' || d.isOff);
 
-    const baseDays = customSchedule || getCurrentWeekScheduleDays();
-
-    const approvedLeaves = leaveRequests.filter(l => l.status === 'APPROVED');
-
-    return baseDays.map(item => {
-      const dayLabel = item.day || `${item.dayKey || ''} ${item.dateStr || ''}`.trim();
-      const hasApprovedLeave = approvedLeaves.some(l =>
-        l.date?.toLowerCase().includes((item.dateStr || '').toLowerCase()) ||
-        l.title?.toLowerCase().includes((item.dayKey || item.day || '').split(' ')[0].toLowerCase())
-      );
-
-      if (hasApprovedLeave) {
-        return { ...item, day: dayLabel, timing: 'On Leave', isOff: true, label: 'LEAVE APPROVED' };
-      }
-
-      const isOffDay = item.type === 'off' || item.timing === 'Week Off' || item.timing === 'On Leave' || item.isOff;
-
-      return {
-        ...item,
-        day: dayLabel,
-        timing: item.timing || (isOffDay ? 'Week Off' : '10–7'),
-        isOff: isOffDay
-      };
+  // Approved leave dates (YYYY-MM-DD), from each leave's from–to range
+  const approvedLeaveDates = useMemo(() => {
+    const set = new Set();
+    leaveRequests.filter((l) => l.status === 'APPROVED' && l.leaveFrom).forEach((l) => {
+      const start = new Date(`${l.leaveFrom}T00:00:00`);
+      const end = new Date(`${(l.leaveTo || l.leaveFrom)}T00:00:00`);
+      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return;
+      for (let d = new Date(start), i = 0; d <= end && i < 62; d.setDate(d.getDate() + 1), i++) set.add(localDateKey(d));
     });
-  }, [leaveRequests, teamRosterData, userName]);
+    return set;
+  }, [leaveRequests]);
+
+  // One calendar day (from getMonthDays) → the HR's roster for it
+  const resolveDay = (base) => {
+    const mKey = base.fullDate.slice(0, 7);
+    const monthly = teamRosterData?.monthlySchedule?.[mKey];
+    const fromMonth = Array.isArray(monthly) ? monthly.find((d) => d.fullDate === base.fullDate) : null;
+    const weekly = Array.isArray(teamRosterData?.weeklySchedule) ? teamRosterData.weeklySchedule : [];
+    const fromWeek = !fromMonth ? weekly.find((w) => String(w.dayKey || w.day || '').slice(0, 3).toUpperCase() === base.dayKey) : null;
+    const src = fromMonth || fromWeek || base;
+    if (approvedLeaveDates.has(base.fullDate)) {
+      return { ...base, timing: 'On Leave', isOff: true, isLeave: true, label: 'LEAVE APPROVED', source: fromMonth ? 'month' : fromWeek ? 'week' : 'default' };
+    }
+    const off = isOffTiming(src);
+    return {
+      ...base,
+      timing: src.timing || (off ? 'Week Off' : '10–7'),
+      isOff: off,
+      isLeave: src.timing === 'On Leave',
+      source: fromMonth ? 'month' : fromWeek ? 'week' : 'default'
+    };
+  };
+
+  // This week's pills (Mon–Sun), now following the month-wise roster too
+  const shiftDays = useMemo(() => {
+    const now = new Date();
+    const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + (now.getDay() === 0 ? -6 : 1 - now.getDay()));
+    const days = [];
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
+      const base = getMonthDays(d.getFullYear(), d.getMonth()).find((x) => x.fullDate === localDateKey(d));
+      if (!base) continue;
+      const r = resolveDay(base);
+      days.push({ ...r, day: `${r.dayKey} ${r.dateStr}`, isToday: r.fullDate === localDateKey(now) });
+    }
+    // Old leave records without dates: match on the day label as before
+    const approved = leaveRequests.filter((l) => l.status === 'APPROVED' && !l.leaveFrom);
+    return days.map((item) => (approved.some((l) => l.date?.toLowerCase().includes((item.dateStr || '').toLowerCase()))
+      ? { ...item, timing: 'On Leave', isOff: true, isLeave: true, label: 'LEAVE APPROVED' }
+      : item));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [leaveRequests, teamRosterData, approvedLeaveDates]);
+
+  // ---- Monthly roster calendar ----
+  // My Shift Roster card: 'month' (whole month) or 'week' (this week's pills)
+  const [rosterView, setRosterView] = useState('month');
+  const [rosterMonth, setRosterMonth] = useState(() => { const n = new Date(); return { y: n.getFullYear(), m: n.getMonth() }; });
+  const shiftRosterMonth = (delta) => setRosterMonth(({ y, m }) => {
+    const d = new Date(y, m + delta, 1);
+    return { y: d.getFullYear(), m: d.getMonth() };
+  });
+  const monthDays = useMemo(
+    () => getMonthDays(rosterMonth.y, rosterMonth.m).map(resolveDay),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rosterMonth.y, rosterMonth.m, teamRosterData, approvedLeaveDates]
+  );
+  const monthKey = `${rosterMonth.y}-${String(rosterMonth.m + 1).padStart(2, '0')}`;
+  const monthSetByHead = Array.isArray(teamRosterData?.monthlySchedule?.[monthKey]) && teamRosterData.monthlySchedule[monthKey].length > 0;
+  const monthStats = useMemo(() => ({
+    working: monthDays.filter((d) => !d.isOff).length,
+    weekOff: monthDays.filter((d) => d.isOff && !d.isLeave).length,
+    leave: monthDays.filter((d) => d.isLeave).length
+  }), [monthDays]);
+  // Monday-first grid: blank cells before the 1st
+  const leadingBlanks = monthDays.length ? (new Date(rosterMonth.y, rosterMonth.m, 1).getDay() + 6) % 7 : 0;
+  const todayKeyLocal = localDateKey();
 
   // New leave form matching screenshot
   const [newLeave, setNewLeave] = useState({
@@ -284,12 +337,92 @@ export default function HrMySchedule({
                 <Lock className="w-3 h-3 text-amber-700" /> Read-Only &middot; Managed by HR Head
               </span>
             </div>
-            <p className="text-[11px] text-slate-400 font-mono mt-1">
-              Updated by Head of HR / Branch Manager &middot; Week of {getWeekRangeString()}
-            </p>
+            <div className="flex items-center justify-between gap-2 flex-wrap mt-1">
+              <p className="text-[11px] text-slate-400 font-mono">
+                Updated by Head of HR / Branch Manager &middot; {rosterView === 'week'
+                  ? `Week of ${getWeekRangeString()}`
+                  : (monthSetByHead ? 'Month-wise roster' : 'Weekly roster applied to the month')}
+              </p>
+              <div className="flex items-center gap-1.5">
+                {rosterView === 'month' && (
+                  <>
+                    <button type="button" onClick={() => shiftRosterMonth(-1)} className="w-7 h-7 rounded-lg border border-slate-200 hover:bg-slate-50 grid place-items-center cursor-pointer" title="Previous month">
+                      <ChevronLeft className="w-3.5 h-3.5 text-slate-600" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { const n = new Date(); setRosterMonth({ y: n.getFullYear(), m: n.getMonth() }); }}
+                      className="min-w-[112px] text-center font-extrabold text-xs text-slate-900 cursor-pointer"
+                      title="Back to this month"
+                    >
+                      {new Date(rosterMonth.y, rosterMonth.m, 1).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}
+                    </button>
+                    <button type="button" onClick={() => shiftRosterMonth(1)} className="w-7 h-7 rounded-lg border border-slate-200 hover:bg-slate-50 grid place-items-center cursor-pointer" title="Next month">
+                      <ChevronRight className="w-3.5 h-3.5 text-slate-600" />
+                    </button>
+                  </>
+                )}
+                <div className="flex rounded-lg bg-slate-100 p-0.5 ml-1">
+                  {['week', 'month'].map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      onClick={() => setRosterView(v)}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold capitalize cursor-pointer ${rosterView === v ? 'bg-white text-[#00695c] shadow-xs' : 'text-slate-500'}`}
+                    >
+                      {v}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
           </div>
 
-          {/* Weekday Pills Row (Read-Only) */}
+          {/* Month view: the whole month in the same pill style (Read-Only) */}
+          {rosterView === 'month' && (
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
+                {['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'].map((d) => (
+                  <div key={d} className="text-center text-[10px] sm:text-[11px] font-extrabold tracking-wider font-mono text-slate-400">{d}</div>
+                ))}
+                {Array.from({ length: leadingBlanks }).map((_, i) => <div key={`b${i}`} />)}
+                {monthDays.map((d) => {
+                  const isToday = d.fullDate === todayKeyLocal;
+                  const isPast = d.fullDate < todayKeyLocal;
+                  return (
+                    <div
+                      key={d.fullDate}
+                      title={`${d.dayKey} ${d.dateStr} · ${d.timing}`}
+                      className={`rounded-xl p-1.5 sm:p-2 text-center border transition-all flex flex-col justify-between min-h-[50px] sm:min-h-[58px] ${
+                        isToday
+                          ? 'border-2 border-[#00897b] bg-[#e6fffa] text-[#00695c] shadow-xs'
+                          : d.isLeave
+                            ? 'bg-amber-50 text-amber-800 border-amber-300 font-bold'
+                            : d.isOff
+                              ? 'bg-[#fee2e2] text-[#b91c1c] border-red-200 font-bold'
+                              : 'bg-white border-slate-200 text-slate-700'
+                      } ${isPast && !isToday ? 'opacity-50' : ''}`}
+                    >
+                      <div className="text-[10px] sm:text-[11px] font-extrabold tracking-wider font-mono">{d.dateStr}</div>
+                      <div className={`text-[10px] sm:text-sm font-black leading-tight ${
+                        isToday ? 'text-[#00695c]' : d.isLeave ? 'text-amber-800' : d.isOff ? 'text-[#b91c1c]' : 'text-slate-900'
+                      }`}>
+                        {d.isLeave ? 'Leave' : d.isOff ? 'Week Off' : d.timing}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="flex flex-wrap gap-2 text-[10.5px] font-bold font-mono">
+                <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-700">Working · {monthStats.working}</span>
+                <span className="px-2 py-0.5 rounded-full bg-[#fee2e2] border border-red-200 text-[#b91c1c]">Week off · {monthStats.weekOff}</span>
+                <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-800">Leave · {monthStats.leave}</span>
+              </div>
+            </div>
+          )}
+
+          {/* Week view: this week's pills (Read-Only) */}
+          {rosterView === 'week' && (
           <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
             {shiftDays.map((shift, idx) => (
               <div
@@ -317,6 +450,7 @@ export default function HrMySchedule({
               </div>
             ))}
           </div>
+          )}
 
           {/* Break Status Card */}
           <div className={`border rounded-xl p-3.5 transition-all ${

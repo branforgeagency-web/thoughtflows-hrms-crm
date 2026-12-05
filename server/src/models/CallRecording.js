@@ -42,6 +42,22 @@ const callRecordingSchema = new mongoose.Schema({
     type: String,
     default: 'Follow-up Needed'
   },
+  // Purpose of the call, picked by the HR on upload (utils/callCategories.js):
+  // new_enquiry | follow_up | demo_visit | fees_collection | student_support | other.
+  // '' = not given (phone sync, dialler, older uploads) → the AI works it out.
+  // The AI scores the call with this type's own scorecard.
+  callCategory: {
+    type: String,
+    enum: ['', 'new_enquiry', 'follow_up', 'demo_visit', 'fees_collection', 'student_support', 'other'],
+    default: ''
+  },
+  // Who set callCategory: 'hr' = picked on upload / changed by staff,
+  // 'ai' = not given, so the AI worked it out and saved it after analysing the call
+  callCategorySource: {
+    type: String,
+    enum: ['', 'hr', 'ai'],
+    default: ''
+  },
   notes: {
     type: String,
     default: ''
@@ -116,5 +132,6 @@ callRecordingSchema.index({ isDeleted: 1, createdAt: -1 });
 callRecordingSchema.index({ counselorName: 1, isDeleted: 1, createdAt: -1 });
 callRecordingSchema.index({ leadId: 1, createdAt: -1 });
 callRecordingSchema.index({ 'ai.status': 1, createdAt: -1 });
+callRecordingSchema.index({ 'ai.category': 1, createdAt: -1 });
 
 export default mongoose.models.CallRecording || mongoose.model('CallRecording', callRecordingSchema);

@@ -33,6 +33,7 @@ import AuditLog from '../models/AuditLog.js';
 import CallRecording from '../models/CallRecording.js';
 import { getPerfStats, resetPerfStats } from '../middleware/timing.js';
 import { analyseRecording, isCallAiConfigured, MISTAKE_LABELS, OBJECTION_LABELS, SCORE_AREAS } from '../utils/callAnalysis.js';
+import { CALL_CATEGORIES, CATEGORY_KEYS, isCategory, effectiveCategory, publicCategories, ALL_RESULTS } from '../utils/callCategories.js';
 import DailyClosure from '../models/DailyClosure.js';
 import HrTarget from '../models/HrTarget.js';
 import LeaveRequest from '../models/LeaveRequest.js';
@@ -943,6 +944,15 @@ router.get('/recordings', async (req, res) => {
         ...(mongoose.isValidObjectId(studentId) ? [{ studentMongoId: studentId }] : [])
       ];
     }
+    // ?category=fees_collection … — the type the HR picked, or the one the AI detected
+    if (isCategory(req.query.category)) {
+      const c = req.query.category;
+      query.$and = [...(query.$and || []), { $or: [
+        { callCategory: c },
+        { callCategory: { $in: ['', null] }, 'ai.category': c },
+        ...(c === 'new_enquiry' ? [{ callCategory: { $in: ['', null] }, 'ai.status': 'done', 'ai.category': { $exists: false } }] : [])
+      ] }];
+    }
     const recBranch = !req.hrTeamNames && !isScopedHr(req) ? requestBranchScope(req) : '';
     if (req.hrTeamNames) {
       const names = pickTeamNames(req.hrTeamNames, req.query.counselorName || req.query.counselor);
@@ -955,7 +965,7 @@ router.get('/recordings', async (req, res) => {
     } else if (counselorName && counselorName !== 'all') query.counselorName = counselorNameRx(counselorName);
     if (search) {
       // Keep any studentId filter: both must hold
-      if (query.$or) { query.$and = [{ $or: query.$or }]; delete query.$or; }
+      if (query.$or) { query.$and = [...(query.$and || []), { $or: query.$or }]; delete query.$or; }
       const searchOr = [
         { leadName: { $regex: escapeRegex(String(search).trim()), $options: 'i' } },
         { leadPhone: { $regex: escapeRegex(String(search).trim()), $options: 'i' } },
@@ -1120,6 +1130,32 @@ router.post('/recordings/:id/analyse', async (req, res) => {
   }
 });
 
+// Change the call type of a recording (New enquiry / Follow-up / Fees collection …)
+// and, by default, analyse it again with that type's scorecard.
+router.patch('/recordings/:id/category', async (req, res) => {
+  try {
+    if (!isStaffCaller(req)) return res.status(403).json({ error: 'Staff only' });
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Recording not found' });
+    const callCategory = String(req.body?.callCategory || '');
+    if (callCategory && !isCategory(callCategory)) return res.status(400).json({ error: 'Unknown call type' });
+    const q = { _id: req.params.id, isDeleted: { $ne: true } };
+    const owner = await recordingOwnerCond(req);
+    if (owner) q.counselorName = owner;
+    const rec = await CallRecording.findOneAndUpdate(q, { $set: { callCategory, callCategorySource: callCategory ? 'hr' : '' } }, { new: true }).select('_id callCategory ai.status').lean();
+    if (!rec) return res.status(404).json({ error: 'Recording not found in your team / branch.' });
+    if (req.body?.reanalyse === false || !isCallAiConfigured()) return res.json({ success: true, callCategory });
+    try {
+      const ai = await analyseRecording(rec._id, { force: true });
+      return res.json({ success: true, callCategory, ai });
+    } catch (e) {
+      // The type is saved either way; a busy AI picks it up again on its own
+      return res.status(e.busy ? 503 : 500).json({ error: e.message, busy: Boolean(e.busy), callCategory });
+    }
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Full analysis of one call (incl. transcript, which the lists leave out)
 router.get('/recordings/:id/ai', async (req, res) => {
   try {
@@ -1127,9 +1163,16 @@ router.get('/recordings/:id/ai', async (req, res) => {
     const q = { _id: req.params.id, isDeleted: { $ne: true } };
     const owner = await recordingOwnerCond(req);
     if (owner) q.counselorName = owner;
-    const rec = await CallRecording.findOne(q).select('leadName leadPhone counselorName durationSeconds createdAt recordedAt ai').lean();
+    const rec = await CallRecording.findOne(q).select('leadName leadPhone counselorName durationSeconds createdAt recordedAt callCategory ai').lean();
     if (!rec) return res.status(404).json({ error: 'Recording not found' });
-    res.json({ ...rec, labels: { mistakes: MISTAKE_LABELS, objections: OBJECTION_LABELS, areas: SCORE_AREAS }, configured: isCallAiConfigured() });
+    const cat = CALL_CATEGORIES[effectiveCategory(rec)];
+    res.json({
+      ...rec,
+      category: effectiveCategory(rec),
+      labels: { mistakes: cat.mistakes, objections: OBJECTION_LABELS, areas: cat.areas, results: cat.results, interest: cat.interestLabels },
+      categories: publicCategories(),
+      configured: isCallAiConfigured()
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1151,13 +1194,55 @@ router.get('/recordings/ai-report', async (req, res) => {
     const owner = await recordingOwnerCond(req, req.query.counselor || req.query.counselorName || '');
     if (owner) match.counselorName = owner;
 
-    const recs = await CallRecording.find(match)
-      .select('leadName leadPhone counselorName createdAt durationSeconds ai.status ai.scored ai.score ai.scores ai.mistakes ai.improve ai.wentWell ai.candidate.interest ai.candidate.objections ai.summary ai.callType')
+    const allRecs = await CallRecording.find(match)
+      .select('leadName leadPhone counselorName createdAt durationSeconds callCategory ai.status ai.category ai.detectedCategory ai.scored ai.score ai.scores ai.mistakes ai.improve ai.wentWell ai.candidate.interest ai.candidate.objections ai.summary ai.callType ai.outcome')
       .sort({ createdAt: -1 }).limit(20000).lean();
+
+    // Call type of each recording: picked on upload, else what the AI detected.
+    // Not analysed yet and no type picked → 'unknown' (only in the "All" view).
+    const catOf = (r) => (isCategory(r.callCategory) ? r.callCategory
+      : isCategory(r.ai?.category) ? r.ai.category
+        : r.ai?.status === 'done' ? 'new_enquiry' : 'unknown');
+    const category = isCategory(req.query.category) ? req.query.category : 'all';
+    const recs = category === 'all' ? allRecs : allRecs.filter((r) => catOf(r) === category);
+    const cat = category === 'all' ? null : CALL_CATEGORIES[category];
+    const mistakeLabels = cat ? cat.mistakes : MISTAKE_LABELS;
+    const resultLabels = cat ? cat.results : ALL_RESULTS;
 
     const avg = (arr) => (arr.length ? Math.round((arr.reduce((a, b) => a + b, 0) / arr.length) * 10) / 10 : null);
     const count = (list) => Object.entries(list.reduce((m, k) => { m[k] = (m[k] || 0) + 1; return m; }, {}))
       .sort((a, b) => b[1] - a[1]);
+    const isScored = (r) => r.ai?.status === 'done' && r.ai?.scored && typeof r.ai?.score === 'number';
+    // Fees calls: money paid on the call / promised (with a date)
+    const payment = (list) => {
+      const f = list.filter((r) => isScored(r) && catOf(r) === 'fees_collection');
+      const sum = (rows) => rows.reduce((t, r) => t + (Number(r.ai.outcome?.amount) || 0), 0);
+      const by = (codes) => f.filter((r) => codes.includes(r.ai.outcome?.result));
+      return {
+        calls: f.length,
+        paidOnCall: by(['paid_on_call']).length,
+        paidAmount: sum(by(['paid_on_call'])),
+        promised: by(['promised', 'partial_promise']).length,
+        promisedAmount: sum(by(['promised', 'partial_promise'])),
+        delayNoDate: by(['delay_requested']).length,
+        atRisk: by(['refused', 'dispute', 'discontinuing']).length
+      };
+    };
+
+    // Overview of every call type (always on, for the type tabs)
+    const byCategory = [...CATEGORY_KEYS, 'unknown'].map((k) => {
+      const list = allRecs.filter((r) => catOf(r) === k);
+      const scored = list.filter(isScored);
+      return {
+        key: k,
+        label: k === 'unknown' ? 'Not analysed yet' : CALL_CATEGORIES[k].label,
+        calls: list.length,
+        scored: scored.length,
+        avgScore: avg(scored.map((r) => r.ai.score)),
+        results: Object.fromEntries(count(scored.map((r) => r.ai.outcome?.result).filter(Boolean)))
+      };
+    }).filter((c) => c.calls > 0);
+
     const byName = new Map();
     const totals = { calls: recs.length, analysed: 0, scored: 0, pending: 0, failed: 0, skipped: 0 };
     for (const r of recs) {
@@ -1173,13 +1258,14 @@ router.get('/recordings/ai-report', async (req, res) => {
     const allScored = [];
     const allMistakes = [];
     const byHr = [...byName.entries()].map(([counselor, list]) => {
-      const scored = list.filter((r) => r.ai?.status === 'done' && r.ai?.scored && typeof r.ai?.score === 'number');
+      const scored = list.filter(isScored);
       allScored.push(...scored);
       const mistakes = scored.flatMap((r) => r.ai.mistakes || []);
       allMistakes.push(...mistakes);
-      const areas = Object.fromEntries(Object.keys(SCORE_AREAS).map((k) => [k, avg(scored.map((r) => r.ai.scores?.[k]).filter((v) => typeof v === 'number'))]));
+      // Area scores only mean something inside one call type
+      const areas = cat ? Object.fromEntries(Object.keys(cat.areas).map((k) => [k, avg(scored.map((r) => r.ai.scores?.[k]).filter((v) => typeof v === 'number'))])) : {};
       const sorted = [...scored].sort((a, b) => b.ai.score - a.ai.score);
-      const pick = (r) => r && ({ id: r._id, leadName: r.leadName, leadPhone: r.leadPhone, score: r.ai.score, summary: r.ai.summary, createdAt: r.createdAt });
+      const pick = (r) => r && ({ id: r._id, leadName: r.leadName, leadPhone: r.leadPhone, score: r.ai.score, summary: r.ai.summary, createdAt: r.createdAt, category: catOf(r) });
       const interest = scored.reduce((m, r) => { const k = r.ai.candidate?.interest || 'unknown'; m[k] = (m[k] || 0) + 1; return m; }, {});
       // Tips from the weakest calls first — the most useful coaching points
       const tips = [];
@@ -1191,10 +1277,17 @@ router.get('/recordings/ai-report', async (req, res) => {
         scoredCalls: scored.length,
         notConnected: list.filter((r) => r.ai?.status === 'done' && !r.ai?.scored).length,
         avgScore: avg(scored.map((r) => r.ai.score)),
+        // "All types" view: average score per call type for this HR
+        categoryScores: Object.fromEntries(CATEGORY_KEYS.map((k) => {
+          const s2 = scored.filter((r) => catOf(r) === k);
+          return [k, s2.length ? { calls: s2.length, avgScore: avg(s2.map((r) => r.ai.score)) } : null];
+        }).filter(([, v]) => v)),
         areas,
         weakestArea: Object.entries(areas).filter(([, v]) => v !== null).sort((a, b) => a[1] - b[1])[0]?.[0] || '',
-        topMistakes: count(mistakes).slice(0, 5).map(([code, n]) => ({ code, label: MISTAKE_LABELS[code] || code, count: n })),
+        topMistakes: count(mistakes).slice(0, 5).map(([code, n]) => ({ code, label: mistakeLabels[code] || MISTAKE_LABELS[code] || code, count: n })),
         objections: count(scored.flatMap((r) => r.ai.candidate?.objections || [])).slice(0, 5).map(([code, n]) => ({ code, label: OBJECTION_LABELS[code] || code, count: n })),
+        results: count(scored.map((r) => r.ai.outcome?.result).filter(Boolean)).map(([code, n]) => ({ code, label: resultLabels[code] || ALL_RESULTS[code] || code, count: n })),
+        payment: payment(list),
         interest,
         best: pick(sorted[0]),
         worst: pick(sorted.length > 1 ? sorted[sorted.length - 1] : null),
@@ -1207,10 +1300,15 @@ router.get('/recordings/ai-report', async (req, res) => {
     res.json({
       configured: isCallAiConfigured(),
       from, to,
+      category,
       totals,
-      topMistakes: count(allMistakes).slice(0, 6).map(([code, n]) => ({ code, label: MISTAKE_LABELS[code] || code, count: n })),
+      byCategory,
+      payment: payment(recs),
+      results: count(allScored.map((r) => r.ai.outcome?.result).filter(Boolean)).map(([code, n]) => ({ code, label: resultLabels[code] || ALL_RESULTS[code] || code, count: n })),
+      topMistakes: count(allMistakes).slice(0, 6).map(([code, n]) => ({ code, label: mistakeLabels[code] || MISTAKE_LABELS[code] || code, count: n })),
       byHr,
-      labels: { mistakes: MISTAKE_LABELS, objections: OBJECTION_LABELS, areas: SCORE_AREAS }
+      labels: { mistakes: mistakeLabels, objections: OBJECTION_LABELS, areas: cat ? cat.areas : {}, results: resultLabels, interest: cat ? cat.interestLabels : CALL_CATEGORIES.new_enquiry.interestLabels },
+      categories: publicCategories()
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1404,7 +1502,8 @@ router.post('/recordings', async (req, res) => {
       recordedAt,
       storageKey,
       storageUrl: s3StorageUrl,
-      storageProvider: reqStorageProvider
+      storageProvider: reqStorageProvider,
+      callCategory
     } = req.body;
 
     // Name and mobile are optional on a manual upload (shown as "Unknown caller" / "unknown")
@@ -1507,6 +1606,8 @@ router.post('/recordings', async (req, res) => {
       storageProvider: reqStorageProvider || storageProvider,
       durationSeconds: Number(durationSeconds) || 0,
       outcome: outcome || 'Follow-up Needed',
+      callCategory: isCategory(callCategory) ? callCategory : '',
+      callCategorySource: isCategory(callCategory) ? 'hr' : '',
       notes: notes || '',
       audioUrl,
       source: source || (directAudioUrl ? 'knowlarity' : (audioBase64 && fileName ? 'uploaded' : 'browser_mic')),

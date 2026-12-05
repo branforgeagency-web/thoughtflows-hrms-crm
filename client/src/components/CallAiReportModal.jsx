@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { X, Sparkles, RefreshCw, ThumbsUp, Lightbulb, AlertTriangle, Target, ChevronDown, ChevronUp, Loader2 } from 'lucide-react';
-import { getRecordingAi, analyseRecordingAi } from '../services/api';
+import { X, Sparkles, RefreshCw, ThumbsUp, Lightbulb, AlertTriangle, Target, ChevronDown, ChevronUp, Loader2, IndianRupee } from 'lucide-react';
+import { getRecordingAi, analyseRecordingAi, setRecordingCategory } from '../services/api';
+import { CALL_CATEGORY_OPTIONS, CALL_CATEGORY, formatRupees } from '../utils/callCategories';
 
 export const scoreTone = (s) => (s == null ? 'bg-slate-100 text-slate-500 border-slate-200'
   : s >= 8 ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
@@ -15,7 +16,8 @@ const INTEREST = {
 };
 const CALL_TYPE = {
   counselling: 'Counselling call', follow_up: 'Follow-up call', not_connected: 'Not connected',
-  wrong_number: 'Wrong number', other: 'Other / unrelated'
+  wrong_number: 'Wrong number', other: 'Other / unrelated',
+  demo_visit: 'Demo / visit call', fees_collection: 'Fees collection call', student_support: 'Student support call'
 };
 
 // Small badge for tables: score, or the analysis status
@@ -54,6 +56,7 @@ export default function CallAiReportModal({ recordingId, onClose, onUpdated }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [showTranscript, setShowTranscript] = useState(false);
+  const [typeBusy, setTypeBusy] = useState(false);
 
   const load = () => {
     setLoading(true);
@@ -79,11 +82,35 @@ export default function CallAiReportModal({ recordingId, onClose, onUpdated }) {
     }
   };
 
+  // Change the call type and re-score with that type's checklist
+  const changeType = async (key) => {
+    setTypeBusy(true);
+    setError('');
+    try {
+      const res = await setRecordingCategory(recordingId, key, true);
+      if (onUpdated && res.ai) onUpdated(res.ai);
+      load();
+    } catch (e) {
+      setError(e?.response?.data?.error || e.message);
+      load();
+    } finally {
+      setTypeBusy(false);
+    }
+  };
+
   if (!recordingId) return null;
   const ai = data?.ai;
   const labels = data?.labels || {};
+  const category = data?.category || ai?.category || data?.callCategory || 'new_enquiry';
+  const catUi = CALL_CATEGORY[category];
+  const personLabel = data?.categories?.[category]?.personLabel || 'Candidate';
+  const interestLabel = (labels.interest || {})[ai?.candidate?.interest];
+  // The HR picked one type but the call sounds like another
+  const mismatch = ai?.status === 'done' && ai?.scored && ai?.categorySource === 'chosen' && ai?.detectedCategory && ai.detectedCategory !== ai.category;
+  const oc = ai?.outcome || {};
   const fmt = (v) => { try { return new Date(v).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true }); } catch (_) { return ''; } };
-  const interest = INTEREST[ai?.candidate?.interest] || INTEREST.unknown;
+  const interestBase = INTEREST[ai?.candidate?.interest] || INTEREST.unknown;
+  const interest = { ...interestBase, label: interestLabel || interestBase.label };
 
   return (
     <div className="fixed inset-0 z-[80] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto" onClick={onClose}>
@@ -103,7 +130,38 @@ export default function CallAiReportModal({ recordingId, onClose, onUpdated }) {
         </div>
 
         <div className="overflow-y-auto p-5 space-y-5 text-xs">
-          {loading && <div className="py-10 text-center text-slate-400"><Loader2 className="w-5 h-5 animate-spin inline" /> Loading report…</div>}
+          {loading && !data && <div className="py-10 text-center text-slate-400"><Loader2 className="w-5 h-5 animate-spin inline" /> Loading report…</div>}
+          {data && (
+            <div className="flex flex-wrap items-center gap-2 p-3 rounded-2xl bg-slate-50 border border-slate-200">
+              <span className="font-extrabold text-slate-600">Call type:</span>
+              <span className={`px-2 py-0.5 rounded-lg border font-bold ${catUi?.cls || 'bg-white border-slate-200 text-slate-600'}`}>
+                {catUi ? `${catUi.emoji} ${catUi.label}` : 'Not set'}
+              </span>
+              {ai?.categorySource === 'detected' && <span className="text-[10.5px] text-slate-500">(detected by AI)</span>}
+              <span className="ml-auto flex items-center gap-1.5">
+                <span className="text-[10.5px] text-slate-500">Wrong type?</span>
+                <select
+                  value=""
+                  disabled={typeBusy || data.configured === false}
+                  onChange={(e) => e.target.value && changeType(e.target.value)}
+                  className="px-2 py-1 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  <option value="">Change &amp; re-analyse…</option>
+                  {CALL_CATEGORY_OPTIONS.filter((c) => c.key !== category).map((c) => <option key={c.key} value={c.key}>{c.emoji} {c.label}</option>)}
+                </select>
+                {typeBusy && <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />}
+              </span>
+              {mismatch && (
+                <div className="w-full flex flex-wrap items-center gap-2 text-[11.5px] text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  <span>This call sounds like a <strong>{CALL_CATEGORY[ai.detectedCategory]?.label || ai.detectedCategory}</strong> call, but was uploaded as {catUi?.label}.</span>
+                  <button type="button" disabled={typeBusy} onClick={() => changeType(ai.detectedCategory)} className="font-bold text-indigo-700 hover:underline cursor-pointer disabled:opacity-50">
+                    Re-analyse as {CALL_CATEGORY[ai.detectedCategory]?.label}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
           {error && <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-semibold">{error}</div>}
 
           {!loading && data && (!ai || ai.status !== 'done') && (
@@ -137,7 +195,7 @@ export default function CallAiReportModal({ recordingId, onClose, onUpdated }) {
                     <span className="px-2 py-0.5 rounded-lg border bg-slate-50 border-slate-200 font-bold text-slate-600">{CALL_TYPE[ai.callType] || ai.callType}</span>
                     {ai.scored && <span className={`px-2 py-0.5 rounded-lg border font-bold ${interest.cls}`}>{interest.label}</span>}
                     {(ai.candidate?.objections || []).map((o) => (
-                      <span key={o} className="px-2 py-0.5 rounded-lg border bg-white border-slate-200 text-slate-600 font-semibold">Concern: {labels.objections?.[o] || o}</span>
+                      <span key={o} className="px-2 py-0.5 rounded-lg border bg-white border-slate-200 text-slate-600 font-semibold">{personLabel}'s concern: {labels.objections?.[o] || o}</span>
                     ))}
                   </div>
                   <p className="text-slate-800 leading-relaxed text-[12.5px]">{ai.summary}</p>
@@ -145,6 +203,16 @@ export default function CallAiReportModal({ recordingId, onClose, onUpdated }) {
                     <p className="flex items-start gap-1.5 text-[12px] text-indigo-900 bg-indigo-50 border border-indigo-200 rounded-xl px-3 py-2">
                       <Target className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" /><span><strong>Next step:</strong> {ai.nextAction}</span>
                     </p>
+                  )}
+                  {ai.scored && (oc.result || oc.amount > 0 || oc.date) && (
+                    <div className={`flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] rounded-xl px-3 py-2 border ${category === 'fees_collection' ? 'bg-emerald-50 border-emerald-200 text-emerald-950' : 'bg-slate-50 border-slate-200 text-slate-800'}`}>
+                      {category === 'fees_collection' && <IndianRupee className="w-3.5 h-3.5" />}
+                      {oc.result && <span><strong>Result:</strong> {labels.results?.[oc.result] || oc.result}</span>}
+                      {oc.amount > 0 && <span><strong>Amount:</strong> {formatRupees(oc.amount)}</span>}
+                      {oc.date && <span><strong>Date:</strong> {oc.date}</span>}
+                      {oc.mode && <span><strong>Mode:</strong> {oc.mode}</span>}
+                      {oc.reason && <span className="w-full text-[11.5px] opacity-80"><strong>Reason given:</strong> {oc.reason}</span>}
+                    </div>
                   )}
                 </div>
               </div>

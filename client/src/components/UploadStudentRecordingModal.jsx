@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { saveRecording } from '../services/api';
 import { isAmplifyStorageConfigured, uploadRecordingFile } from '../services/amplifyStorage';
+import { CALL_CATEGORY_OPTIONS, OUTCOMES_BY_CATEGORY } from '../utils/callCategories';
 
 // Recordings stream straight from the browser to the academy's AWS S3 bucket,
 // so the audio never reaches the API server and is never stored in MongoDB.
@@ -59,19 +60,7 @@ const getNowLocalDateTime = () => {
   return localISOTime;
 };
 
-const OUTCOME_OPTIONS = [
-  'Follow-up Needed',
-  'Will Join',
-  'Demo Booked',
-  'Call Back',
-  'Enrolled / Admitted',
-  'Fee Discussion',
-  'Doubt Clearance',
-  'Counselling Done',
-  'Not Reachable',
-  'Not Interested',
-  'General Enquiry'
-];
+// Outcome choices depend on the call type (utils/callCategories.js)
 
 export default function UploadStudentRecordingModal({
   isOpen,
@@ -98,6 +87,10 @@ export default function UploadStudentRecordingModal({
   const [counselorName, setCounselorName] = useState('');
   const [recordedAt, setRecordedAt] = useState(getNowLocalDateTime());
   const [outcome, setOutcome] = useState('Follow-up Needed');
+  // Purpose of the call — the AI scores it with this type's own checklist.
+  // Optional: '' = not chosen → the AI works out the type and saves it on the recording
+  const [callCategory, setCallCategory] = useState('');
+  const outcomeOptions = OUTCOMES_BY_CATEGORY[callCategory || ''] || OUTCOMES_BY_CATEGORY[''];
   const [notes, setNotes] = useState('');
 
   // Audio File State
@@ -116,6 +109,7 @@ export default function UploadStudentRecordingModal({
       setCounselorName(currentUser?.name || '');
       setRecordedAt(getNowLocalDateTime());
       setOutcome('Follow-up Needed');
+      setCallCategory('');
       setNotes('');
       setErrorMessage('');
       setAudioFile(null);
@@ -316,6 +310,7 @@ export default function UploadStudentRecordingModal({
         counselorPhone: currentUser?.phone || '',
         durationSeconds: Number(audioDuration) || 0,
         outcome: outcome || 'Follow-up Needed',
+        callCategory: callCategory || '',
         notes: notes.trim(),
         storageKey: s3Result.storageKey,
         storageUrl: s3Result.storageUrl,
@@ -355,7 +350,7 @@ export default function UploadStudentRecordingModal({
                 Upload Call Recording
               </h2>
               <p className="text-[11.5px] text-teal-100/90 font-medium mt-0.5">
-                Attach an audio recording to a student with duration and outcome notes
+                Pick the call type, or leave it — the AI detects it and checks the call for that purpose
               </p>
             </div>
           </div>
@@ -413,6 +408,44 @@ export default function UploadStudentRecordingModal({
                 Both are optional. When a mobile number is given, the recording is linked to that lead / student automatically.
               </p>
             </div>
+          </div>
+
+          {/* Call type — decides which checklist the AI scores the call against */}
+          <div className="space-y-2">
+            <label className="text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+              <BookOpen className="w-3.5 h-3.5 text-[#0e6977]" />
+              <span>Call Type</span>
+              <span className="normal-case tracking-normal font-medium text-[10.5px] text-slate-400">— optional · if not chosen, AI finds the type and updates it</span>
+            </label>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {CALL_CATEGORY_OPTIONS.map((c) => {
+                const on = callCategory === c.key;
+                return (
+                  <button
+                    key={c.key}
+                    type="button"
+                    onClick={() => {
+                      // Click again to un-select (AI decides)
+                      if (on) { setCallCategory(''); return; }
+                      setCallCategory(c.key);
+                      const opts = OUTCOMES_BY_CATEGORY[c.key] || [];
+                      if (!opts.includes(outcome)) setOutcome(opts[0] || 'Follow-up Needed');
+                    }}
+                    className={`text-left p-2.5 rounded-xl border-2 transition-all cursor-pointer ${on ? 'border-[#0e6977] bg-teal-50 shadow-xs' : 'border-slate-200 bg-white hover:border-slate-300'}`}
+                  >
+                    <div className="text-xs font-extrabold text-slate-900">{c.emoji} {c.label}</div>
+                    <div className="text-[10.5px] text-slate-500 leading-snug mt-0.5">{c.hint}</div>
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() => setCallCategory('')}
+              className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border cursor-pointer ${callCategory === '' ? 'border-[#0e6977] bg-teal-50 text-[#0e6977]' : 'border-slate-200 text-slate-500 hover:bg-slate-50'}`}
+            >
+              {callCategory === '' ? '✓ ' : ''}Not chosen — AI will detect the call type
+            </button>
           </div>
 
           {/* 2. Audio File Upload Section */}
@@ -546,7 +579,7 @@ export default function UploadStudentRecordingModal({
                   onChange={(e) => setOutcome(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-semibold focus:outline-none focus:border-[#0e6977] focus:bg-white cursor-pointer"
                 >
-                  {OUTCOME_OPTIONS.map((opt) => (
+                  {outcomeOptions.map((opt) => (
                     <option key={opt} value={opt}>
                       {opt}
                     </option>
@@ -611,7 +644,7 @@ export default function UploadStudentRecordingModal({
             </button>
             <button
               type="submit"
-              disabled={isUploading || !audioFile || !studentName.trim() || !studentPhone.trim()}
+              disabled={isUploading || !audioFile}
               className="px-5 py-2.5 rounded-xl bg-[#0e6977] hover:bg-[#0b5560] text-white text-xs font-bold shadow-md transition-all flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               {isUploading ? (

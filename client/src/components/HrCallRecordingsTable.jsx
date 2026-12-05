@@ -28,6 +28,7 @@ import CallAuditModal, { AuditBadge } from './CallAuditModal';
 import RecordingAudio from './RecordingAudio';
 import PhoneRecordingSync from './PhoneRecordingSync';
 import UploadStudentRecordingModal from './UploadStudentRecordingModal';
+import { CALL_CATEGORY_OPTIONS, CALL_CATEGORY, recordingCategory, categoryByAi } from '../utils/callCategories';
 import PaginationBar from './PaginationBar';
 
 export default function HrCallRecordingsTable({ currentUser, students = [], allStudents = [], leads = [], viewAll = false, scopeNames = null, aiReportMode = 'team' }) {
@@ -41,6 +42,9 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
   const pageRef = React.useRef({ page: 1, limit: 10 });
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedOutcomeFilter, setSelectedOutcomeFilter] = useState('ALL');
+  // Call type filter (New enquiry / Follow-up / Fees collection …) — applied on the server
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const categoryRef = React.useRef('');
   const [toastMsg, setToastMsg] = useState(null);
   const [internalStudents, setInternalStudents] = useState([]);
   const [internalLeads, setInternalLeads] = useState([]);
@@ -159,7 +163,7 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
   const loadRecordings = async (targetPage = page, targetLimit = pageLimit) => {
     try {
       setLoading(true);
-      const data = await getRecordings({ page: targetPage, limit: targetLimit });
+      const data = await getRecordings({ page: targetPage, limit: targetLimit, ...(categoryRef.current ? { category: categoryRef.current } : {}) });
       if (Array.isArray(data)) {
         setRecordings(data);
         setTotalCount(data.length);
@@ -181,8 +185,9 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
 
   useEffect(() => {
     pageRef.current = { page, limit: pageLimit };
+    categoryRef.current = categoryFilter;
     loadRecordings(page, pageLimit);
-  }, [page, pageLimit]);
+  }, [page, pageLimit, categoryFilter]);
   useEffect(() => {
     const unsub = onDataUpdate((entity) => {
       if (entity === 'recordings' || entity === 'leads') {
@@ -446,6 +451,22 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
         </div>
       </div>
 
+      <div className="flex items-center gap-1.5 flex-wrap -mt-2 px-1">
+        <span className="text-[11px] font-extrabold text-slate-500 mr-1">Call type:</span>
+        {[{ key: '', label: 'All', emoji: '' }, ...CALL_CATEGORY_OPTIONS].map((c) => (
+          <button
+            key={c.key || 'all'}
+            type="button"
+            onClick={() => { setPage(1); setCategoryFilter(c.key); }}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+              categoryFilter === c.key ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            {c.emoji ? `${c.emoji} ` : ''}{c.label}
+          </button>
+        ))}
+      </div>
+
       {/* Recordings Table */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
         <div className="p-3.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/60">
@@ -493,7 +514,7 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
                   <th className="py-3 px-4">HR COUNSELLOR</th>
                   <th className="py-3 px-4">DATE & TIME</th>
                   <th className="py-3 px-4">DURATION</th>
-                  <th className="py-3 px-4">OUTCOME</th>
+                  <th className="py-3 px-4">OUTCOME / TYPE</th>
                   <th className="py-3 px-4">AI REVIEW</th>
                   <th className="py-3 px-4">AUDIT</th>
                   <th className="py-3 px-4 min-w-[280px]">AUDIO RECORDING (PLAY)</th>
@@ -562,6 +583,16 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
                       <span className={`text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-lg border ${getBadgeStyle(rec.outcome)}`}>
                         {rec.outcome || 'Logged'}
                       </span>
+                      {CALL_CATEGORY[recordingCategory(rec)] && (
+                        <div className="mt-1">
+                          <span
+                            className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${CALL_CATEGORY[recordingCategory(rec)].cls}`}
+                            title={categoryByAi(rec) ? 'Call type detected by AI (not chosen on upload)' : 'Call type chosen on upload'}
+                          >
+                            {CALL_CATEGORY[recordingCategory(rec)].emoji} {CALL_CATEGORY[recordingCategory(rec)].label}{categoryByAi(rec) ? ' · AI' : ''}
+                          </span>
+                        </div>
+                      )}
                     </td>
 
                     {/* AI review */}
