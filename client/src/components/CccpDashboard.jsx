@@ -54,6 +54,8 @@ import {
   getCourseFeeRates,
   getBranches,
   handoverCollegeStudents,
+  getStudentTickets,
+  respondStudentTicket,
   onDataUpdate 
 } from '../services/api';
 import { effectiveStage } from '../utils/placement';
@@ -72,7 +74,19 @@ const studentReadiness = (st) => {
   if (st.certified?.includes('Certified')) return 95;
   return null;
 };
-const trainerSaysReady = (st) => st?.trainerRecommendation === 'Ready' || Boolean(st?.syllabusCompleted);
+const trainerSaysReady = (st) => st?.trainerRecommendation === 'Ready' || Boolean(st?.syllabusCompleted) || st?.examApprovalStatus === 'Approved' || st?.examApprovedByTrainer === true;
+// ---- Shared data from HR (fees) and Training (progress) shown on the CCCP cells ----
+const inr = (n) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
+const pctOrNull = (v) => (typeof v === 'number' && v > 0 ? Math.round(v) : null);
+const feeBalance = (st) => {
+  if (typeof st?.pendingBalance === 'number') return Math.max(0, st.pendingBalance);
+  return Math.max(0, (Number(st?.courseFee) || 0) - (Number(st?.paidAmount) || 0));
+};
+// Trainer's exam go-ahead (Training dashboard → Exam approval)
+const trainerExamApproval = (st) => (st?.examApprovalStatus === 'Approved' || st?.examApprovedByTrainer === true
+  ? 'Approved' : st?.examApprovalStatus === 'Declined' ? 'Declined' : 'Pending');
+// Exam fee from the HR admission: paid inside the course fee, paid separately, or due
+const examFeeState = (st) => (st?.examTransactionId ? 'Paid' : st?.examPaidWithCourseFee === false ? 'Due' : 'In course fee');
 
 // 'Non-certified' also contains "certified" — match the real thing only
 const isCertified = (st) => /certified/i.test(st?.certified || '') && !/non[\s-]?certified/i.test(st?.certified || '');
@@ -103,6 +117,25 @@ const COMPANY_STAGES = ['Identified','Contacted','Decision-Maker Connected','Mee
 const BILLING_STATUSES = ['Payment Pending', 'Invoice Raised', 'Advance Received', 'Payment Completed', 'Not Billable'];
 const HIDDEN_DETAIL_KEYS = new Set(['_id', 'id', '__v', 'createdAt', 'updatedAt', 'readBy', 'previewColor', 'statusClass']);
 
+// ---- Instant open: last data shown at once, refreshed quietly in the background ----
+// Kept for the browser tab session (sessionStorage) and in memory between opens.
+const CCCP_SNAP_KEY = 'tf_cccp_snapshot_v1';
+let cccpSnapMem = null;
+let cccpSnapTimer = null;
+const getCccpSnap = () => {
+  if (cccpSnapMem) return cccpSnapMem;
+  try { cccpSnapMem = JSON.parse(sessionStorage.getItem(CCCP_SNAP_KEY) || 'null') || {}; } catch (_) { cccpSnapMem = {}; }
+  return cccpSnapMem;
+};
+const saveCccpSnap = (part, value) => {
+  cccpSnapMem = { ...getCccpSnap(), [part]: value };
+  clearTimeout(cccpSnapTimer);
+  cccpSnapTimer = setTimeout(() => {
+    try { sessionStorage.setItem(CCCP_SNAP_KEY, JSON.stringify(cccpSnapMem)); } catch (_) { /* storage full — memory copy still works */ }
+  }, 1500);
+};
+const snapList = (part) => (Array.isArray(getCccpSnap()[part]) ? getCccpSnap()[part] : []);
+
 export default function CccpDashboard({
   onClose,
   currentUser,
@@ -128,51 +161,92 @@ export default function CccpDashboard({
   // =========================================================================
   // REAL LIVE DATA: CCCP VERTICALS (From MongoDB API)
   // =========================================================================
-  const [students, setStudents] = useState([]);
-  const [loadingStudents, setLoadingStudents] = useState(true);
-  const [collegesList, setCollegesList] = useState([]);
-  const [companiesList, setCompaniesList] = useState([]);
-  const [placementStudents, setPlacementStudents] = useState([]);
-  const [billingDeals, setBillingDeals] = useState([]);
-  const [followUps, setFollowUps] = useState([]);
-  const [feeRates, setFeeRates] = useState([]);
-  const [branchList, setBranchList] = useState([]);
+  const [students, setStudents] = useState(() => snapList('students'));
+  const [loadingStudents, setLoadingStudents] = useState(() => !snapList('students').length);
+  const [collegesList, setCollegesList] = useState(() => snapList('colleges'));
+  const [companiesList, setCompaniesList] = useState(() => snapList('companies'));
+  const [placementStudents, setPlacementStudents] = useState(() => snapList('placements'));
+  const [billingDeals, setBillingDeals] = useState(() => snapList('billing'));
+  const [followUps, setFollowUps] = useState(() => snapList('followUps'));
+  const [feeRates, setFeeRates] = useState(() => snapList('feeRates'));
+  const [branchList, setBranchList] = useState(() => snapList('branches'));
+  const [cccpTickets, setCccpTickets] = useState(() => snapList('tickets'));
+  const [ticketReply, setTicketReply] = useState({}); // ticket id → reply text
+  const [ticketBusy, setTicketBusy] = useState('');
 
+  // Each panel is applied (and remembered) as soon as its own request lands.
+  // The spinner only shows on the very first open, when nothing is remembered yet;
+  // after that the last data shows instantly and refreshes quietly.
+  const fetchInFlight = React.useRef(false);
+  const lastFetchAt = React.useRef(0);
   const fetchLiveCccpData = async () => {
+    if (fetchInFlight.current) return;
+    fetchInFlight.current = true;
+    lastFetchAt.current = Date.now();
+    const keep = (part, setter, transform) => (r) => {
+      if (!Array.isArray(r)) return;
+      const v = transform ? transform(r) : r;
+      setter(v);
+      saveCccpSnap(part, v);
+    };
     try {
-      setLoadingStudents(true);
-
-      // Each panel is applied as soon as its own request lands, so the board
-      // fills in progressively instead of waiting for the slowest of seven.
-      getColleges().then((r) => setCollegesList(Array.isArray(r) ? r : [])).catch(() => {});
-      getCompanies().then((r) => setCompaniesList(Array.isArray(r) ? r : [])).catch(() => {});
-      getPlacements().then((r) => setPlacementStudents(Array.isArray(r) ? r : [])).catch(() => {});
-      getBillingDeals().then((r) => setBillingDeals(Array.isArray(r) ? r : [])).catch(() => {});
-      getCccpFollowUps().then((r) => setFollowUps(Array.isArray(r) ? r : [])).catch(() => {});
-      getCourseFeeRates().then((r) => { if (Array.isArray(r)) setFeeRates(r); }).catch(() => {});
-      getBranches().then((b) => Array.isArray(b) && setBranchList(b)).catch(() => {});
-
-      // The student list drives the headline counts, so it gates the spinner.
-      const stRes = await getStudents().catch(() => []);
-      setStudents(Array.isArray(stRes) ? stRes : []);
+      if (!snapList('students').length) setLoadingStudents(true);
+      const jobs = [
+        getColleges().then(keep('colleges', setCollegesList)),
+        getCompanies().then(keep('companies', setCompaniesList)),
+        getPlacements().then(keep('placements', setPlacementStudents)),
+        getBillingDeals().then(keep('billing', setBillingDeals)),
+        getCccpFollowUps().then(keep('followUps', setFollowUps)),
+        getCourseFeeRates().then(keep('feeRates', setFeeRates)),
+        getBranches().then(keep('branches', setBranchList)),
+        // Student-portal tickets for this cell: Certificate Release & Placement Team Inquiry
+        getStudentTickets().then(keep('tickets', setCccpTickets, (r) => r.filter((t) => String(t.departmentCode || '').toUpperCase() === 'CCCP' || /certificate|placement/i.test(`${t.type || ''} ${t.title || ''}`)))),
+        // Light CCCP feed: only the fields this page shows (HR fees, training progress, portal status)
+        getStudents({ scope: 'cccp' }).then(keep('students', setStudents)).finally(() => setLoadingStudents(false))
+      ].map((p) => p.catch(() => {}));
+      await Promise.all(jobs);
     } catch (err) {
       console.warn('CCCP live fetch notice:', err.message);
     } finally {
+      fetchInFlight.current = false;
       setLoadingStudents(false);
     }
   };
 
   useEffect(() => {
     fetchLiveCccpData();
+    // Changes made here or pushed from other dashboards: one refresh per burst
+    let t = null;
     const unsub = onDataUpdate((entity) => {
-      if (!entity || entity.startsWith('cccp') || ['students', 'fee_rates', 'course_fees'].includes(entity)) {
-        fetchLiveCccpData();
+      if (!entity || entity.startsWith('cccp') || ['students', 'fee_rates', 'course_fees', 'escalations'].includes(entity)) {
+        clearTimeout(t);
+        t = setTimeout(fetchLiveCccpData, 800);
       }
     });
-    // Training / HR / Student-portal changes made on other machines
-    const poll = setInterval(fetchLiveCccpData, 60000);
-    return () => { unsub(); clearInterval(poll); };
+    // Training / HR / Student-portal changes made on other machines — only while
+    // this tab is being looked at; catch up as soon as it is opened again
+    const poll = setInterval(() => { if (!document.hidden) fetchLiveCccpData(); }, 60000);
+    const onVisible = () => { if (!document.hidden && Date.now() - lastFetchAt.current > 60000) fetchLiveCccpData(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { unsub(); clearInterval(poll); clearTimeout(t); document.removeEventListener('visibilitychange', onVisible); };
   }, []);
+
+  const handleTicketAction = async (t, action) => {
+    const id = t._id || t.id;
+    const response = String(ticketReply[id] || '').trim();
+    if ((action === 'resolved' || action === 'closed') && !response && !window.confirm('Close this ticket without a reply to the student?')) return;
+    setTicketBusy(id);
+    try {
+      const updated = await respondStudentTicket(id, { action, response });
+      setCccpTickets((prev) => prev.map((x) => ((x._id || x.id) === id ? { ...x, ...updated } : x)));
+      setTicketReply((p) => ({ ...p, [id]: '' }));
+      showToast(`✓ Ticket ${action === 'in-progress' ? 'picked up' : action} · the student is notified`);
+    } catch (err) {
+      showToast(err?.response?.data?.error || 'Could not update the ticket');
+    } finally {
+      setTicketBusy('');
+    }
+  };
 
   const handleUpdateStudentExam = async (studentId, examStatus, certified) => {
     try {
@@ -494,6 +568,26 @@ export default function CccpDashboard({
 
   // Live readiness for a placement row (falls back to the snapshot saved on mapping)
   const studentById = useMemo(() => new Map(students.map((st) => [st.studentId, st])), [students]);
+
+  // ---- Placement Cell: candidates coming from Training (not yet mapped to a company) ----
+  // Placement Ready (attendance ≥ 80% + mock pass / trainer "Ready" / Job Ready),
+  // Talentera Synced (resume + video approved) or certified — read live from the
+  // student record the Training dashboard and Student portal keep updated.
+  const [readyQuery, setReadyQuery] = useState('');
+  const [readyShowAll, setReadyShowAll] = useState(false);
+  const readyFromTraining = useMemo(() => {
+    const mapped = new Set(placementStudents.map((p) => p.studentId));
+    const q = readyQuery.trim().toLowerCase();
+    return students
+      .filter((st) => st.studentId && !mapped.has(st.studentId) && st.statusGroup !== 'placed')
+      .filter((st) => {
+        const stage = effectiveStage(st);
+        return (stage >= 2 && stage <= 3) || isCertified(st) || st.jobReadyStatus === 'Job Ready' || st.trainerRecommendation === 'Ready';
+      })
+      .filter((st) => !q || `${st.name} ${st.studentId} ${st.course} ${st.branch || st.location || ''} ${st.trainerName || ''} ${st.hrName || ''} ${(st.preferredLocations || []).join(' ')}`.toLowerCase().includes(q))
+      .map((st) => ({ st, stage: effectiveStage(st), readiness: studentReadiness(st) }))
+      .sort((a, b) => b.stage - a.stage || (b.readiness ?? -1) - (a.readiness ?? -1));
+  }, [students, placementStudents, readyQuery]);
 
   // Campus Metrics
   const mouSignedCount = useMemo(() => 
@@ -896,6 +990,49 @@ export default function CccpDashboard({
           {/* ======================================================== */}
           {activeNav === 'home' && (
             <>
+              {/* Student requests for this cell (Student portal → Certificate Release / Placement Team Inquiry) */}
+              {cccpTickets.some((t) => ['open', 'in-progress'].includes(t.status)) && (
+                <div className="bg-white rounded-2xl border border-purple-200 shadow-sm p-5 mb-5 space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">Student requests · {cccpTickets.filter((t) => ['open', 'in-progress'].includes(t.status)).length} open</h3>
+                      <p className="text-[11px] text-slate-500">Raised from the Student portal — certificate release and placement questions. Your reply reaches the student's portal; their HR sees the ticket too.</p>
+                    </div>
+                  </div>
+                  <div className="divide-y divide-slate-100 border border-slate-100 rounded-xl">
+                    {cccpTickets.filter((t) => ['open', 'in-progress'].includes(t.status)).map((t) => {
+                      const id = t._id || t.id;
+                      const st = studentById.get(t.studentId);
+                      return (
+                        <div key={id} className="p-3 flex flex-col lg:flex-row lg:items-start gap-3">
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200">{t.type || 'Request'}</span>
+                              <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${t.status === 'open' ? 'bg-amber-50 text-amber-700' : 'bg-sky-50 text-sky-700'}`}>{t.status}</span>
+                              <span className="text-[10px] text-slate-400">{t.createdAt ? new Date(t.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : ''}</span>
+                            </div>
+                            <div className="text-xs font-bold text-slate-900 mt-1">{t.title}</div>
+                            {t.description && <div className="text-[11px] text-slate-600 mt-0.5">{t.description}</div>}
+                            <div className="text-[10.5px] text-slate-500 mt-1">
+                              {st ? `${st.name} (${st.studentId}) · ${st.course?.split('—')[0]?.trim() || ''} · ${isCertified(st) ? 'Certified' : examStageOf(st)} · fees ${feeBalance(st) > 0 ? `${inr(feeBalance(st))} pending` : 'paid'} · HR ${st.hrName || '—'} · trainer ${st.trainerName || '—'}` : (t.raisedBy || t.studentId)}
+                            </div>
+                          </div>
+                          <div className="flex flex-col gap-2 lg:w-[340px]">
+                            <input value={ticketReply[id] || ''} onChange={(e) => setTicketReply((p) => ({ ...p, [id]: e.target.value }))} placeholder="Reply to the student…"
+                              className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:border-purple-400" />
+                            <div className="flex gap-1.5 justify-end">
+                              {t.status === 'open' && (
+                                <button type="button" disabled={ticketBusy === id} onClick={() => handleTicketAction(t, 'in-progress')} className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200 disabled:opacity-50">Pick up</button>
+                              )}
+                              <button type="button" disabled={ticketBusy === id} onClick={() => handleTicketAction(t, 'resolved')} className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-emerald-600 text-white disabled:opacity-50">Resolve & reply</button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
               {/* Header: Business Movement • Today */}
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-200/70">
                 <div>
@@ -1477,8 +1614,10 @@ export default function CccpDashboard({
                           <th className="py-3.5 px-4 font-bold text-slate-600">STUDENT</th>
                           <th className="py-3.5 px-4 font-bold text-slate-600">TF ID</th>
                           <th className="py-3.5 px-4 font-bold text-slate-600">COURSE</th>
+                          <th className="py-3.5 px-4 font-bold text-slate-600" title="From the Training dashboard">TRAINING · TRAINER</th>
                           <th className="py-3.5 px-4 font-bold text-slate-600">READINESS ⚡</th>
                           <th className="py-3.5 px-4 font-bold text-slate-600">TRAINER REC</th>
+                          <th className="py-3.5 px-4 font-bold text-slate-600" title="From the HR admission & fee records">FEES · HR</th>
                           <th className="py-3.5 px-4 font-bold text-slate-600">STAGE</th>
                           <th className="py-3.5 px-4 font-bold text-slate-600">NEXT ACTION</th>
                         </tr>
@@ -1486,7 +1625,7 @@ export default function CccpDashboard({
                       <tbody className="divide-y divide-slate-100 text-slate-700">
                         {students.length === 0 ? (
                           <tr>
-                            <td colSpan={7} className="py-12 text-center text-slate-400 text-xs">
+                            <td colSpan={9} className="py-12 text-center text-slate-400 text-xs">
                               {loadingStudents ? 'Loading real student records from database...' : 'No student records found in the database.'}
                             </td>
                           </tr>
@@ -1516,6 +1655,27 @@ export default function CccpDashboard({
                                   </span>
                                 </td>
                                 <td className="py-3.5 px-4">
+                                  {(() => {
+                                    const att = pctOrNull(st.attendancePct);
+                                    const syl = st.syllabusCompleted ? 100 : pctOrNull(st.syllabusProgressPct);
+                                    const asm = pctOrNull(st.assessmentScore);
+                                    const appr = trainerExamApproval(st);
+                                    return (
+                                      <div className="space-y-1 min-w-[150px]">
+                                        <div className="text-[11px] font-semibold text-slate-700 truncate" title={st.batchName || ''}>{st.trainerName || <span className="text-slate-400 italic">No trainer yet</span>}</div>
+                                        <div className="flex flex-wrap gap-1 text-[10px] font-bold">
+                                          <span className={`px-1.5 py-0.5 rounded ${att === null ? 'bg-slate-50 text-slate-400' : att >= 80 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`} title="Attendance">Att {att === null ? '—' : `${att}%`}</span>
+                                          <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700" title="Syllabus covered">Syl {syl === null ? '—' : `${syl}%`}</span>
+                                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700" title="Assessment average">Test {asm === null ? '—' : `${asm}%`}</span>
+                                        </div>
+                                        <span className={`inline-block text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                                          appr === 'Approved' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : appr === 'Declined' ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-amber-50 text-amber-700 border-amber-200'
+                                        }`} title={st.examTrainerNotes || ''}>Exam approval: {appr}</span>
+                                      </div>
+                                    );
+                                  })()}
+                                </td>
+                                <td className="py-3.5 px-4">
                                   <div className="flex items-center gap-2">
                                     <span className={`font-black ${readinessRaw === null ? 'text-slate-400' : readiness >= 80 ? 'text-emerald-600' : 'text-amber-600'}`} title={st.trainerRecommendation ? `Trainer: ${st.trainerRecommendation}` : 'From Training dashboard'}>{readinessRaw === null ? '—' : `${readiness}%`}</span>
                                     <div className="w-12 h-1.5 bg-slate-100 rounded-full overflow-hidden">
@@ -1535,6 +1695,19 @@ export default function CccpDashboard({
                                   </span>
                                 </td>
                                 <td className="py-3.5 px-4">
+                                  {(() => {
+                                    const bal = feeBalance(st);
+                                    const exf = examFeeState(st);
+                                    return (
+                                      <div className="space-y-1 min-w-[130px] text-[11px]">
+                                        <div className={`font-bold ${bal > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>{bal > 0 ? `${inr(bal)} pending` : 'Course fee paid'}</div>
+                                        <div className={`text-[10px] font-semibold ${exf === 'Due' ? 'text-rose-600' : 'text-slate-500'}`}>Exam fee: {exf}</div>
+                                        <div className="text-[10px] text-slate-400 truncate">HR: {st.hrName || '—'}</div>
+                                      </div>
+                                    );
+                                  })()}
+                                </td>
+                                <td className="py-3.5 px-4">
                                   <span className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
                                     stage === 'Certified'
                                       ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
@@ -1549,6 +1722,9 @@ export default function CccpDashboard({
                                 </td>
                                 <td className="py-3.5 px-4 font-semibold text-slate-800">
                                   <div className="flex items-center gap-1.5 flex-wrap">
+                                    {['Interested', 'Exam-ready', 'Not Cleared'].includes(stage) && trainerExamApproval(st) !== 'Approved' && (
+                                      <span className="text-[10px] font-bold text-amber-700" title="The trainer has not approved this student for the exam yet">Trainer approval pending ·</span>
+                                    )}
                                     {['Interested', 'Exam-ready', 'Not Cleared'].includes(stage) && (
                                       <button
                                         onClick={() => handleUpdateStudentExam(st._id || st.studentId, `${code} Exam Booked`, st.certified || 'Non-certified')}
@@ -1558,7 +1734,7 @@ export default function CccpDashboard({
                                       </button>
                                     )}
                                     {stage === 'Payment Pending' && (
-                                      <span className="text-[10px] font-bold text-amber-700">Fee due · HR collects</span>
+                                      <span className="text-[10px] font-bold text-amber-700">{inr(feeBalance(st))} due · HR {st.hrName || ''} collects</span>
                                     )}
                                     {stage === 'Voucher Booked' && (
                                       <button
@@ -1682,13 +1858,14 @@ export default function CccpDashboard({
                           <th className="py-3.5 px-4 font-bold text-slate-600">DECISION-MAKER</th>
                           <th className="py-3.5 px-4 font-bold text-slate-600">MOU</th>
                           <th className="py-3.5 px-4 font-bold text-slate-600">STAGE</th>
+                          <th className="py-3.5 px-4 font-bold text-slate-600" title="Campus leads handed to HR and what became of them">HR RESULTS</th>
                           <th className="py-3.5 px-4 font-bold text-slate-600 text-right">HR</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-slate-700">
                         {collegesList.length === 0 ? (
                           <tr>
-                            <td colSpan={8} className="py-12 text-center text-slate-400 text-xs">
+                            <td colSpan={9} className="py-12 text-center text-slate-400 text-xs">
                               No colleges registered yet. Click "+ Add College" above to add your first campus partnership.
                             </td>
                           </tr>
@@ -1734,6 +1911,17 @@ export default function CccpDashboard({
                                 >
                                   {(COLLEGE_STAGES.includes(col.stage) ? COLLEGE_STAGES : [col.stage, ...COLLEGE_STAGES]).map(o => <option key={o} value={o}>{o}</option>)}
                                 </select>
+                              </td>
+                              <td className="py-3.5 px-4">
+                                {col.hrStats?.leads ? (
+                                  <div className="text-[11px] space-y-0.5 min-w-[140px]">
+                                    <div className="font-bold text-slate-800">{col.hrStats.leads} leads · <span className="text-emerald-700">{col.hrStats.admitted} admitted</span></div>
+                                    <div className="text-[10px] text-slate-500">{col.hrStats.contacted} contacted · {col.hrStats.demos} demos</div>
+                                    {col.hrStats.feesCollected > 0 && <div className="text-[10px] text-emerald-700 font-semibold">{inr(col.hrStats.feesCollected)} fees</div>}
+                                  </div>
+                                ) : (
+                                  <span className="text-[11px] text-slate-400">Not handed over yet</span>
+                                )}
                               </td>
                               <td className="py-3.5 px-4 text-right">
                                 <button
@@ -1996,6 +2184,90 @@ export default function CccpDashboard({
                     </React.Fragment>
                   ))}
                 </div>
+              </div>
+
+              {/* Ready from Training — live from the Training dashboard & Student portal */}
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-sm space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900 tracking-tight">Ready from Training · {readyFromTraining.length} not yet mapped</h3>
+                    <p className="text-[11px] text-slate-500">Attendance, mock, readiness & trainer verdict come from the Training dashboard; resume, video intro & preferred locations from the Student portal; branch & HR from the admission.</p>
+                  </div>
+                  <input value={readyQuery} onChange={(e) => setReadyQuery(e.target.value)} placeholder="Search name, course, branch, trainer, location…"
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs w-64 focus:outline-none focus:border-purple-400" />
+                </div>
+                <div className="overflow-x-auto border border-slate-100 rounded-xl">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500 border-b border-slate-100">
+                      <tr>
+                        <th className="py-2.5 px-3">Student</th>
+                        <th className="py-2.5 px-3">Branch · HR</th>
+                        <th className="py-2.5 px-3">Trainer · batch</th>
+                        <th className="py-2.5 px-3">Att · Mock · Readiness</th>
+                        <th className="py-2.5 px-3">Trainer verdict</th>
+                        <th className="py-2.5 px-3">Resume · Video</th>
+                        <th className="py-2.5 px-3">Preferred locations · skills</th>
+                        <th className="py-2.5 px-3 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-slate-700">
+                      {(readyShowAll ? readyFromTraining : readyFromTraining.slice(0, 25)).map(({ st, stage, readiness }) => {
+                        const att = pctOrNull(st.attendancePct);
+                        const mock = pctOrNull(st.mockScore);
+                        const badge = (v) => (v === 'Approved' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : v === 'Needs Revision' ? 'bg-rose-50 text-rose-700 border-rose-200' : v ? 'bg-sky-50 text-sky-700 border-sky-200' : 'bg-slate-50 text-slate-400 border-slate-200');
+                        return (
+                          <tr key={st._id || st.studentId} className="hover:bg-slate-50/70">
+                            <td className="py-2.5 px-3">
+                              <div className="font-bold text-slate-900">{st.name}</div>
+                              <div className="text-[10px] text-slate-400 font-mono">{st.studentId} · {st.course?.split('—')[0]?.trim() || st.course}</div>
+                              <span className="text-[9.5px] font-black px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200">{isCertified(st) ? 'CERTIFIED · ' : ''}{stage >= 3 ? 'TALENTERA SYNCED' : stage === 2 ? 'PLACEMENT READY' : 'TRAINER READY'}</span>
+                            </td>
+                            <td className="py-2.5 px-3"><div className="font-semibold">{st.branch || st.location || '—'}</div><div className="text-[10px] text-slate-400">HR: {st.hrName || '—'}</div></td>
+                            <td className="py-2.5 px-3"><div className="font-semibold">{st.trainerName || '—'}</div><div className="text-[10px] text-slate-400 truncate max-w-[160px]">{st.batchName || ''}</div></td>
+                            <td className="py-2.5 px-3">
+                              <div className="flex flex-wrap gap-1 text-[10px] font-bold">
+                                <span className={`px-1.5 py-0.5 rounded ${att === null ? 'bg-slate-50 text-slate-400' : att >= 80 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>Att {att === null ? '—' : `${att}%`}</span>
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">Mock {mock === null ? '—' : `${mock}%`}</span>
+                                <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">Ready {readiness === null ? '—' : `${readiness}%`}</span>
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 text-[11px]">
+                              <div className="font-semibold">{st.jobReadyStatus || st.trainerRecommendation || '—'}</div>
+                              {st.readinessFeedback && <div className="text-[10px] text-slate-400 line-clamp-2 max-w-[180px]" title={st.readinessFeedback}>{st.readinessFeedback}</div>}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <div className="flex flex-col gap-1 text-[10px] font-bold">
+                                <span className={`px-1.5 py-0.5 rounded border w-fit ${badge(st.resumeStatus)}`}>Resume: {st.resumeStatus || 'Not sent'}</span>
+                                <span className={`px-1.5 py-0.5 rounded border w-fit ${badge(st.videoIntroStatus)}`}>Video: {st.videoIntroStatus || 'Not sent'}</span>
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 text-[11px] max-w-[200px]">
+                              <div className="truncate" title={(st.preferredLocations || []).join(', ')}>{(st.preferredLocations || []).length ? st.preferredLocations.join(', ') : '—'}</div>
+                              <div className="text-[10px] text-slate-400 truncate" title={(st.skills || []).map((k) => (typeof k === 'string' ? k : k?.name)).join(', ')}>{(st.skills || []).map((k) => (typeof k === 'string' ? k : k?.name)).filter(Boolean).join(', ')}</div>
+                            </td>
+                            <td className="py-2.5 px-3 text-right">
+                              <button
+                                type="button"
+                                onClick={() => { setMapForm((f) => ({ ...f, studentId: st.studentId })); setIsMapStudentOpen(true); }}
+                                className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-purple-600 hover:bg-purple-700 text-white shadow-xs cursor-pointer"
+                              >
+                                Map to company →
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {readyFromTraining.length === 0 && (
+                        <tr><td colSpan={8} className="py-8 text-center text-slate-400">{loadingStudents ? 'Loading students…' : 'No trained students waiting for a company right now.'}</td></tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+                {readyFromTraining.length > 25 && (
+                  <button type="button" onClick={() => setReadyShowAll((v) => !v)} className="text-xs font-bold text-purple-700 hover:underline">
+                    {readyShowAll ? 'Show fewer' : `Show all ${readyFromTraining.length}`}
+                  </button>
+                )}
               </div>
 
               {/* Student Movement Table */}

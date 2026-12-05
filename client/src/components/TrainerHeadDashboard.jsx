@@ -136,6 +136,9 @@ export default function TrainerHeadDashboard({
   const isHeadRole = roleType === 'head';
   const isManagerRole = roleType === 'manager' || currentUser?.trainerRole === 'manager' || /trainer manager|training manager/i.test(currentUser?.role || '') || String(currentUser?.email || '').toLowerCase().includes('.manager@');
   const canManageSyllabus = isHeadRole || isManagerRole;
+  // Department Head and Trainer Manager both map trainers to Team Leads and
+  // allocate handed-over students to trainers (a manager within their own scope)
+  const canMapTrainers = isHeadRole || roleType === 'manager';
   const [syllabusSubTab, setSyllabusSubTab] = useState(() => canManageSyllabus ? 'master' : 'progress');
   const [navOpen, setNavOpen] = useState(false);
 
@@ -260,6 +263,10 @@ export default function TrainerHeadDashboard({
 
   // Reassignment Modal State
   const [reassignDemoTarget, setReassignDemoTarget] = useState(null);
+  // Move all of one trainer's upcoming demos to another (e.g. trainer on leave) — Head & Manager
+  const [bulkMoveOpen, setBulkMoveOpen] = useState(false);
+  const [bulkMoveForm, setBulkMoveForm] = useState({ fromTrainerId: '', toTrainerId: '', date: '', reason: '' });
+  const [bulkMoving, setBulkMoving] = useState(false);
   const [reassignForm, setReassignForm] = useState({ toTrainerId: '', reason: '' });
   const [materials, setMaterials] = useState([]);
   const [demoFilterTab, setDemoFilterTab] = useState('all'); // 'all' | 'mine' | 'scheduled' | 'completed'
@@ -810,7 +817,7 @@ export default function TrainerHeadDashboard({
           batchName: allocationTargetBatch || allocatingStudent?.batchName || `${allocatingStudent?.course || 'CPC'} · ${allocationTargetTiming || allocatingStudent?.batchTiming || 'Regular'}`,
           batchTiming: allocationTargetTiming || allocatingStudent?.batchTiming || '',
           trainerNote: allocationNote || allocatingStudent?.trainerNote || '',
-          allocatedBy: currentUserName || 'Department Head of Training'
+          allocatedBy: currentUserName || (isHeadRole ? 'Department Head of Training' : 'Trainer Manager')
         });
         flashToast(`✓ ${allocatingStudent?.name || 'Student'} allocated to ${tr?.trainerName || tr?.name || 'Faculty'}`);
       }
@@ -1122,6 +1129,17 @@ export default function TrainerHeadDashboard({
 
     return tls;
   }, [trainers, batches, students, trainerCredentials]);
+
+  // Team Leads offered in the Trainer Mapping dropdown: all for the Department
+  // Head; for a Trainer Manager only the TLs who report to them (all, if none are linked yet)
+  const mappingTlOptions = useMemo(() => {
+    if (isHeadRole) return trainerTLsList;
+    const mine = trainerTLsList.filter((tl) => (
+      (tl.managerId && myLeaderKeys.ids.includes(String(tl.managerId).toLowerCase()))
+      || (tl.managerName && myLeaderKeys.name && String(tl.managerName).trim().toLowerCase() === myLeaderKeys.name)
+    ));
+    return mine.length ? mine : trainerTLsList;
+  }, [isHeadRole, trainerTLsList, myLeaderKeys]);
 
   // 5. Trainer and Batch Mapping
   const trainerBatchMapping = useMemo(() => {
@@ -1754,6 +1772,34 @@ export default function TrainerHeadDashboard({
   }, [batchWiseReport, batchBranchFilter, batchCourseFilter, batchFacultyFilter, batchSearch]);
 
   // Assign / Reassign demo handler
+  const handleBulkMoveDemos = async () => {
+    const { fromTrainerId, toTrainerId, date, reason } = bulkMoveForm;
+    if (!fromTrainerId || !toTrainerId) { flashToast('⚠ Pick both trainers first'); return; }
+    if (fromTrainerId === toTrainerId) { flashToast('⚠ Pick two different trainers'); return; }
+    const nameOf = (id) => {
+      const t = scopedTrainers.find((x) => (x.trainerId || x.id) === id) || trainers.find((x) => (x.trainerId || x.id) === id);
+      return t?.trainerName || t?.name || 'the trainer';
+    };
+    if (!window.confirm(`Move ${date ? `${date}'s` : 'all upcoming'} demos of ${nameOf(fromTrainerId)} to ${nameOf(toTrainerId)}? Both trainers are notified.`)) return;
+    setBulkMoving(true);
+    try {
+      const res = await bulkReassignDemos({ fromTrainerId, toTrainerId, date, reason });
+      const count = res?.reassigned || 0;
+      if (!count) {
+        flashToast(`No upcoming demos found for ${nameOf(fromTrainerId)}${date ? ` on ${date}` : ''}.`);
+      } else {
+        flashToast(`✓ ${count} demo${count === 1 ? '' : 's'} moved from ${nameOf(fromTrainerId)} to ${nameOf(toTrainerId)}`);
+        setBulkMoveForm({ fromTrainerId: '', toTrainerId: '', date: '', reason: '' });
+        setBulkMoveOpen(false);
+      }
+      loadDashboardData();
+    } catch (err) {
+      flashToast(`⚠ ${err?.response?.data?.error || err.message || 'Could not move the demos'}`);
+    } finally {
+      setBulkMoving(false);
+    }
+  };
+
   const handleConfirmReassign = async () => {
     if (!reassignDemoTarget || !reassignForm.toTrainerId) return;
     setReassigning(true);
@@ -1930,7 +1976,7 @@ export default function TrainerHeadDashboard({
               { id: 'sched_calendar', label: 'Calendar', icon: MenuCalendarIcon, hidden: !isHeadRole }
             ] },
             { id: 'action', title: 'Needs action', items: [
-              { id: 'allocation', label: 'Student Handover', icon: MenuHandoverIcon, hidden: !isHeadRole, alert: pendingAllocationStudents.length, count: scopedStudents.length, hint: 'Student handover & trainer allocation' },
+              { id: 'allocation', label: 'Student Handover', icon: MenuHandoverIcon, hidden: !canMapTrainers, alert: pendingAllocationStudents.length, count: scopedStudents.length, hint: 'Student handover & trainer allocation' },
               { id: 'leave_requests', label: 'Leave Requests', icon: MenuLeaveIcon, alert: pendingLeaveCount, alertTone: 'rose' },
               { id: 'demos', label: 'Demos', icon: MenuDemoIcon, alert: unassignedDemos.length, count: scopedDemos.length, hint: 'Demo details · amber = awaiting a trainer' },
               { id: 'doubts', label: 'Student Doubts', icon: MenuDoubtIcon, alert: doubtsReport.pending.length, hint: 'Doubt box · amber = unanswered' }
@@ -2185,8 +2231,8 @@ export default function TrainerHeadDashboard({
                 </div>
               </div>
 
-              {/* Handover & Allocation Alert for Department Head */}
-              {isHeadRole && (
+              {/* Handover & Allocation Alert for Department Head / Trainer Manager */}
+              {canMapTrainers && (
                 <div
                   onClick={() => setActiveTab('allocation')}
                   className={`border-2 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs transition-all cursor-pointer ${
@@ -4107,7 +4153,9 @@ export default function TrainerHeadDashboard({
                     </h3>
                     <p className="text-xs text-slate-400">
                       Shows which trainer is assigned to which batch, reporting Team Lead, and managing Trainer Manager.
-                      {isHeadRole ? ' As Department Head of Training, change the Reporting Team Lead dropdown to reassign a trainer — their Manager updates automatically.' : ''}
+                      {isHeadRole
+                        ? ' As Department Head of Training, change the Reporting Team Lead dropdown to reassign a trainer — their Manager updates automatically.'
+                        : canMapTrainers ? ' As Trainer Manager, change the Reporting Team Lead dropdown to move a trainer between your Team Leads.' : ''}
                     </p>
                   </div>
                 </div>
@@ -4254,7 +4302,7 @@ export default function TrainerHeadDashboard({
                           </td>
                           <td className="py-3 px-3 font-black text-slate-900">{tr.studentsCount} Students</td>
                           <td className="py-3 px-3">
-                            {isHeadRole ? (
+                            {canMapTrainers ? (
                               <select
                                 value={tr.teamLeadId || ''}
                                 disabled={savingAssignment === `trainer_${tr.trainerId || tr.id}`}
@@ -4262,7 +4310,11 @@ export default function TrainerHeadDashboard({
                                 className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-1 outline-none cursor-pointer disabled:opacity-50"
                               >
                                 <option value="">— Unassigned —</option>
-                                {trainerTLsList.map((tl) => (
+                                {/* keep the current TL selectable even if they report to another manager */}
+                                {tr.teamLeadId && !mappingTlOptions.some((tl) => String(tl.id) === String(tr.teamLeadId)) && (
+                                  <option value={tr.teamLeadId}>{tr.teamLeadName || tr.teamLeadId}</option>
+                                )}
+                                {mappingTlOptions.map((tl) => (
                                   <option key={tl.id} value={tl.id}>{tl.name}</option>
                                 ))}
                               </select>
@@ -4841,6 +4893,59 @@ export default function TrainerHeadDashboard({
                 </div>
               )}
 
+              {/* Bulk move: one trainer's upcoming demos → another trainer (Head & Manager) */}
+              {canMapTrainers && bulkMoveOpen && (() => {
+                const pool = ((scopedTrainers && scopedTrainers.length > 0) ? scopedTrainers : trainers).filter((tr) => tr.status !== 'Inactive');
+                const opt = (tr) => (
+                  <option key={tr.trainerId || tr.id} value={tr.trainerId || tr.id}>
+                    {tr.trainerName || tr.name}{tr.branchName || tr.branch ? ` — ${tr.branchName || tr.branch}` : ''}
+                  </option>
+                );
+                return (
+                  <div className="bg-amber-50/60 border border-amber-200 rounded-2xl p-4 sm:p-5 space-y-3">
+                    <div>
+                      <h4 className="text-sm font-extrabold text-slate-900">Move demos between trainers</h4>
+                      <p className="text-[11px] text-slate-600">For a trainer on leave or unavailable — every demo of theirs that is not yet attended / missed / cancelled moves to the trainer you pick. Leave the date empty to move all upcoming demos.</p>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+                      <label className="space-y-1">
+                        <span className="font-bold text-slate-600">From trainer</span>
+                        <select value={bulkMoveForm.fromTrainerId} onChange={(e) => setBulkMoveForm((f) => ({ ...f, fromTrainerId: e.target.value }))}
+                          className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 font-semibold">
+                          <option value="">Select trainer…</option>
+                          {pool.map(opt)}
+                        </select>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="font-bold text-slate-600">To trainer</span>
+                        <select value={bulkMoveForm.toTrainerId} onChange={(e) => setBulkMoveForm((f) => ({ ...f, toTrainerId: e.target.value }))}
+                          className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 font-semibold">
+                          <option value="">Select trainer…</option>
+                          {pool.filter((tr) => (tr.trainerId || tr.id) !== bulkMoveForm.fromTrainerId).map(opt)}
+                        </select>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="font-bold text-slate-600">Date (optional)</span>
+                        <input type="date" value={bulkMoveForm.date} onChange={(e) => setBulkMoveForm((f) => ({ ...f, date: e.target.value }))}
+                          className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 font-semibold" />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="font-bold text-slate-600">Reason</span>
+                        <input value={bulkMoveForm.reason} onChange={(e) => setBulkMoveForm((f) => ({ ...f, reason: e.target.value }))} placeholder="e.g. On leave"
+                          className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 font-semibold" />
+                      </label>
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button type="button" onClick={() => setBulkMoveOpen(false)} className="px-4 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-600">Cancel</button>
+                      <button type="button" onClick={handleBulkMoveDemos} disabled={bulkMoving}
+                        className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold disabled:opacity-60">
+                        {bulkMoving ? 'Moving…' : 'Move demos'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Demos Management Table & Actions */}
               <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-6 shadow-xs space-y-4">
                 <div className="flex items-center justify-between flex-wrap gap-3 pb-3 border-b border-slate-100">
@@ -4852,6 +4957,15 @@ export default function TrainerHeadDashboard({
                     <p className="text-xs text-slate-400">
                       Assign faculty to candidate demos, take sessions directly, launch Zoom meeting rooms, and log candidate outcomes.
                     </p>
+                    {canMapTrainers && (
+                      <button
+                        type="button"
+                        onClick={() => setBulkMoveOpen((v) => !v)}
+                        className="mt-2 px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold cursor-pointer"
+                      >
+                        ⇄ Move a trainer's demos to another trainer
+                      </button>
+                    )}
                   </div>
 
                   {/* Filter Sub-Tabs */}

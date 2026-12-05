@@ -2863,6 +2863,10 @@ router.get('/leadership/escalations', async (req, res) => {
 router.post('/leadership/escalations', async (req, res) => {
   try {
     const payload = { ...req.body };
+    // Student portal sends 'high' for Batch Conversion; the schema knows normal / urgent
+    if (payload.priority && !['normal', 'urgent'].includes(payload.priority)) payload.priority = /high|urgent/i.test(payload.priority) ? 'urgent' : 'normal';
+    // Certificate release & placement questions go to the CCCP (Placement / Exam) cell
+    if (!payload.departmentCode && /certificate|placement/i.test(`${payload.category || ''} ${payload.type || ''}`)) payload.departmentCode = 'CCCP';
     if (!payload.departmentCode) {
       payload.departmentCode = (payload.category?.toLowerCase().includes('fee') || payload.type?.toLowerCase().includes('fee'))
         ? 'FIN'
@@ -5577,6 +5581,22 @@ function studentViewFilter(view) {
   }
 }
 
+// Fields the CCCP / Placement dashboard actually reads (?scope=cccp) — admission
+// & fees from HR, progress & verdicts from Training, resume / video / locations
+// from the Student portal. Keeps that list small instead of ~150 fields a student.
+const CCCP_STUDENT_FIELDS = [
+  'studentId', 'name', 'phone', 'email', 'course', 'mode', 'branch', 'location', 'leadBranch', 'hrName', 'source', 'college',
+  'statusGroup', 'handoverStatus', 'createdAt', 'registeredAt', 'admissionDate',
+  'feeStatus', 'courseFee', 'paidAmount', 'pendingBalance', 'examPaidWithCourseFee', 'examTransactionId',
+  'examStatus', 'examDate', 'certified', 'mockInterview',
+  'trainerId', 'trainerName', 'batchId', 'batchName', 'attendancePct', 'syllabusProgressPct', 'syllabusCompleted',
+  'assessmentScore', 'mockScore', 'readinessScore', 'readinessFeedback', 'jobReadyStatus', 'trainerRecommendation',
+  'examApprovalStatus', 'examApprovedByTrainer', 'examTrainerNotes',
+  'resumeStatus', 'videoIntroStatus', 'preferredLocations', 'skills',
+  'placementStage', 'placementStatus', 'placementCompany', 'placementRole',
+  'interviews.overallStatus', 'interviews.rounds.status'
+].join(' ');
+
 router.get('/students', async (req, res) => {
   try {
     await ensureStaffNamesLoaded();
@@ -5641,11 +5661,22 @@ router.get('/students', async (req, res) => {
     const pageNum = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limitNum = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 50));
     const skip = (pageNum - 1) * limitNum;
+    // ?scope=cccp — CCCP / Placement dashboard: every student, only the ~45
+    // fields that page shows (HR fees, training progress, portal resume/video),
+    // kept in memory for 30 s and dropped on any student change
+    const cccpScope = req.query.scope === 'cccp';
+    const cccpCacheKey = cccpScope && !search && req.query.page === undefined ? `cccp-students:${req.user?.department || ''}|${req.user?.branch || ''}|${req.user?.role || ''}` : '';
+    if (cccpCacheKey) {
+      const hit = getHrCache(cccpCacheKey);
+      if (hit) return res.json(hit);
+    }
     const projection = req.query.includeDocuments === 'true'
       ? ''
       : trainingScope
         ? '-documents -receipts -certificates -mockInterviewAttempts -batchHistory -studentModuleProgress -interviews -address -preferredLocations -skills'
-        : '-documents';
+        : cccpScope
+          ? CCCP_STUDENT_FIELDS
+          : '-documents';
 
     let students;
     let totalCount = null;
@@ -5704,6 +5735,7 @@ router.get('/students', async (req, res) => {
         totalPages: Math.max(1, Math.ceil(totalCount / limitNum))
       });
     }
+    if (cccpCacheKey) return res.json(setHrCache(cccpCacheKey, resultList));
     res.json(resultList);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -9822,7 +9854,7 @@ router.post('/demos/bulk-reassign', async (req, res) => {
   try {
     const privileged = await isHeadOfTrainerUser(req);
     if (!privileged) {
-      return res.status(403).json({ error: 'Only the Head of Trainer can reassign demos to another trainer.' });
+      return res.status(403).json({ error: 'Only the Trainer Head or Trainer Manager can move demos to another trainer.' });
     }
     const { fromTrainerId, toTrainerId, date = '', reason = '' } = req.body || {};
     if (!fromTrainerId || !toTrainerId) {
@@ -9861,7 +9893,7 @@ router.post('/demos/:id/reschedule', async (req, res) => {
   try {
     const privileged = await isHeadOfTrainerUser(req);
     if (!privileged) {
-      return res.status(403).json({ error: 'Only the Head of Trainer can reschedule a demo.' });
+      return res.status(403).json({ error: 'Only the Trainer Head or Trainer Manager can reschedule a demo.' });
     }
     const demo = await Demo.findById(req.params.id);
     if (!demo) return res.status(404).json({ error: 'Demo not found' });
@@ -15492,8 +15524,41 @@ async function nextPartnerCode(Model, prefix, city) {
 
 router.get('/cccp/colleges', async (req, res) => {
   try {
-    let colleges = await CollegePartner.find().sort({ createdAt: -1 });
-    res.json(colleges.map(collegeView));
+    // HR results per college: campus leads handed over from this cell carry the
+    // source "Campus — <college>"; the admitted ones become students with the same source.
+    const [colleges, leadAgg, studentAgg] = await Promise.all([
+      CollegePartner.find().sort({ createdAt: -1 }),
+      StudentLead.aggregate([
+        { $match: { $or: [{ source: /^Campus — / }, { sourceName: /^Campus — / }] } },
+        { $group: {
+          _id: { $ifNull: ['$sourceName', '$source'] },
+          leads: { $sum: 1 },
+          contacted: { $sum: { $cond: [{ $ne: ['$stage', 'new'] }, 1, 0] } },
+          demos: { $sum: { $cond: [{ $in: ['$stage', ['demo_booked', 'demo_attended', 'admitted']] }, 1, 0] } },
+          admitted: { $sum: { $cond: [{ $eq: ['$stage', 'admitted'] }, 1, 0] } }
+        } }
+      ]),
+      Student.aggregate([
+        { $match: { source: /^Campus — / } },
+        { $group: { _id: '$source', students: { $sum: 1 }, fees: { $sum: { $convert: { input: '$paidAmount', to: 'double', onError: 0, onNull: 0 } } } } }
+      ])
+    ]);
+    const key = (v) => String(v || '').replace(/^Campus — /, '').trim().toLowerCase();
+    const leadBy = new Map(leadAgg.map((r) => [key(r._id), r]));
+    const stuBy = new Map(studentAgg.map((r) => [key(r._id), r]));
+    res.json(colleges.map((c) => {
+      const v = collegeView(c);
+      const l = leadBy.get(key(v.name)) || {};
+      const st = stuBy.get(key(v.name)) || {};
+      v.hrStats = {
+        leads: l.leads || 0,
+        contacted: l.contacted || 0,
+        demos: l.demos || 0,
+        admitted: Math.max(l.admitted || 0, st.students || 0),
+        feesCollected: Math.round(st.fees || 0)
+      };
+      return v;
+    }));
   } catch (e) {
     res.status(500).json({ error: e.message });
   }

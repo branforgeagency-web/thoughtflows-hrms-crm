@@ -380,6 +380,47 @@ export default function UtilizationDashboard({
     }
   };
 
+  // Start my own day's plan (any role) when no work log exists yet
+  const handleCreateMyPlan = async () => {
+    try {
+      setSaving(true);
+      const res = await saveTrainerHourlyPlan({
+        userId: effectiveUserId,
+        userName: effectiveUserName,
+        userRole: roleType,
+        teamLeadId: trainerProfile?.teamLeadId || currentUser?.teamLeadId || '',
+        teamLeadName: trainerProfile?.teamLeadName || currentUser?.teamLeadName || '',
+        managerId: trainerProfile?.managerId || currentUser?.managerId || '',
+        managerName: trainerProfile?.managerName || currentUser?.managerName || '',
+        branchName: trainerProfile?.branchName || currentUser?.branch || '',
+        zone: trainerProfile?.zone || '',
+        date: selectedDate,
+        slots: DEFAULT_SLOT_TEMPLATES.map((tmpl, sIdx) => ({
+          slotIndex: sIdx,
+          timeSlot: tmpl.timeSlot,
+          slotType: tmpl.slotType,
+          plannedTask: tmpl.slotType === 'break' ? 'Lunch & Personal Break' : '',
+          status: tmpl.slotType === 'break' ? 'Break' : 'Pending',
+          plannedHours: tmpl.slotType === 'break' ? 0 : 1,
+          plannedBy: effectiveUserName
+        })),
+        callerId: effectiveUserId,
+        callerName: effectiveUserName,
+        callerRole: roleType
+      });
+      if (res && res.success) {
+        setMessage({ type: 'success', text: `Your plan for ${selectedDate} is ready — set a task for each hour with “Plan”.` });
+        await loadUtilizationData();
+      } else {
+        setMessage({ type: 'error', text: res?.error || 'Could not create your plan.' });
+      }
+    } catch (err) {
+      setMessage({ type: 'error', text: err.response?.data?.error || 'Could not create your plan.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   // Handle Planning a Slot
   const handleSavePlanSlot = async (slotIndex, payload) => {
     try {
@@ -886,7 +927,7 @@ export default function UtilizationDashboard({
                     <span>Hourly Work Execution Plan ({selectedDate})</span>
                   </h3>
                   <span className="text-[11px] text-slate-500">
-                    Click &ldquo;Update Actual&rdquo; to record work completed or reasons for incomplete work
+                    Use &ldquo;Plan&rdquo; to set your own task for an hour, &ldquo;Update&rdquo; to record the work done or why it was not completed
                   </span>
                 </div>
 
@@ -926,7 +967,7 @@ export default function UtilizationDashboard({
                           {/* Planned Task */}
                           <div className="bg-slate-50/80 p-2.5 rounded-xl border border-slate-200/60">
                             <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-0.5">
-                              Planned Task (by {slot.plannedBy || 'Team Lead'})
+                              Planned Task{slot.plannedTask ? ` (by ${slot.plannedBy || 'Team Lead'})` : ''}
                             </span>
                             <p className="text-xs font-semibold text-slate-800 line-clamp-2">
                               {slot.plannedTask || (isBreak ? 'Lunch & Personal Break' : 'No specific task planned yet')}
@@ -957,8 +998,20 @@ export default function UtilizationDashboard({
                         </div>
 
                         {/* Actions */}
+                        <div className="flex items-center gap-2 shrink-0">
+                          {/* Self-planning: everyone (trainer, TL, manager, head) plans their own hours */}
+                          {!myWorkLog.isLeave && (
+                            <button
+                              type="button"
+                              onClick={() => setEditingSlotModal({ log: myWorkLog, slot, isPlanMode: true })}
+                              className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold transition-colors cursor-pointer flex items-center gap-1"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              <span>Plan</span>
+                            </button>
+                          )}
                         {!isBreak && (
-                          <div className="flex items-center gap-2 shrink-0">
+                          <>
                             {/* Fast Action: Mark Completed */}
                             {slot.status !== 'Completed' && (
                               <button
@@ -977,11 +1030,12 @@ export default function UtilizationDashboard({
                               onClick={() => setEditingSlotModal({ log: myWorkLog, slot, isPlanMode: false })}
                               className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer flex items-center gap-1"
                             >
-                              <Edit3 className="w-3.5 h-3.5" />
+                              <RefreshCw className="w-3.5 h-3.5" />
                               <span>Update</span>
                             </button>
-                          </div>
+                          </>
                         )}
+                        </div>
                       </div>
                     );
                   })}
@@ -991,10 +1045,18 @@ export default function UtilizationDashboard({
           ) : (
             <div className="bg-white rounded-3xl p-12 text-center border border-slate-200">
               <Clock className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-              <h3 className="text-base font-bold text-slate-700">No work log initialized yet</h3>
+              <h3 className="text-base font-bold text-slate-700">No work plan for {selectedDate} yet</h3>
               <p className="text-xs text-slate-500 mt-1">
-                Click refresh above or contact your Team Lead to initialize your 8-hour plan.
+                Start your own 8-hour plan for this day, then use &ldquo;Plan&rdquo; on each hour to set the task.
               </p>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleCreateMyPlan}
+                className="mt-4 px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold shadow-sm disabled:opacity-60 cursor-pointer"
+              >
+                {saving ? 'Creating…' : `Create my plan for ${selectedDate}`}
+              </button>
             </div>
           )}
         </div>
@@ -1738,10 +1800,10 @@ export default function UtilizationDashboard({
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
-                  TL Slot Planner · {editingSlotModal.slot.timeSlot}
+                  Slot Planner · {editingSlotModal.slot.timeSlot}
                 </span>
                 <h3 className="text-lg font-black text-slate-900 mt-1">
-                  Plan Slot for {editingSlotModal.log.userName}
+                  {String(editingSlotModal.log.userId).toLowerCase() === String(effectiveUserId).toLowerCase() ? 'Plan my slot' : `Plan Slot for ${editingSlotModal.log.userName}`}
                 </h3>
               </div>
               <button

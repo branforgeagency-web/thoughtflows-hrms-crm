@@ -2932,7 +2932,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                 category: form.category,
                 studentId: st.studentId,
                 priority: isBatchConv ? 'high' : 'normal',
-                departmentCode: /fee/i.test(form.category) ? 'FIN' : /class|batch|attendance|lms/i.test(form.category) ? 'ACAD' : 'ADM',
+                departmentCode: /certificate|placement/i.test(form.category) ? 'CCCP' : /fee/i.test(form.category) ? 'FIN' : /class|batch|attendance|lms/i.test(form.category) ? 'ACAD' : 'ADM',
                 branchName: st.location || '',
                 raisedBy: `${st.name} (${st.studentId})`
               }), '✓ Ticket raised'),
