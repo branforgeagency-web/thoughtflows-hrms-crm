@@ -6,6 +6,7 @@ import { matchesHrOwnerName } from '../utils/hrNameMatch';
 import CallQualityReport from './CallQualityReport';
 import TransferLeadsModal from './TransferLeadsModal';
 import CallAiReportModal, { AiScoreBadge } from './CallAiReportModal';
+import HrBranchWiseReportFull from './HrBranchWiseReportFull';
 
 // HR-wise breakdown for HR Team Lead, Branch Head & HR Department Head.
 // Works on the records the HR dashboard already loaded for that desk's scope,
@@ -50,6 +51,8 @@ export default function HrTeamDataSection({
   const todayKey = localDateKey();
   const monthKey = todayKey.slice(0, 7);
   const same = matchesName || matchesHrOwnerName;
+  const canShowBranchReport = scopeKind === 'all' || scopeKind === 'branch';
+  const [sectionTab, setSectionTab] = useState('hr'); // 'hr' | 'branch_report'
 
   // HR roster for this scope, so counsellors with zero records still show up
   const [roster, setRoster] = useState([]);
@@ -219,6 +222,37 @@ export default function HrTeamDataSection({
 
   return (
     <div className="space-y-5 text-left">
+      {canShowBranchReport && (
+        <div className="flex items-center gap-2 bg-white border border-slate-200/90 rounded-2xl p-1.5 w-fit shadow-xs">
+          <button
+            type="button"
+            onClick={() => setSectionTab('hr')}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+              sectionTab === 'hr'
+                ? 'bg-[#0e6977] text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            HR-wise Overview
+          </button>
+          <button
+            type="button"
+            onClick={() => setSectionTab('branch_report')}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+              sectionTab === 'branch_report'
+                ? 'bg-[#0e6977] text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            Branch-wise Detail Report
+          </button>
+        </div>
+      )}
+
+      {canShowBranchReport && sectionTab === 'branch_report' ? (
+        <HrBranchWiseReportFull branch={scopeKind === 'branch' ? branch : ''} />
+      ) : (
+      <>
       <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -352,6 +386,8 @@ export default function HrTeamDataSection({
       <CallQualityReport mode="team" />
 
       <TransferLeadsModal isOpen={transferFrom !== null} initialFrom={transferFrom || ''} onClose={() => setTransferFrom(null)} />
+      </>
+      )}
     </div>
   );
 }

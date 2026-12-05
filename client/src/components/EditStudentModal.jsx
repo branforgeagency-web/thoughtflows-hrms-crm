@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { X, Save, User, Phone, Mail, GraduationCap, Building2, MapPin, Calendar, Clock, BookOpen, AlertCircle, Sparkles, Check, Trash2, Lock } from 'lucide-react';
 import { updateStudent, deleteStudent } from '../services/api';
+import FeeBalancePayment from './FeeBalancePayment';
 import { COURSE_CATEGORIES } from '../constants/courses';
 import { QUALIFICATION_GROUPS } from '../constants/qualifications';
 import { LEAD_SOURCE_GROUPS } from '../constants/leadSources';
@@ -73,6 +74,12 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
   const [certified, setCertified] = useState(student.certified || 'Non-certified');
   const [source, setSource] = useState(student.source || 'WALK-IN');
   const [nextDueDate, setNextDueDate] = useState(student.nextDueDate || '');
+  // Fees: course fee is editable here; paid / balance follow the receipts
+  const savedCourseFee = Number(student.courseFee) || 0;
+  const [courseFee, setCourseFee] = useState(student.courseFee != null ? String(student.courseFee) : '');
+  const [livePaid, setLivePaid] = useState(Number(student.paidAmount) || 0);
+  const courseFeeNum = Number(courseFee) || 0;
+  const savedBalance = Math.max(0, savedCourseFee - livePaid);
 
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -167,6 +174,8 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
         certified,
         source,
         nextDueDate,
+        // Course fee only when changed (the server recomputes balance & fee status)
+        ...(courseFee !== '' && courseFeeNum !== savedCourseFee ? { courseFee: courseFeeNum } : {}),
         ...(hrOptionList.length && hrName && hrName !== (student.hrName || '') ? { hrName } : {}),
         // Only sent when changed, so an untouched edit never rewrites the admission date
         ...(joinDate !== originalJoinDate ? { admissionDate: joinDate } : {})
@@ -615,6 +624,45 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
                 />
               </div>
             </div>
+          </div>
+
+          {/* Fees: course fee · paid · balance + pay the balance */}
+          <div className="space-y-3">
+            <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-500 border-b border-slate-100 pb-1.5">Fees</h4>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Course Fee (₹)</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={courseFee}
+                  onChange={(e) => setCourseFee(e.target.value)}
+                  placeholder="e.g. 21000"
+                  className="w-full bg-slate-50 border border-slate-200 focus:bg-white rounded-xl px-3.5 py-2 text-xs font-mono font-bold text-slate-900 outline-none focus:border-[#00897b] transition-all"
+                />
+              </div>
+              <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2">
+                <div className="text-[10px] font-bold uppercase text-emerald-700">Paid</div>
+                <div className="text-sm font-black font-mono text-emerald-800">₹{livePaid.toLocaleString('en-IN')}</div>
+              </div>
+              <div className={`rounded-xl border px-3 py-2 ${Math.max(0, courseFeeNum - livePaid) > 0 ? 'bg-amber-50 border-amber-200' : 'bg-emerald-50 border-emerald-200'}`}>
+                <div className="text-[10px] font-bold uppercase text-amber-700">Pending</div>
+                <div className="text-sm font-black font-mono text-amber-800">₹{Math.max(0, courseFeeNum - livePaid).toLocaleString('en-IN')}</div>
+              </div>
+            </div>
+            {courseFeeNum !== savedCourseFee && courseFee !== '' && (
+              <p className="text-[10px] text-amber-700 font-semibold">Course fee changed — it is saved with “Save Student Details”. Pay the balance after saving, so the new fee is used.</p>
+            )}
+            <FeeBalancePayment
+              student={student}
+              balance={savedBalance}
+              onPaid={(updated) => {
+                if (!updated) return;
+                setLivePaid(Number(updated.paidAmount) || 0);
+                if (updated.nextDueDate !== undefined) setNextDueDate(updated.nextDueDate || '');
+                if (onSuccess) onSuccess({ ...student, ...updated });
+              }}
+            />
           </div>
 
           {/* Form Actions Footer */}

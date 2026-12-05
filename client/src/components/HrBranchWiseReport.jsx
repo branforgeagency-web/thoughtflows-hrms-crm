@@ -53,12 +53,15 @@ export default function HrBranchWiseReport({ month: monthProp, monthLabel: month
   const [listTab, setListTab] = useState('outgoing'); // 'outgoing' | 'incoming'
   const [query, setQuery] = useState('');
   const isBranchDesk = Boolean(branch);
+  // 'month' = students admitted in the selected month (default) · 'all' = every student
+  const [period, setPeriod] = useState('month');
+  const monthView = period === 'month';
 
   useEffect(() => {
     let alive = true;
     const load = (silent = false) => {
       if (!silent) setLoading(true);
-      getHrBranchReport({ month, ...(branch ? { branch } : {}) })
+      getHrBranchReport({ month, period, ...(branch ? { branch } : {}) })
         .then((r) => { if (alive) { setData(r); setError(''); } })
         .catch((e) => { if (alive) setError(e?.response?.data?.error || e.message); })
         .finally(() => { if (alive) setLoading(false); });
@@ -66,7 +69,7 @@ export default function HrBranchWiseReport({ month: monthProp, monthLabel: month
     load();
     const off = onDataUpdate((entity) => { if (['students', 'team', 'branches'].includes(entity)) load(true); });
     return () => { alive = false; off(); };
-  }, [month, branch]);
+  }, [month, branch, period]);
 
   const rows = data?.rows || [];
   const focusRow = isBranchDesk ? rows[0] : rows.find((r) => r.branch === openBranch);
@@ -88,12 +91,12 @@ export default function HrBranchWiseReport({ month: monthProp, monthLabel: month
     let alive = true;
     setListLoading(true);
     setCrossList([]);
-    getHrBranchReportStudents({ month, branch: focusBranch, dir: listTab })
+    getHrBranchReportStudents({ month, period, branch: focusBranch, dir: listTab })
       .then((r) => { if (alive) setCrossList(Array.isArray(r) ? r : []); })
       .catch(() => { if (alive) setCrossList([]); })
       .finally(() => { if (alive) setListLoading(false); });
     return () => { alive = false; };
-  }, [focusBranch, listTab, month]);
+  }, [focusBranch, listTab, month, period]);
 
   const list = useMemo(() => {
     if (!focusRow) return [];
@@ -118,11 +121,18 @@ export default function HrBranchWiseReport({ month: monthProp, monthLabel: month
             Branch-wise Report{isBranchDesk && focusRow ? ` · ${focusRow.branch}` : ' · All Branches'}
           </h3>
           <p className="text-[11px] text-slate-500 mt-0.5">
-            Own-branch students kept separate from students admitted by one branch's HRs but studying in another branch. Admissions & fees are for {monthLabel}.
+            Own-branch students kept separate from students admitted by one branch's HRs but studying in another branch.
+            {monthView ? ` Showing students admitted in ${monthLabel}; fees = all collected in ${monthLabel}.` : ` Showing every student; admissions & fees are for ${monthLabel}.`}
           </p>
         </div>
         <div className="flex items-center gap-2">
           {loading && <span className="text-[11px] text-slate-400">Loading…</span>}
+          <div className="flex items-center bg-slate-100 rounded-xl p-0.5 text-[11px] font-bold">
+            {[['month', 'Month-wise'], ['all', 'All students']].map(([k, l]) => (
+              <button key={k} type="button" onClick={() => setPeriod(k)}
+                className={`px-2.5 py-1 rounded-lg ${period === k ? 'bg-white text-[#0e6977] shadow-xs' : 'text-slate-500'}`}>{l}</button>
+            ))}
+          </div>
           {ownPicker && (
             <select value={month} onChange={(e) => setPickedMonth(e.target.value)}
               className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold bg-white">
@@ -143,7 +153,7 @@ export default function HrBranchWiseReport({ month: monthProp, monthLabel: month
         <div className="p-5 grid grid-cols-1 md:grid-cols-3 gap-4">
           <SplitCard
             tone="teal"
-            title="Our branch students"
+            title={monthView ? `Our branch · admitted ${monthLabel}` : 'Our branch students'}
             sub={`Studying at ${focusRow.branch} · ${num(focusRow.ownByOurHr)} admitted by our HRs, ${num(focusRow.incoming.students)} by other branches' HRs`}
             b={focusRow.own}
           />
@@ -173,9 +183,9 @@ export default function HrBranchWiseReport({ month: monthProp, monthLabel: month
       {!isBranchDesk && (
         <>
           <div className="px-5 pt-4 grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-            <Mini label="Students (all branches)" value={num(totals.own)} />
+            <Mini label={monthView ? `Admitted · ${monthLabel}` : 'Students (all branches)'} value={num(totals.own)} />
             <Mini label="Cross-branch students" value={num(totals.cross)} tone="amber" />
-            <Mini label={`Admissions · ${monthLabel}`} value={num(totals.admissions)} />
+            <Mini label={monthView ? 'Branches with admissions' : `Admissions · ${monthLabel}`} value={num(monthView ? rows.filter((r) => r.own.students).length : totals.admissions)} />
             <Mini label={`Fees · ${monthLabel}`} value={inr(totals.fees)} tone="emerald" />
           </div>
           <div className="overflow-x-auto p-5">
@@ -183,12 +193,12 @@ export default function HrBranchWiseReport({ month: monthProp, monthLabel: month
               <thead>
                 <tr className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500">
                   <th className="px-3 py-2.5" rowSpan={2}>Branch</th>
-                  <th className="px-3 py-2 text-center border-l border-slate-200 text-[#0e6977]" colSpan={5}>Own branch students</th>
+                  <th className="px-3 py-2 text-center border-l border-slate-200 text-[#0e6977]" colSpan={5}>Own branch students{monthView ? ` · ${monthLabel}` : ''}</th>
                   <th className="px-3 py-2 text-center border-l border-slate-200 text-amber-700" colSpan={3}>Our HRs → other branches</th>
                   <th className="px-3 py-2 text-center border-l border-slate-200 text-violet-700" colSpan={2}>Other HRs → this branch</th>
                 </tr>
                 <tr className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500 border-b border-slate-200">
-                  <th className="px-3 py-2 text-right border-l border-slate-200">Students</th>
+                  <th className="px-3 py-2 text-right border-l border-slate-200">{monthView ? 'Admitted' : 'Students'}</th>
                   <th className="px-3 py-2 text-right">Online / Offline</th>
                   <th className="px-3 py-2 text-right">Admissions</th>
                   <th className="px-3 py-2 text-right">Fees</th>
@@ -236,7 +246,7 @@ export default function HrBranchWiseReport({ month: monthProp, monthLabel: month
                 )}
               </tbody>
             </table>
-            <p className="text-[10.5px] text-slate-400 mt-2">Click a branch to see its cross-branch students. Fees = collected in {monthLabel}; Pending = balance still to collect.</p>
+            <p className="text-[10.5px] text-slate-400 mt-2">Click a branch to see its cross-branch students. Fees = collected in {monthLabel}; Pending = balance still to collect{monthView ? ` from students admitted in ${monthLabel}` : ''}.</p>
           </div>
         </>
       )}

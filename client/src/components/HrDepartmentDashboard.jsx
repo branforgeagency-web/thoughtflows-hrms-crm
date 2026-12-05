@@ -2359,7 +2359,15 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             students={scopedStudents} 
             onRefreshStudents={loadAllData} 
             currentUser={currentUser} 
-            feeScope={scopeKind === 'branch' || scopeKind === 'all' ? { kind: scopeKind, branch: scopeKind === 'branch' ? (viewScope?.branch || currentUser?.branch || '') : '' } : null}
+            feeScope={
+              scopeKind === 'team'
+                ? { kind: 'team', branch: viewScope?.branch || '', names: teamNames || [] }
+                : (scopeKind === 'branch' || scopeKind === 'all')
+                  ? { kind: scopeKind, branch: scopeKind === 'branch' ? (viewScope?.branch || currentUser?.branch || '') : '' }
+                  : (!scopeKind && isElevatedUser && scopeMode === 'all')
+                    ? { kind: 'all', branch: '' }
+                    : null
+            }
           />
 ) : activeTab === 'Student Requests' ? (
           <HrStudentRequestsDesk currentUser={currentUser} onCountChange={setStudentInboxCount} />

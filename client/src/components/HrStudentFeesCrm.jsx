@@ -16,10 +16,65 @@ import {
   Copy,
   Check
 } from 'lucide-react';
-import { getCourseFeeRates, saveCourseFeeRate, getStudents, updateStudent, recordStudentPayment, onDataUpdate } from '../services/api';
+import { getCourseFeeRates, saveCourseFeeRate, getStudents, getStudentFilterOptions, updateStudent, recordStudentPayment, onDataUpdate } from '../services/api';
 import { localDateKey } from '../utils/dateUtils';
+import { normHrName, normalizeBranchKey, branchesCompatible, matchesHrOwnerName } from '../utils/hrNameMatch';
 import AddCourseRateModal from './AddCourseRateModal';
 import EditStudentFeeModal from './EditStudentFeeModal';
+
+function FeeFilterSelect({ label, k, options, allLabel = 'All', value, onChange }) {
+  const on = Boolean(value);
+  return (
+    <label className="flex flex-col gap-1 min-w-0">
+      <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-500">{label}</span>
+      <select
+        value={value}
+        onChange={(e) => onChange(k, e.target.value)}
+        className={`w-full bg-white border rounded-lg px-2 py-1.5 text-[11px] font-semibold outline-none focus:border-[#0e6977] transition-all cursor-pointer ${on ? 'border-[#0e6977] text-[#0a4f5a] bg-teal-50/60' : 'border-slate-200 text-slate-700'}`}
+      >
+        <option value="">{allLabel}</option>
+        {on && !(options || []).some((v) => (typeof v === 'string' ? v : v.value) === value) && (
+          <option value={value}>{value}</option>
+        )}
+        {(options || []).map((v) => {
+          const opt = typeof v === 'string' ? { value: v, label: v } : v;
+          return <option key={opt.value} value={opt.value}>{opt.label}</option>;
+        })}
+      </select>
+    </label>
+  );
+}
+
+const studentBranchOf = (s) => String(s?.branch || s?.leadBranch || s?.location || '').trim();
+
+const dateKeyIST = (raw) => {
+  if (!raw) return '';
+  const str = String(raw).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+  const d = new Date(str);
+  if (Number.isNaN(d.getTime())) return '';
+  const ist = new Date(d.getTime() + 330 * 60000);
+  return `${ist.getUTCFullYear()}-${String(ist.getUTCMonth() + 1).padStart(2, '0')}-${String(ist.getUTCDate()).padStart(2, '0')}`;
+};
+
+const admittedMonthKeyOf = (s) => {
+  const dk = dateKeyIST(s?.registeredAt || s?.admissionDate || s?.createdAt);
+  return dk ? dk.slice(0, 7) : '';
+};
+
+const EMPTY_LEADERSHIP_FILTERS = {
+  branch: '',
+  hrName: '',
+  dateBy: 'fee_date',
+  dateFrom: '',
+  dateTo: '',
+  course: '',
+  mode: '',
+  batchTiming: '',
+  source: '',
+  paymentMode: '',
+  admittedMonth: ''
+};
 
 // Latest fee activity of a student: the newest receipt (date / at), else nothing
 const lastFeeUpdateOf = (s) => {
@@ -38,9 +93,10 @@ const monthOfReceipt = (r) => {
   return Number.isNaN(d.getTime()) ? '' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 };
 
-// feeScope (Branch Head / Department Head desks): { kind: 'branch' | 'all', branch }
-// → the ledger loads EVERY student of that branch itself (only students whose own
-// branch is this branch), instead of the one page the dashboard has loaded.
+// feeScope (Team Lead / Branch Head / Department Head desks):
+//   { kind: 'team' | 'branch' | 'all', branch?: string, names?: string[] }
+// → the ledger loads EVERY student of that scope itself instead of the one page
+//   the dashboard has loaded. Regular HRs (feeScope = null) see only their own students.
 export default function HrStudentFeesCrm({ students: propStudents, onRefreshStudents, currentUser, feeScope = null }) {
   const [toastMsg, setToastMsg] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -52,6 +108,37 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
   const [copiedTxnId, setCopiedTxnId] = useState(null);
   const [feeStatusFilter, setFeeStatusFilter] = useState('all'); // 'all' | 'pending' | 'overdue' | 'cleared' | 'collected'
   const [collectedMonth, setCollectedMonth] = useState(''); // '' = any time, else YYYY-MM (Collected filter)
+  const [filters, setFilters] = useState(EMPTY_LEADERSHIP_FILTERS);
+  const [filterOptions, setFilterOptions] = useState(null);
+
+  const scopeKind = feeScope?.kind || '';
+  const canUseLeadershipFilters = scopeKind === 'team' || scopeKind === 'branch' || scopeKind === 'all';
+  const lockedBranch = scopeKind === 'branch' ? (feeScope?.branch || currentUser?.branch || '') : '';
+
+  const setFilter = (key, value) => setFilters((cur) => ({
+    ...cur,
+    [key]: value,
+    ...(key === 'branch' ? { hrName: '' } : {})
+  }));
+  const activeLeadershipFilterCount = useMemo(() => {
+    let count = 0;
+    if (filters.branch) count++;
+    if (filters.hrName) count++;
+    if (filters.dateFrom || filters.dateTo) count++;
+    if (filters.course) count++;
+    if (filters.mode) count++;
+    if (filters.batchTiming) count++;
+    if (filters.source) count++;
+    if (filters.paymentMode) count++;
+    if (filters.admittedMonth) count++;
+    return count;
+  }, [filters]);
+  const clearAllFilters = () => {
+    setFilters(EMPTY_LEADERSHIP_FILTERS);
+    setSearchQuery('');
+    setFeeStatusFilter('all');
+    setCollectedMonth('');
+  };
 
   const showToast = (msg) => {
     setToastMsg(msg);
@@ -62,14 +149,15 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
   const [courseRates, setCourseRates] = useState([]);
   const [students, setStudents] = useState(propStudents || []);
 
-  const ownScope = Boolean(feeScope && (feeScope.kind === 'branch' || feeScope.kind === 'all'));
+  const ownScope = Boolean(feeScope && (feeScope.kind === 'team' || feeScope.kind === 'branch' || feeScope.kind === 'all'));
   const [loadingAll, setLoadingAll] = useState(false);
-  // Branch / all-branch desks: read every page of students for this ledger
+  // Team / Branch / Department desks (and regular HRs with >50 students): read every page for this ledger
   const loadScopeStudents = async () => {
     setLoadingAll(true);
     try {
-      // Same students as the branch's Admitted Students page
-      const base = feeScope.kind === 'branch' && feeScope.branch ? { branch: feeScope.branch } : {};
+      const base = ownScope
+        ? (feeScope.kind === 'branch' && feeScope.branch ? { branch: feeScope.branch } : {})
+        : (currentUser?.name ? { hrName: currentUser.name } : {});
       const all = [];
       for (let page = 1; page <= 40; page++) {
         const res = await getStudents({ ...base, page, limit: 500 });
@@ -86,16 +174,7 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
   };
 
   const refreshStudents = async () => {
-    if (ownScope) return loadScopeStudents();
-    try {
-      const params = currentUser?.name ? { hrName: currentUser.name } : undefined;
-      const res = await getStudents(params);
-      if (Array.isArray(res)) {
-        setStudents(res);
-      }
-    } catch (err) {
-      console.error('Error fetching students:', err);
-    }
+    return loadScopeStudents();
   };
 
   useEffect(() => {
@@ -108,36 +187,65 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
 
   useEffect(() => {
     if (ownScope) return;
-    if (propStudents !== undefined) {
+    if (propStudents !== undefined && !currentUser?.name) {
       setStudents(propStudents);
     } else {
-      refreshStudents();
+      loadScopeStudents();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [propStudents, currentUser?.name, ownScope]);
   useEffect(() => {
     if (ownScope) loadScopeStudents();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ownScope, feeScope?.kind, feeScope?.branch]);
 
+  // Load server-side filter dropdown options (branches, HRs, courses, etc.) for TL / Branch Head / Department Head
+  useEffect(() => {
+    if (!canUseLeadershipFilters) {
+      setFilterOptions(null);
+      return;
+    }
+    let cancelled = false;
+    const branch = lockedBranch || filters.branch;
+    getStudentFilterOptions(branch ? { branch } : {})
+      .then((res) => { if (!cancelled && res) setFilterOptions(res); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [canUseLeadershipFilters, lockedBranch, filters.branch, currentUser?.name]);
+
   useEffect(() => {
     const unsub = onDataUpdate((entity) => {
       if (entity === 'students') {
-        if (ownScope) loadScopeStudents();
-        if (onRefreshStudents) {
-          onRefreshStudents();
-        } else {
-          refreshStudents();
-        }
+        loadScopeStudents();
+        if (onRefreshStudents) onRefreshStudents();
       }
     });
     return () => unsub();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onRefreshStudents, ownScope]);
 
+  // Defense-in-depth: ensure regular HRs only see their own students and TLs only see their team
+  const scopedBaseStudents = useMemo(() => {
+    if (feeScope?.kind === 'team' && Array.isArray(feeScope.names) && feeScope.names.length > 0) {
+      return (students || []).filter((s) => {
+        const owner = s.hrName || s.counsellor || s.counselor || s.counselorName || s.allocatedTo || '';
+        const rb = studentBranchOf(s);
+        return feeScope.names.some((n) => matchesHrOwnerName(owner, n, rb, feeScope.branch || ''));
+      });
+    }
+    if (!canUseLeadershipFilters && currentUser?.name) {
+      return (students || []).filter((s) => {
+        const owner = s.hrName || s.counsellor || s.counselor || s.counselorName || s.allocatedTo || '';
+        return !owner || matchesHrOwnerName(owner, currentUser.name, studentBranchOf(s), currentUser?.branch || '');
+      });
+    }
+    return students || [];
+  }, [students, feeScope?.kind, feeScope?.names, feeScope?.branch, canUseLeadershipFilters, currentUser?.name, currentUser?.branch]);
+
   // Unique admitted students with valid IDs for the selector
   const admittedStudentsList = useMemo(() => {
     const map = new Map();
-    (students || []).forEach(s => {
+    (scopedBaseStudents || []).forEach(s => {
       const sid = (s.studentId || s.id || '').trim();
       if (sid && !map.has(sid.toUpperCase())) {
         map.set(sid.toUpperCase(), {
@@ -147,7 +255,7 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
       }
     });
     return Array.from(map.values());
-  }, [students]);
+  }, [scopedBaseStudents]);
 
   // Form State for Add Record
   const [newRecord, setNewRecord] = useState({
@@ -232,14 +340,131 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
     }
   };
 
-  // Fee status counts for quick tab counters
+  // Dropdown choices for TL / Branch Head / Department Head filters (server options merged with loaded rows)
+  const leadershipFilterChoices = useMemo(() => {
+    if (!canUseLeadershipFilters) return {};
+    const uniqSorted = (arr) => {
+      const seen = new Map();
+      (arr || []).forEach((v) => {
+        const t = String(v ?? '').replace(/\s+/g, ' ').trim();
+        if (t && !seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t);
+      });
+      return [...seen.values()].sort((a, b) => a.localeCompare(b));
+    };
+    const branchFilteredRows = filters.branch
+      ? scopedBaseStudents.filter((s) => branchesCompatible(studentBranchOf(s), filters.branch))
+      : scopedBaseStudents;
+
+    const branches = uniqSorted([
+      ...(filterOptions?.branches || []),
+      ...scopedBaseStudents.map((s) => studentBranchOf(s))
+    ]);
+    const hrs = uniqSorted([
+      ...(filterOptions?.hrs || []),
+      ...branchFilteredRows.map((s) => s.hrName || s.counsellor || '')
+    ]);
+    const courses = uniqSorted([
+      ...(filterOptions?.courses || []),
+      ...scopedBaseStudents.map((s) => s.course)
+    ]);
+    const modes = uniqSorted([
+      ...(filterOptions?.modes || []),
+      ...scopedBaseStudents.map((s) => s.mode)
+    ]);
+    const batchTimings = uniqSorted([
+      ...(filterOptions?.batchTimings || []),
+      ...scopedBaseStudents.map((s) => s.batchTiming)
+    ]);
+    const sources = uniqSorted([
+      ...(filterOptions?.sources || []),
+      ...scopedBaseStudents.map((s) => s.source)
+    ]);
+    const paymentModes = uniqSorted(
+      scopedBaseStudents.flatMap((s) => (Array.isArray(s.receipts) ? s.receipts.map((r) => r?.mode) : []))
+    );
+    const monthKeys = new Set([
+      ...(filterOptions?.admittedMonths || []).map((m) => m.value),
+      ...scopedBaseStudents.map((s) => admittedMonthKeyOf(s)).filter(Boolean)
+    ]);
+    const admittedMonths = [...monthKeys]
+      .filter((m) => /^\d{4}-\d{2}$/.test(m))
+      .sort((a, b) => b.localeCompare(a))
+      .map((m) => ({
+        value: m,
+        label: new Date(`${m}-01T00:00:00Z`).toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+      }));
+
+    return { branches, hrs, courses, modes, batchTimings, sources, paymentModes, admittedMonths };
+  }, [canUseLeadershipFilters, filterOptions, scopedBaseStudents, filters.branch]);
+
+  // Apply leadership filters (branch, HR, date wise, course, mode, etc.) + search query
+  const baseFilteredStudents = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
+    return scopedBaseStudents.filter((s) => {
+      if (canUseLeadershipFilters) {
+        if (filters.branch && !lockedBranch) {
+          const sb = studentBranchOf(s);
+          if (!sb || !branchesCompatible(sb, filters.branch)) return false;
+        }
+        if (filters.hrName) {
+          const owner = s.hrName || s.counsellor || s.counselor || s.counselorName || '';
+          if (normHrName(owner) !== normHrName(filters.hrName)) return false;
+        }
+        if (filters.course && String(s.course || '').trim().toLowerCase() !== filters.course.trim().toLowerCase()) return false;
+        if (filters.mode && String(s.mode || '').trim().toLowerCase() !== filters.mode.trim().toLowerCase()) return false;
+        if (filters.batchTiming && String(s.batchTiming || '').trim().toLowerCase() !== filters.batchTiming.trim().toLowerCase()) return false;
+        if (filters.source && String(s.source || '').trim().toLowerCase() !== filters.source.trim().toLowerCase()) return false;
+        if (filters.admittedMonth && admittedMonthKeyOf(s) !== filters.admittedMonth) return false;
+        if (filters.paymentMode) {
+          const receipts = Array.isArray(s.receipts) ? s.receipts : [];
+          if (!receipts.some((r) => String(r?.mode || '').trim().toLowerCase() === filters.paymentMode.trim().toLowerCase())) return false;
+        }
+        if (filters.dateFrom || filters.dateTo) {
+          const from = filters.dateFrom || '';
+          const to = filters.dateTo || '';
+          const inRange = (dk) => Boolean(dk) && (!from || dk >= from) && (!to || dk <= to);
+          if (filters.dateBy === 'admission_date') {
+            if (!inRange(dateKeyIST(s.registeredAt || s.admissionDate || s.createdAt))) return false;
+          } else if (filters.dateBy === 'due_date') {
+            if (!inRange(dateKeyIST(s.nextDueDate))) return false;
+          } else {
+            // 'fee_date': any receipt payment date in range (or last fee update)
+            const receipts = Array.isArray(s.receipts) ? s.receipts : [];
+            const matchedReceiptDate = receipts.some((r) => inRange(dateKeyIST(r?.date || r?.at)));
+            if (!matchedReceiptDate) return false;
+          }
+        }
+      }
+
+      if (!q) return true;
+      const basicMatch =
+        (s.name || '').toLowerCase().includes(q) ||
+        (s.studentId || s.id || '').toLowerCase().includes(q) ||
+        (s.phone || '').toLowerCase().includes(q) ||
+        (s.course || '').toLowerCase().includes(q) ||
+        (s.counsellor || s.hrName || '').toLowerCase().includes(q) ||
+        studentBranchOf(s).toLowerCase().includes(q);
+
+      if (basicMatch) return true;
+
+      const receipts = Array.isArray(s.receipts) ? s.receipts : [];
+      return receipts.some(r =>
+        (r.reference || '').toLowerCase().includes(q) ||
+        (r.receiptNo || r.id || '').toLowerCase().includes(q) ||
+        (r.label || '').toLowerCase().includes(q) ||
+        (r.mode || '').toLowerCase().includes(q)
+      );
+    });
+  }, [scopedBaseStudents, canUseLeadershipFilters, filters, lockedBranch, searchQuery]);
+
+  // Fee status counts for quick tab counters (reflects active leadership filters & search)
   const feeStatusCounts = useMemo(() => {
     const today = localDateKey();
     let pending = 0;
     let overdue = 0;
     let cleared = 0;
     let collected = 0;
-    students.forEach(s => {
+    baseFilteredStudents.forEach(s => {
       const bal = balanceOf(s);
       const receipts = Array.isArray(s.receipts) ? s.receipts : [];
       if (collectedMonth ? receipts.some((r) => monthOfReceipt(r) === collectedMonth) : (Number(s.paidAmount) > 0 || receipts.length > 0)) collected++;
@@ -250,8 +475,8 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
         cleared++;
       }
     });
-    return { pending, overdue, cleared, collected, total: students.length };
-  }, [students, collectedMonth]);
+    return { pending, overdue, cleared, collected, total: baseFilteredStudents.length };
+  }, [baseFilteredStudents, collectedMonth]);
   // Fees collected (in the picked month, or all time) across the listed students
   const collectedAmountOf = (s) => {
     const receipts = Array.isArray(s.receipts) ? s.receipts : [];
@@ -266,38 +491,20 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
     });
   }, []);
 
-  // Filtered Students (Supports Fee Status, Student ID, Name, Phone, Course, Counsellor, Txn ID / Reference, Receipt No)
+  // Filtered Students (Applies Fee Status Tab on top of leadership filters & search)
   const filteredStudents = useMemo(() => {
     const today = localDateKey();
-    return students.filter(s => {
+    return baseFilteredStudents.filter(s => {
       const bal = balanceOf(s);
       const isOverdue = bal > 0 && s.nextDueDate && s.nextDueDate <= today;
       if (feeStatusFilter === 'pending' && bal <= 0) return false;
       if (feeStatusFilter === 'overdue' && !isOverdue) return false;
       if (feeStatusFilter === 'cleared' && (bal > 0 || !(Number(s.courseFee) > 0))) return false;
       if (feeStatusFilter === 'collected' && !(collectedAmountOf(s) > 0)) return false;
-
-      if (!searchQuery.trim()) return true;
-      const q = searchQuery.toLowerCase().trim();
-      const basicMatch =
-        (s.name || '').toLowerCase().includes(q) ||
-        (s.studentId || s.id || '').toLowerCase().includes(q) ||
-        (s.phone || '').toLowerCase().includes(q) ||
-        (s.course || '').toLowerCase().includes(q) ||
-        (s.counsellor || s.hrName || '').toLowerCase().includes(q);
-
-      if (basicMatch) return true;
-
-      const receipts = Array.isArray(s.receipts) ? s.receipts : [];
-      return receipts.some(r =>
-        (r.reference || '').toLowerCase().includes(q) ||
-        (r.receiptNo || r.id || '').toLowerCase().includes(q) ||
-        (r.label || '').toLowerCase().includes(q) ||
-        (r.mode || '').toLowerCase().includes(q)
-      );
+      return true;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [students, searchQuery, feeStatusFilter, collectedMonth]);
+  }, [baseFilteredStudents, feeStatusFilter, collectedMonth]);
 
   // Calculations for Summary
   const { totalCourseFee, totalExamFee, grandTotal, totalPaid, totalBalance } = useMemo(() => {
@@ -469,6 +676,142 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
         </div>
       </div>
 
+      {/* Leadership Filter Bar — Branch, HR, Date wise & other filters (TL, Branch Head, Department Head only) */}
+      {canUseLeadershipFilters && (() => {
+        const showBranch = !lockedBranch && (scopeKind === 'all' || (leadershipFilterChoices.branches || []).length > 1);
+        const selCls = (on) => `w-full bg-white border rounded-lg px-2 py-1.5 text-[11px] font-semibold outline-none focus:border-[#0e6977] transition-all cursor-pointer ${on ? 'border-[#0e6977] text-[#0a4f5a] bg-teal-50/60' : 'border-slate-200 text-slate-700'}`;
+        return (
+          <div className="bg-white border border-slate-200/90 rounded-2xl shadow-xs p-3 sm:p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 text-xs font-extrabold text-slate-800">
+                <Filter className="w-3.5 h-3.5 text-[#0e6977]" />
+                <span>Filters</span>
+                {lockedBranch && (
+                  <span className="text-[10px] font-semibold text-slate-500">· {lockedBranch} branch</span>
+                )}
+                {scopeKind === 'team' && (
+                  <span className="text-[10px] font-semibold text-slate-500">· Team scope</span>
+                )}
+                {activeLeadershipFilterCount > 0 && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-[#0e6977] text-white font-bold">
+                    {activeLeadershipFilterCount} on
+                  </span>
+                )}
+              </div>
+              {(activeLeadershipFilterCount > 0 || searchQuery || feeStatusFilter !== 'all' || collectedMonth) && (
+                <button
+                  type="button"
+                  onClick={clearAllFilters}
+                  className="flex items-center gap-1 text-[11px] font-bold text-rose-600 hover:text-rose-700 cursor-pointer"
+                >
+                  <X className="w-3 h-3" /> Clear all
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-2.5">
+              {showBranch && (
+                <FeeFilterSelect
+                  label="Branch"
+                  k="branch"
+                  options={leadershipFilterChoices.branches}
+                  allLabel="All branches"
+                  value={filters.branch}
+                  onChange={setFilter}
+                />
+              )}
+              <FeeFilterSelect
+                label="HR / Counsellor"
+                k="hrName"
+                options={leadershipFilterChoices.hrs}
+                allLabel="All HRs"
+                value={filters.hrName}
+                onChange={setFilter}
+              />
+              <label className="flex flex-col gap-1 min-w-0">
+                <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-500">Date Wise</span>
+                <select
+                  value={filters.dateBy}
+                  onChange={(e) => setFilter('dateBy', e.target.value)}
+                  className={selCls(Boolean(filters.dateFrom || filters.dateTo))}
+                >
+                  <option value="fee_date">Fee / Payment Date</option>
+                  <option value="admission_date">Admission Date</option>
+                  <option value="due_date">Next Due Date</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 min-w-0">
+                <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-500">From Date</span>
+                <input
+                  type="date"
+                  value={filters.dateFrom}
+                  max={filters.dateTo || undefined}
+                  onChange={(e) => setFilter('dateFrom', e.target.value)}
+                  className={selCls(Boolean(filters.dateFrom))}
+                />
+              </label>
+              <label className="flex flex-col gap-1 min-w-0">
+                <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-500">To Date</span>
+                <input
+                  type="date"
+                  value={filters.dateTo}
+                  min={filters.dateFrom || undefined}
+                  onChange={(e) => setFilter('dateTo', e.target.value)}
+                  className={selCls(Boolean(filters.dateTo))}
+                />
+              </label>
+              <FeeFilterSelect
+                label="Course"
+                k="course"
+                options={leadershipFilterChoices.courses}
+                allLabel="All courses"
+                value={filters.course}
+                onChange={setFilter}
+              />
+              <FeeFilterSelect
+                label="Mode"
+                k="mode"
+                options={leadershipFilterChoices.modes}
+                allLabel="Online & Classroom"
+                value={filters.mode}
+                onChange={setFilter}
+              />
+              <FeeFilterSelect
+                label="Batch Timing"
+                k="batchTiming"
+                options={leadershipFilterChoices.batchTimings}
+                allLabel="All timings"
+                value={filters.batchTiming}
+                onChange={setFilter}
+              />
+              <FeeFilterSelect
+                label="Mode of Source"
+                k="source"
+                options={leadershipFilterChoices.sources}
+                allLabel="All sources"
+                value={filters.source}
+                onChange={setFilter}
+              />
+              <FeeFilterSelect
+                label="Payment Mode"
+                k="paymentMode"
+                options={leadershipFilterChoices.paymentModes}
+                allLabel="All payment modes"
+                value={filters.paymentMode}
+                onChange={setFilter}
+              />
+              <FeeFilterSelect
+                label="Admitted Month"
+                k="admittedMonth"
+                options={leadershipFilterChoices.admittedMonths}
+                allLabel="All months"
+                value={filters.admittedMonth}
+                onChange={setFilter}
+              />
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Quick Filter Tabs for Fee Status */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
         <button
@@ -574,7 +917,7 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
             <h3 className="font-extrabold text-sm sm:text-base text-slate-900 flex items-center gap-2">
               <span>Student Fee Ledger</span>
               <span className="text-slate-400 font-normal">·</span>
-              <span className="text-slate-500 text-xs font-semibold">{students.length} admissions{feeScope?.kind === 'branch' && feeScope.branch ? ` · ${feeScope.branch} branch` : ' · pulled from CRM'}</span>
+              <span className="text-slate-500 text-xs font-semibold">{scopedBaseStudents.length} admissions{feeScope?.kind === 'branch' && feeScope.branch ? ` · ${feeScope.branch} branch` : feeScope?.kind === 'team' ? ' · team scope' : ' · pulled from CRM'}</span>
             </h3>
           </div>
         </div>
@@ -588,8 +931,6 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
                 <th className="py-3 px-4">COURSE</th>
                 <th className="py-3 px-4">COUNSELLOR</th>
                 <th className="py-3 px-4 text-right">COURSE FEE</th>
-                <th className="py-3 px-4 text-right">EXAM FEE (CCCP)</th>
-                <th className="py-3 px-4 text-right">TOTAL FEE</th>
                 <th className="py-3 px-4 text-right">PAID</th>
                 <th className="py-3 px-4 text-right">BALANCE</th>
                 <th className="py-3 px-4 whitespace-nowrap">LAST FEE UPDATE</th>
@@ -597,9 +938,23 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
+              {filteredStudents.length === 0 && (
+                <tr>
+                  <td colSpan={9} className="py-10 px-4 text-center text-slate-400 text-xs">
+                    <div>No fee records match the current filters.</div>
+                    {(activeLeadershipFilterCount > 0 || searchQuery || feeStatusFilter !== 'all' || collectedMonth) && (
+                      <button
+                        type="button"
+                        onClick={clearAllFilters}
+                        className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-[#0e6977] hover:underline cursor-pointer"
+                      >
+                        <X className="w-3 h-3" /> Clear all filters
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              )}
               {filteredStudents.map((stu) => {
-                const examFee = examFeeOf(stu);
-                const total = (Number(stu.courseFee) || 0) + examFee;
                 const balance = balanceOf(stu);
                 const q = searchQuery.trim().toLowerCase();
                 const matchedReceipt = q ? (stu.receipts || []).find(r =>
@@ -630,21 +985,13 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
                       </span>
                     </td>
                     <td className="py-3 px-4 text-slate-600 font-medium">
-                      {stu.hrName}
+                      <div>{stu.hrName}</div>
+                      {canUseLeadershipFilters && studentBranchOf(stu) && (
+                        <div className="text-[10px] text-slate-400 font-semibold">{studentBranchOf(stu)}</div>
+                      )}
                     </td>
                     <td className="py-3 px-4 text-right font-bold text-slate-800 font-mono">
                       ₹{(Number(stu.courseFee) || 0).toLocaleString('en-IN')}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono font-bold text-slate-800">
-                      <span className="inline-flex items-center gap-1">
-                        <span>₹{examFee.toLocaleString('en-IN')}</span>
-                        <span className="text-[9px] bg-blue-100 text-blue-800 px-1.5 py-0.2 rounded font-black">
-                          CCCP
-                        </span>
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 text-right font-black text-slate-900 font-mono">
-                      ₹{total.toLocaleString('en-IN')}
                     </td>
                     <td className="py-3 px-4 text-right font-bold text-emerald-700 font-mono">
                       ₹{(Number(stu.paidAmount) || 0).toLocaleString('en-IN')}
@@ -712,12 +1059,6 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
                 </td>
                 <td className="py-3.5 px-4 text-right text-slate-900 font-mono font-black">
                   ₹{totalCourseFee.toLocaleString('en-IN')}
-                </td>
-                <td className="py-3.5 px-4 text-right text-slate-900 font-mono font-black">
-                  ₹{totalExamFee.toLocaleString('en-IN')}
-                </td>
-                <td className="py-3.5 px-4 text-right text-[#0e6977] font-mono font-black text-sm">
-                  ₹{grandTotal.toLocaleString('en-IN')}
                 </td>
                 <td className="py-3.5 px-4 text-right text-emerald-700 font-mono font-black">
                   ₹{totalPaid.toLocaleString('en-IN')}
@@ -917,21 +1258,6 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
                 />
               </div>
 
-              <div className="p-3 bg-teal-50 rounded-xl border border-teal-200 text-[11.5px] text-teal-900 space-y-1">
-                <div className="flex justify-between">
-                  <span>Exam Fee (CCCP Auto-filled):</span>
-                  <span className="font-bold font-mono">
-                    ₹{(Number(courseRateMap[newRecord.course]?.examFee) || 0).toLocaleString('en-IN')}
-                  </span>
-                </div>
-                <div className="flex justify-between font-black text-teal-950 pt-1 border-t border-teal-200">
-                  <span>Total Payable:</span>
-                  <span className="font-mono">
-                    ₹{((Number(newRecord.courseFee) || 0) + (Number(courseRateMap[newRecord.course]?.examFee) || 0)).toLocaleString('en-IN')}
-                  </span>
-                </div>
-              </div>
-
               <div className="pt-2 flex items-center gap-2">
                 <button
                   type="button"
@@ -1078,7 +1404,7 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
             {/* Financial Summary Strip */}
             <div className="bg-slate-50 border-b border-slate-200 p-4 grid grid-cols-3 gap-2.5 text-center text-xs">
               <div className="bg-white p-2.5 rounded-xl border border-slate-200 shadow-2xs">
-                <div className="text-slate-500 font-bold text-[10.5px] uppercase tracking-wider">Total Fee</div>
+                <div className="text-slate-500 font-bold text-[10.5px] uppercase tracking-wider">Course Fee</div>
                 <div className="font-mono font-black text-slate-900 text-sm mt-0.5">
                   ₹{(Number(viewingReceiptsStudent.courseFee) || 0).toLocaleString('en-IN')}
                 </div>

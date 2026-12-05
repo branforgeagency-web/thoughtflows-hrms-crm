@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { X, Save, IndianRupee, BookOpen, Calendar, User, Sparkles, CheckCircle2, AlertCircle, Clock } from 'lucide-react';
 import { updateStudent } from '../services/api';
 import { COURSE_CATEGORIES } from '../constants/courses';
+import FeeBalancePayment from './FeeBalancePayment';
 
 export default function EditStudentFeeModal(props) {
   if (!props.isOpen || !props.student) return null;
@@ -69,12 +70,14 @@ function EditStudentFeeModalContent({ isOpen, onClose, student, courseRates = []
     }
   };
 
-  // Financial calculations
-  const paidAmount = Number(student.paidAmount) || 0;
+  // Financial calculations — course fee, paid and balance only (exam fee is CCCP's, not shown here)
+  const [livePaid, setLivePaid] = useState(Number(student.paidAmount) || 0);
+  useEffect(() => { setLivePaid(Number(student.paidAmount) || 0); }, [student]);
+  const paidAmount = livePaid;
   const courseFeeNum = Number(courseFee) || 0;
-  const examFeeNum = Number(examFee) || 0;
-  const totalPayable = courseFeeNum + examFeeNum;
   const remainingBalance = Math.max(0, courseFeeNum - paidAmount);
+  // Balance the server will check a payment against (the saved course fee)
+  const savedBalance = Math.max(0, (Number(student.courseFee) || 0) - paidAmount);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -91,7 +94,6 @@ function EditStudentFeeModalContent({ isOpen, onClose, student, courseRates = []
         name: name.trim().toUpperCase(),
         course,
         courseFee: courseFeeNum,
-        examFee: examFeeNum,
         nextDueDate,
         paymentPlan,
         hrName: hrName.trim(),
@@ -234,39 +236,38 @@ function EditStudentFeeModalContent({ isOpen, onClose, student, courseRates = []
             </select>
           </div>
 
-          {/* Course Fee & Exam Fee Row */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-2xl space-y-1">
-              <label className="block text-[10.5px] font-mono font-black text-emerald-900 uppercase">
-                Course Fee (Tuition ₹) *
-              </label>
-              <input
-                type="number"
-                required
-                min="0"
-                value={courseFee}
-                onChange={(e) => setCourseFee(e.target.value)}
-                placeholder="e.g. 21000"
-                className="w-full bg-white border border-emerald-300 focus:border-emerald-600 rounded-xl px-3 py-2 text-emerald-950 font-mono font-black text-xs outline-none shadow-2xs"
-              />
-              <p className="text-[10px] text-emerald-700">Official fee charged for tuition</p>
-            </div>
-
-            <div className="p-3 bg-blue-50/70 border border-blue-200 rounded-2xl space-y-1">
-              <label className="block text-[10.5px] font-mono font-black text-blue-900 uppercase">
-                Exam Fee (CCCP ₹)
-              </label>
-              <input
-                type="number"
-                min="0"
-                value={examFee}
-                onChange={(e) => setExamFee(e.target.value)}
-                placeholder="0 for No Exam, or 70207"
-                className="w-full bg-white border border-blue-300 focus:border-blue-600 rounded-xl px-3 py-2 text-blue-950 font-mono font-bold text-xs outline-none shadow-2xs"
-              />
-              <p className="text-[10px] text-blue-700">Voucher cost reflects to CCCP Head</p>
-            </div>
+          {/* Course Fee */}
+          <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-2xl space-y-1">
+            <label className="block text-[10.5px] font-mono font-black text-emerald-900 uppercase">
+              Course Fee (₹) *
+            </label>
+            <input
+              type="number"
+              required
+              min="0"
+              value={courseFee}
+              onChange={(e) => setCourseFee(e.target.value)}
+              placeholder="e.g. 21000"
+              className="w-full bg-white border border-emerald-300 focus:border-emerald-600 rounded-xl px-3 py-2 text-emerald-950 font-mono font-black text-xs outline-none shadow-2xs"
+            />
+            <p className="text-[10px] text-emerald-700">Agreed course fee — the balance is this minus what is paid.</p>
           </div>
+
+          {/* Pay the balance fee (records a receipt) */}
+          <FeeBalancePayment
+            student={student}
+            balance={savedBalance}
+            onPaid={(updated) => {
+              if (updated) {
+                setLivePaid(Number(updated.paidAmount) || 0);
+                if (updated.nextDueDate !== undefined) setNextDueDate(updated.nextDueDate || '');
+                if (onSave) onSave(updated);
+              }
+            }}
+          />
+          {courseFeeNum !== (Number(student.courseFee) || 0) && (
+            <p className="text-[10px] text-amber-700 font-semibold -mt-2">Course fee changed — click “Update Fee Record” to save it; the balance above uses the saved fee until then.</p>
+          )}
 
           {/* Payment Plan & Next Due Date */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -326,22 +327,6 @@ function EditStudentFeeModalContent({ isOpen, onClose, student, courseRates = []
               placeholder="e.g. Special concession agreed, paying 2nd installment on 15th..."
               className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-slate-900 outline-none focus:border-[#0e6977] focus:bg-white text-xs leading-relaxed"
             />
-          </div>
-
-          {/* Total Summary Footer Box */}
-          <div className="p-3 bg-teal-50 border border-teal-200 rounded-2xl text-teal-950 text-xs space-y-1">
-            <div className="flex items-center justify-between font-bold">
-              <span>Total Fee (Course + Exam):</span>
-              <span className="font-mono font-black text-sm text-[#0e6977]">
-                ₹{totalPayable.toLocaleString('en-IN')}
-              </span>
-            </div>
-            <div className="flex items-center justify-between text-[11px] text-teal-800">
-              <span>Remaining Balance:</span>
-              <span className="font-mono font-bold">
-                ₹{remainingBalance.toLocaleString('en-IN')}
-              </span>
-            </div>
           </div>
 
           {/* Buttons */}

@@ -7793,13 +7793,15 @@ router.get('/hr/branch-report', async (req, res) => {
     }
     const month = /^\d{4}-\d{2}$/.test(String(req.query.month || '')) ? String(req.query.month) : todayStr().slice(0, 7);
     const pinned = isScopedBranchManager(req) ? getBranchManagerBranch(req) : String(req.query.branch || '').trim();
-    const cacheKey = `br:${month}|${pinned || 'all'}`;
+    // period=month (default): students admitted in the month; period=all: every student
+    const monthOnly = req.query.period !== 'all';
+    const cacheKey = `br:${month}|${pinned || 'all'}|${monthOnly ? 'm' : 'a'}`;
     const cached = getHrCache(cacheKey);
     if (cached) return res.json(cached);
 
     const list = await branchList();
     const pb = pinned ? (matchBranch(pinned, list) || matchBranch(branchShort(pinned), list)) : null;
-    if (pinned && !pb) return res.json(setHrCache(cacheKey, { month, branch: pinned, rows: [], unassigned: null }));
+    if (pinned && !pb) return res.json(setHrCache(cacheKey, { month, period: monthOnly ? 'month' : 'all', branch: pinned, rows: [], unassigned: null }));
     const [hrMap, scope] = await Promise.all([
       hrBranchByNameMap(list),
       pb ? branchStudentQuery(pb.name) : Promise.resolve(null)
@@ -7824,7 +7826,7 @@ router.get('/hr/branch-report', async (req, res) => {
         bal: BR_BAL
       } },
       { $group: {
-        _id: { b: '$b', lb: '$lb', loc: '$loc', owner: '$owner' },
+        _id: { b: '$b', lb: '$lb', loc: '$loc', owner: '$owner', adm: '$adm' },
         n: { $sum: 1 }, off: { $sum: '$off' }, adm: { $sum: '$adm' }, fees: { $sum: '$fees' }, bal: { $sum: '$bal' }
       } }
     ]).allowDiskUse(true);
@@ -7835,61 +7837,84 @@ router.get('/hr/branch-report', async (req, res) => {
       own: blank(), ownByOurHr: 0, incoming: blank(), outgoing: blank(), admittedByOurHr: 0
     }]));
     const unassigned = blank();
+    // Month view: student counts / pending = students admitted in the month;
+    // fees = everything collected in the month (instalments of older students too)
     const add = (bucket, g) => {
-      bucket.students += g.n; bucket.offline += g.off; bucket.online += g.n - g.off;
-      bucket.admissions += g.adm; bucket.fees += g.fees; bucket.pending += g.bal;
+      const counts = !monthOnly || g._id.adm;
+      if (counts) {
+        bucket.students += g.n; bucket.offline += g.off; bucket.online += g.n - g.off;
+        bucket.pending += g.bal;
+      }
+      bucket.admissions += g.adm; bucket.fees += g.fees;
     };
     for (const g of groups) {
       const study = matchBranch(g._id.b || g._id.lb || g._id.loc || '', list);
       const hrB = hrMap.get(normName(g._id.owner)) || null;
-      if (hrB) rows.get(String(hrB._id)).admittedByOurHr += g.n;
+      const counts = !monthOnly || g._id.adm;
+      if (hrB && counts) rows.get(String(hrB._id)).admittedByOurHr += g.n;
       if (!study) { add(unassigned, g); continue; }
       const row = rows.get(String(study._id));
       add(row.own, g);
       if (!hrB) continue;
-      if (String(hrB._id) === String(study._id)) row.ownByOurHr += g.n;
+      if (String(hrB._id) === String(study._id)) { if (counts) row.ownByOurHr += g.n; }
       else { add(row.incoming, g); add(rows.get(String(hrB._id)).outgoing, g); }
     }
     const round = (b) => ({ ...b, fees: Math.round(b.fees), pending: Math.round(b.pending) });
     let out = [...rows.values()].map((r) => ({ ...r, own: round(r.own), incoming: round(r.incoming), outgoing: round(r.outgoing) }));
-    out = pb ? out.filter((r) => r.branchId === String(pb._id)) : out.filter((r) => r.own.students || r.admittedByOurHr);
+    out = pb ? out.filter((r) => r.branchId === String(pb._id)) : out.filter((r) => r.own.students || r.admittedByOurHr || r.own.fees || r.outgoing.fees);
     out.sort((a, b) => b.own.students - a.own.students);
 
-    res.json(setHrCache(cacheKey, { month, branch: pb ? pb.name : 'all', rows: out, unassigned: pb ? null : round(unassigned) }));
+    res.json(setHrCache(cacheKey, { month, period: monthOnly ? 'month' : 'all', branch: pb ? pb.name : 'all', rows: out, unassigned: pb ? null : round(unassigned) }));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// The cross-branch students of one branch — loaded only when the list is opened.
-//   dir=outgoing → admitted by this branch's HRs, studying in another branch
-//   dir=incoming → studying here, admitted by another branch's HR
+// Students of one branch (or unassigned) — loaded when a branch list is opened.
+//   dir=own        → studying at this branch (admitted by own or other HRs)
+//   dir=outgoing   → admitted by this branch's HRs, studying in another branch
+//   dir=incoming   → studying here, admitted by another branch's HR
+//   dir=all        → own + outgoing + incoming combined
+//   dir=unassigned → students with no branch on record (Department Head / Admin only)
 router.get('/hr/branch-report/students', async (req, res) => {
   try {
     if (isScopedHr(req) || (req.hrTeamNames && !isScopedBranchManager(req))) {
       return res.status(403).json({ error: 'Branch report is for Branch Heads and the HR Department Head' });
     }
     const month = /^\d{4}-\d{2}$/.test(String(req.query.month || '')) ? String(req.query.month) : todayStr().slice(0, 7);
-    const dir = req.query.dir === 'incoming' ? 'incoming' : 'outgoing';
-    const want = isScopedBranchManager(req) ? getBranchManagerBranch(req) : String(req.query.branch || '').trim();
-    const cacheKey = `brs:${month}|${want}|${dir}`;
+    const allowedDirs = ['own', 'outgoing', 'incoming', 'all', 'unassigned'];
+    const dir = allowedDirs.includes(req.query.dir) ? req.query.dir : 'outgoing';
+    const isBM = isScopedBranchManager(req);
+    if (dir === 'unassigned' && isBM) {
+      return res.status(403).json({ error: 'Unassigned students list is for Department Head / Admin only' });
+    }
+    const want = isBM ? getBranchManagerBranch(req) : String(req.query.branch || '').trim();
+    const monthOnly = req.query.period !== 'all';
+    const cacheKey = `brs:${month}|${dir === 'unassigned' ? 'unassigned' : want}|${dir}|${monthOnly ? 'm' : 'a'}`;
     const cached = getHrCache(cacheKey);
     if (cached) return res.json(cached);
     const list = await branchList();
-    const b = matchBranch(want, list) || matchBranch(branchShort(want), list);
-    if (!b) return res.json([]);
+    const b = dir === 'unassigned' ? null : (matchBranch(want, list) || matchBranch(branchShort(want), list));
+    if (dir !== 'unassigned' && !b) return res.json([]);
     const hrMap = await hrBranchByNameMap(list);
-    let cond;
-    if (dir === 'outgoing') {
-      const names = [...hrMap.entries()].filter(([, hb]) => String(hb._id) === String(b._id)).map(([k]) => k);
-      if (!names.length) return res.json(setHrCache(cacheKey, []));
-      const rxs = names.map((n) => exactNameRx(n));
-      cond = { $or: ['hrName', 'counselorName', 'counselor', 'counselorAssigned'].map((f) => ({ [f]: { $in: rxs } })) };
-    } else {
-      cond = await strictBranchStudentCond(b.name);
+    let cond = {};
+    if (dir !== 'unassigned') {
+      const hrNames = [...hrMap.entries()].filter(([, hb]) => String(hb._id) === String(b._id)).map(([k]) => k);
+      const hrCond = hrNames.length
+        ? { $or: ['hrName', 'counselorName', 'counselor', 'counselorAssigned'].map((f) => ({ [f]: { $in: hrNames.map((n) => exactNameRx(n)) } })) }
+        : null;
+      if (dir === 'outgoing') {
+        if (!hrCond) return res.json(setHrCache(cacheKey, []));
+        cond = hrCond;
+      } else if (dir === 'all') {
+        const studyCond = await strictBranchStudentCond(b.name);
+        cond = hrCond ? { $or: [studyCond, hrCond] } : studyCond;
+      } else {
+        cond = await strictBranchStudentCond(b.name);
+      }
     }
     const students = await Student.find(cond)
-      .select('studentId name phone course mode statusGroup hrName counselor counselorName counselorAssigned branch leadBranch location registeredAt admissionDate createdAt receipts paidAmount courseFee pendingBalance')
+      .select('studentId name phone course mode statusGroup hrName counselor counselorName counselorAssigned branch leadBranch location registeredAt admissionDate createdAt receipts paidAmount courseFee pendingBalance nextDueDate')
       .lean();
     const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
     const inMonth = (v) => String(dayKeyIst(v) || '').slice(0, 7) === month;
@@ -7898,19 +7923,45 @@ router.get('/hr/branch-report/students', async (req, res) => {
       const study = matchBranch(studentBranchText(s), list);
       const owner = s.hrName || s.counselorName || s.counselor || s.counselorAssigned || '';
       const hrB = hrMap.get(normName(owner)) || null;
-      if (!study || !hrB || String(study._id) === String(hrB._id)) continue;
-      if (dir === 'outgoing' ? String(hrB._id) !== String(b._id) : String(study._id) !== String(b._id)) continue;
+      let direction = 'own';
+      if (dir === 'unassigned') {
+        if (study) continue;
+        direction = 'unassigned';
+      } else {
+        const isStudyHere = Boolean(study && String(study._id) === String(b._id));
+        const isHrHere = Boolean(hrB && String(hrB._id) === String(b._id));
+        if (dir === 'outgoing') {
+          if (!study || !hrB || String(study._id) === String(hrB._id) || !isHrHere) continue;
+          direction = 'outgoing';
+        } else if (dir === 'incoming') {
+          if (!study || !hrB || String(study._id) === String(hrB._id) || !isStudyHere) continue;
+          direction = 'incoming';
+        } else if (dir === 'own') {
+          if (!isStudyHere) continue;
+          direction = (hrB && String(hrB._id) !== String(b._id)) ? 'incoming' : 'own';
+        } else {
+          // dir === 'all'
+          if (!isStudyHere && !isHrHere) continue;
+          if (isStudyHere && (!hrB || isHrHere)) direction = 'own';
+          else if (isStudyHere && !isHrHere) direction = 'incoming';
+          else direction = 'outgoing';
+        }
+      }
       const admKey = dayKeyIst(s.registeredAt || s.admissionDate || s.createdAt);
       const admitted = String(admKey || '').slice(0, 7) === month;
+      if (monthOnly && !admitted) continue;
       const receipts = Array.isArray(s.receipts) ? s.receipts : [];
       const fees = receipts.length ? receipts.filter((r) => inMonth(r.date || r.at)).reduce((a, r) => a + num(r.amount), 0) : (admitted ? num(s.paidAmount) : 0);
       out.push({
         id: String(s._id), studentId: s.studentId || '', name: s.name || '', phone: s.phone || '',
         course: s.course || '', mode: s.mode || '', status: s.statusGroup || '',
-        hrName: owner, hrBranch: hrB.name, studyBranch: study.name,
+        hrName: owner, hrBranch: hrB?.name || '', studyBranch: study?.name || '',
+        direction,
         admissionDate: admKey || '', admittedThisMonth: admitted,
+        courseFee: num(s.courseFee),
         paid: num(s.paidAmount), feesThisMonth: fees,
-        pending: Math.max(0, s.pendingBalance != null ? num(s.pendingBalance) : num(s.courseFee) - num(s.paidAmount))
+        pending: Math.max(0, s.pendingBalance != null ? num(s.pendingBalance) : num(s.courseFee) - num(s.paidAmount)),
+        nextDueDate: s.nextDueDate || ''
       });
     }
     out.sort((a, c) => String(c.admissionDate).localeCompare(String(a.admissionDate)));
