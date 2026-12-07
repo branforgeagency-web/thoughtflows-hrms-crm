@@ -1,6 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Camera, Trash2, User, Phone, MapPin, HeartPulse, GraduationCap, RefreshCw, Save } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { X, Camera, Trash2, User, Phone, MapPin, HeartPulse, GraduationCap, RefreshCw, Save, Presentation } from 'lucide-react';
 import { getMyProfile, saveMyProfile, setStaffPhoto } from '../../services/api';
+import { HR_BRANCH_FILTERS } from '../../constants/branches';
+import { SHIFT_OPTIONS } from '../../utils/dateUtils';
+
+const TEACH_LANGUAGES = ['English', 'Tamil', 'Telugu', 'Malayalam', 'Hindi', 'Kannada'];
+const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 // "My Profile" — opened from the navbar on every HR desk. The employee keeps their
 // own personal details and photo up to date. The login name is not changed here
@@ -49,6 +55,8 @@ export default function MyProfileModal({ onClose, onSaved }) {
   const [data, setData] = useState(null);
   const [f, setF] = useState({});
   const [phone, setPhone] = useState('');
+  const [tr, setTr] = useState(null); // trainer details (trainers only)
+  const setT = (patch) => { setTr((x) => ({ ...(x || {}), ...patch })); setOk(''); };
   const [photo, setPhoto] = useState('');
   const [busy, setBusy] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -62,6 +70,7 @@ export default function MyProfileModal({ onClose, onSaved }) {
         setData(r);
         setF({ ...r.profile, fullName: r.profile.fullName || r.name, dateOfJoining: r.profile.dateOfJoining || r.payrollJoiningDate || '' });
         setPhone(r.phone || '');
+        setTr(r.trainer || null);
         setPhoto(r.photo || '');
       })
       .catch((e) => setErr(errMsg(e)));
@@ -89,14 +98,21 @@ export default function MyProfileModal({ onClose, onSaved }) {
   const save = async () => {
     setBusy(true); setErr(''); setOk('');
     try {
-      const r = await saveMyProfile({ phone, profile: f });
+      const trainer = tr ? {
+        branchName: tr.branchName, course: tr.course, specialization: tr.specialization, languages: tr.languages,
+        shift: tr.shift, workingDays: tr.workingDays, demoAvailable: tr.demoAvailable
+      } : undefined;
+      const r = await saveMyProfile({ phone, profile: f, ...(trainer ? { trainer } : {}) });
+      if (r.trainer) setTr(r.trainer);
       setData((d) => ({ ...d, ...r }));
       setOk('Profile saved');
       onSaved?.({ photo, profile: r.profile });
     } catch (ex) { setErr(errMsg(ex)); } finally { setBusy(false); }
   };
 
-  return (
+  // Rendered on <body> so it always covers the whole screen (a dashboard header with its
+  // own layer, e.g. the trainer desk's, would otherwise squeeze it into the header)
+  return createPortal(
     <div className="fixed inset-0 z-[300] bg-black/50 flex items-center justify-center p-3 sm:p-4" onClick={onClose}>
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[92vh] flex flex-col text-left text-slate-900" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100">
@@ -159,6 +175,74 @@ export default function MyProfileModal({ onClose, onSaved }) {
                 <Field label="Personal email" wide><input type="email" className={inputCls} value={f.personalEmail || ''} onChange={set('personalEmail')} /></Field>
               </Section>
 
+              {data.isTrainer && (
+                tr ? (
+                  <Section icon={Presentation} title="Trainer details">
+                    <Field label="Trainer ID"><input className={`${inputCls} bg-slate-50`} value={tr.trainerId || ''} readOnly /></Field>
+                    <Field label="Official login email ID"><input className={`${inputCls} bg-slate-50`} value={data.email || tr.email || ''} readOnly /></Field>
+                    <Field label="Branch">
+                      <select className={inputCls} value={tr.branchName || ''} onChange={(e) => setT({ branchName: e.target.value })}>
+                        <option value="">Select branch</option>
+                        {HR_BRANCH_FILTERS.map((b) => <option key={b.value} value={b.value}>{b.label}</option>)}
+                        {tr.branchName && !HR_BRANCH_FILTERS.some((b) => b.value === tr.branchName) && <option value={tr.branchName}>{tr.branchName}</option>}
+                      </select>
+                    </Field>
+                    <Field label="Course"><input className={inputCls} value={tr.course || ''} onChange={(e) => setT({ course: e.target.value })} placeholder="e.g. CPC, CCS, CPB" /></Field>
+                    <Field label="Specialization" wide><input className={inputCls} value={tr.specialization || ''} onChange={(e) => setT({ specialization: e.target.value })} placeholder="e.g. Surgery coding, E/M, Radiology" /></Field>
+                    <Field label="Languages you can teach in" wide>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[...new Set([...TEACH_LANGUAGES, ...(tr.languages || [])])].map((l) => {
+                          const on = (tr.languages || []).includes(l);
+                          return <button key={l} type="button" onClick={() => setT({ languages: on ? tr.languages.filter((x) => x !== l) : [...(tr.languages || []), l] })}
+                            className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${on ? 'bg-[#0e6977] text-white border-[#0e6977]' : 'bg-white text-slate-600 border-slate-300'}`}>{l}</button>;
+                        })}
+                      </div>
+                    </Field>
+                    <Field label="Shift timing">
+                      <select className={inputCls} value={tr.shift || ''} onChange={(e) => setT({ shift: e.target.value })}>
+                        <option value="">Select shift</option>
+                        {SHIFT_OPTIONS.map((o) => <option key={o.val} value={o.val}>{o.label}</option>)}
+                      </select>
+                    </Field>
+                    <Field label="Available for demo classes">
+                      <div className="flex gap-1.5">
+                        {[[true, 'Yes'], [false, 'No']].map(([v, l]) => (
+                          <button key={l} type="button" onClick={() => setT({ demoAvailable: v })}
+                            className={`px-4 py-2 rounded-lg text-xs font-bold border ${tr.demoAvailable === v ? (v ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-rose-600 text-white border-rose-600') : 'bg-white text-slate-600 border-slate-300'}`}>{l}</button>
+                        ))}
+                      </div>
+                    </Field>
+                    <Field label="Working days" wide hint={`Week off: ${DAYS.filter((d) => !(tr.workingDays || []).includes(d)).join(', ') || 'none'}`}>
+                      <div className="flex flex-wrap gap-1.5">
+                        {DAYS.map((d) => {
+                          const on = (tr.workingDays || []).includes(d);
+                          return <button key={d} type="button" onClick={() => setT({ workingDays: on ? tr.workingDays.filter((x) => x !== d) : DAYS.filter((x) => x === d || (tr.workingDays || []).includes(x)) })}
+                            className={`w-12 py-1 rounded-lg text-xs font-bold border ${on ? 'bg-[#0e6977] text-white border-[#0e6977]' : 'bg-rose-50 text-rose-700 border-rose-200'}`}>{d}</button>;
+                        })}
+                      </div>
+                    </Field>
+                    <Field label="Current batches" wide hint="Batches are assigned by the Training Head / Manager.">
+                      {(tr.batches || []).length ? (
+                        <div className="rounded-lg border border-slate-200 overflow-hidden">
+                          <table className="w-full text-xs">
+                            <thead className="bg-slate-50 text-slate-500"><tr><th className="text-left px-2 py-1.5">Batch</th><th className="text-left px-2 py-1.5">Class timing</th><th className="text-left px-2 py-1.5">Days</th></tr></thead>
+                            <tbody>
+                              {tr.batches.map((b, i) => (
+                                <tr key={i} className="border-t border-slate-100"><td className="px-2 py-1.5 font-semibold">{b.batchName}{b.course ? <span className="text-slate-400"> · {b.course}</span> : ''}</td><td className="px-2 py-1.5">{b.timing || '—'}</td><td className="px-2 py-1.5">{b.days || '—'}</td></tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : <div className="text-xs text-slate-400 italic">No batches assigned yet</div>}
+                    </Field>
+                  </Section>
+                ) : (
+                  <div className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                    Your trainer record isn&apos;t set up yet — ask the Training Head to add you, then your trainer details appear here.
+                  </div>
+                )
+              )}
+
               <Section icon={MapPin} title="Address">
                 <Field label="Current address" wide><textarea rows={2} className={inputCls} value={f.currentAddress || ''} onChange={set('currentAddress')} /></Field>
                 <Field label="Permanent address" wide><textarea rows={2} className={inputCls} value={f.permanentAddress || ''} onChange={set('permanentAddress')} /></Field>
@@ -192,5 +276,5 @@ export default function MyProfileModal({ onClose, onSaved }) {
         )}
       </div>
     </div>
-  );
+  , document.body);
 }

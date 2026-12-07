@@ -62,6 +62,7 @@ import TestAttempt from '../models/TestAttempt.js';
 import TestSeries from '../models/TestSeries.js';
 import BankQuestion from '../models/BankQuestion.js';
 import { contactFilter, startContactKeyBackfill } from '../utils/contactKeys.js';
+import { daysInclude } from '../utils/trainerAvailability.js';
 import { rosterDay, loadRosterSchedules, setRosterDays, rosterKindForLeave } from '../utils/rosterDays.js';
 import AppSetting from '../models/AppSetting.js';
 import ContentPiece from '../models/ContentPiece.js';
@@ -3935,12 +3936,48 @@ const profileView = (u) => ({
   profile: Object.fromEntries(Object.keys(PROFILE_FIELDS).map((k) => [k, u.profile?.[k] || ''])),
   profileUpdatedAt: u.profile?.updatedAt || null
 });
+// ---- Trainer details in My Profile (trainers only) ----
+// Full name & mobile live on the login account; the rest on the trainer's own record.
+const TRAINER_SHIFTS = { '8–5': [480, 1020], '8:30–5:30': [510, 1050], '9–6': [540, 1080], '9:30–6:30': [570, 1110], '10–7': [600, 1140] };
+const WEEK_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+async function ownTrainerDoc(req, u) {
+  const or = [];
+  if (req.user?.trainerId) or.push({ trainerId: String(req.user.trainerId) });
+  const email = String(u?.email || req.user?.email || '').trim().toLowerCase();
+  if (email) or.push({ email }, { zoomEmail: email });
+  if (u?.name) or.push({ trainerName: exactNameRx(u.name) });
+  return or.length ? Trainer.findOne({ $or: or }) : null;
+}
+const isTrainerLogin = (req, u) => Boolean(req.user?.trainerId || req.user?.trainerRole)
+  || normalizeDept(String(u?.department || req.user?.department || ''), String(u?.role || req.user?.role || '')) === 'training';
+async function trainerProfileView(t) {
+  if (!t) return null;
+  const batches = await Batch.find({ trainerId: t.trainerId, status: { $nin: ['Completed', 'Closed', 'Cancelled', 'completed', 'closed', 'cancelled'] } })
+    .select('batchName course scheduledTime days mode status').sort({ batchName: 1 }).lean().catch(() => []);
+  const shift = Object.entries(TRAINER_SHIFTS).find(([, [s]]) => s === t.shiftStartMin)?.[0] || '';
+  // "Mon-Sat", "Mon,Wed,Fri", "weekdays" … → the days ticked
+  const working = t.workingDays ? WEEK_DAYS.filter((d) => daysInclude(t.workingDays, d)) : [];
+  return {
+    trainerId: t.trainerId, trainerName: t.trainerName, email: t.email || '', branchName: t.branchName || '',
+    course: t.expertCourse || t.courseKey || '', specialization: t.specialization || '',
+    languages: Array.isArray(t.languages) ? t.languages : [],
+    shift, workingDays: working.length ? working : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+    demoAvailable: t.demoAvailable, demoTrainer: Boolean(t.demoTrainer),
+    batches: [
+      ...batches.map((b) => ({ batchName: b.batchName, course: b.course || '', timing: b.scheduledTime || '', days: b.days || '', mode: b.mode || '', status: b.status || '' })),
+      ...(t.scheduledClasses || []).filter((c) => c.batch && !batches.some((b) => normName(b.batchName) === normName(c.batch)))
+        .map((c) => ({ batchName: c.batch, course: c.name || '', timing: c.timeSlot || '', days: c.days || '', mode: '', status: '' }))
+    ]
+  };
+}
+
 router.get('/staff/profile', async (req, res) => {
   try {
     const u = await ownUserDoc(req, true);
     if (!u) return res.status(404).json({ error: 'Your login account was not found.' });
     const sal = await SalaryStructure.findOne({ email: u.email }).select('joiningDate designation').lean().catch(() => null);
-    res.json({ ...profileView(u), payrollJoiningDate: sal?.joiningDate || '', designation: sal?.designation || '' });
+    const trainer = isTrainerLogin(req, u) ? await trainerProfileView(await ownTrainerDoc(req, u)) : null;
+    res.json({ ...profileView(u), payrollJoiningDate: sal?.joiningDate || '', designation: sal?.designation || '', trainer, isTrainer: isTrainerLogin(req, u) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -3975,7 +4012,31 @@ router.put('/staff/profile', async (req, res) => {
     next.updatedAt = new Date();
     u.profile = next;
     await u.save();
-    res.json(profileView(u));
+    // Trainer details (trainers only): branch, course, languages, shift, working days, demo availability
+    let trainer = null;
+    if (b.trainer && isTrainerLogin(req, u)) {
+      const t = await ownTrainerDoc(req, u);
+      if (!t) return res.status(404).json({ error: 'Your trainer record was not found — ask the Training Head to add you.' });
+      const tb = b.trainer;
+      if (tb.branchName !== undefined) t.branchName = String(tb.branchName || '').slice(0, 80);
+      if (tb.course !== undefined) t.expertCourse = String(tb.course || '').slice(0, 120);
+      if (tb.specialization !== undefined) t.specialization = String(tb.specialization || '').slice(0, 200);
+      if (Array.isArray(tb.languages)) t.languages = [...new Set(tb.languages.map((x) => String(x).trim()).filter(Boolean))].slice(0, 10);
+      if (tb.shift !== undefined) {
+        const sh = TRAINER_SHIFTS[tb.shift];
+        if (tb.shift && !sh) return res.status(400).json({ error: 'Pick one of the shift timings.' });
+        if (sh) { t.shift = tb.shift; t.shiftStartMin = sh[0]; t.shiftEndMin = sh[1]; }
+      }
+      if (Array.isArray(tb.workingDays)) {
+        const days = WEEK_DAYS.filter((d) => tb.workingDays.includes(d));
+        if (!days.length) return res.status(400).json({ error: 'Pick at least one working day.' });
+        t.workingDays = days.join(',');
+      }
+      if (tb.demoAvailable !== undefined) t.demoAvailable = tb.demoAvailable === null ? null : Boolean(tb.demoAvailable);
+      await t.save();
+      trainer = await trainerProfileView(t);
+    }
+    res.json({ ...profileView(u), ...(trainer ? { trainer, isTrainer: true } : {}) });
   } catch (e) {
     res.status(400).json({ error: e.message });
   }

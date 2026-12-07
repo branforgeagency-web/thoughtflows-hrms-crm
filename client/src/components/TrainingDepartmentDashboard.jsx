@@ -119,6 +119,7 @@ import { StartWorkConfirmationModal, CloseWorkConfirmationModal } from './WorkSe
 import { useWorkSession, formatWorkTimeDisplay } from '../hooks/useWorkSession';
 import { BatchDetailModal } from './BatchManagementModals';
 import ClassRecordingsPanel from './ClassRecordingsPanel';
+const MyProfileModal = React.lazy(() => import('./staffdesk/MyProfileModal'));
 
 export default function TrainingDepartmentDashboard({
   onClose,
@@ -155,6 +156,8 @@ export default function TrainingDepartmentDashboard({
     } catch (_) {}
   }, [pickedIdentity]);
   const hasSignedInUser = Boolean(currentUser?.trainerId || currentUser?.name || currentUser?.userName || currentUser?.email);
+  // My Profile (trainer details: branch, course, languages, shift, working days, demo availability)
+  const [profileOpen, setProfileOpen] = useState(false);
   const trainerName = trainerProfile?.trainerName || currentUser?.userName || currentUser?.name || pickedIdentity?.trainerName || '';
   const trainerRole = trainerProfile?.role || trainerProfile?.specialization || currentUser?.role || pickedIdentity?.role || '';
   const trainerBranch = trainerProfile?.branchName || currentUser?.branch || pickedIdentity?.branchName || '';
@@ -2051,6 +2054,18 @@ export default function TrainingDepartmentDashboard({
                 <ArrowLeft className="w-3.5 h-3.5 text-blue-600" />
                 <span className="hidden sm:inline">Trainer Roles</span>
               </button>
+            )}
+
+            {hasSignedInUser && (
+              <button type="button" onClick={() => setProfileOpen(true)} title="My Profile"
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer">
+                <span aria-hidden>👤</span><span className="hidden sm:inline">My Profile</span>
+              </button>
+            )}
+            {profileOpen && (
+              <React.Suspense fallback={null}>
+                <MyProfileModal onClose={() => setProfileOpen(false)} />
+              </React.Suspense>
             )}
 
             {hasSignedInUser && (

@@ -114,6 +114,7 @@ import '../styles/trainerTheme.css';
 import { CreateBatchModal, AutoGroupBatchModal, BatchDetailModal } from './BatchManagementModals';
 import { getCurrentWeekScheduleDays, getWeekRangeString, localDateKey } from '../utils/dateUtils';
 import ClassRecordingsPanel from './ClassRecordingsPanel';
+const MyProfileModal = React.lazy(() => import('./staffdesk/MyProfileModal'));
 
 export default function TrainerHeadDashboard({
   roleType = 'head', // 'head' | 'manager' | 'tl'
@@ -287,6 +288,8 @@ export default function TrainerHeadDashboard({
   }, []);
 
   const hasSignedInUser = Boolean(currentUser?.name || currentUser?.userName || currentUser?.email);
+  // My Profile (trainer details: branch, course, languages, shift, working days, demo availability)
+  const [profileOpen, setProfileOpen] = useState(false);
   const workSession = useWorkSession({
     enabled: hasSignedInUser,
     userName: currentUserName,
@@ -2080,6 +2083,18 @@ export default function TrainerHeadDashboard({
                   else if (n?.demoId || String(n?.type || '').includes('demo')) setActiveTab('demos');
                 }}
               />
+            )}
+
+            {hasSignedInUser && (
+              <button type="button" onClick={() => setProfileOpen(true)} title="My Profile"
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer">
+                <span aria-hidden>👤</span><span className="hidden sm:inline">My Profile</span>
+              </button>
+            )}
+            {profileOpen && (
+              <React.Suspense fallback={null}>
+                <MyProfileModal onClose={() => setProfileOpen(false)} />
+              </React.Suspense>
             )}
 
             {hasSignedInUser && (

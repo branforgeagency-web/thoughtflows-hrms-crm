@@ -54,6 +54,9 @@ const trainerSchema = new mongoose.Schema(
       type: Boolean,
       default: false
     },
+    // The trainer's own answer in My Profile: available to take demo classes (yes / no).
+    // demoTrainer (above) is still what the Training Head turns on for demo matching.
+    demoAvailable: { type: Boolean, default: null },
     // Active & eligible to receive demo bookings at all
     active: {
       type: Boolean,
