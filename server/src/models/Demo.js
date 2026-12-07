@@ -324,4 +324,10 @@ demoSchema.index({ hrName: 1, createdAt: -1 });
 demoSchema.index({ allocatedTo: 1, createdAt: -1 });
 demoSchema.index({ counselorAssigned: 1, createdAt: -1 });
 
+// Scheduling calendar / free-trainer finder (date ranges), booking links, live demo rooms
+demoSchema.index({ preferredDate: 1, status: 1 });
+demoSchema.index({ bookingLinkId: 1, preferredDate: 1 });
+demoSchema.index({ demoRoom: 1 });
+demoSchema.index({ zoomMeetingId: 1 });
+
 export default mongoose.models.Demo || mongoose.model('Demo', demoSchema);

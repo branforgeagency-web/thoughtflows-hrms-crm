@@ -138,7 +138,7 @@ export default function HrScoreboard({ currentUser, compact = false, onOpenFull 
           </div>
         </div>
         <div className="relative grid grid-cols-3 gap-3 mt-5 max-w-xl">
-          {[[Users, 'Counsellors', data?.totals?.hrs ?? '—'], [GraduationCap, 'Admissions', data?.totals?.admissions ?? '—'], [TrendingUp, 'Fees collected', data ? rupees(data.totals.fees) : '—']].map(([Icon, l, v]) => (
+          {[[Users, 'Counsellors', data?.totals?.hrs ?? '—'], [GraduationCap, 'Admissions', data?.totals?.admissions ?? '—'], [TrendingUp, data?.totals?.feesBranch ? `Fees collected · ${data.totals.feesBranch}` : 'Fees collected', data ? rupees(data.totals.fees) : '—']].map(([Icon, l, v]) => (
             <div key={l} className="rounded-2xl bg-white/10 border border-white/15 px-3 py-2.5">
               <div className="text-[10px] font-bold uppercase text-teal-100/80 flex items-center gap-1"><Icon className="w-3.5 h-3.5" />{l}</div>
               <div className="text-lg font-black">{v}</div>
@@ -261,7 +261,7 @@ export default function HrScoreboard({ currentUser, compact = false, onOpenFull 
                 </div>
                 <div className="text-right shrink-0 w-24">
                   <div className="text-lg font-black text-slate-900 leading-none">{r.admissions}</div>
-                  <div className="text-[10px] text-slate-500">{r.fees ? rupees(r.fees) : 'admissions'}</div>
+                  <div className="text-[10px] text-slate-500">{r.feesHidden ? 'admissions' : r.fees ? rupees(r.fees) : 'admissions'}</div>
                 </div>
               </div>
             );

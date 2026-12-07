@@ -4,6 +4,8 @@ import Trainer from '../models/Trainer.js';
 import Attendance from '../models/Attendance.js';
 import AppSetting from '../models/AppSetting.js';
 import LeaveRequest from '../models/LeaveRequest.js';
+import Approval from '../models/Approval.js';
+import { loadRosterSchedules, rosterDay, rosterNameKey, isWeekOffType } from '../utils/rosterDays.js';
 import { zonedParts, addDays, weekdayOf } from '../utils/trainerAvailability.js';
 import { registerPayrollRoutes, payrollAccess } from './payroll.js';
 import { registerHrPortalRoutes } from './hrportal.js';
@@ -22,10 +24,11 @@ import { registerHrPortalRoutes } from './hrportal.js';
 
 const POLICY_KEY = 'leave_policy';
 export const DEFAULT_POLICY = {
+  // Leave structure: Medical Leave 12 a year (paid); any other leave is Loss of Pay.
+  // Week offs (4–5 a month) come from the roster / weekly off, not from leave.
   types: [
-    { code: 'CL', name: 'Casual Leave', perYear: 12 },
-    { code: 'SL', name: 'Sick Leave', perYear: 6 },
-    { code: 'LOP', name: 'Loss of Pay', perYear: null }
+    { code: 'ML', name: 'Medical Leave', perYear: 12 },
+    { code: 'LOP', name: 'Loss of Pay (casual / any other leave)', perYear: null }
   ],
   allowHalfDay: true,
   weeklyOff: ['Sun'],
@@ -138,18 +141,36 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
   async function dayContext(employees, from, to) {
     const emails = employees.map((e) => e.email);
     const names = employees.map((e) => norm(e.name));
-    const [policy, att, leaves, trainers] = await Promise.all([
+    const [policy, att, leaves, trainers, rosters, hrLeaves] = await Promise.all([
       loadPolicy(),
       Attendance.find({ date: { $gte: from, $lte: to } }).lean(),
       LeaveRequest.find({ email: { $in: emails }, status: { $in: ['approved', 'pending_head', 'pending_hr'] }, from: { $lte: to }, to: { $gte: from } }).lean(),
-      Trainer.find({ email: { $in: emails } }).select('email trainerName leaves shiftStartMin shiftEndMin').lean()
+      Trainer.find({ email: { $in: emails } }).select('email trainerName leaves shiftStartMin shiftEndMin').lean(),
+      // Roster (week offs / leave set on the Team Roster board or from HR attendance)
+      loadRosterSchedules(rosterNameKey).catch(() => new Map()),
+      // Leave marked / approved on the HR attendance desk (HR TL, Branch Head, HR Dept Head)
+      Approval.find({
+        departmentCode: /^(DEP-HR-001|HR)$/i, status: 'approved', leaveFrom: { $lte: to },
+        $and: [
+          { $or: [{ kind: /leave/i }, { title: /leave/i }] },
+          { $or: [{ leaveTo: { $gte: from } }, { leaveTo: { $in: ['', null] }, leaveFrom: { $gte: from } }] }
+        ]
+      }).select('requestedBy leaveFrom leaveTo leaveType title').lean().catch(() => [])
     ]);
     const attBy = new Map();
     for (const a of att) {
       const key = a.userEmail && emails.includes(norm(a.userEmail)) ? norm(a.userEmail) : names.includes(norm(a.employeeName)) ? `name:${norm(a.employeeName)}` : null;
       if (key) attBy.set(`${key}|${a.date}`, a);
     }
-    return { policy, attBy, leaves, trainerBy: new Map(trainers.map((t) => [norm(t.email), t])), holidays: new Map((policy.holidays || []).map((h) => [h.date, h.name])) };
+    const hrLeaveBy = new Map();
+    for (const l of hrLeaves) {
+      const k = rosterNameKey(l.requestedBy);
+      if (!k || !l.leaveFrom) continue;
+      const type = String(l.leaveType || String(l.title || '').replace(/\s*\([^)]*\)\s*$/, '') || 'Leave').trim();
+      if (!hrLeaveBy.has(k)) hrLeaveBy.set(k, []);
+      hrLeaveBy.get(k).push({ from: l.leaveFrom, to: l.leaveTo || l.leaveFrom, type });
+    }
+    return { policy, attBy, leaves, rosters, hrLeaveBy, trainerBy: new Map(trainers.map((t) => [norm(t.email), t])), holidays: new Map((policy.holidays || []).map((h) => [h.date, h.name])) };
   }
 
   function dayStatus(emp, date, ctx, now = zonedParts()) {
@@ -174,8 +195,26 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
     const working = Boolean(login && !logout);
     if (lr && !lr.halfDay) return { ...out, code: 'L', label: `${lr.leaveType} leave` };
     if (tl) return { ...out, code: 'L', label: 'Leave (trainer)' };
+    // Leave marked on the HR attendance desk (not when the person worked that day)
+    const nameKey = rosterNameKey(emp.name);
+    const hl = !login && (ctx.hrLeaveBy?.get(nameKey) || []).find((l) => l.from <= date && date <= l.to);
+    if (hl) {
+      if (isWeekOffType(hl.type)) return { ...out, code: 'WO', label: 'Week off' };
+      // "Loss of Pay (LOP)" / unpaid leave marked on the HR desk → unpaid in payroll
+      const unpaid = /loss\s*of\s*pay|\blop\b|unpaid/i.test(hl.type);
+      if (/half/i.test(hl.type)) return { ...out, code: 'HL', label: hl.type, leaveType: hl.type, unpaid };
+      return { ...out, code: 'L', label: hl.type, leaveType: hl.type, unpaid };
+    }
     if (ctx.holidays.has(date) && !login) return { ...out, code: 'H', label: ctx.holidays.get(date) || 'Holiday' };
-    if ((policy.weeklyOff || []).includes(weekdayOf(date)) && !login) return { ...out, code: 'WO', label: 'Week off' };
+    // Roster first: a week off / leave set on the roster for that day; a roster that has
+    // the day as a working day overrides the default weekly off. No roster for the
+    // day → the leave policy's weekly off (Sunday).
+    const rd = ctx.rosters ? rosterDay(ctx.rosters.get(nameKey), date) : { explicit: false };
+    if (rd.explicit && !login) {
+      if (rd.kind === 'Week Off') return { ...out, code: 'WO', label: 'Week off (roster)' };
+      if (rd.kind === 'On Leave') return { ...out, code: 'L', label: `${rd.leaveType || 'Leave'} (roster)`, leaveType: rd.leaveType || 'Leave', unpaid: /loss\s*of\s*pay|\blop\b|unpaid/i.test(rd.leaveType || '') };
+    }
+    if (!rd.explicit && (policy.weeklyOff || []).includes(weekdayOf(date)) && !login) return { ...out, code: 'WO', label: 'Week off' };
     if (login) {
       if (lr && lr.halfDay) return { ...out, code: 'HL', label: `Half-day ${lr.leaveType}`, working };
       if (!working && mins > 0 && mins < (policy.halfDayMinutes || 240)) return { ...out, code: 'HD', label: 'Half day', working };

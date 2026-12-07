@@ -21,6 +21,7 @@ import { localDateKey } from '../utils/dateUtils';
 import { normHrName, normalizeBranchKey, branchesCompatible, matchesHrOwnerName } from '../utils/hrNameMatch';
 import AddCourseRateModal from './AddCourseRateModal';
 import EditStudentFeeModal from './EditStudentFeeModal';
+import { PAYMENT_MODES, needsTxnId } from './FeeBalancePayment';
 
 function FeeFilterSelect({ label, k, options, allLabel = 'All', value, onChange }) {
   const on = Boolean(value);
@@ -540,6 +541,7 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
   const handleRecordPayment = async (e) => {
     e.preventDefault();
     if (!(Number(payment.amount) > 0)) { showToast('Enter the amount received'); return; }
+    if (needsTxnId(payment.mode) && !String(payment.reference || '').trim()) { showToast(`Enter the transaction ID for ${payment.mode}`); return; }
     setSavingPayment(true);
     try {
       const updated = await recordStudentPayment(payingStudent.studentId || payingStudent._id, { ...payment, amount: Number(payment.amount) });
@@ -1305,12 +1307,14 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <label className="block"><span className="block text-[11px] font-bold text-slate-700 uppercase mb-1">Mode</span>
-                  <select value={payment.mode} onChange={(e) => setPayment({ ...payment, mode: e.target.value })} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 outline-none focus:border-[#0e6977] focus:bg-white font-semibold">
-                    {['UPI / GPay / PhonePe', 'Cash', 'Card', 'Bank Transfer', 'Cheque', 'EMI / Loan'].map(m => <option key={m}>{m}</option>)}
+                  <select value={payment.mode} onChange={(e) => setPayment({ ...payment, mode: e.target.value, ...(needsTxnId(e.target.value) ? {} : { reference: '' }) })} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 outline-none focus:border-[#0e6977] focus:bg-white font-semibold">
+                    {PAYMENT_MODES.map(m => <option key={m}>{m}</option>)}
                   </select>
                 </label>
-                <label className="block"><span className="block text-[11px] font-bold text-slate-700 uppercase mb-1">Reference / Txn ID</span>
-                  <input value={payment.reference} onChange={(e) => setPayment({ ...payment, reference: e.target.value })} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 outline-none focus:border-[#0e6977] focus:bg-white" />
+                <label className="block"><span className="block text-[11px] font-bold text-slate-700 uppercase mb-1">Transaction ID {needsTxnId(payment.mode) ? <span className="text-rose-600">*</span> : <span className="normal-case font-semibold text-slate-400">(not needed)</span>}</span>
+                  <input value={payment.reference} onChange={(e) => setPayment({ ...payment, reference: e.target.value })} required={needsTxnId(payment.mode)} disabled={!needsTxnId(payment.mode)}
+                    placeholder={needsTxnId(payment.mode) ? (/upi/i.test(payment.mode) ? 'UPI transaction / ref no.' : 'Bank UTR / ref no.') : 'Not needed for cash'}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 outline-none focus:border-[#0e6977] focus:bg-white disabled:bg-slate-100 disabled:text-slate-400" />
                 </label>
               </div>
               <label className="block"><span className="block text-[11px] font-bold text-slate-700 uppercase mb-1">Next due date (if balance remains)</span>

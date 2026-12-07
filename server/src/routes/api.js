@@ -62,6 +62,7 @@ import TestAttempt from '../models/TestAttempt.js';
 import TestSeries from '../models/TestSeries.js';
 import BankQuestion from '../models/BankQuestion.js';
 import { contactFilter, startContactKeyBackfill } from '../utils/contactKeys.js';
+import { rosterDay, loadRosterSchedules, setRosterDays, rosterKindForLeave } from '../utils/rosterDays.js';
 import AppSetting from '../models/AppSetting.js';
 import ContentPiece from '../models/ContentPiece.js';
 import BranchLeadDemand from '../models/BranchLeadDemand.js';
@@ -98,6 +99,29 @@ const setHrCache = (key, data) => {
   hrDashboardCache.set(key, { at: Date.now(), data });
   return data;
 };
+
+// Count records inside MongoDB, one row per distinct combination of `keys`
+// ({ ...keys, n }). Dashboards that used to load every lead / student just to
+// count them in JavaScript now get a few hundred grouped rows instead, and the
+// JavaScript rules (name matching, branch matching, stage rules) still run on
+// each row — weighted by n — so the numbers are unchanged.
+// `keys` is a list of field names, or { name: field-or-expression }.
+// Same records as `{ field: /<digits>$/ }` (or any `extra` filter), but when the
+// number is a full 10 digits the indexed phoneKeys narrow it first, so a call
+// webhook / referral check no longer reads the whole leads collection.
+const phoneLookup = (Model, digits, extra) => {
+  const d = String(digits || '');
+  return d.length === 10 ? { $and: [contactFilter(Model, { phones: [d] }), extra] } : extra;
+};
+
+async function groupedRows(Model, keys, match = {}) {
+  const spec = Array.isArray(keys) ? Object.fromEntries(keys.map((f) => [f, `$${f}`])) : keys;
+  const rows = await Model.aggregate([
+    ...(Object.keys(match).length ? [{ $match: match }] : []),
+    { $group: { _id: spec, n: { $sum: 1 } } }
+  ]).allowDiskUse(true);
+  return rows.map((r) => ({ ...(r._id || {}), n: r.n }));
+}
 router.use((req, res, next) => {
   if (req.method !== 'GET' && /^\/(leads|students|demos|team|users|hr\/targets|closures|calls|branches|admin\/users)/i.test(req.path)) {
     res.on('finish', () => { if (res.statusCode < 400) clearHrDashboardCache(); });
@@ -189,6 +213,28 @@ router.use(async (req, res, next) => {
         const { members } = await findHrTeam({ name: tl.name, branch: tl.branch || '', id: String(tl._id) });
         req.adminViewTl = { name: tl.name, branch: tl.branch || '', names: [tl.name, ...members.map((m) => m.name)] };
       }
+    } catch (_) { /* fall back to the normal admin view */ }
+  }
+  // Admin → View Dashboards → Branch Head / Business Lead: the client sends
+  // X-View-As-Branch. For reading, the request is answered as that branch's Branch Head
+  // (their real account when one exists), so the desk matches their dashboard exactly.
+  // Only org-wide viewers, only GET (viewing never changes anything as someone else).
+  const viewBranch = decodeURIComponent(String(req.headers['x-view-as-branch'] || '')).trim();
+  if (viewBranch && req.method === 'GET' && req.user && isOrgWideViewer(req) && !req.adminViewTl) {
+    try {
+      const short = branchShort(viewBranch);
+      const head = short ? await User.findOne({ $and: [ACTIVE_USER, { role: BRANCH_ROLE_RX }, { branch: new RegExp(escapeRegex(short), 'i') }] })
+        .select('name email role branch department').lean() : null;
+      req.adminViewer = req.user;
+      req.user = {
+        ...req.user,
+        name: head?.name || req.user.name,
+        email: head?.email || req.user.email,
+        role: head?.role && BRANCH_ROLE_RX.test(head.role) ? head.role : 'Branch Head',
+        department: head?.department || 'leadership',
+        branch: head?.branch || viewBranch,
+        isBranchManager: true
+      };
     } catch (_) { /* fall back to the normal admin view */ }
   }
   try { req.hrTeamNames = await hrTeamScopeNames(req); } catch (_) { req.hrTeamNames = null; }
@@ -653,12 +699,16 @@ async function processEdesyCallRecord(d) {
   let leadId = ctx.leadId || '';
   let leadName = ctx.leadName || '';
   if (studentPhone) {
-    const lead = await StudentLead.findOne({ phone: new RegExp(studentPhone + '$') }).catch(() => null);
+    const lead = await StudentLead.findOne(phoneLookup(StudentLead, studentPhone, { phone: new RegExp(studentPhone + '$') })).catch(() => null);
     if (lead) {
       leadId = lead._id;
       if (!leadName) leadName = lead.name || lead.fullName || '';
     } else {
-      const student = await Student.findOne({ mobile: new RegExp(studentPhone + '$') }).catch(() => null);
+      // Students keep their number in `phone` (there is no `mobile` field, so the
+      // old lookup never matched and read every student on each call event)
+      const student = studentPhone.length === 10
+        ? await Student.findOne(contactFilter(Student, { phones: [studentPhone] })).select('name').lean().catch(() => null)
+        : null;
       if (student && !leadName) leadName = student.name || 'Student';
     }
   }
@@ -886,7 +936,7 @@ const knowlarityWebhook = async (req, res) => {
     const leadIdHint = custom.leadId || ctx.leadId || '';
     const lead = leadIdHint && mongoose.isValidObjectId(leadIdHint)
       ? await StudentLead.findById(leadIdHint)
-      : (leadPhone ? await StudentLead.findOne({ phone: { $regex: leadPhone } }) : null);
+      : (leadPhone ? await StudentLead.findOne(phoneLookup(StudentLead, leadPhone, { phone: { $regex: leadPhone } })) : null);
     await upsertBridgeRecording({
       callSid,
       leadId: lead?._id?.toString() || leadIdHint,
@@ -1727,7 +1777,8 @@ router.post('/recordings/phone-sync', async (req, res) => {
     if (forcedLeadId && mongoose.isValidObjectId(forcedLeadId)) lead = await StudentLead.findById(forcedLeadId);
     if (!lead && parsed.phone) {
       const rx = digitsLooseRx(parsed.phone);
-      lead = await StudentLead.findOne({ $or: [{ phone: rx }, { whatsappNumber: rx }, { alternatePhone: rx }] }).sort({ updatedAt: -1 });
+      lead = await StudentLead.findOne(phoneLookup(StudentLead, String(parsed.phone).replace(/\D/g, '').length === 10 ? String(parsed.phone).replace(/\D/g, '') : '',
+        { $or: [{ phone: rx }, { whatsappNumber: rx }, { alternatePhone: rx }] })).sort({ updatedAt: -1 });
     }
     if (!lead && parsed.name && parsed.name.length >= 3) {
       lead = await StudentLead.findOne({ fullName: exactNameRx(parsed.name) }).sort({ updatedAt: -1 });
@@ -1822,6 +1873,278 @@ router.get('/closures/today', async (req, res) => {
   }
 });
 
+// ---- HR Executive EOD sheet ----
+const EOD_BRANCHES = [
+  ['SVM', /saravanam|\bsvm\b/i], ['HOPES', /hopes/i], ['TRICHY', /trichy|tiruchi/i], ['SALEM', /salem/i],
+  ['AMPT', /ameerpet|\bampt\b/i], ['DSNR', /dilsukh|\bdsnr\b/i], ['TVM', /trivandrum|thiruvananth|\btvm\b/i],
+  ['KOCHI', /kochi|cochin/i], ['GANDHIPURAM', /gandhipuram/i], ['ONLINE', /online/i], ['TPT', /tirupati|\btpt\b/i],
+  ['VIZAG', /vizag|visakha/i], ['PUNE', /pune/i], ['THENI', /theni/i], ['KOLLAPUR', /kol[lh]?apur/i]
+];
+const eodBranchKey = (v) => (EOD_BRANCHES.find(([, rx]) => rx.test(String(v || ''))) || ['OTHER'])[0];
+const eodNum = (v, max = 1e7) => Math.max(0, Math.min(max, Math.round((Number(v) || 0) * 100) / 100));
+const eodStr = (v, max = 200) => String(v ?? '').slice(0, max);
+const eodRows = (rows, fields, maxRows = 40) => (Array.isArray(rows) ? rows : []).slice(0, maxRows).map((r) => {
+  const o = {};
+  for (const [k, kind] of Object.entries(fields)) {
+    if (kind === 'num') o[k] = eodNum(r?.[k]);
+    else if (kind === 'photo') {
+      const p = String(r?.[k] || '');
+      o[k] = /^data:image\/(png|jpe?g|webp);base64,/i.test(p) && p.length <= 400000 ? p : '';
+    } else o[k] = eodStr(r?.[k], kind === 'long' ? 600 : 160);
+  }
+  return o;
+}).filter((o) => Object.values(o).some((v) => v !== '' && v !== 0));
+// Only the known fields, sized — the sheet is stored as-is on the day's closure
+function cleanEodSheet(b = {}) {
+  const calls = {};
+  for (const k of ['newCalls', 'followUpCalls', 'ownFetchups', 'unproductiveCalls', 'pendingFeeCalls', 'existingStudentCalls', 'collegeCalls', 'collegeVisits', 'collegeSeminars', 'slotPaymentCount']) calls[k] = eodNum(b.calls?.[k], 5000);
+  calls.productionCalls = calls.newCalls + calls.followUpCalls;
+  calls.validCalls = calls.productionCalls + calls.pendingFeeCalls + calls.existingStudentCalls + calls.collegeCalls;
+  calls.totalCalls = calls.validCalls + calls.unproductiveCalls;
+  const chatting = {};
+  for (const k of ['facebook', 'linkedin', 'insta', 'fbShares', 'instaPost']) {
+    chatting[k] = { msgs: eodNum(b.chatting?.[k]?.msgs, 10000), positive: eodNum(b.chatting?.[k]?.positive, 10000), friends: eodNum(b.chatting?.[k]?.friends, 100000) };
+  }
+  chatting.totalChats = ['facebook', 'linkedin', 'insta', 'fbShares', 'instaPost'].reduce((t, k) => t + chatting[k].msgs, 0);
+  const demo = {};
+  for (const k of ['newEnquiries', 'existingEnquiries', 'onlineDemoAttended', 'offlineDemoAttended']) demo[k] = eodNum(b.demo?.[k], 5000);
+  demo.total = demo.newEnquiries + demo.existingEnquiries + demo.onlineDemoAttended + demo.offlineDemoAttended;
+  const production = {};
+  for (const [k] of [...EOD_BRANCHES, ['OTHER']]) production[k] = eodNum(b.production?.[k], 5000);
+  const fees = eodRows(b.fees, { name: 'str', contact: 'str', newAmt: 'num', oldAmt: 'num', mode: 'str' });
+  return {
+    calls, chatting, demo, production,
+    productionTotal: Object.values(production).reduce((t, n) => t + n, 0),
+    leadsTillDate: eodNum(b.leadsTillDate, 1e7),
+    fees,
+    feeTotals: { newAmt: fees.reduce((t, r) => t + r.newAmt, 0), oldAmt: fees.reduce((t, r) => t + r.oldAmt, 0) },
+    colleges: eodRows(b.colleges, { name: 'str', contact: 'str', location: 'str', remarks: 'long' }),
+    placements: eodRows(b.placements, { studentName: 'str', contact: 'str', company: 'str', photo: 'photo' }, 15),
+    slots: eodRows(b.slots, { firstName: 'str', contact: 'str', examDate: 'str', mode: 'str', amount: 'num' }),
+    otherWork: eodStr(b.otherWork, 5000),
+    prefilled: b.prefilled && typeof b.prefilled === 'object' ? b.prefilled : null
+  };
+}
+
+// ---- Automatic EOD: built only from what the HR did in the app that day ----
+// Nothing is typed in. Calls come from call recordings / dialler logs (purpose of the
+// call, else the lead), leads / demos / fees / exam slots / requests from their records.
+const EOD_UNTRACKED = ['Chatting data (social media)', 'College calls, visits & seminars', 'Companies & colleges', 'Placements / results'];
+async function buildAutoEod(name, branch, date) {
+  const [y, m, d] = date.split('-').map(Number);
+  const start = new Date(Date.UTC(y, m - 1, d) - 330 * 60000);
+  const end = new Date(start.getTime() + 86400000);
+  const inDay = { $gte: start, $lt: end };
+  const nameRx = exactNameRx(name);
+  const leadMine = leadOwnerQuery(name, branch);
+  const [recordings, logs, todayLeads, ownAdded, leadsTillDate, demos, demosBooked, feeStudents, admissions, requests] = await Promise.all([
+    CallRecording.find({ counselorName: nameRx, isDeleted: { $ne: true }, createdAt: inDay }).select('leadId callCategory ai.category durationSeconds').lean(),
+    CallLog.find({ date, counselorName: nameRx }).select('leadId connected durationSeconds').lean(),
+    StudentLead.find({ $and: [leadMine, { createdAt: inDay }] }).select('branch location').lean(),
+    StudentLead.countDocuments({ addedBy: nameRx, addedVia: 'single', createdAt: inDay }),
+    StudentLead.countDocuments(leadMine),
+    Demo.find({ $and: [ownerQueryWithBranch(name, branch, DEMO_OWNER_FIELDS, ['branch', 'location']), { preferredDate: date, status: /attended|completed/i }] }).select('mode phone').lean(),
+    Demo.countDocuments({ $and: [ownerQueryWithBranch(name, branch, DEMO_OWNER_FIELDS, ['branch', 'location']), { createdAt: inDay }] }),
+    Student.find({ $or: [{ 'receipts.date': date }, { 'receipts.at': inDay }] })
+      .select('name phone receipts hrName counselorAssigned counselor counselorName allocatedTo spokenBy branch').lean(),
+    Student.countDocuments({ $and: [ownerQueryWithBranch(name, branch, STUDENT_OWNER_FIELDS, BRANCH_FIELDS_STUDENT), { $or: [{ registeredAt: inDay }, { registeredAt: null, createdAt: inDay }] }] }),
+    StudentRequest.find({ respondedBy: nameRx, respondedAt: inDay }).select('type studentId scheduledFor details status').lean()
+  ]);
+
+  // ---- calls ----
+  const recByLead = new Map(recordings.filter((r) => r.leadId).map((r) => [String(r.leadId), r]));
+  const useLogs = logs.length > recordings.length;
+  const calls = useLogs
+    ? logs.map((l) => ({ leadId: String(l.leadId || ''), connected: Boolean(l.connected), dur: Number(l.durationSeconds) || 0, cat: (recByLead.get(String(l.leadId)) || {}).callCategory || (recByLead.get(String(l.leadId)) || {}).ai?.category || '' }))
+    : recordings.map((r) => ({ leadId: String(r.leadId || ''), connected: true, dur: Number(r.durationSeconds) || 0, cat: r.callCategory || r.ai?.category || '' }));
+  const leadIds = [...new Set(calls.map((c) => c.leadId).filter((x) => mongoose.isValidObjectId(x)))];
+  const callLeads = leadIds.length ? await StudentLead.find({ _id: { $in: leadIds } }).select('createdAt stage admittedStudentId').lean() : [];
+  const leadById = new Map(callLeads.map((l) => [String(l._id), l]));
+  const c = { newCalls: 0, followUpCalls: 0, ownFetchups: ownAdded, unproductiveCalls: 0, pendingFeeCalls: 0, existingStudentCalls: 0, collegeCalls: 0, collegeVisits: 0, collegeSeminars: 0, slotPaymentCount: 0 };
+  for (const call of calls) {
+    // Not connected, or cut within 20 seconds → unproductive
+    if (!call.connected || (call.dur > 0 && call.dur < 20)) { c.unproductiveCalls += 1; continue; }
+    const cat = String(call.cat || '');
+    if (cat === 'new_enquiry') c.newCalls += 1;
+    else if (cat === 'follow_up' || cat === 'demo_visit') c.followUpCalls += 1;
+    else if (cat === 'fees_collection') c.pendingFeeCalls += 1;
+    else if (cat === 'student_support') c.existingStudentCalls += 1;
+    else {
+      const lead = leadById.get(call.leadId);
+      if (lead && new Date(lead.createdAt) >= start) c.newCalls += 1;
+      else if (lead && (lead.stage === 'admitted' || lead.admittedStudentId)) c.existingStudentCalls += 1;
+      else c.followUpCalls += 1;
+    }
+  }
+
+  // ---- fees & exam slot payments (receipts this HR took today) ----
+  const fees = [];
+  const slots = [];
+  for (const st of feeStudents) {
+    const mineStudent = STUDENT_OWNER_FIELDS.some((f) => st[f] && namesMatch(name, st[f], branch, st.branch));
+    (st.receipts || []).forEach((r, i) => {
+      const rDate = String(r?.date || '').slice(0, 10) || (r?.at ? new Date(new Date(r.at).getTime() + 330 * 60000).toISOString().slice(0, 10) : '');
+      if (rDate !== date) return;
+      if (!(r?.recordedBy ? namesMatch(name, r.recordedBy) : mineStudent)) return;
+      const amount = Number(r?.amount) || 0;
+      if (/exam|slot|aapc/i.test(`${r?.label || ''} ${r?.note || ''}`)) {
+        c.slotPaymentCount += 1;
+        slots.push({ firstName: String(st.name || '').split(' ')[0], contact: st.phone || '', examDate: '', mode: r?.mode || '', amount });
+        return;
+      }
+      fees.push({ name: st.name || '', contact: st.phone || '', newAmt: i === 0 ? amount : 0, oldAmt: i === 0 ? 0 : amount, mode: r?.mode || '' });
+    });
+  }
+  // AAPC exam slots this HR scheduled today
+  const examReqs = requests.filter((q) => q.type === 'exam_booking' && ['Scheduled', 'Resolved'].includes(q.status));
+  if (examReqs.length) {
+    const sts = await Student.find({ studentId: { $in: examReqs.map((q) => q.studentId) } }).select('studentId name phone').lean();
+    const byId = new Map(sts.map((x) => [x.studentId, x]));
+    for (const q of examReqs) {
+      const st = byId.get(q.studentId) || {};
+      const first = String(st.name || '').split(' ')[0];
+      const paid = slots.find((x) => x.firstName === first && !x.examDate);
+      if (paid) { paid.examDate = q.scheduledFor || ''; continue; }
+      slots.push({ firstName: first, contact: st.phone || '', examDate: q.scheduledFor || '', mode: q.details?.mode || '', amount: Number(q.details?.amount) || 0 });
+    }
+  }
+
+  // ---- demo / walk-in, leads by branch ----
+  const production = {};
+  for (const l of todayLeads) { const k = eodBranchKey(l.branch || l.location); production[k] = (production[k] || 0) + 1; }
+  const onlineDemo = demos.filter((x) => /online|zoom|meet|virtual/i.test(x.mode || '')).length;
+  const existingEnquiries = new Set(calls.filter((x) => x.connected && leadById.get(x.leadId) && new Date(leadById.get(x.leadId).createdAt) < start).map((x) => x.leadId)).size;
+
+  // ---- other work ----
+  const reqCount = requests.length;
+  const other = [
+    admissions ? `Admissions today: ${admissions}` : '',
+    demosBooked ? `Demos booked: ${demosBooked}` : '',
+    reqCount ? `Student requests answered: ${reqCount}` : '',
+    calls.length ? `Calls logged in the app: ${calls.length}` : ''
+  ].filter(Boolean).join('\n');
+
+  const sheet = cleanEodSheet({
+    calls: c,
+    demo: { newEnquiries: todayLeads.length, existingEnquiries, onlineDemoAttended: onlineDemo, offlineDemoAttended: demos.length - onlineDemo },
+    production, leadsTillDate, fees, slots, otherWork: other
+  });
+  return { ...sheet, auto: true, generatedAt: new Date(), untracked: EOD_UNTRACKED, admissions, demosBooked, requestsAnswered: reqCount };
+}
+
+// ---- Branch Head / Business Lead EOD: the whole branch's day, built automatically ----
+// Branch totals and each HR's numbers come from every branch HR's automatic EOD; the
+// Branch Head's own calls list from their own; plus new admissions, fee collection
+// (with who collected), exam slots and the branch trainers' demos / mock interviews.
+const isBranchEodUser = (u = {}) => /branch\s*(head|manager)|branch\s*hr\s*head|business\s*(lead|head)|\bbm\b/i.test(String(u.role || ''));
+async function buildBranchEod(headName, branch, date) {
+  const [y, m, d] = date.split('-').map(Number);
+  const start = new Date(Date.UTC(y, m - 1, d) - 330 * 60000);
+  const end = new Date(start.getTime() + 86400000);
+  const inDay = { $gte: start, $lt: end };
+  const short = branchShort(branch);
+  const bRx = new RegExp(escapeRegex(short), 'i');
+  // Branch employees = real, active HR staff accounts of this branch (no roster-only /
+  // placeholder names), without the Branch Head and Department Heads
+  const heads = await deptHeadNameSet();
+  const staff = (await User.find({ $and: [HR_STAFF, ACTIVE_USER, { branch: bRx }] }).select('name role').lean())
+    .filter((u) => u.name && normName(u.name) !== normName(headName) && !heads.has(normName(u.name)) && !isDeptHeadRole(u.role) && !isBranchEodUser(u));
+  const hrNames = [...new Map(staff.map((u) => [normName(u.name), u.name])).values()];
+  // "Leads in offline / online / till date" on the Branch EOD = admitted students:
+  // admitted by this branch's HRs (or the Branch Head), today by mode, and this month so far
+  const admitters = [...hrNames, headName];
+  const monthStart = new Date(Date.UTC(y, m - 1, 1) - 330 * 60000);
+  const admittedIn = (range) => ({ $and: [
+    ownerAnyQuery(admitters, STUDENT_OWNER_FIELDS, BRANCH_FIELDS_STUDENT),
+    { $or: [{ registeredAt: range }, { registeredAt: null, createdAt: range }] }
+  ] });
+  const [own, reports, admittedMonth, admissions, trainers] = await Promise.all([
+    buildAutoEod(headName, branch, date),
+    // Each employee's own submitted EOD report for the day — the branch report adds these up
+    hrNames.length ? DailyClosure.find({ date, status: { $ne: 'draft' }, counselorName: { $in: hrNames.map(exactNameRx) } }).select('counselorName eodSheet submittedAt').lean() : [],
+    Student.countDocuments(admittedIn({ $gte: monthStart, $lt: end })),
+    Student.find(admittedIn(inDay)).select('name course branch mode hrName counselorName counselor').lean(),
+    Trainer.find({ active: { $ne: false }, branchName: bRx }).select('trainerId trainerName').lean()
+  ]);
+  const reportBy = new Map(reports.map((r) => [normName(r.counselorName), r]));
+  const empReports = hrNames.map((name) => {
+    const r = reportBy.get(normName(name));
+    return { name, s: r?.eodSheet && r.eodSheet.kind !== 'branch' ? r.eodSheet : null, submittedAt: r?.submittedAt || null, submitted: Boolean(r) };
+  });
+  const counted = empReports.filter((x) => x.s);
+  const sum = (fn) => counted.reduce((t, x) => t + (Number(fn(x.s)) || 0), 0);
+  const all = [{ name: headName, s: own }, ...counted];
+
+  // Branch trainers: demos taken today (online / offline) and mock interviews done
+  const tIds = trainers.map((t) => t.trainerId).filter(Boolean);
+  const [tDemos, tMocks] = tIds.length ? await Promise.all([
+    Demo.find({ trainerId: { $in: tIds }, preferredDate: date, status: /attended|completed/i }).select('trainerId mode').lean(),
+    StudentRequest.find({ type: 'mock_interview', respondedAt: inDay, respondedBy: { $in: trainers.map((t) => exactNameRx(t.trainerName)) } }).select('respondedBy').lean()
+  ]) : [[], []];
+  const trainerRows = trainers.map((t) => {
+    const mine = tDemos.filter((x) => x.trainerId === t.trainerId);
+    const online = mine.filter((x) => /online|zoom|meet|virtual/i.test(x.mode || '')).length;
+    return { trainer: t.trainerName, onlineDemo: online, offlineDemo: mine.length - online, mock: tMocks.filter((q) => normName(q.respondedBy) === normName(t.trainerName)).length };
+  }).filter((r) => r.onlineDemo || r.offlineDemo || r.mock);
+
+  const onlineAdmitted = admissions.filter((a) => /online/i.test(`${a.mode || ''} ${a.branch || ''}`)).length;
+  const fees = all.flatMap((x) => (x.s.fees || []).map((f) => ({ ...f, collectedBy: x.name })));
+  const slots = all.flatMap((x) => (x.s.slots || []).map((f) => ({ ...f, by: x.name })));
+  const ownN = (fn) => Number(fn(own)) || 0;
+  return {
+    kind: 'branch', auto: true, generatedAt: new Date(), branch: short, date,
+    // Totals of the branch employees' submitted EOD reports (+ the Branch Head's own calls)
+    production: {
+      newCalls: sum((x) => x.calls?.newCalls) + ownN((x) => x.calls?.newCalls),
+      productionCalls: sum((x) => x.calls?.productionCalls) + ownN((x) => x.calls?.productionCalls),
+      pendingFeeCalls: sum((x) => x.calls?.pendingFeeCalls) + ownN((x) => x.calls?.pendingFeeCalls),
+      existingCalls: sum((x) => x.calls?.existingStudentCalls) + ownN((x) => x.calls?.existingStudentCalls),
+      enquiries: sum((x) => x.demo?.newEnquiries) + ownN((x) => x.demo?.newEnquiries),
+      leadsOffline: admissions.length - onlineAdmitted, // admitted today, offline
+      leadsOnline: onlineAdmitted, // admitted today, online
+      leadsTillDate: admittedMonth, // admitted this month so far
+      slotsCollected: sum((x) => x.calls?.slotPaymentCount) + ownN((x) => x.calls?.slotPaymentCount)
+    },
+    calls: own.calls,
+    reportsSubmitted: counted.length,
+    reportsExpected: hrNames.length,
+    employees: empReports.map((x) => ({
+      name: x.name,
+      submitted: x.submitted,
+      submittedAt: x.submittedAt,
+      newLeads: Number(x.s?.demo?.newEnquiries) || 0,
+      onlineDemo: Number(x.s?.demo?.onlineDemoAttended) || 0,
+      walkin: Number(x.s?.demo?.offlineDemoAttended) || 0,
+      existingWalkin: Number(x.s?.demo?.existingEnquiries) || 0,
+      calls: Number(x.s?.calls?.totalCalls) || 0
+    })),
+    fees,
+    feeTotals: { newAmt: fees.reduce((t, f) => t + (Number(f.newAmt) || 0), 0), oldAmt: fees.reduce((t, f) => t + (Number(f.oldAmt) || 0), 0) },
+    admissions: admissions.map((x) => ({ name: x.name || '', course: x.course || '', branch: x.branch || short, mode: x.mode || '', hr: x.hrName || x.counselorName || x.counselor || '' })),
+    slots,
+    trainers: trainerRows,
+    untracked: ['Chats, placement calls & other calls', 'WhatsApp chats & bulk messages', 'Placements / results', 'Companies & colleges']
+  };
+}
+
+// Live automatic EOD for the HR (or, for a manager, ?counselor=)
+router.get('/closures/eod-auto', async (req, res) => {
+  try {
+    const name = isScopedHr(req) ? String(req.user?.name || '') : String(req.query.counselor || req.user?.name || '');
+    const branch = isScopedHr(req) ? String(req.user?.branch || '') : String(req.query.branch || req.user?.branch || '');
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || '')) ? req.query.date : todayStr();
+    if (!name) return res.status(400).json({ error: 'No HR name' });
+    // Branch Head / Business Lead (their own EOD): the branch report
+    if (String(req.query.branch_eod || '') === '1' && isBranchEodUser(req.user) && (req.user?.branch || branch)) {
+      // Always the Branch Head's own branch
+      return res.json(await buildBranchEod(String(req.user?.name || name), String(req.user?.branch || branch), date));
+    }
+    res.json(await buildAutoEod(name, branch, date));
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 router.post('/closures', async (req, res) => {
   try {
     const { 
@@ -1867,7 +2190,18 @@ router.post('/closures', async (req, res) => {
             ? ['callsMade', 'connected', 'demosBooked', 'admissions', 'feesCollected', 'pendingFus']
                 .filter((k) => Number(systemMetrics[k] ?? 0) !== Number(req.body[k] ?? 0))
             : [],
-          submittedBy: req.user?.name || ''
+          submittedBy: req.user?.name || '',
+          // The EOD sheet is always built by the server from the HR's own records
+          // …plus "Other work", the one part the HR writes themselves
+          eodSheet: await (isBranchEodUser(req.user) && normName(counselorName) === normName(req.user?.name) && (branch || req.user?.branch)
+            ? buildBranchEod(counselorName.trim(), String(branch || req.user?.branch || ''), date)
+            : buildAutoEod(counselorName.trim(), String(branch || req.user?.branch || ''), date))
+            .then((auto) => ({
+              ...auto,
+              // Close Work's automatic submit sends no otherWork → keep what the HR wrote (the summary)
+              otherWorkNote: String(req.body.otherWork ?? (/^Auto EOD/.test(String(summary || notes || '')) ? '' : (summary || notes || ''))).slice(0, 5000)
+            }))
+            .catch((e) => { console.warn('[eod] auto sheet failed:', e.message); return null; })
         }
       },
       { new: true, upsert: true }
@@ -1896,8 +2230,16 @@ router.patch('/closures/:id/review', async (req, res) => {
 
 router.get('/closures', async (req, res) => {
   try {
-    const query = {};
+    // Drafts (EOD sheet saved during the day, not submitted) are left out unless asked for
+    const query = String(req.query.includeDrafts || '') === '1' ? {} : { status: { $ne: 'draft' } };
     if (req.query.date) query.date = req.query.date;
+    // ?mine=1 — the signed-in person's own EOD history (any role), newest first
+    if (String(req.query.mine || '') === '1') {
+      if (!req.user?.name) return res.json([]);
+      query.counselorName = exactNameRx(req.user.name);
+      if (/^\d{4}-\d{2}$/.test(String(req.query.month || ''))) query.date = { $gte: `${req.query.month}-01`, $lte: `${req.query.month}-31` };
+      return res.json(await DailyClosure.find(query).sort({ date: -1 }).limit(62).lean());
+    }
     const counselor = isScopedHr(req) ? req.user?.name : req.query.counselor;
     const closureBranch = !isScopedHr(req) ? requestBranchScope(req) : '';
     if (closureBranch) {
@@ -2579,7 +2921,7 @@ router.get('/stats', async (req, res) => {
           }
         }
       ]),
-      StudentLead.find().select('stage campaignCode sourceName').lean(),
+      groupedRows(StudentLead, ['stage', 'campaignCode', 'sourceName']),
       User.find().select('role department status').lean(),
       MarketingCampaign.find().select('code name spent').lean(),
       CccpFollowUp.countDocuments({
@@ -2593,14 +2935,15 @@ router.get('/stats', async (req, res) => {
     const activeStudents = stAgg?.activeStudents || 0;
     const placedCount = stAgg?.placedStudents || 0;
     const jobReadyStudents = stAgg?.jobReadyStudents || 0;
-    const activeLeads = allLeads.filter((l) => l.stage !== 'admitted' && l.stage !== 'closed').length;
-    const totalLeads = allLeads.length;
+    // allLeads = grouped rows { stage, campaignCode, sourceName, n }
+    const activeLeads = allLeads.reduce((s, l) => s + (l.stage !== 'admitted' && l.stage !== 'closed' ? l.n : 0), 0);
+    const totalLeads = allLeads.reduce((s, l) => s + l.n, 0);
 
     const totalSpend = campaigns.reduce((s, c) => s + (Number(c.spent) || 0), 0);
     const campaignLeads = campaigns.reduce((sum, c) => {
-      const matched = allLeads.filter(
-        (l) => (l.campaignCode && l.campaignCode === c.code) || (!l.campaignCode && l.sourceName && l.sourceName === c.name)
-      ).length;
+      const matched = allLeads.reduce((n, l) => n + (
+        (l.campaignCode && l.campaignCode === c.code) || (!l.campaignCode && l.sourceName && l.sourceName === c.name) ? l.n : 0
+      ), 0);
       return sum + matched;
     }, 0);
     const marketingLeads = campaignLeads > 0 ? campaignLeads : totalLeads;
@@ -2908,6 +3251,14 @@ router.patch('/leadership/approvals/:id/decision', async (req, res) => {
     const existing = await Approval.findById(req.params.id);
     if (!existing) return res.status(404).json({ error: 'Approval not found' });
 
+    // HR staff leave (HR department leave requests): decided only by the HR Team Lead,
+    // Branch Head / Business Lead or HR Department Head — nobody else, Admin included.
+    const isHrLeave = /^(DEP-HR-001|HR)$/i.test(String(existing.departmentCode || '').trim())
+      && (/leave/i.test(String(existing.kind || '')) || /leave/i.test(String(existing.title || '')));
+    if (isHrLeave && !canManageHrLeave(req)) {
+      return res.status(403).json({ error: 'Only the HR Team Lead, Branch Head / Business Lead, or HR Department Head can approve or reject HR leave.' });
+    }
+
     const uDept = String(req.user?.department || '').toLowerCase();
     const uRole = String(req.user?.role || '').toLowerCase();
     const isAdminOrExec = ['admin', 'leadership'].includes(uDept) || ['admin', 'super admin'].includes(uRole)
@@ -2932,6 +3283,16 @@ router.patch('/leadership/approvals/:id/decision', async (req, res) => {
     const updated = await Approval.findByIdAndUpdate(req.params.id, update, { new: true });
     if (!updated) return res.status(404).json({ error: 'Approval not found' });
     await applyApprovalDecision(updated);
+    // HR leave approved → on the roster calendar (Week Off / On Leave); rejected or
+    // set back to pending after being approved → taken off the roster again
+    if (isHrLeave && (action === 'approved' || existing.status === 'approved')) {
+      const info = extractHrLeaveInfo(updated);
+      if (info.requestedBy && info.leaveFrom) {
+        await setRosterDays(info.requestedBy, info.leaveFrom, info.leaveTo || info.leaveFrom,
+          action === 'approved' ? rosterKindForLeave(info.leaveType) : null, info.leaveType)
+          .catch((e) => console.warn('[roster] leave sync failed:', e.message));
+      }
+    }
     res.json(updated);
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -3147,9 +3508,18 @@ async function teamMetrics(members) {
   // loads the (large) leads collection.
   const hasAcad = members.some((m) => m.departmentCode === 'ACAD');
   const hasOthers = members.some((m) => m.departmentCode !== 'ACAD');
+  // Leads / students are counted in MongoDB per owner + branch (+ the flags each
+  // metric needs) — a few hundred rows instead of the whole collection.
+  const isOpen = { $not: [{ $in: ['$stage', ['admitted', 'closed']] }] };
   const [leads, students, doubts, feedback] = await Promise.all([
-    hasOthers ? StudentLead.find().select('counselorAssigned allocatedTo spokenBy branch location stage followUpDate callCount').lean() : [],
-    hasAcad ? Student.find().select('trainerName syllabusCompleted').lean() : [],
+    hasOthers ? groupedRows(StudentLead, {
+      counselorAssigned: '$counselorAssigned', allocatedTo: '$allocatedTo', spokenBy: '$spokenBy',
+      branch: '$branch', location: '$location',
+      admitted: { $eq: ['$stage', 'admitted'] },
+      worked: { $or: [{ $ne: ['$stage', 'new'] }, { $gt: [{ $ifNull: ['$callCount', 0] }, 0] }] },
+      due: { $and: [isOpen, { $eq: [{ $type: '$followUpDate' }, 'string'] }, { $ne: ['$followUpDate', ''] }, { $lte: ['$followUpDate', today] }] }
+    }) : [],
+    hasAcad ? groupedRows(Student, ['trainerName', 'syllabusCompleted']) : [],
     hasAcad ? TrainerDoubt.find({ status: { $ne: 'Replied' } }).select('trainerName').lean() : [],
     hasAcad ? ClassFeedback.aggregate([{ $group: { _id: { $toLower: '$trainerName' }, avg: { $avg: '$rating' }, count: { $sum: 1 } } }]) : []
   ]);
@@ -3157,6 +3527,7 @@ async function teamMetrics(members) {
   // Group once instead of scanning every student/doubt for every trainer
   const studentsByTrainer = new Map();
   students.forEach((s) => { const k = normName(s.trainerName); if (!studentsByTrainer.has(k)) studentsByTrainer.set(k, []); studentsByTrainer.get(k).push(s); });
+  const sumN = (rows, pred = () => true) => rows.reduce((t, r) => t + (pred(r) ? r.n : 0), 0);
   const doubtsByTrainer = new Map();
   doubts.forEach((d) => { const k = normName(d.trainerName); doubtsByTrainer.set(k, (doubtsByTrainer.get(k) || 0) + 1); });
   return members.map((m) => {
@@ -3167,8 +3538,8 @@ async function teamMetrics(members) {
       const fb = rating.get(name);
       return {
         ...base,
-        assigned: mine.length,
-        completed: mine.filter((s) => s.syllabusCompleted).length,
+        assigned: sumN(mine),
+        completed: sumN(mine, (s) => s.syllabusCompleted),
         pending: doubtsByTrainer.get(name) || 0,
         quality: fb ? Math.round((fb.avg / 5) * 100) : null,
         qualityBasis: fb ? `Avg student rating ${fb.avg.toFixed(1)}/5 (${fb.count})` : 'No student ratings yet',
@@ -3176,15 +3547,15 @@ async function teamMetrics(members) {
       };
     }
     const mine = leads.filter((l) => namesMatch(m.name, leadOwner(l), m.branchName, l.branch || l.location));
-    const open = mine.filter((l) => !['admitted', 'closed'].includes(l.stage));
-    const worked = mine.filter((l) => l.stage !== 'new' || (l.callCount || 0) > 0).length;
+    const assigned = sumN(mine);
+    const worked = sumN(mine, (l) => l.worked);
     return {
       ...base,
-      assigned: mine.length,
-      completed: mine.filter((l) => l.stage === 'admitted').length,
-      pending: open.filter((l) => l.followUpDate && l.followUpDate <= today).length,
-      quality: mine.length ? Math.round((worked / mine.length) * 100) : null,
-      qualityBasis: mine.length ? `${worked} of ${mine.length} leads worked` : 'No leads assigned yet',
+      assigned,
+      completed: sumN(mine, (l) => l.admitted),
+      pending: sumN(mine, (l) => l.due),
+      quality: assigned ? Math.round((worked / assigned) * 100) : null,
+      qualityBasis: assigned ? `${worked} of ${assigned} leads worked` : 'No leads assigned yet',
       workLabel: { assigned: 'leads', completed: 'admitted', pending: 'follow-ups due' }
     };
   });
@@ -3249,6 +3620,15 @@ function studentsSinceQuery(startUtc) {
 }
 // Last good Scoreboard per month/branch: served instantly while a fresh one is built
 const leaderboardStale = new Map();
+
+// Fee amounts on the Scoreboard / Toppers: every HR sees only their own branch's fees.
+// Organisation-wide viewers (Admin, leadership, Department Heads) see every branch.
+const feesBranchOf = (req) => (isOrgWideViewer(req) ? '' : branchShort(String(req.user?.branch || '')).toLowerCase());
+const sameFeeBranch = (rowBranch, myBranch) => {
+  const a = String(rowBranch || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const b = String(myBranch || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return Boolean(a && b && (a.includes(b) || b.includes(a)));
+};
 
 router.get('/hr/leaderboard', async (req, res) => {
   try {
@@ -3351,8 +3731,18 @@ router.get('/hr/leaderboard', async (req, res) => {
     }
     if (!base) return res.status(500).json({ error: 'Could not build the scoreboard' });
     const me = base.rows.find((r) => req.user?.name && namesMatch(r.name, req.user.name, r.branch, req.user.branch || '')) || null;
+    // Other branches' fee collection is hidden (ranks and admissions stay visible)
+    const myFeeBranch = feesBranchOf(req);
+    const rows = myFeeBranch
+      ? base.rows.map((r) => (sameFeeBranch(r.branch, myFeeBranch) ? r : { ...r, fees: null, feesHidden: true }))
+      : base.rows;
+    const totals = myFeeBranch
+      ? { ...base.totals, fees: rows.reduce((t, r) => t + (Number(r.fees) || 0), 0), feesBranch: branchShort(String(req.user?.branch || '')) }
+      : base.totals;
     res.json({
       ...base,
+      rows,
+      totals,
       me: me ? { name: me.name, rank: me.rank, admissions: me.admissions } : null
     });
   } catch (e) {
@@ -3513,7 +3903,11 @@ router.get('/hr/toppers', async (req, res) => {
       const me = await User.findById(req.user.sub).select('+photo').lean();
       hasPhoto = Boolean(me?.photo);
     }
-    res.json({ ...data, me: { name: req.user?.name || '', hasPhoto }, canSetPhotos: canAssignHrTargets(req) });
+    // Toppers from another branch: their fee amount is hidden
+    const myFeeBranch = feesBranchOf(req);
+    const maskFees = (p) => (p && myFeeBranch && !sameFeeBranch(p.branch, myFeeBranch) ? { ...p, fees: null, feesHidden: true } : p);
+    const shown = myFeeBranch ? { ...data, day: maskFees(data.day), yesterday: maskFees(data.yesterday), monthTopper: maskFees(data.monthTopper) } : data;
+    res.json({ ...shown, me: { name: req.user?.name || '', hasPhoto }, canSetPhotos: canAssignHrTargets(req) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -3702,18 +4096,25 @@ router.get('/hr/staff-attendance', async (req, res) => {
     const today = todayStr();
     const from = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.from || '')) ? req.query.from : today;
     const to = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.to || '')) ? req.query.to : from;
-    const isSelfOnly = isScopedHr(req);
+    // ?view=team — any HR's "Team Attendance": every active HR, all branches, who is
+    // working / on leave / week off. View only, without login locations or leave reasons.
+    const teamView = String(req.query.view || '') === 'team' && isScopedHr(req);
+    const isSelfOnly = isScopedHr(req) && !teamView;
     const tlNames = !isSelfOnly && isHrTeamLeadUser(req) ? await hrTeamScopeNames(req) : null;
     const isBM = !isSelfOnly && !tlNames && isScopedBranchManager(req);
     const branchParam = String(req.query.branch || '').trim();
     const effectiveBranch = isBM ? req.user.branch : (branchParam && branchParam !== 'all' ? branchParam : '');
     const branchFilterKey = effectiveBranch ? branchShort(effectiveBranch).toLowerCase() : '';
 
-    const [teamDocs, hrUsers, inactiveHrUsers] = await Promise.all([
+    const [teamDocs, hrUsers, inactiveHrUsers, allRosterDocs] = await Promise.all([
       TeamMember.find(deptCodeQuery('DEP-HR-001')).select('name role branchName email available unavailableOn weeklySchedule monthlySchedule').lean(),
       User.find({ $and: [HR_STAFF, ACTIVE_USER] }).select('name role branch email').lean(),
-      User.find({ $and: [HR_STAFF, { status: /inactive|disabled|suspended|relieved/i }] }).select('name').lean()
+      User.find({ $and: [HR_STAFF, { status: /inactive|disabled|suspended|relieved/i }] }).select('name').lean(),
+      // Every roster record (any department, newest edit first) merged per person: Branch
+      // Heads / Business Leads keep theirs under Leadership, and old duplicate records exist
+      loadRosterSchedules(normName)
     ]);
+    const rosterSchedules = allRosterDocs;
     const inactiveHrNames = new Set(inactiveHrUsers.map((u) => normName(u.name)).filter(Boolean));
 
     const rosterMap = new Map();
@@ -3740,21 +4141,22 @@ router.get('/hr/staff-attendance', async (req, res) => {
       monthlySchedule: m.monthlySchedule
     }));
     hrUsers.forEach((u) => addRoster(u.name, u.role, u.branch, u.email));
+    for (const [key, m] of rosterMap) {
+      const sched = rosterSchedules.get(key);
+      if (sched) rosterMap.set(key, { ...m, weeklySchedule: sched.weeklySchedule, monthlySchedule: sched.monthlySchedule });
+    }
 
-    const isRosterLeaveOnDate = (meta, dateStr) => {
-      if (!meta || !dateStr) return false;
-      if (dateStr === today && isUnavailableToday(meta)) return true;
-      const mDays = meta.monthlySchedule?.[dateStr.slice(0, 7)];
-      if (Array.isArray(mDays)) {
-        const hit = mDays.find((d) => d?.fullDate === dateStr);
-        if (hit?.timing === 'On Leave') return true;
-      }
-      if (Array.isArray(meta.weeklySchedule)) {
-        const hit = meta.weeklySchedule.find((d) => d?.fullDate === dateStr);
-        if (hit?.timing === 'On Leave') return true;
-      }
-      return false;
+    // What the roster (Team Roster board) says for that day: 'On Leave', 'Week Off'
+    // or '' — same reading as the roster board: the month-wise entry for the date
+    // first, then the weekly schedule (by date, else by weekday).
+    const rosterStatusOnDate = (meta, dateStr, { ignoreToggle = false } = {}) => {
+      if (!meta || !dateStr) return '';
+      if (!ignoreToggle && dateStr === today && isUnavailableToday(meta)) return 'On Leave';
+      const { kind } = rosterDay(meta, dateStr);
+      return kind === 'Week Off' || kind === 'On Leave' ? kind : '';
     };
+    const isRosterLeaveOnDate = (meta, dateStr) => rosterStatusOnDate(meta, dateStr) === 'On Leave';
+    const isRosterWeekOffOnDate = (meta, dateStr) => rosterStatusOnDate(meta, dateStr) === 'Week Off';
 
     const allowedNameSet = isSelfOnly
       ? new Set([normName(req.user?.name)])
@@ -3781,8 +4183,11 @@ router.get('/hr/staff-attendance', async (req, res) => {
     const attOr = [{ department: /^hr$/i }];
     if (rosterRegexes.length) attOr.push({ employeeName: { $in: rosterRegexes } });
 
-    const [attDocs, leaveDocs] = await Promise.all([
+    const [attDocs, leaveDocs, deskLeaves] = await Promise.all([
       Attendance.find({ date: { $gte: from, $lte: to }, $or: attOr }).sort({ date: -1, employeeName: 1 }).limit(2000),
+      // Leave approved through the staff leave desk (CL / SL / LOP) — gives the leave type
+      LeaveRequest.find({ status: 'approved', from: { $lte: to }, to: { $gte: from } })
+        .select('employeeName branch leaveType from to halfDay reason').lean().catch(() => []),
       Approval.find({
         $and: [
           deptCodeQuery('DEP-HR-001'),
@@ -3795,6 +4200,22 @@ router.get('/hr/staff-attendance', async (req, res) => {
       .map(extractHrLeaveInfo)
       .filter((l) => matchesScope(l.requestedBy, l.branchName));
 
+    const DESK_LEAVE_NAMES = { CL: 'Casual Leave (CL)', SL: 'Sick Leave (SL)', LOP: 'Loss of Pay (LOP)', EL: 'Earned Leave (EL)' };
+    const deskLeaveFor = (employeeName, dateStr) => {
+      const nKey = normName(employeeName);
+      const l = deskLeaves.find((x) => normName(x.employeeName) === nKey && x.from <= dateStr && dateStr <= (x.to || x.from));
+      if (!l) return null;
+      const code = String(l.leaveType || '').toUpperCase();
+      const type = DESK_LEAVE_NAMES[code] || l.leaveType || 'Leave';
+      return {
+        _id: `desk-${l._id}`, requestedBy: l.employeeName, branchName: l.branch || '',
+        leaveType: l.halfDay ? `Half Day Leave · ${type}` : type,
+        leaveFrom: l.from, leaveTo: l.to || l.from, description: l.reason || '', status: 'approved', source: 'leave-desk'
+      };
+    };
+    // "Marked On Leave" / "Leave" / blank say nothing about the kind of leave
+    const isGenericLeaveType = (t) => !String(t || '').trim() || /^(marked on leave|leave|on leave)$/i.test(String(t).trim());
+
     const findLeaveFor = (employeeName, dateStr) => {
       const nKey = normName(employeeName);
       if (!nKey || !dateStr) return null;
@@ -3804,7 +4225,23 @@ router.get('/hr/staff-attendance', async (req, res) => {
         const end = l.leaveTo || l.leaveFrom;
         return l.leaveFrom <= dateStr && dateStr <= end;
       });
-      return matches.find((l) => l.status === 'approved') || matches.find((l) => l.status === 'pending') || null;
+      const hit = matches.find((l) => l.status === 'approved') || matches.find((l) => l.status === 'pending') || null;
+      const desk = deskLeaveFor(employeeName, dateStr);
+      if (!hit) return desk;
+      if (desk && isGenericLeaveType(hit.leaveType)) return { ...hit, leaveType: desk.leaveType };
+      return hit;
+    };
+
+    // Leave shown in the attendance list always says which kind it is: the leave
+    // record's type, else the roster's Week Off for that day, else "Leave (type not set)".
+    const typedLeaveInfo = (leaveInfo, meta, dateStr) => {
+      if (leaveInfo && !isGenericLeaveType(leaveInfo.leaveType)) return leaveInfo;
+      const rosterDay = rosterStatusOnDate(meta, dateStr, { ignoreToggle: true });
+      const leaveType = rosterDay === 'Week Off' ? 'Week Off' : 'Leave (type not set)';
+      return leaveInfo
+        ? { ...leaveInfo, leaveType }
+        : { _id: `roster-${dateStr}-${normName(meta?.name || '')}`, requestedBy: meta?.name || '', branchName: meta?.branchName || '',
+          leaveType, leaveFrom: dateStr, leaveTo: dateStr, description: rosterDay === 'Week Off' ? 'Week off in the roster' : 'Marked on leave without a leave type', status: 'approved', source: 'roster' };
     };
 
     const presentKeys = new Set();
@@ -3816,9 +4253,14 @@ router.get('/hr/staff-attendance', async (req, res) => {
       const leaveForDay = findLeaveFor(v.employeeName, v.date);
       const isLogoutMissing = v.date < today && !v.workEndTime && v.workStartTime;
       const rosterLeave = isRosterLeaveOnDate(meta, v.date);
+      // Nobody logged in: approved / roster leave → On Leave, roster week off → Week Off.
+      // Anyone who actually logged in on a week off keeps their real status.
+      const notStarted = v.sessionStatus === 'Not Started';
       const derivedStatus = isLogoutMissing
         ? 'Logout missing'
-        : (v.sessionStatus === 'Not Started' && (leaveForDay?.status === 'approved' || rosterLeave) ? 'On Leave' : v.sessionStatus);
+        : (notStarted && (leaveForDay?.status === 'approved' || rosterLeave)
+          ? 'On Leave'
+          : (notStarted && isRosterWeekOffOnDate(meta, v.date) ? 'Week Off' : v.sessionStatus));
       presentKeys.add(`${v.date}::${normName(v.employeeName)}`);
       attendance.push({
         ...v,
@@ -3827,7 +4269,7 @@ router.get('/hr/staff-attendance', async (req, res) => {
         sessionStatus: derivedStatus,
         calculatedWorkingMinutes: isLogoutMissing ? 0 : v.calculatedWorkingMinutes,
         durationText: isLogoutMissing ? '—' : v.durationText,
-        leaveInfo: leaveForDay
+        leaveInfo: derivedStatus === 'On Leave' ? typedLeaveInfo(leaveForDay, meta || { name: v.employeeName }, v.date) : leaveForDay
       });
     }
 
@@ -3859,8 +4301,8 @@ router.get('/hr/staff-attendance', async (req, res) => {
           breakMinutesTotal: 0,
           calculatedWorkingMinutes: 0,
           durationText: '—',
-          sessionStatus: (approvedLeave || rosterLeave) ? 'On Leave' : 'Not Started',
-          leaveInfo: leaveForDay
+          sessionStatus: (approvedLeave || rosterLeave) ? 'On Leave' : (isRosterWeekOffOnDate(m, from) ? 'Week Off' : 'Not Started'),
+          leaveInfo: (approvedLeave || rosterLeave) ? typedLeaveInfo(leaveForDay, m, from) : leaveForDay
         });
       }
     }
@@ -3881,7 +4323,15 @@ router.get('/hr/staff-attendance', async (req, res) => {
       ...leaves.map((l) => l.branchName)
     ].map((b) => String(b || '').trim()).filter(Boolean))].sort();
 
+    if (teamView) {
+      const hideLoc = { loginLocation: null, loginAddress: '', logoutLocation: null, logoutAddress: '' };
+      const plainLeave = (l) => (l ? { ...l, description: '', title: l.leaveType || 'Leave', decidedBy: '' } : l);
+      attendance.forEach((r, i) => { attendance[i] = { ...r, ...hideLoc, leaveInfo: plainLeave(r.leaveInfo) }; });
+      leaves.splice(0, leaves.length, ...leaves.filter((l) => l.status === 'approved').map(plainLeave));
+    }
+
     res.json({
+      viewOnly: teamView,
       attendance,
       leaves,
       branches,
@@ -3895,6 +4345,7 @@ router.get('/hr/staff-attendance', async (req, res) => {
         logoutMissing: refRows.filter((r) => r.sessionStatus === 'Logout missing').length,
         notStarted: refRows.filter((r) => r.sessionStatus === 'Not Started').length,
         onLeaveToday: onLeaveNames.size,
+        weekOffToday: refRows.filter((r) => r.sessionStatus === 'Week Off').length,
         pendingLeaves: leaves.filter((l) => l.status === 'pending').length
       }
     });
@@ -3906,15 +4357,12 @@ router.get('/hr/staff-attendance', async (req, res) => {
 // Mark or update an HR staff member's leave status (HR TL for own team, Branch Head / Business Lead for own branch, Department Head / Admin for all)
 router.post('/hr/staff-leave', async (req, res) => {
   try {
-    const role = String(req.user?.role || '');
-    const dept = String(req.user?.department || '').toLowerCase();
-    const isHead = /\b(head|hod|director|founder|chief|admin)\b/i.test(role) || /admin|leadership/i.test(dept);
-    const isBranchHead = isScopedBranchManager(req) || /branch\s*(manager|head)|business\s*lead/i.test(role) || Boolean(req.user?.isBranchManager);
-    const isHrTl = isHrTeamLeadUser(req);
-
-    if (isScopedHr(req) || (!isHead && !isBranchHead && !isHrTl)) {
-      return res.status(403).json({ error: 'Only HR Team Lead, Branch Head, Business Lead, or Department Head can update HR leave status.' });
+    if (!canManageHrLeave(req)) {
+      return res.status(403).json({ error: 'Only the HR Team Lead, Branch Head / Business Lead, or HR Department Head can update HR leave.' });
     }
+    const isHead = isHrDeptHeadUser(req);
+    const isBranchHead = !isHead && isHrBranchHeadUser(req);
+    const isHrTl = !isHead && !isBranchHead;
 
     const {
       employeeName,
@@ -4019,7 +4467,12 @@ router.post('/hr/staff-leave', async (req, res) => {
         });
       }
 
-      if (includesToday && teamDoc) {
+      // Every leave marked here goes on the roster calendar (whole range, incl. an
+      // extended existing one): Week Off as Week Off, any other leave as On Leave + its type
+      const wFrom = existing?.leaveFrom && existing.leaveFrom < leaveFrom ? existing.leaveFrom : leaveFrom;
+      const wTo = existing?.leaveTo && existing.leaveTo > leaveTo ? existing.leaveTo : leaveTo;
+      await setRosterDays(targetName, wFrom, wTo, rosterKindForLeave(cleanType), cleanType);
+      if (rosterKindForLeave(cleanType) === 'On Leave' && includesToday && teamDoc) {
         teamDoc.available = false;
         teamDoc.unavailableOn = today; // today only — next day resets automatically
         await teamDoc.save();
@@ -4064,6 +4517,12 @@ router.post('/hr/staff-leave', async (req, res) => {
         doc.decidedAt = new Date();
         if (cleanReason) doc.description = cleanReason;
         await doc.save();
+        // Cleared leave / week off is taken off the roster calendar too (only the cleared dates)
+        if (doc.leaveFrom) {
+          const s0 = doc.leaveFrom > leaveFrom ? doc.leaveFrom : leaveFrom;
+          const e0 = (doc.leaveTo || doc.leaveFrom) < leaveTo ? (doc.leaveTo || doc.leaveFrom) : leaveTo;
+          await setRosterDays(targetName, s0, e0, null).catch((e) => console.warn('[roster] leave undo failed:', e.message));
+        }
       }
 
       if (includesToday && teamDoc && teamDoc.available === false) {
@@ -4967,6 +5426,23 @@ const isHrLeaderUser = (req) => {
 const isHrTeamLeadUser = (req) => Boolean(req.adminViewTl) || isHrLeaderUser(req)
   && !/\bhead\b|\bhod\b/i.test(String(req.user?.role || ''))
   && !isScopedBranchManager(req);
+// Who may mark / update / clear HR staff leave and approve HR leave requests:
+// only the HR Team Lead, the Branch Head / Business Lead and the HR Department Head.
+// (Admin, other departments' heads and counsellors can only view.)
+const isHrDeptHeadUser = (req) => {
+  const role = String(req.user?.role || '');
+  const hrDept = normalizeDept(String(req.user?.department || ''), '') === 'hr';
+  return !BRANCH_ROLE_RX.test(role)
+    && (isDeptHeadRole(role) || /\bhead\b|\bhod\b/i.test(role))
+    && (hrDept || /\bhr\b|human\s*resource|admission|counsel/i.test(role));
+};
+const isHrBranchHeadUser = (req) => {
+  const role = String(req.user?.role || '');
+  return Boolean(req.user?.branch) && (BRANCH_ROLE_RX.test(role) || role === 'Branch Manager' || Boolean(req.user?.isBranchManager))
+    && !/\badmin\b|director|founder|\bceo\b/i.test(role);
+};
+const canManageHrLeave = (req) => !isScopedHr(req)
+  && (isHrDeptHeadUser(req) || isHrBranchHeadUser(req) || (isHrLeaderUser(req) && !/\bhead\b|\bhod\b/i.test(String(req.user?.role || ''))));
 // The counsellors who report to this Team Lead ("Reports to" = managerName /
 // managerId). With nobody assigned yet, the HR counsellors of their branch.
 async function findHrTeam(me) {
@@ -6894,6 +7370,10 @@ router.post('/students/:id/payments', async (req, res) => {
     const { amount, mode = '', date = '', reference = '', note = '', nextDueDate } = req.body || {};
     const amt = Math.round(Number(amount));
     if (!(amt > 0)) return res.status(400).json({ error: 'Enter a payment amount greater than 0' });
+    // Only Cash is accepted without a transaction ID (UPI / bank transfer need one)
+    if (mode && !/cash/i.test(String(mode)) && !String(reference || '').trim()) {
+      return res.status(400).json({ error: `Enter the transaction ID for ${mode}` });
+    }
     const balance = Math.max(0, (Number(st.courseFee) || 0) - (Number(st.paidAmount) || 0));
     if (Number(st.courseFee) > 0 && amt > balance) {
       return res.status(400).json({ error: `Amount is more than the pending balance of ₹${balance.toLocaleString('en-IN')}` });
@@ -8858,16 +9338,18 @@ router.get('/leads/pipeline', async (req, res) => {
     // First call → placement, counted from the real lead and student records
     const [openLeads, students] = await Promise.all([
       StudentLead.countDocuments({ stage: { $nin: ['admitted', 'closed'] } }),
-      Student.find().select('handoverStatus syllabusCompleted certified statusGroup placementStatus placementStage').lean()
+      groupedRows(Student, ['handoverStatus', 'syllabusCompleted', 'certified', 'statusGroup', 'placementStatus', 'placementStage'])
     ]);
+    // students = grouped rows (one per combination of these fields) with a count n
+    const countOf = (pred) => students.reduce((t, s) => t + (pred(s) ? s.n : 0), 0);
     const certified = (s) => /certified/i.test(s.certified || '') && !/non/i.test(s.certified || '');
     const placed = (s) => s.statusGroup === 'placed' || /placed/i.test(s.placementStatus || '') || Number(s.placementStage) >= 7;
     const stages = [
       { key: 'first_call', label: '1. First Call & Counseling', count: openLeads, color: '#14b8a6' },
-      { key: 'enrolled', label: '2. Enrolled & Onboarded', count: students.length, color: '#06b6d4' },
-      { key: 'in_training', label: '3. In Training', count: students.filter((s) => s.handoverStatus === 'Sent to Training' && !s.syllabusCompleted).length, color: '#3b82f6' },
-      { key: 'cpc_exam_passed', label: '4. Certified', count: students.filter(certified).length, color: '#10b981' },
-      { key: 'placed', label: '5. Placed & Joined', count: students.filter(placed).length, color: '#8b5cf6' }
+      { key: 'enrolled', label: '2. Enrolled & Onboarded', count: countOf(() => true), color: '#06b6d4' },
+      { key: 'in_training', label: '3. In Training', count: countOf((s) => s.handoverStatus === 'Sent to Training' && !s.syllabusCompleted), color: '#3b82f6' },
+      { key: 'cpc_exam_passed', label: '4. Certified', count: countOf(certified), color: '#10b981' },
+      { key: 'placed', label: '5. Placed & Joined', count: countOf(placed), color: '#8b5cf6' }
     ];
     res.json({ stages });
   } catch (err) {
@@ -16060,20 +16542,36 @@ const campaignView = (c, leads, revenueByLead) => {
   };
 };
 
-// Fees collected from each admitted lead (Student.leadId → paidAmount)
-async function revenueByLeadId() {
-  const students = await Student.find({ leadId: { $nin: ['', null] } }).select('leadId paidAmount').lean();
+// Fees collected from each admitted lead (Student.leadId → paidAmount).
+// Pass the lead ids that matter to read only those students (indexed on leadId).
+async function revenueByLeadId(leadIds = null) {
+  const ids = leadIds ? [...new Set(leadIds.map(String).filter(Boolean))] : null;
+  if (ids && !ids.length) return new Map();
+  const students = await Student.find(ids ? { leadId: { $in: ids } } : { leadId: { $nin: ['', null] } }).select('leadId paidAmount').lean();
   return new Map(students.map((s) => [String(s.leadId), Number(s.paidAmount) || 0]));
 }
 const LEAD_FIELDS_FOR_MARKETING = 'campaignCode sourceName source stage phone branch course callCount createdAt';
 
+// Only the leads that can belong to these campaigns (same rule as campaignView:
+// matching campaign code, or no code and a matching source name) and the fees of
+// the admitted ones — instead of every lead and every student.
+async function campaignLeadsAndRevenue(campaigns) {
+  const list = campaigns.map((c) => (typeof c.toObject === 'function' ? c.toObject() : c));
+  const codes = [...new Set(list.map((c) => c.code).filter(Boolean))];
+  const names = [...new Set(list.map((c) => c.name).filter(Boolean))];
+  const or = [];
+  if (codes.length) or.push({ campaignCode: { $in: codes } });
+  if (names.length) or.push({ campaignCode: { $in: ['', null] }, sourceName: { $in: names } });
+  if (!or.length) return { leads: [], revenue: new Map() };
+  const leads = await StudentLead.find({ $or: or }).select(LEAD_FIELDS_FOR_MARKETING).lean();
+  const revenue = await revenueByLeadId(leads.filter((l) => l.stage === 'admitted').map((l) => l._id));
+  return { leads, revenue };
+}
+
 router.get('/marketing/campaigns', async (req, res) => {
   try {
-    const [campaigns, leads, revenue] = await Promise.all([
-      MarketingCampaign.find().sort({ createdAt: -1 }),
-      StudentLead.find().select(LEAD_FIELDS_FOR_MARKETING).lean(),
-      revenueByLeadId()
-    ]);
+    const campaigns = await MarketingCampaign.find().sort({ createdAt: -1 });
+    const { leads, revenue } = await campaignLeadsAndRevenue(campaigns);
     res.json(campaigns.map((c) => campaignView(c, leads, revenue)));
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -16109,7 +16607,7 @@ router.put('/marketing/campaigns/:id', async (req, res) => {
     }
     const updated = await MarketingCampaign.findByIdAndUpdate(req.params.id, update, { new: true });
     if (!updated) return res.status(404).json({ error: 'Campaign not found' });
-    const [leads, revenue] = await Promise.all([StudentLead.find().select(LEAD_FIELDS_FOR_MARKETING).lean(), revenueByLeadId()]);
+    const { leads, revenue } = await campaignLeadsAndRevenue([updated]);
     res.json(campaignView(updated, leads, revenue));
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -16250,7 +16748,15 @@ const pickDemand = (body = {}) => Object.fromEntries(Object.entries(body).filter
 const courseKeyOf = (v) => String(v || '').toLowerCase().split(/[\s—–-]/)[0];
 
 async function demandViews(demands) {
-  const [leads, branches] = await Promise.all([StudentLead.find().select('branch course createdAt campaignCode').lean(), branchList()]);
+  // Only leads created since the oldest of these requests can count towards any of them
+  const times = demands.map((d) => new Date(d.createdAt || 0).getTime()).filter((t) => !Number.isNaN(t));
+  const since0 = times.length ? new Date(Math.min(...times)) : new Date(0);
+  const [leads, branches] = await Promise.all([
+    demands.length
+      ? StudentLead.find({ $or: [{ createdAt: { $gte: since0 } }, { createdAt: { $exists: false } }] }).select('branch course createdAt campaignCode').lean()
+      : [],
+    branchList()
+  ]);
   return demands.map((d) => {
     const o = typeof d.toObject === 'function' ? d.toObject() : d;
     const target = matchBranch(o.branch, branches);
@@ -17946,7 +18452,7 @@ router.post('/student-portal/:id/referrals', async (req, res) => {
     if (!name || cleanPhone.replace(/\D/g, '').length < 10) {
       return res.status(400).json({ error: "Your friend's name and a valid 10-digit mobile number are required" });
     }
-    const existing = await StudentLead.findOne({ phone: new RegExp(`${escapeRegex(cleanPhone.slice(-10))}$`) });
+    const existing = await StudentLead.findOne(phoneLookup(StudentLead, cleanPhone.replace(/\D/g, '').slice(-10), { phone: new RegExp(`${escapeRegex(cleanPhone.slice(-10))}$`) }));
     if (existing) return res.status(409).json({ error: 'This number is already registered with our admissions team' });
     const lead = await StudentLead.create({
       fullName: String(name).trim(),

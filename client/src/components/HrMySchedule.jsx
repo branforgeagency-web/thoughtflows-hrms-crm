@@ -100,6 +100,7 @@ export default function HrMySchedule({
               // Leave dates (YYYY-MM-DD) — marked on the monthly roster when approved
               leaveFrom: a.leaveFrom || '',
               leaveTo: a.leaveTo || a.leaveFrom || '',
+              leaveType: a.leaveType || a.title || '',
               title: a.description || a.title,
               status: isApproved ? 'APPROVED' : isRejected ? 'REJECTED' : 'PENDING',
               statusClass: isApproved
@@ -140,7 +141,8 @@ export default function HrMySchedule({
   // Approved leave dates (YYYY-MM-DD), from each leave's from–to range
   const approvedLeaveDates = useMemo(() => {
     const set = new Set();
-    leaveRequests.filter((l) => l.status === 'APPROVED' && l.leaveFrom).forEach((l) => {
+    // Week Off entries are already on the roster calendar as Week Off — not "leave"
+    leaveRequests.filter((l) => l.status === 'APPROVED' && l.leaveFrom && !/week\s*-?\s*off/i.test(l.leaveType || '')).forEach((l) => {
       const start = new Date(`${l.leaveFrom}T00:00:00`);
       const end = new Date(`${(l.leaveTo || l.leaveFrom)}T00:00:00`);
       if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return;

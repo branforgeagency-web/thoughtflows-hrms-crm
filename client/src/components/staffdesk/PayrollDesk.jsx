@@ -100,7 +100,9 @@ export function PayslipBreakdown({ slip }) {
   const a = slip.attendance || {};
   const chips = [
     ['Days in month', a.daysInMonth], ['Week offs', a.weekOffs], ['Holidays', a.holidays], ['Present', a.present],
-    ['Paid leave', a.paidLeave], ['Unpaid leave', a.unpaidLeave], ['Absent', a.absent], ['Late logins', a.lateMarks],
+    ['Paid leave (ML)', a.paidLeave], ['Unpaid leave (LOP)', a.unpaidLeave], ['Absent', a.absent], ['Late logins', a.lateMarks],
+    ...(a.mlBalance !== undefined ? [['ML left this year', a.mlBalance]] : []),
+    ...(a.extraWeekOffs ? [['Extra week offs (LOP)', a.extraWeekOffs]] : []),
     ['LOP days', a.lopDays], ['Paid days', a.paidDays]
   ];
   return (

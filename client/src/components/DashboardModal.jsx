@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { setAdminViewAs } from '../services/api';
 import { 
   X, 
   TrendingUp, 
@@ -108,6 +109,13 @@ const ADMIN_SELECTION = { id: 'admin', title: 'Admin & Management' };
 
 export default function DashboardModal(props) {
   const { isOpen, adminView, selectedDashboard, currentUser } = props;
+  // Admin "View Dashboards": the server answers every read as the desk's owner, so
+  // Admin sees exactly their dashboard. Set during render (before the desk's first
+  // request) and cleared when the desk closes.
+  const viewAsPerson = adminView?.as || null;
+  setAdminViewAs(viewAsPerson);
+  useEffect(() => () => setAdminViewAs(null), []);
+  useEffect(() => { if (!viewAsPerson) setAdminViewAs(null); }, [viewAsPerson]);
   if (!isOpen) return null;
   let userDept = currentUser?.department;
   if (!userDept || userDept === 'Medical Coding Faculty') userDept = 'training';

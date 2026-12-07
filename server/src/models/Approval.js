@@ -25,4 +25,8 @@ const approvalSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// Pending-approval counts on every leadership/admin load; creative ↔ approval link
+approvalSchema.index({ status: 1, createdAt: -1 });
+approvalSchema.index({ refType: 1, refId: 1 });
+
 export default mongoose.models.Approval || mongoose.model('Approval', approvalSchema);

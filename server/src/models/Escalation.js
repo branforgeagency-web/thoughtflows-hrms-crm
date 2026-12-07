@@ -23,4 +23,6 @@ const escalationSchema = new mongoose.Schema(
 // Indexes for the dashboard / portal queries that filter and sort on these fields
 escalationSchema.index({ studentId: 1, createdAt: -1 });
 
+escalationSchema.index({ status: 1, createdAt: -1 }); // open-escalation counts on admin / leadership
+
 export default mongoose.models.Escalation || mongoose.model('Escalation', escalationSchema);

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   FileText, 
   Send, 
@@ -19,7 +19,8 @@ import {
   LogOut,
   Sparkles
 } from 'lucide-react';
-import { getDailyClosures, reviewDailyClosure } from '../services/api';
+import { getDailyClosures, reviewDailyClosure, getEodAuto } from '../services/api';
+import { HrEodSheetView } from './HrEodSheet';
 
 export default function HrEodReportSection({
   currentUser,
@@ -44,14 +45,67 @@ export default function HrEodReportSection({
   onStartWorkClick = null,
   onCloseWorkClick = null,
   isElevatedUser = false,
+  isBranchHead = false, // Branch Head / Business Lead: their EOD is the whole branch's report
   showToast = () => {}
 }) {
+  // One-line summary of a stored EOD (HR sheet or branch report)
+  const eodLine = (sh) => (sh?.kind === 'branch'
+    ? `Branch EOD · enquiries ${sh.production?.enquiries ?? 0} · production calls ${sh.production?.productionCalls ?? 0} · admissions ${(sh.admissions || []).length} · fees ₹${(((sh.feeTotals?.newAmt) || 0) + ((sh.feeTotals?.oldAmt) || 0)).toLocaleString('en-IN')}`
+    : `Calls ${sh?.calls?.totalCalls ?? 0} (valid ${sh?.calls?.validCalls ?? 0}) · Demo/walk-in ${sh?.demo?.total ?? 0} · Leads ${sh?.productionTotal ?? 0} · Fees ₹${(((sh?.feeTotals?.newAmt) || 0) + ((sh?.feeTotals?.oldAmt) || 0)).toLocaleString('en-IN')}`);
   const [submitting, setSubmitting] = useState(false);
   const [reviewMode, setReviewMode] = useState(false);
   const [editingMetric, setEditingMetric] = useState(null);
 
+  // ---- Automatic EOD: built by the server from today's calls, leads, demos, fee
+  // receipts, exam slots and requests — the HR does not type or edit anything ----
+  const [sheet, setSheet] = useState(null);
+  // "Other work" — the only part of the EOD the HR types (everything else is automatic)
+  const [otherWork, setOtherWork] = useState(() => (/^Auto EOD/.test(eodSummaryText || '') ? '' : (eodSummaryText || '')));
+  useEffect(() => {
+    if (eodSummaryText && !/^Auto EOD/.test(eodSummaryText) && !otherWork) setOtherWork(eodSummaryText);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eodSummaryText]);
+  const [refreshingSheet, setRefreshingSheet] = useState(false);
+
+  // ---- My past EOD reports (every HR sees their own history, month by month) ----
+  const [historyMonth, setHistoryMonth] = useState(() => String(todayKey || '').slice(0, 7));
+  const [history, setHistory] = useState([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [openReport, setOpenReport] = useState(null);
+  useEffect(() => {
+    if (!historyMonth) return;
+    let alive = true;
+    setLoadingHistory(true);
+    getDailyClosures({ mine: 1, month: historyMonth })
+      .then((rows) => { if (alive) setHistory(Array.isArray(rows) ? rows : []); })
+      .catch(() => { if (alive) setHistory([]); })
+      .finally(() => { if (alive) setLoadingHistory(false); });
+    return () => { alive = false; };
+  }, [historyMonth, closureSubmitted, closureSubmittedAt]);
+  const [sheetError, setSheetError] = useState('');
+  const loadAutoSheet = async () => {
+    setRefreshingSheet(true);
+    try {
+      setSheet(await getEodAuto({ date: todayKey, ...(isBranchHead ? { branch_eod: 1, branch: branchName } : {}) }));
+      setSheetError('');
+    } catch (e) {
+      setSheetError(e?.response?.data?.error || 'Could not build today\'s EOD');
+    } finally {
+      setRefreshingSheet(false);
+    }
+  };
+  useEffect(() => {
+    if (!userName || !todayKey) return undefined;
+    loadAutoSheet();
+    // Kept current while the tab is open
+    const t = setInterval(() => { if (typeof document === 'undefined' || !document.hidden) loadAutoSheet(); }, 120000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userName, todayKey]);
+
+
   // For HR Head / Admin / Leadership: switch between My EOD and Team EOD Submissions
-  const [elevatedTab, setElevatedTab] = useState('my-eod'); // 'my-eod' | 'team-submissions'
+  const [elevatedTab, setElevatedTab] = useState('my-eod'); // 'my-eod' | 'history' | 'team-submissions' (heads only)
   const [teamClosures, setTeamClosures] = useState([]);
   const [loadingTeam, setLoadingTeam] = useState(false);
 
@@ -87,15 +141,17 @@ export default function HrEodReportSection({
   };
 
   const handleSubmit = async () => {
-    if (!eodSummaryText.trim()) {
-      showToast('⚠ Please enter a brief summary of today\'s work completed before submitting.');
-      return;
-    }
     setSubmitting(true);
     try {
       if (onSubmitEod) {
-        await onSubmitEod(eodSummaryText);
-        setReviewMode(true);
+        // The server rebuilds the EOD from today's records when it is submitted
+        const c = sheet?.calls || {};
+        const note = otherWork.trim();
+        const summary = note
+          || `Auto EOD · Calls ${c.totalCalls || 0} (valid ${c.validCalls || 0}) · Demo/walk-in ${sheet?.demo?.total || 0} · Leads ${sheet?.productionTotal || 0}`;
+        if (setEodSummaryText) setEodSummaryText(note);
+        await onSubmitEod(summary, null, { otherWork: note });
+        loadAutoSheet();
       }
     } catch (err) {
       console.error(err);
@@ -140,7 +196,7 @@ export default function HrEodReportSection({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            {isElevatedUser && (
+            {(
               <div className="flex items-center bg-slate-100 p-1 rounded-xl text-xs font-bold border border-slate-200">
                 <button
                   type="button"
@@ -149,9 +205,18 @@ export default function HrEodReportSection({
                     elevatedTab === 'my-eod' ? 'bg-white text-[#0e6977] shadow-xs' : 'text-slate-500 hover:text-slate-800'
                   }`}
                 >
-                  📝 My EOD Report
+                  📝 Today&apos;s EOD
                 </button>
                 <button
+                  type="button"
+                  onClick={() => setElevatedTab('history')}
+                  className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+                    elevatedTab === 'history' ? 'bg-white text-[#0e6977] shadow-xs' : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  📂 My Past Reports
+                </button>
+                {isElevatedUser && <button
                   type="button"
                   onClick={() => setElevatedTab('team-submissions')}
                   className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
@@ -159,7 +224,7 @@ export default function HrEodReportSection({
                   }`}
                 >
                   👥 Team Submissions ({teamClosures.length})
-                </button>
+                </button>}
               </div>
             )}
 
@@ -285,8 +350,19 @@ export default function HrEodReportSection({
                       </span>
                     </div>
 
+                    {/* HR Executive EOD sheet */}
+                    {c.eodSheet && (
+                      <details className="group rounded-xl border border-slate-200 bg-slate-50/60" open={teamClosures.length <= 3}>
+                        <summary className="cursor-pointer select-none px-4 py-2.5 text-xs font-extrabold text-slate-800 flex items-center justify-between">
+                          <span>{eodLine(c.eodSheet)}</span>
+                          <span className="text-[11px] text-teal-700 group-open:hidden">Show</span>
+                        </summary>
+                        <div className="p-3 pt-0"><HrEodSheetView sheet={c.eodSheet} /></div>
+                      </details>
+                    )}
+
                     {/* Detailed Summary */}
-                    {(c.summary || c.notes) && (
+                    {!c.eodSheet && (c.summary || c.notes) && (
                       <div className="bg-teal-50/50 border border-teal-100 rounded-xl p-4 text-xs space-y-1.5">
                         <div className="font-bold text-teal-950 flex items-center gap-1.5">
                           <FileText className="w-3.5 h-3.5 text-teal-700" />
@@ -328,6 +404,65 @@ export default function HrEodReportSection({
             </div>
           )}
         </div>
+      ) : elevatedTab === 'history' ? (
+        /* MY PAST EOD REPORTS (every HR) */
+        <>
+          {/* 5. My past EOD reports */}
+          <div className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-7 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+              <div>
+                <h3 className="text-base sm:text-lg font-extrabold text-slate-900">My past EOD reports</h3>
+                <p className="text-xs text-slate-500 mt-0.5">Every report you submitted, with the full EOD sheet. Pick a month.</p>
+              </div>
+              <input type="month" value={historyMonth} max={String(todayKey || '').slice(0, 7)} onChange={(e) => setHistoryMonth(e.target.value)}
+                className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700" />
+            </div>
+            {loadingHistory ? (
+              <div className="py-6 text-center text-xs text-slate-400 font-semibold">Loading…</div>
+            ) : !history.length ? (
+              <div className="py-6 text-center text-xs text-slate-400 font-semibold">No EOD reports for this month.</div>
+            ) : (
+              <div className="space-y-2">
+                {history.map((c) => {
+                  const id = c._id || c.date;
+                  const open = openReport === id;
+                  const sh = c.eodSheet;
+                  return (
+                    <div key={id} className="rounded-2xl border border-slate-200 overflow-hidden">
+                      <button type="button" onClick={() => setOpenReport(open ? null : id)}
+                        className="w-full flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-slate-50/80 hover:bg-slate-100 text-left">
+                        <div className="text-xs font-extrabold text-slate-900">
+                          {new Date(`${c.date}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}
+                          <span className="ml-2 font-semibold text-slate-500">
+                            {sh ? eodLine(sh)
+                              : `Calls ${c.callsMade || 0} · Demos ${c.demosBooked || 0} · Admissions ${c.admissions || 0}`}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 text-[11px] font-bold">
+                          {c.workingHoursText && <span className="text-teal-700">{c.workingHoursText}</span>}
+                          {c.reviewedAt
+                            ? <span className="text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">Reviewed{c.reviewedBy ? ` · ${c.reviewedBy}` : ''}</span>
+                            : <span className="text-slate-500 bg-white border border-slate-200 px-2 py-0.5 rounded-full">Submitted</span>}
+                          <span className="text-teal-700">{open ? 'Hide' : 'View'}</span>
+                        </div>
+                      </button>
+                      {open && (
+                        <div className="p-3 space-y-2">
+                          {(c.workStartTime || c.workEndTime) && (
+                            <div className="text-[11px] text-slate-500">Work session: <b className="text-slate-800">{c.workStartTime || '—'}</b> → <b className="text-slate-800">{c.workEndTime || '—'}</b></div>
+                          )}
+                          {sh ? <HrEodSheetView sheet={sh} /> : (
+                            <p className="text-xs whitespace-pre-wrap text-slate-800 bg-slate-50 border border-slate-200 rounded-xl p-3">{c.summary || c.notes || '—'}</p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </>
       ) : (
         /* STANDARD VIEW: My EOD Report Form & Work Session Card */
         <>
@@ -438,275 +573,36 @@ export default function HrEodReportSection({
             </p>
           </div>
 
-          {/* 2. Detailed Work Summary Section */}
+          {/* 2. HR Executive EOD — automatic, read-only */}
           <div className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-7 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
               <div>
                 <div className="flex items-center gap-2">
-                  <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
-                    Detailed Summary of Work Completed
-                  </h3>
-                  <span className="text-[11px] font-bold text-rose-500">* Required</span>
+                  <h3 className="text-base sm:text-lg font-extrabold text-slate-900">{isBranchHead ? `Branch EOD${branchName ? ` · ${branchName}` : ''}` : 'HR Executive EOD'}</h3>
+                  <span className="text-[10px] font-extrabold uppercase text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-full">Auto · no editing</span>
                 </div>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Enter a comprehensive overview of your calls, demos, follow-ups, student enrollments, and key achievements for today.
+                  {todayDisplay} · {userName}{branchName ? ` · ${branchName}` : ''} — {isBranchHead ? 'made from your branch HRs\' and trainers\' work today, plus your own calls.' : 'made from your calls, leads, demos, fee receipts and requests today.'}
                 </p>
               </div>
-
-              {/* Edit / Review Mode Toggle */}
-              <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs font-bold">
-                <button
-                  type="button"
-                  onClick={() => setReviewMode(false)}
-                  className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
-                    !reviewMode ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  <Edit3 className="w-3.5 h-3.5" />
-                  <span>Edit</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setReviewMode(true)}
-                  className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
-                    reviewMode ? 'bg-white text-[#0e6977] shadow-xs' : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  <Eye className="w-3.5 h-3.5" />
-                  <span>Review Preview</span>
-                </button>
-              </div>
+              <button type="button" onClick={loadAutoSheet} disabled={refreshingSheet}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60">
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshingSheet ? 'animate-spin' : ''}`} /> Refresh
+              </button>
             </div>
-
-            {/* Mode 1: Edit Mode Textarea */}
-            {!reviewMode ? (
-              <div className="space-y-2">
-                <textarea
-                  value={eodSummaryText}
-                  onChange={(e) => setEodSummaryText && setEodSummaryText(e.target.value)}
-                  placeholder="Enter detailed summary of tasks completed today...&#10;&#10;Examples:&#10;• Contacted 25 prospective students; 18 connected calls.&#10;• Scheduled 3 online demo sessions for CPC Medical Coding with Faculty.&#10;• Closed 2 student admissions (Rajesh K. & Priya M.) and verified initial fee receipts.&#10;• Addressed student queries regarding exam booking slot timetable.&#10;• Handled overdue follow-ups and updated lead pipeline."
-                  rows={8}
-                  className="w-full text-xs sm:text-sm p-4 rounded-2xl border border-slate-200 bg-slate-50/50 focus:bg-white focus:border-[#0e6977] focus:ring-2 focus:ring-[#0e6977]/20 focus:outline-none transition-all font-sans leading-relaxed text-slate-800"
-                />
-
-                <div className="flex items-center justify-between text-[11px] text-slate-400 px-1">
-                  <div>
-                    Tip: Be specific with numbers, student names, and any support needed from the HR Head.
-                  </div>
-                  <div className="font-mono">
-                    {wordCount} words &middot; {charCount} characters
-                  </div>
-                </div>
-              </div>
+            {sheetError && <div className="text-xs font-semibold text-rose-700">{sheetError}</div>}
+            {!sheet ? (
+              <div className="py-10 text-center text-xs text-slate-400 font-semibold">Building today&apos;s EOD from your work…</div>
             ) : (
-              /* Mode 2: Formatted Review Preview */
-              <div className="bg-slate-50/80 border border-slate-200 rounded-2xl p-5 space-y-3">
-                <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-200/80">
-                  <span className="font-bold text-slate-700">Preview as seen by HR Head</span>
-                  <span className="text-slate-400 font-mono">{userName} &middot; {branchName}</span>
-                </div>
-
-                <div className="bg-white rounded-xl p-4 border border-slate-200/70 shadow-2xs">
-                  {eodSummaryText.trim() ? (
-                    <p className="whitespace-pre-wrap text-xs sm:text-sm text-slate-800 leading-relaxed font-sans">
-                      {eodSummaryText}
-                    </p>
-                  ) : (
-                    <p className="text-xs text-slate-400 italic">
-                      No summary entered yet. Switch to Edit mode to write your daily work summary.
-                    </p>
-                  )}
-                </div>
-
-                <div className="text-[11px] text-slate-500">
-                  This summary will be formally attached with your shift duration ({workingDurationText || '0 hrs 0 mins'}) and CRM performance numbers.
-                </div>
-              </div>
+              <HrEodSheetView sheet={sheet} />
             )}
-          </div>
 
-          {/* 3. Daily CRM Metrics Breakdown */}
-          <div className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-7 shadow-xs space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
-              <div>
-                <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
-                  Today&apos;s CRM Activity Metrics
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Synchronized with today&apos;s database activity. Click any number to correct if needed.
-                </p>
-              </div>
-              <span className="text-[10px] text-teal-700 font-bold bg-teal-50 border border-teal-200 px-2.5 py-1 rounded-full">
-                ↺ Auto-Synced from Database
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-              {/* Box 1: Calls Made */}
-              <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3.5 text-center hover:border-teal-300 transition-all">
-                {editingMetric === 'callsMade' ? (
-                  <input
-                    type="number"
-                    min="0"
-                    autoFocus
-                    value={closureMetrics?.callsMade ?? 0}
-                    onChange={(e) => setCustomMetrics && setCustomMetrics(prev => ({ ...(prev || closureMetrics), callsMade: Math.max(0, parseInt(e.target.value) || 0) }))}
-                    onBlur={() => setEditingMetric(null)}
-                    onKeyDown={(e) => e.key === 'Enter' && setEditingMetric(null)}
-                    className="w-16 bg-white text-center text-xl font-extrabold text-[#0e6977] rounded outline-none border border-[#0e6977] mx-auto block"
-                  />
-                ) : (
-                  <div 
-                    onClick={() => setEditingMetric('callsMade')}
-                    className="text-2xl font-black text-[#0e6977] cursor-pointer hover:scale-105 transition-transform"
-                    title="Click to edit"
-                  >
-                    {closureMetrics?.callsMade ?? 0}
-                  </div>
-                )}
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 mt-1">
-                  CALLS MADE
-                </div>
-              </div>
-
-              {/* Box 2: Connected */}
-              <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3.5 text-center hover:border-teal-300 transition-all">
-                {editingMetric === 'connected' ? (
-                  <input
-                    type="number"
-                    min="0"
-                    autoFocus
-                    value={closureMetrics?.connected ?? 0}
-                    onChange={(e) => setCustomMetrics && setCustomMetrics(prev => ({ ...(prev || closureMetrics), connected: Math.max(0, parseInt(e.target.value) || 0) }))}
-                    onBlur={() => setEditingMetric(null)}
-                    onKeyDown={(e) => e.key === 'Enter' && setEditingMetric(null)}
-                    className="w-16 bg-white text-center text-xl font-extrabold text-[#0e6977] rounded outline-none border border-[#0e6977] mx-auto block"
-                  />
-                ) : (
-                  <div 
-                    onClick={() => setEditingMetric('connected')}
-                    className="text-2xl font-black text-[#0e6977] cursor-pointer hover:scale-105 transition-transform"
-                    title="Click to edit"
-                  >
-                    {closureMetrics?.connected ?? 0}
-                  </div>
-                )}
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 mt-1">
-                  CONNECTED
-                </div>
-              </div>
-
-              {/* Box 3: Demos Booked */}
-              <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3.5 text-center hover:border-teal-300 transition-all">
-                {editingMetric === 'demosBooked' ? (
-                  <input
-                    type="number"
-                    min="0"
-                    autoFocus
-                    value={closureMetrics?.demosBooked ?? 0}
-                    onChange={(e) => setCustomMetrics && setCustomMetrics(prev => ({ ...(prev || closureMetrics), demosBooked: Math.max(0, parseInt(e.target.value) || 0) }))}
-                    onBlur={() => setEditingMetric(null)}
-                    onKeyDown={(e) => e.key === 'Enter' && setEditingMetric(null)}
-                    className="w-16 bg-white text-center text-xl font-extrabold text-amber-600 rounded outline-none border border-amber-500 mx-auto block"
-                  />
-                ) : (
-                  <div 
-                    onClick={() => setEditingMetric('demosBooked')}
-                    className="text-2xl font-black text-amber-600 cursor-pointer hover:scale-105 transition-transform"
-                    title="Click to edit"
-                  >
-                    {closureMetrics?.demosBooked ?? 0}
-                  </div>
-                )}
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 mt-1">
-                  DEMOS BOOKED
-                </div>
-              </div>
-
-              {/* Box 4: Admissions */}
-              <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3.5 text-center hover:border-teal-300 transition-all">
-                {editingMetric === 'admissions' ? (
-                  <input
-                    type="number"
-                    min="0"
-                    autoFocus
-                    value={closureMetrics?.admissions ?? 0}
-                    onChange={(e) => setCustomMetrics && setCustomMetrics(prev => ({ ...(prev || closureMetrics), admissions: Math.max(0, parseInt(e.target.value) || 0) }))}
-                    onBlur={() => setEditingMetric(null)}
-                    onKeyDown={(e) => e.key === 'Enter' && setEditingMetric(null)}
-                    className="w-16 bg-white text-center text-xl font-extrabold text-emerald-600 rounded outline-none border border-emerald-500 mx-auto block"
-                  />
-                ) : (
-                  <div 
-                    onClick={() => setEditingMetric('admissions')}
-                    className="text-2xl font-black text-emerald-600 cursor-pointer hover:scale-105 transition-transform"
-                    title="Click to edit"
-                  >
-                    {closureMetrics?.admissions ?? 0}
-                  </div>
-                )}
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 mt-1">
-                  ADMISSIONS
-                </div>
-              </div>
-
-              {/* Box 5: Fees Collected */}
-              <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3.5 text-center hover:border-teal-300 transition-all">
-                {editingMetric === 'feesCollected' ? (
-                  <input
-                    type="number"
-                    min="0"
-                    step="1000"
-                    autoFocus
-                    value={closureMetrics?.rawFeesCollected ?? 0}
-                    onChange={(e) => {
-                      const val = Math.max(0, parseInt(e.target.value) || 0);
-                      setCustomMetrics && setCustomMetrics(prev => ({ ...(prev || closureMetrics), feesCollected: val, rawFeesCollected: val }));
-                    }}
-                    onBlur={() => setEditingMetric(null)}
-                    onKeyDown={(e) => e.key === 'Enter' && setEditingMetric(null)}
-                    className="w-24 bg-white text-center text-lg font-extrabold text-purple-700 rounded outline-none border border-purple-500 mx-auto block font-mono"
-                  />
-                ) : (
-                  <div 
-                    onClick={() => setEditingMetric('feesCollected')}
-                    className="text-xl sm:text-2xl font-black text-purple-700 cursor-pointer hover:scale-105 transition-transform font-mono"
-                    title="Click to edit"
-                  >
-                    {closureMetrics?.feesCollected ?? '₹0'}
-                  </div>
-                )}
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 mt-1">
-                  FEES COLLECTED
-                </div>
-              </div>
-
-              {/* Box 6: Pending Follow-ups */}
-              <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3.5 text-center hover:border-teal-300 transition-all">
-                {editingMetric === 'pendingFus' ? (
-                  <input
-                    type="number"
-                    min="0"
-                    autoFocus
-                    value={closureMetrics?.pendingFus ?? 0}
-                    onChange={(e) => setCustomMetrics && setCustomMetrics(prev => ({ ...(prev || closureMetrics), pendingFus: Math.max(0, parseInt(e.target.value) || 0) }))}
-                    onBlur={() => setEditingMetric(null)}
-                    onKeyDown={(e) => e.key === 'Enter' && setEditingMetric(null)}
-                    className="w-16 bg-white text-center text-xl font-extrabold text-rose-500 rounded outline-none border border-rose-500 mx-auto block"
-                  />
-                ) : (
-                  <div 
-                    onClick={() => setEditingMetric('pendingFus')}
-                    className="text-2xl font-black text-rose-500 cursor-pointer hover:scale-105 transition-transform"
-                    title="Click to edit"
-                  >
-                    {closureMetrics?.pendingFus ?? 0}
-                  </div>
-                )}
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 mt-1">
-                  PENDING FUS
-                </div>
-              </div>
+            {/* Other work — written by the HR */}
+            <div className="rounded-2xl border border-slate-300 overflow-hidden">
+              <div className="px-3 py-1.5 text-[11px] font-black uppercase tracking-wide text-center bg-yellow-300 text-slate-900">{isBranchHead ? 'Other works' : 'Other work'} · write your own</div>
+              <textarea value={otherWork} onChange={(e) => setOtherWork(e.target.value)} rows={5} maxLength={5000}
+                placeholder="Describe any other work you did today (meetings, college coordination, social media, admin work…)"
+                className="w-full p-3 text-xs sm:text-sm outline-none bg-white leading-relaxed" />
             </div>
           </div>
 
@@ -721,8 +617,8 @@ export default function HrEodReportSection({
               </div>
               <p className="text-xs text-teal-100/80 max-w-lg leading-relaxed">
                 {closureSubmitted 
-                  ? `Report successfully delivered to the HR Head on ${closureSubmittedAt}. You can update your summary and re-submit anytime before closing work.`
-                  : 'Your summary, shift start/end timestamps, duration, and CRM activity will be delivered to the HR Head dashboard for daily review.'}
+                  ? `Report delivered to the HR Head on ${closureSubmittedAt}. Re-submit before closing work to send the latest numbers.`
+                  : 'Your automatic EOD (calls, leads, demos, fees, exam slots, requests) and shift timings go to the HR Head for daily review.'}
               </p>
             </div>
 
@@ -741,7 +637,8 @@ export default function HrEodReportSection({
                   <>
                     <div className="w-3.5 h-3.5 border-2 border-teal-900 border-t-transparent rounded-full animate-spin" />
                     <span>Submitting EOD...</span>
-                  </>
+          
+        </>
                 ) : (
                   <>
                     <Send className="w-4 h-4" />

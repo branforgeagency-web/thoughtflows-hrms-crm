@@ -289,4 +289,8 @@ studentLeadSchema.index({ course: 1 });
 studentLeadSchema.index({ sourceName: 1 });
 studentLeadSchema.index({ sourceBadge: 1 });
 
+// Marketing campaign attribution and student-portal referrals
+studentLeadSchema.index({ campaignCode: 1, createdAt: -1 });
+studentLeadSchema.index({ referredByStudentId: 1 }, { sparse: true });
+
 export default mongoose.models.StudentLead || mongoose.model('StudentLead', studentLeadSchema);

@@ -59,4 +59,9 @@ liveClassSessionSchema.index({ trainerId: 1, isLive: 1 });
 liveClassSessionSchema.index({ batch: 1, isLive: 1, startedAt: -1 });
 liveClassSessionSchema.index({ 'classRecording.status': 1, startedAt: -1 });
 
+// Trainer scorecard / monthly hours (startedAt range), live-now lists, Zoom sync
+liveClassSessionSchema.index({ startedAt: -1 });
+liveClassSessionSchema.index({ isLive: 1, startedAt: -1 });
+liveClassSessionSchema.index({ zoomMeetingId: 1 });
+
 export default mongoose.models.LiveClassSession || mongoose.model('LiveClassSession', liveClassSessionSchema);

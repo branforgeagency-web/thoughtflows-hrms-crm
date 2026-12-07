@@ -410,7 +410,9 @@ const buildGetCacheKey = (url, config) => {
       .reduce((acc, k) => { acc[k] = params[k]; return acc; }, {});
     paramStr = JSON.stringify(sorted);
   }
-  return `${url}|${paramStr}|${getAuthToken().slice(-12)}`;
+  // Admin viewing a TL / branch desk gets its own cache — never the all-branch answers
+  const viewAs = `${api.defaults.headers.common['X-View-As'] || ''}~${api.defaults.headers.common['X-View-As-Tl'] || ''}~${api.defaults.headers.common['X-View-As-Branch'] || ''}`;
+  return `${url}|${paramStr}|${getAuthToken().slice(-12)}|${viewAs}`;
 };
 
 const parseRetryAfterMs = (err, attempt) => {
@@ -1109,6 +1111,12 @@ export const saveDailyClosure = async (closureData) => {
   return res.data;
 };
 
+// HR Executive EOD: built automatically from the HR's own work that day (read-only)
+export const getEodAuto = async (params = {}) => {
+  const res = await api.get('/closures/eod-auto', { params: { ...params, _t: Date.now() } });
+  return res.data;
+};
+
 export const getDailyClosures = async (params) => {
   const res = await api.get('/closures', { params });
   return res.data;
@@ -1679,6 +1687,31 @@ export const updateEscalationStatus = async (id, action, response) => {
 export const setAdminViewAsTl = (tl) => {
   if (tl) api.defaults.headers.common['X-View-As-Tl'] = encodeURIComponent(String(tl));
   else delete api.defaults.headers.common['X-View-As-Tl'];
+};
+// Admin "View Dashboards": while a desk is open, every read is answered by the server
+// as that desk's owner (same data, same scope — nothing extra). Pass null to stop.
+export const setAdminViewAs = (person) => {
+  const cur = api.defaults.headers.common['X-View-As'] || '';
+  if (person) {
+    const p = {
+      id: person._id || person.id || undefined, email: person.email || undefined, name: person.name || undefined,
+      role: person.role || undefined, department: person.department || undefined, branch: person.branch || undefined,
+      studentId: person.studentId || undefined, trainerRole: person.trainerRole || undefined,
+      leaderId: person.leaderId || undefined, isBranchManager: person.isBranchManager || undefined
+    };
+    const next = encodeURIComponent(JSON.stringify(p));
+    if (next !== cur) api.defaults.headers.common['X-View-As'] = next;
+  } else if (cur) {
+    delete api.defaults.headers.common['X-View-As'];
+    getResponseCache.clear(); // back to Admin's own view — nothing from the viewed desk is reused
+  }
+};
+
+// Admin viewing a Branch Head / Business Lead desk: every request is answered exactly
+// as that branch's Branch Head would see it (their branch only)
+export const setAdminViewAsBranch = (branch) => {
+  if (branch) api.defaults.headers.common['X-View-As-Branch'] = encodeURIComponent(String(branch));
+  else delete api.defaults.headers.common['X-View-As-Branch'];
 };
 
 export const getHrMyTeam = async (params) => {

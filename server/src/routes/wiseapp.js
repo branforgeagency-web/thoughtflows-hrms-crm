@@ -26,10 +26,11 @@ const escapeRegex = (s = '') => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 router.get('/overview', async (req, res) => {
   try {
     const [
-      assessments,
+      [assessmentAgg],
       wisePackages,
       courseRatesCount,
-      students,
+      [studentAgg],
+      recentStudents,
       wiseQuestionsCount,
       reportedQuestionsCount,
       trainersCount,
@@ -41,12 +42,31 @@ router.get('/overview', async (req, res) => {
       schedules,
       attendanceDocs
     ] = await Promise.all([
-      TrainerAssessment.find().select('name mode questions status batch course date').lean(),
+      // Counted in MongoDB — tests can hold thousands of bank questions each, and
+      // the overview only needs how many tests and questions there are.
+      TrainerAssessment.aggregate([{ $group: {
+        _id: null,
+        tests: { $sum: 1 },
+        questions: { $sum: { $size: { $cond: [{ $isArray: '$questions' }, '$questions', []] } } }
+      } }]),
       WiseServicePackage.find().select('kind status').lean(),
       CourseFeeRate.countDocuments(),
+      // Onboarding counts in MongoDB; only the 6 newest students are loaded
+      Student.aggregate([{ $group: {
+        _id: null,
+        total: { $sum: 1 },
+        pendingIntro: { $sum: { $cond: [{ $eq: ['$introSessionCompleted', true] }, 0, 1] } },
+        pendingWhatsapp: { $sum: { $cond: [{ $and: [{ $eq: ['$mode', 'Online'] }, { $ne: ['$whatsappGroupAdded', true] }] }, 1, 0] } },
+        unallocated: { $sum: { $cond: [{ $or: [
+          { $in: [{ $ifNull: ['$batchName', ''] }, ['']] },
+          { $in: [{ $ifNull: ['$trainerName', ''] }, ['']] }
+        ] }, 1, 0] } },
+        synced: { $sum: { $cond: [{ $eq: ['$classAllocationSynced', true] }, 1, 0] } }
+      } }]),
       Student.find()
         .select('studentId name course mode branch batchName trainerName onboardStatus introSessionCompleted whatsappGroupAdded classAllocationSynced createdAt')
         .sort({ createdAt: -1 })
+        .limit(6)
         .lean(),
       WiseQuestion.countDocuments(),
       WiseQuestion.countDocuments({
@@ -65,20 +85,17 @@ router.get('/overview', async (req, res) => {
       ClassAttendance.find().sort({ date: -1 }).limit(60).lean()
     ]);
 
-    const assessmentQuestionsCount = assessments.reduce(
-      (sum, a) => sum + (Array.isArray(a.questions) ? a.questions.length : 0),
-      0
-    );
+    const assessmentQuestionsCount = assessmentAgg?.questions || 0;
     const totalQuestions = wiseQuestionsCount + assessmentQuestionsCount;
 
     const packageCount = wisePackages.filter((p) => p.kind === 'package').length + courseRatesCount;
     const exclusiveServicesCount = wisePackages.filter((p) => p.kind === 'exclusive_service').length;
     const storeItemsCount = wisePackages.filter((p) => p.kind === 'store_item').length;
 
-    const pendingIntroCount = students.filter((s) => !s.introSessionCompleted).length;
-    const pendingWhatsappCount = students.filter((s) => s.mode === 'Online' && !s.whatsappGroupAdded).length;
-    const unallocatedCount = students.filter((s) => !s.batchName || !s.trainerName).length;
-    const syncedAllocationCount = students.filter((s) => s.classAllocationSynced).length;
+    const pendingIntroCount = studentAgg?.pendingIntro || 0;
+    const pendingWhatsappCount = studentAgg?.pendingWhatsapp || 0;
+    const unallocatedCount = studentAgg?.unallocated || 0;
+    const syncedAllocationCount = studentAgg?.synced || 0;
 
     const pendingScheduleUpdates = schedules.filter((s) => s.status === 'Pending Update').length;
     const followUpNeededCount = schedules.filter(
@@ -108,9 +125,9 @@ router.get('/overview', async (req, res) => {
 
     res.json({
       kpis: {
-        totalTests: assessments.length,
+        totalTests: assessmentAgg?.tests || 0,
         totalPackages: packageCount,
-        userRegistrations: students.length,
+        userRegistrations: studentAgg?.total || 0,
         totalQuestions,
         reportedQuestions: reportedQuestionsCount,
         exclusiveServices: exclusiveServicesCount
@@ -135,7 +152,7 @@ router.get('/overview', async (req, res) => {
         wiseQuestionsCount,
         assessmentQuestionsCount
       },
-      recentRegistrations: students.slice(0, 6),
+      recentRegistrations: recentStudents,
       recentFeedback: feedbacks.slice(0, 5),
       activeLiveSessions: liveSessions.filter((l) => l.isLive)
     });

@@ -33,4 +33,6 @@ sessionSchema.index({ trainerId: 1, date: 1 });
 sessionSchema.index({ enrollmentId: 1, date: 1 });
 sessionSchema.index({ joinCode: 1 }, { sparse: true });
 
+sessionSchema.index({ date: 1, status: 1 }); // availability finder / monthly completed sessions
+
 export default mongoose.models.OneOnOneSession || mongoose.model('OneOnOneSession', sessionSchema);

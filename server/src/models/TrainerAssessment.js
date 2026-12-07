@@ -118,4 +118,8 @@ const trainerAssessmentSchema = new mongoose.Schema({
 trainerAssessmentSchema.index({ batch: 1, createdAt: -1 });
 trainerAssessmentSchema.index({ trainerId: 1, createdAt: -1 });
 
+// Test series: level gating and series catalogue order
+trainerAssessmentSchema.index({ seriesId: 1, level: 1 });
+trainerAssessmentSchema.index({ seriesId: 1, seriesOrder: 1, createdAt: 1 });
+
 export default mongoose.models.TrainerAssessment || mongoose.model('TrainerAssessment', trainerAssessmentSchema);

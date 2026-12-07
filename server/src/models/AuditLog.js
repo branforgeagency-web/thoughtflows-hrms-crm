@@ -30,4 +30,6 @@ const auditLogSchema = new mongoose.Schema({
   timestamps: true
 });
 
+auditLogSchema.index({ createdAt: -1 }); // Admin audit log (latest 100)
+
 export default mongoose.models.AuditLog || mongoose.model('AuditLog', auditLogSchema);

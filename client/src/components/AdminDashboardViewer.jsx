@@ -165,9 +165,6 @@ export default function AdminDashboardViewer({ users = [], branches = [], onOpen
         <Desk title="Marketing & Growth" hint="Campaigns, ads, creatives & CPL ROI">
           <OpenButton onClick={() => open({ dept: 'marketing', label: 'Marketing & Growth' })} />
         </Desk>
-        <Desk title="WiseApp LMS Hub" hint="Tests, questions, schedules & videos">
-          <OpenButton onClick={() => open({ dept: 'wiseapp', label: 'WiseApp LMS Hub' })} />
-        </Desk>
       </Section>
 
       <Section icon={Users} accent="bg-rose-600" title="HR & Admissions" subtitle="Every HR role desk — all branches, one branch, a team or one HR">

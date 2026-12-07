@@ -5,7 +5,10 @@ import { recordStudentPayment } from '../services/api';
 // "Pay balance fee" — used inside the Fees edit popup and the Admitted Students
 // edit popup. Records one instalment (receipt + new paid / balance on the
 // student) through the same endpoint as "Record payment" on the Fees table.
-const MODES = ['UPI / GPay / PhonePe', 'Cash', 'Card', 'Bank Transfer', 'Cheque', 'EMI / Loan'];
+// Fee payment modes. Every mode except Cash needs the transaction ID / UTR.
+export const PAYMENT_MODES = ['UPI / GPay / PhonePe', 'Cash', 'Bank Transfer'];
+export const needsTxnId = (mode) => !/cash/i.test(String(mode || ''));
+const MODES = PAYMENT_MODES;
 const todayKey = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -36,6 +39,7 @@ export default function FeeBalancePayment({ student, balance, onPaid }) {
     if (!(amt > 0)) { setMsg({ ok: false, text: 'Enter the amount received' }); return; }
     if (bal > 0 && amt > bal) { setMsg({ ok: false, text: `Amount is more than the balance of ${inr(bal)}` }); return; }
     if (date > todayKey()) { setMsg({ ok: false, text: 'Payment date cannot be in the future' }); return; }
+    if (needsTxnId(mode) && !reference.trim()) { setMsg({ ok: false, text: `Enter the transaction ID for ${mode}` }); return; }
     setSaving(true);
     setMsg(null);
     try {
@@ -80,7 +84,7 @@ export default function FeeBalancePayment({ student, balance, onPaid }) {
             </label>
             <label className="space-y-0.5">
               <span className="block text-[10px] font-bold text-slate-600 uppercase">Payment mode</span>
-              <select value={mode} onChange={(e) => setMode(e.target.value)}
+              <select value={mode} onChange={(e) => { setMode(e.target.value); if (!needsTxnId(e.target.value)) setReference(''); }}
                 className="w-full bg-white border border-teal-300 rounded-lg px-2 py-1.5 font-semibold outline-none focus:border-teal-600">
                 {MODES.map((m) => <option key={m}>{m}</option>)}
               </select>
@@ -91,9 +95,13 @@ export default function FeeBalancePayment({ student, balance, onPaid }) {
                 className="w-full bg-white border border-teal-300 rounded-lg px-2.5 py-1.5 font-mono outline-none focus:border-teal-600" />
             </label>
             <label className="space-y-0.5">
-              <span className="block text-[10px] font-bold text-slate-600 uppercase">Transaction ID / ref</span>
-              <input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="UPI ref, cheque no…"
-                className="w-full bg-white border border-teal-300 rounded-lg px-2.5 py-1.5 outline-none focus:border-teal-600" />
+              <span className="block text-[10px] font-bold text-slate-600 uppercase">
+                Transaction ID {needsTxnId(mode) ? <span className="text-rose-600">*</span> : <span className="normal-case font-semibold text-slate-400">(not needed for cash)</span>}
+              </span>
+              <input value={reference} onChange={(e) => setReference(e.target.value)} required={needsTxnId(mode)}
+                disabled={!needsTxnId(mode)}
+                placeholder={needsTxnId(mode) ? (/upi/i.test(mode) ? 'UPI transaction / ref no.' : 'Bank UTR / ref no.') : 'Not needed for cash'}
+                className="w-full bg-white border border-teal-300 rounded-lg px-2.5 py-1.5 outline-none focus:border-teal-600 disabled:bg-slate-100 disabled:text-slate-400" />
             </label>
             {Number(amount) > 0 && Number(amount) < bal && (
               <label className="space-y-0.5 col-span-2">

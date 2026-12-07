@@ -74,7 +74,7 @@ import BookNewDemoModal from './BookNewDemoModal';
 import AddLeadModal from './AddLeadModal';
 import CompleteRegistrationModal from './CompleteRegistrationModal';
 import HrBranchWiseReport from './HrBranchWiseReport';
-import { getStudents, getLeads, getHrLeadCounts, createLead, updateLead, updateStudent, getDemos, createDemo, createStudent, getRecordings, getTodayClosure, saveDailyClosure, onDataUpdate, getNotifications, markNotificationRead, markNotificationsRead, getStudentRequests, getStudentTickets, getMyAttendance, setMyAttendance, startMyWork, closeMyWork, updateMyAttendanceLocation, logCall, getTodayCallLog, getHrTargets, setAdminViewAsTl, getHrMonthSummary, getMyProfile } from '../services/api';
+import { getStudents, getLeads, getHrLeadCounts, createLead, updateLead, updateStudent, getDemos, createDemo, createStudent, getRecordings, getTodayClosure, saveDailyClosure, onDataUpdate, getNotifications, markNotificationRead, markNotificationsRead, getStudentRequests, getStudentTickets, getMyAttendance, setMyAttendance, startMyWork, closeMyWork, updateMyAttendanceLocation, logCall, getTodayCallLog, getHrTargets, setAdminViewAsTl, setAdminViewAsBranch, getHrMonthSummary, getMyProfile } from '../services/api';
 import { fetchCurrentLocation } from '../utils/geolocation';
 import { redirectToWhatsAppWeb } from '../utils/whatsapp';
 import { useIncentivePolicy, progressiveIncentive } from '../utils/incentive';
@@ -103,6 +103,15 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
     setAdminViewAsTl(adminViewTlId);
     return () => setAdminViewAsTl(null);
   }, [adminViewTlId]);
+  // Admin viewing a Branch Head / Business Lead desk: the server answers as that
+  // branch's Branch Head, so every section shows exactly what their dashboard shows
+  const adminViewBranch = isAdminViewing && viewScope?.mode === 'branch' ? String(viewScope?.branch || currentUser?.branch || '') : '';
+  if (adminViewBranch) setAdminViewAsBranch(adminViewBranch);
+  useEffect(() => {
+    if (!adminViewBranch) return undefined;
+    setAdminViewAsBranch(adminViewBranch);
+    return () => setAdminViewAsBranch(null);
+  }, [adminViewBranch]);
   const isHrHeadDesk = viewScope?.mode === 'all' || isAdminViewing;
   // My Profile (navbar): own photo on the avatar + the profile editor
   const [profileOpen, setProfileOpen] = useState(false);
@@ -605,7 +614,8 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
   // closure lookup can run alongside the lead/student tables instead of
   // holding them up.
   const applyTodayClosure = (closureRes, dKey, counselorFilter) => {
-    if (closureRes) {
+    // A draft EOD sheet (saved during the day) is not a submitted EOD
+    if (closureRes && closureRes.status !== 'draft') {
       setClosureSubmitted(true);
       if (closureRes.submittedAt) {
         setClosureSubmittedAt(new Date(closureRes.submittedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }));
@@ -1368,7 +1378,8 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
   }, [kpiDrill, leads, myRecordings, myTodayCallLogs, myLeads, myDemos, myStudents, todayKey, monthPrefix, myName, branchName]);
 
   // 3. Submit EOD Report to HR Head (saves report with HR user details, date, submission time, work session info, and CRM metrics)
-  const handleEodReportSubmit = async (customSummary = null, attendanceOverride = null) => {
+  // extra.eodSheet: the HR Executive EOD sheet (calls list, chats, demo / walk-in, leads by branch, fees …)
+  const handleEodReportSubmit = async (customSummary = null, attendanceOverride = null, extra = null) => {
     setEodSubmitting(true);
     try {
       const summaryToSave = customSummary !== null ? customSummary : eodSummaryText;
@@ -1398,6 +1409,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
         feesCollected: closureMetrics.rawFeesCollected,
         pendingFus: closureMetrics.pendingFus,
         status: 'submitted',
+        ...(extra && extra.otherWork !== undefined ? { otherWork: extra.otherWork } : {}),
         // What the system counted — managers see which numbers were hand-corrected
         systemMetrics: {
           callsMade: eodDailyMetrics.callsMade,
@@ -1418,7 +1430,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
           submitted: true,
           submittedAt: timeStr,
           summary: summaryToSave,
-          metrics: payload
+          metrics: { ...payload, eodSheet: undefined } // the sheet (with photos) stays on the server
         }));
       } catch (e) {}
       showToast(`✓ EOD Report successfully submitted to HR Head (${timeStr})!`);
@@ -1511,7 +1523,10 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
         ...((scopeKind === 'all' || scopeKind === 'branch') ? [
           { name: 'Payroll', badge: null, icon: Wallet, iconBg: 'bg-emerald-700', color: 'emerald' }
         ] : [])
-      ] : []),
+      ] : [
+        // Every HR: who is working / on leave / week off today (view only)
+        { name: 'Team Attendance', badge: null, icon: Clock, iconBg: 'bg-emerald-600', color: 'emerald' }
+      ]),
       { name: 'Pipeline & Follow-ups', badge: pipelineCount, icon: Filter, iconBg: 'bg-[#7c3aed]', badgeBg: 'bg-rose-500', color: 'purple' },
       { name: 'Demo Desk', badge: scopedDemos.length > 0 ? scopedDemos.length.toString() : null, icon: Monitor, iconBg: 'bg-cyan-600', color: 'cyan' },
       { name: 'Admitted Students', badge: admittedCount, icon: GraduationCap, iconBg: 'bg-emerald-600', badgeBg: 'bg-emerald-500', color: 'emerald' },
@@ -2251,9 +2266,13 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             scopeKind={scopeKind}
             scopeLabel={viewScope?.label || ''}
             branch={viewScope?.branch || ''}
-            canDecideLeaves={Boolean(scopeKind)}
-            canRelieve={scopeKind === 'all' || scopeKind === 'branch'}
+            // Leave can be changed only by the HR TL, Branch Head / Business Lead and HR
+            // Department Head — Admin opening this desk views it read-only
+            canDecideLeaves={Boolean(scopeKind) && !isAdminViewing}
+            canRelieve={(scopeKind === 'all' || scopeKind === 'branch') && !isAdminViewing}
           />
+        ) : !scopeKind && activeTab === 'Team Attendance' ? (
+          <HrAttendanceLeavesSection teamView scopeKind="all" scopeLabel="All Branches · View only" />
         ) : scopeKind && activeTab === 'HR Roster' ? (
           <HrWeeklyRoster
             canEdit
@@ -2385,6 +2404,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
         ) : activeTab === 'EOD Report' ? (
           <HrEodReportSection
             currentUser={currentUser}
+            isBranchHead={isBranchHeadUser && !isAdminViewing}
             userName={userName}
             branchName={branchName}
             todayKey={todayKey}

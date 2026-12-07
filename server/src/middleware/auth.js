@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
+import User from '../models/User.js';
 
 // ---------------------------------------------------------------------------
 // Tokens
@@ -302,7 +303,47 @@ function allowStudent(req, user) {
   return false;
 }
 
-export function requireAuth(req, res, next) {
+// Who may view others' desks: Admin / founders / directors / CEO and the leadership account
+const isViewAsAllowed = (u = {}) => /\badmin\b|director|founder|\bceo\b/i.test(String(u.role || ''))
+  || ['admin', 'leadership'].includes(String(u.department || '').toLowerCase()) && !/branch|business\s*lead/i.test(String(u.role || ''));
+const viewAsCache = new Map(); // key → { at, persona }
+// The viewed person as a session user. A real account (id / email) is read from the
+// database; a role-only desk (e.g. "HR Department Head") keeps the role / department sent.
+async function viewAsPersona(v = {}) {
+  const key = JSON.stringify(v);
+  const hit = viewAsCache.get(key);
+  if (hit && Date.now() - hit.at < 60000) return hit.persona;
+  const id = String(v.id || v._id || '').trim();
+  const email = String(v.email || '').trim().toLowerCase();
+  let doc = null;
+  if (/^[0-9a-f]{24}$/i.test(id)) doc = await User.findById(id).select('-password -photo').lean();
+  if (!doc && email) doc = await User.findOne({ email }).select('-password -photo').lean();
+  const base = doc || {};
+  const persona = {
+    sub: String(base._id || v.studentId || email || v.name || 'viewed'),
+    id: base._id ? String(base._id) : (id || undefined),
+    email: base.email || email || '',
+    name: base.name || v.name || '',
+    role: base.role || v.role || '',
+    // The desk being opened decides the department (same as that person's login card)
+    department: v.department || base.department || '',
+    branch: v.branch || base.branch || '',
+    studentId: v.studentId || base.studentId || undefined,
+    trainerId: v.trainerId || base.trainerId || undefined,
+    trainerRole: v.trainerRole || base.trainerRole || undefined,
+    leaderId: v.leaderId || undefined,
+    isBranchManager: Boolean(v.isBranchManager || base.isBranchManager) || undefined,
+    managedBranches: Array.isArray(base.managedBranches) && base.managedBranches.length ? base.managedBranches : undefined,
+    supervisedTrainers: base.supervisedTrainers || undefined,
+    viewedByAdmin: true
+  };
+  if (!persona.name && !persona.email && !persona.studentId) return null;
+  if (viewAsCache.size > 300) viewAsCache.clear();
+  viewAsCache.set(key, { at: Date.now(), persona });
+  return persona;
+}
+
+export async function requireAuth(req, res, next) {
   if (req.method === 'OPTIONS') return next();
   if (matches(PUBLIC_ROUTES, req.method, req.path)) {
     // Public routes still recognise a signed-in caller (they may return more detail)
@@ -355,6 +396,24 @@ export function requireAuth(req, res, next) {
     const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
     const allowed = [user.branch, ...user.managedBranches].find((b) => b && norm(b) === norm(activeBranch));
     if (allowed) req.user = { ...user, branch: allowed, homeBranch: user.branch };
+  }
+
+  // ---- Admin "View Dashboards": see a desk exactly as its owner sees it ----
+  // The client sends X-View-As (who is being viewed) while Admin has someone's desk open.
+  // For reading only (GET), the request is answered as that person — their real account
+  // from the database (role, department, branch, trainer / student ids) — so Admin sees
+  // the same data, scoped the same way, and nothing extra. Only Admin / org-wide accounts
+  // can do this; anything Admin saves is still done as Admin.
+  const viewAsRaw = String(req.headers['x-view-as'] || '').trim();
+  if (viewAsRaw && req.method === 'GET' && isViewAsAllowed(user)) {
+    try {
+      const persona = await viewAsPersona(JSON.parse(decodeURIComponent(viewAsRaw)));
+      if (persona) {
+        req.adminViewer = { email: user.email, name: user.name, role: user.role };
+        req.user = persona;
+        user = persona;
+      }
+    } catch (_) { /* bad header → normal Admin view */ }
   }
 
   const normDept = normalizeDept(user.department, user.role);

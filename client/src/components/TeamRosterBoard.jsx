@@ -248,7 +248,7 @@ export default function TeamRosterBoard({
   const getMemberMonthStats = (m) => {
     const mSched = m.monthlySchedule?.[currentMonthKey] || initMonthDaysForMember(m, selectedYear, selectedMonth);
     const workDays = mSched.filter(d => !d.isOff && d.timing !== 'Week Off' && d.timing !== 'On Leave').length;
-    const weekOffs = mSched.filter(d => d.isOff || d.timing === 'Week Off').length;
+    const weekOffs = mSched.filter(d => d.timing === 'Week Off' || (d.isOff && d.timing !== 'On Leave')).length;
     return { workDays, weekOffs, days: mSched };
   };
 
@@ -835,7 +835,7 @@ export default function TeamRosterBoard({
                             }`}
                             title={`${dayItem.day || dayItem.dayName || ''}${cal?.dateStr ? ` ${cal.dateStr}` : ''}: ${dayItem.timing || (isOff ? 'Week Off' : 'Work')}`}
                           >
-                            {String(dayItem.day || dayItem.dayName || '').slice(0, 3)}{cal?.dateStr ? ` ${cal.dateStr}` : ''}: {isOff ? 'OFF' : (dayItem.timing || '10–7')}
+                            {String(dayItem.day || dayItem.dayName || '').slice(0, 3)}{cal?.dateStr ? ` ${cal.dateStr}` : ''}: {dayItem.timing === 'On Leave' ? 'LEAVE' : isOff ? 'OFF' : (dayItem.timing || '10–7')}
                           </span>
                         );
                       })}
@@ -1044,7 +1044,9 @@ export default function TeamRosterBoard({
                             </div>
                             <div className="text-[10px] font-mono mt-0.5">
                               {isOff ? (
-                                <span className="text-rose-700 font-bold">🏝️ Week Off</span>
+                                item.timing === 'On Leave'
+                                  ? <span className="text-violet-700 font-bold">🩺 On Leave{item.leaveType ? ` · ${item.leaveType}` : ''}</span>
+                                  : <span className="text-rose-700 font-bold">🏝️ Week Off</span>
                               ) : (
                                 <span className="text-emerald-700 font-bold">💼 {item.timing}</span>
                               )}
@@ -1083,7 +1085,7 @@ export default function TeamRosterBoard({
                             <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded ${
                               isOff ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800'
                             }`}>
-                              {isOff ? 'OFF' : item.timing}
+                              {item.timing === 'On Leave' ? 'LEAVE' : isOff ? 'OFF' : item.timing}
                             </span>
                           )}
                         </div>
@@ -1132,7 +1134,9 @@ export default function TeamRosterBoard({
                             </div>
                             <div className="text-[11px] font-mono mt-0.5">
                               {isOff ? (
-                                <span className="text-rose-700 font-bold">🏝️ Week Off</span>
+                                item.timing === 'On Leave'
+                                  ? <span className="text-violet-700 font-bold">🩺 On Leave{item.leaveType ? ` · ${item.leaveType}` : ''}</span>
+                                  : <span className="text-rose-700 font-bold">🏝️ Week Off</span>
                               ) : (
                                 <span className="text-emerald-700 font-bold">💼 Work Day ({item.timing})</span>
                               )}
@@ -1171,7 +1175,7 @@ export default function TeamRosterBoard({
                             <span className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold ${
                               isOff ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800'
                             }`}>
-                              {isOff ? 'Week Off' : item.timing}
+                              {item.timing === 'On Leave' ? `On Leave${item.leaveType ? ` · ${item.leaveType}` : ''}` : isOff ? 'Week Off' : item.timing}
                             </span>
                           )}
                         </div>

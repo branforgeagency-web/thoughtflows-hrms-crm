@@ -222,7 +222,7 @@ export default function HrTopperPopup({ currentUser, active = true }) {
             </div>
             <div className="rounded-2xl bg-black/25 border border-white/15 py-2.5">
               <div className="text-[9px] font-bold uppercase tracking-wider text-amber-100/80">Fees collected</div>
-              <div className="text-2xl font-black leading-tight text-yellow-100 mt-1">₹{Number(p.fees || 0).toLocaleString('en-IN')}</div>
+              <div className="text-2xl font-black leading-tight text-yellow-100 mt-1">{p.feesHidden ? <span className="text-sm text-yellow-100/70">Other branch</span> : `₹${Number(p.fees || 0).toLocaleString('en-IN')}`}</div>
             </div>
           </div>
           ) : (

@@ -31,6 +31,11 @@ const SETTINGS_KEY = 'payroll_policy';
 export const DEFAULT_PAYROLL_SETTINGS = {
   lopBasis: 'calendar', // per-day rate = monthly ÷ calendar days ('working' = ÷ working days)
   unpaidLeaveCodes: ['LOP'],
+  // Leave structure: only Medical Leave (ML) is paid — 12 days a calendar year.
+  // Week offs: one a week (4 or 5 a month = that month's Sundays); any other
+  // leave (casual, sick, earned …) and any extra week off is LOP.
+  mlPerYear: 12,
+  weekOffsPerMonth: 'sundays',
   // EPF Scheme 2026: 12% of PF wages, compulsory up to the wage ceiling
   // (₹25,000 from 17 Sep 2026 — was ₹15,000). PF wages = Basic + DA, at least
   // 50% of total salary (Code on Social Security 50% wage rule).
@@ -127,10 +132,17 @@ export function ptSlabsFor(settings, state, gender) {
   return all[state] || [];
 }
 
+// Medical leave: "ML", "Medical Leave (ML)", "Half Day Medical Leave"…
+export const isMedicalLeave = (t) => /\bml\b|medical/i.test(String(t || ''));
+// Week offs allowed in a month: its Sundays (4 or 5)
+export const weekOffsAllowedIn = (dates = []) => dates.filter((d) => new Date(`${d}T00:00:00Z`).getUTCDay() === 0).length;
+
 // days: [{ code, late, minutes, leaveType, login, pendingLeave }] for each date of the month
-export function summariseAttendance(days, settings) {
-  const unpaid = new Set((settings.unpaidLeaveCodes || []).map((c) => String(c).toUpperCase()));
-  const isUnpaid = (t) => unpaid.has(String(t || '').toUpperCase());
+// extra: { mlUsedBefore (ML days already paid earlier this year), weekOffsAllowed }
+export function summariseAttendance(days, settings, extra = {}) {
+  // Only Medical Leave is paid; every other leave type is LOP
+  const isUnpaid = (t) => !isMedicalLeave(t);
+  let mlDays = 0;
   const a = { daysInMonth: days.length, present: 0, halfDays: 0, paidLeave: 0, unpaidLeave: 0, absent: 0, weekOffs: 0, holidays: 0, lateMarks: 0, pendingDays: 0, pendingLeaveDays: 0, minutes: 0 };
   for (const d of days) {
     a.minutes += Number(d.minutes) || 0;
@@ -140,16 +152,30 @@ export function summariseAttendance(days, settings) {
       case 'P': a.present += 1; break;
       case 'HD': a.present += 0.5; a.halfDays += 1; a.absent += 0.5; break;
       case 'HL':
-        if (d.unpaid || isUnpaid(d.leaveType)) a.unpaidLeave += 0.5; else a.paidLeave += 0.5;
+        if (d.unpaid || isUnpaid(d.leaveType)) a.unpaidLeave += 0.5; else { a.paidLeave += 0.5; mlDays += 0.5; }
         if (d.login) a.present += 0.5; else a.absent += 0.5;
         break;
-      case 'L': if (d.unpaid || isUnpaid(d.leaveType)) a.unpaidLeave += 1; else a.paidLeave += 1; break;
+      case 'L': if (d.unpaid || isUnpaid(d.leaveType)) a.unpaidLeave += 1; else { a.paidLeave += 1; mlDays += 1; } break;
       case 'A': a.absent += 1; break;
       case 'WO': a.weekOffs += 1; break;
       case 'H': a.holidays += 1; break;
       default: a.pendingDays += 1; // NY / future — month not over yet, counted as paid
     }
   }
+  // ML beyond the year's allowance (12) → LOP
+  const mlPerYear = Number.isFinite(Number(settings.mlPerYear)) ? Number(settings.mlPerYear) : 12;
+  const mlUsedBefore = Math.max(0, Number(extra.mlUsedBefore) || 0);
+  const mlLeft = Math.max(0, mlPerYear - mlUsedBefore);
+  a.mlDays = mlDays;
+  a.mlPaid = Math.min(mlDays, mlLeft);
+  a.mlExcess = mlDays - a.mlPaid;
+  a.mlUsedBefore = mlUsedBefore;
+  a.mlBalance = Math.max(0, mlLeft - a.mlPaid);
+  if (a.mlExcess > 0) { a.paidLeave -= a.mlExcess; a.unpaidLeave += a.mlExcess; }
+  // Week offs beyond the month's allowance (its Sundays: 4 or 5) → LOP
+  a.weekOffsAllowed = Number(extra.weekOffsAllowed) || 0;
+  a.extraWeekOffs = a.weekOffsAllowed ? Math.max(0, a.weekOffs - a.weekOffsAllowed) : 0;
+  if (a.extraWeekOffs > 0) { a.weekOffs -= a.extraWeekOffs; a.unpaidLeave += a.extraWeekOffs; }
   a.latePenaltyDays = 0; // salary is cut only for LOP days (absent, half days, unpaid leave)
   a.workingDays = a.daysInMonth - a.weekOffs - a.holidays;
   a.attendanceLop = a.absent + a.unpaidLeave + a.latePenaltyDays;
@@ -313,7 +339,7 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
 
   // Recalculate one draft payslip from attendance (keeps its adjustments)
   // sheet: the month's uploaded attendance sheet (or null); sheetCol: this employee's column in it
-  function buildSlip({ emp, structure, month, ctx, dates, settings, now, existing, by, sheet = null, sheetCol = null }) {
+  function buildSlip({ emp, structure, month, ctx, dates, settings, now, existing, by, sheet = null, sheetCol = null, mlUsedBefore = 0 }) {
     const sheetDay = sheetCol ? new Map((sheetCol.days || []).map((d) => [d.date, d])) : null;
     const days = dates.map((d) => {
       if (sheetDay) {
@@ -321,13 +347,13 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
         return { code: x.code || '', late: false, minutes: x.minutes || 0, leaveType: x.leaveType || '', unpaid: Boolean(x.unpaid), login: Boolean(x.login || x.worked), pendingLeave: '', blank: Boolean(x.blank), eodNotDone: /NOT\s*DONE/i.test(x.eod || '') };
       }
       const s = dayStatus(emp, d, ctx, now);
-      return { code: s.code, late: s.late, minutes: s.minutes, leaveType: s.leaveType, login: Boolean(s.login), pendingLeave: s.pendingLeave };
+      return { code: s.code, late: s.late, minutes: s.minutes, leaveType: s.leaveType, unpaid: Boolean(s.unpaid), login: Boolean(s.login), pendingLeave: s.pendingLeave };
     });
     // Days before joining are not paid
     if (structure.joiningDate && structure.joiningDate > dates[0]) {
       dates.forEach((d, i) => { if (d < structure.joiningDate) days[i] = { code: 'A', minutes: 0, beforeJoining: true }; });
     }
-    const att = summariseAttendance(days, settings);
+    const att = summariseAttendance(days, settings, { mlUsedBefore, weekOffsAllowed: weekOffsAllowedIn(dates) });
     att.source = sheetCol ? 'sheet' : 'app';
     if (sheetCol) { att.blankDays = days.filter((d) => d.blank).length; att.eodNotDone = days.filter((d) => d.eodNotDone).length; att.sheetName = sheetCol.header; }
     att.beforeJoiningDays = days.filter((d) => d.beforeJoining).length;
@@ -340,6 +366,8 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
     if (att.blankDays > 0) warnings.push(`${att.blankDays} blank day(s) in the attendance sheet counted as ${sheet?.options?.blank === 'present' ? 'present' : 'absent (LOP)'}.`);
     if (sheetCol?.discontinued) warnings.push('Marked "Discontinued" in the attendance sheet — days after that are LOP.');
     if (att.pendingLeaveDays > 0) warnings.push(`${att.pendingLeaveDays} absent day(s) have a leave request still waiting for approval.`);
+    if (att.mlExcess > 0) warnings.push(`${att.mlExcess} ML day(s) over the ${settings.mlPerYear ?? 12}-day yearly limit (${att.mlUsedBefore} already used this year) — counted as LOP.`);
+    if (att.extraWeekOffs > 0) warnings.push(`${att.extraWeekOffs} week off(s) more than this month's ${att.weekOffsAllowed} — counted as LOP.`);
     const snap = { payType: 'monthly', basic: structure.basic, da: structure.da || 0, hra: structure.hra, conveyance: structure.conveyance, special: structure.special, otherAllowance: structure.otherAllowance, rate: structure.rate, pfApplicable: structure.pfApplicable, esiApplicable: structure.esiApplicable, ptApplicable: structure.ptApplicable, tdsMonthly: structure.tdsMonthly, payMode: structure.payMode, gender: structure.gender || '' };
     return {
       month, email: emp.email, employeeName: emp.name, employeeCode: structure.employeeCode || '', department: emp.dept, role: emp.role,
@@ -387,6 +415,8 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
         lopBasis: b.lopBasis === 'working' ? 'working' : 'calendar',
         unpaidLeaveCodes: (Array.isArray(b.unpaidLeaveCodes) ? b.unpaidLeaveCodes : ['LOP']).map((c) => String(c).trim().toUpperCase()).filter(Boolean).slice(0, 10),
         latesPerHalfDay: 0,
+        mlPerYear: b.mlPerYear === undefined || b.mlPerYear === '' ? 12 : num(b.mlPerYear, 366),
+        weekOffsPerMonth: 'sundays',
         pfRate: num(b.pfRate, 30), pfWageCap: num(b.pfWageCap, 1e6),
         pfRestrictToCeiling: b.pfRestrictToCeiling !== false, pf50Rule: b.pf50Rule !== false,
         epsRate: num(b.epsRate, 30), edliRate: num(b.edliRate, 10), pfAdminRate: num(b.pfAdminRate, 10),
@@ -485,11 +515,20 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
       const { from, to } = monthRange(month);
       const dates = [];
       for (let d = from; d <= to; d = addDays(d, 1)) dates.push(d);
-      const [settings, existing, sheet] = await Promise.all([
+      const [settings, existing, sheet, earlierSlips] = await Promise.all([
         loadSettings(),
         Payslip.find({ month, email: { $in: employees.map((e) => e.email) } }).select('email status adjustments').lean(),
-        AttendanceSheet.findOne({ month }).lean()
+        AttendanceSheet.findOne({ month }).lean(),
+        // ML already paid earlier in this calendar year (for the 12-a-year limit)
+        Payslip.find({ email: { $in: employees.map((e) => e.email) }, month: { $gte: `${month.slice(0, 4)}-01`, $lt: month } })
+          .select('email attendance.mlPaid attendance.paidLeave').lean()
       ]);
+      const mlUsedBy = new Map();
+      for (const p of earlierSlips) {
+        // Older payslips (before this rule) have no mlPaid — their paid leave days count instead
+        const used = p.attendance?.mlPaid ?? p.attendance?.paidLeave ?? 0;
+        mlUsedBy.set(p.email, (mlUsedBy.get(p.email) || 0) + (Number(used) || 0));
+      }
       const sheetBy = new Map((sheet?.columns || []).filter((c) => c.email).map((c) => [c.email, c]));
       // The app's login register is only needed for people not in the uploaded sheet
       const fromApp = employees.filter((e) => !sheetBy.has(e.email));
@@ -501,7 +540,7 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
       for (const emp of employees) {
         const ex = exBy.get(emp.email);
         if (ex && ex.status !== 'draft') { locked += 1; continue; }
-        const data = buildSlip({ emp, structure: sBy.get(emp.email), month, ctx, dates, settings, now, existing: ex, by: v, sheet, sheetCol: sheetBy.get(emp.email) || null });
+        const data = buildSlip({ emp, structure: sBy.get(emp.email), month, ctx, dates, settings, now, existing: ex, by: v, sheet, sheetCol: sheetBy.get(emp.email) || null, mlUsedBefore: mlUsedBy.get(emp.email) || 0 });
         if (ex) {
           ops.push({ updateOne: { filter: { _id: ex._id, status: 'draft' }, update: { $set: data, $push: { history: { $each: [{ by: v.name, byEmail: v.email, at, action: 'recalculated' }], $slice: -60 } } } } });
           updated += 1;

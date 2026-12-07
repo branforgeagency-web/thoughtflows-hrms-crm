@@ -21,4 +21,6 @@ const classFeedbackSchema = new mongoose.Schema(
 classFeedbackSchema.index({ trainerId: 1, createdAt: -1 });
 classFeedbackSchema.index({ studentId: 1, sessionId: 1 });
 
+classFeedbackSchema.index({ createdAt: -1 }); // Wise overview: latest feedback
+
 export default mongoose.models.ClassFeedback || mongoose.model('ClassFeedback', classFeedbackSchema);

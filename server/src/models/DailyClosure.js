@@ -84,6 +84,13 @@ const dailyClosureSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
+  // HR Executive EOD sheet: calls list, chatting data, demo / walk-in, production
+  // data by branch, fee collection, companies & colleges, placements, slot booking,
+  // other work (see HrEodSheet.jsx for the layout)
+  eodSheet: {
+    type: mongoose.Schema.Types.Mixed,
+    default: null
+  },
   // System-computed numbers at submit time and which ones the counsellor changed
   systemMetrics: {
     type: mongoose.Schema.Types.Mixed,

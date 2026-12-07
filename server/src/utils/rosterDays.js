@@ -1,0 +1,163 @@
+import TeamMember from '../models/TeamMember.js';
+
+// ---------------------------------------------------------------------------
+// Roster (Team Roster board / My Schedule) helpers shared by HR attendance, the
+// staff desk / payroll attendance and leave marking.
+//
+// A roster day is stored like the board builds it:
+//   { dayKey, dayName, dayNum, dateStr, fullDate, dayOfWeek, type, timing, isOff }
+// timing 'Week Off' = week off, 'On Leave' = leave (leaveType says which kind).
+// ---------------------------------------------------------------------------
+const DAY_KEYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+const escapeRx = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const exactName = (n) => new RegExp(`^\\s*${escapeRx(String(n).trim())}\\s*$`, 'i');
+export const rosterNameKey = (n) => String(n || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+export const isWeekOffType = (t) => /week\s*-?\s*off/i.test(String(t || ''));
+const OFF_RX = /week\s*off|on leave/i;
+
+const dayKeyOf = (fullDate) => DAY_KEYS[new Date(`${fullDate}T00:00:00Z`).getUTCDay()];
+
+// What a roster day entry means: 'Week Off' | 'On Leave' | 'work' ('' = no entry)
+const kindOf = (d) => {
+  if (!d) return '';
+  if (d.timing === 'On Leave') return 'On Leave';
+  if (d.timing === 'Week Off' || d.type === 'off' || d.isOff) return 'Week Off';
+  return 'work';
+};
+const weeklyFor = (sched, dayKey) => (Array.isArray(sched?.weeklySchedule) ? sched.weeklySchedule : [])
+  .find((w) => String(w?.dayKey || w?.day || w?.dayName || '').trim().slice(0, 3).toUpperCase() === dayKey);
+
+// The roster for one date — same reading as the roster board: the month-wise plan
+// for that date, then the weekly plan (by date, else weekday).
+// → { kind: 'Week Off' | 'On Leave' | 'work', explicit, leaveType }
+// explicit = false when nothing is set for that person/day (the board then shows its
+// default: Sunday week off).
+export function rosterDay(sched, fullDate) {
+  if (!sched || !isDate(fullDate)) return { kind: '', explicit: false, leaveType: '' };
+  const dayKey = dayKeyOf(fullDate);
+  const month = sched.monthlySchedule?.[fullDate.slice(0, 7)];
+  if (Array.isArray(month)) {
+    const hit = month.find((d) => d?.fullDate === fullDate);
+    const kind = kindOf(hit);
+    if (kind) return { kind, explicit: true, leaveType: hit.leaveType || '' };
+  }
+  if (Array.isArray(sched.weeklySchedule) && sched.weeklySchedule.length) {
+    const hit = sched.weeklySchedule.find((d) => d?.fullDate === fullDate) || weeklyFor(sched, dayKey);
+    const kind = kindOf(hit);
+    if (kind) return { kind, explicit: true, leaveType: hit.leaveType || '' };
+  }
+  return { kind: dayKey === 'SUN' ? 'Week Off' : 'work', explicit: false, leaveType: '' };
+}
+
+// Every roster record, merged per person (any department, newest edit first):
+// per month the newest non-empty month plan, and the newest non-empty weekly plan.
+// keyFn lets callers use their own name normalisation.
+export async function loadRosterSchedules(keyFn = rosterNameKey) {
+  const docs = await TeamMember.find({}).select('name weeklySchedule monthlySchedule updatedAt').sort({ updatedAt: -1 }).lean();
+  const out = new Map();
+  for (const d of docs) {
+    const key = keyFn(d.name);
+    if (!key) continue;
+    const cur = out.get(key) || { weeklySchedule: null, monthlySchedule: {} };
+    if (!cur.weeklySchedule && Array.isArray(d.weeklySchedule) && d.weeklySchedule.length) cur.weeklySchedule = d.weeklySchedule;
+    if (d.monthlySchedule && typeof d.monthlySchedule === 'object') {
+      for (const [mk, days] of Object.entries(d.monthlySchedule)) {
+        if (!cur.monthlySchedule[mk] && Array.isArray(days) && days.length) cur.monthlySchedule[mk] = days;
+      }
+    }
+    out.set(key, cur);
+  }
+  return out;
+}
+
+// ---- writing leave / week off onto the roster ----
+const defaultDay = (fullDate) => {
+  const d = new Date(`${fullDate}T00:00:00Z`);
+  const dayOfWeek = d.getUTCDay();
+  const dayKey = DAY_KEYS[dayOfWeek];
+  const off = dayKey === 'SUN';
+  return {
+    dayKey, dayName: DAY_NAMES[dayOfWeek], dayNum: d.getUTCDate(),
+    dateStr: `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`, fullDate, dayOfWeek,
+    type: off ? 'off' : 'work', timing: off ? 'Week Off' : (dayKey === 'FRI' || dayKey === 'SAT' ? '12–9' : '10–7'), isOff: off
+  };
+};
+// Normal working shift for that date: the weekly plan's shift for the weekday, else the default
+const workTiming = (doc, fullDate) => {
+  const base = defaultDay(fullDate);
+  const w = weeklyFor(doc, base.dayKey);
+  if (w && w.timing && !OFF_RX.test(w.timing) && w.type !== 'off' && !w.isOff) return w.timing;
+  return base.isOff ? '10–7' : base.timing;
+};
+// Whole month as the board builds it: weekly plan projected on the default month
+const monthDays = (doc, monthKey) => {
+  const [y, m] = monthKey.split('-').map(Number);
+  const days = [];
+  for (let d = 1; d <= new Date(Date.UTC(y, m, 0)).getUTCDate(); d++) {
+    const base = defaultDay(`${monthKey}-${String(d).padStart(2, '0')}`);
+    const w = weeklyFor(doc, base.dayKey);
+    if (w) {
+      const off = w.timing === 'Week Off' || w.timing === 'On Leave' || w.type === 'off' || Boolean(w.isOff);
+      days.push({ ...base, timing: w.timing || base.timing, type: off ? 'off' : 'work', isOff: off });
+    } else days.push(base);
+  }
+  return days;
+};
+// Set one day to `kind` ('Week Off' | 'On Leave' | null = back to work). Marking a
+// working day off remembers its shift (prevTiming) so clearing it gives that shift back.
+const applyKind = (cur, kind, leaveType, fallbackTiming) => {
+  const wasWork = cur && cur.timing && !OFF_RX.test(cur.timing) && cur.type !== 'off' && !cur.isOff;
+  const { prevTiming, leaveType: _lt, ...rest } = cur || {};
+  if (kind) {
+    return {
+      ...rest, timing: kind, type: 'off', isOff: true,
+      ...(kind === 'On Leave' && leaveType ? { leaveType: String(leaveType).slice(0, 60) } : {}),
+      ...(wasWork ? { prevTiming: cur.timing } : (prevTiming ? { prevTiming } : {}))
+    };
+  }
+  return { ...rest, timing: prevTiming || fallbackTiming, type: 'work', isOff: false };
+};
+
+// Put leave / week off on (or take it off) every roster record of this person for
+// each date from..to (max 62 days). Clearing only touches days that are off because
+// of leave / week off set here or on the board.
+export async function setRosterDays(name, from, to, kind, leaveType = '') {
+  if (!name || !isDate(from) || !isDate(to) || to < from) return 0;
+  const dates = [];
+  for (let d = new Date(`${from}T00:00:00Z`), i = 0; i < 62; d.setUTCDate(d.getUTCDate() + 1), i++) {
+    const k = d.toISOString().slice(0, 10);
+    if (k > to) break;
+    dates.push(k);
+  }
+  const docs = await TeamMember.find({ name: exactName(name) });
+  for (const doc of docs) {
+    const monthly = (doc.monthlySchedule && typeof doc.monthlySchedule === 'object') ? { ...doc.monthlySchedule } : {};
+    for (const fullDate of dates) {
+      const mk = fullDate.slice(0, 7);
+      const days = Array.isArray(monthly[mk]) && monthly[mk].length ? monthly[mk].map((x) => ({ ...x })) : monthDays(doc, mk);
+      const i = days.findIndex((x) => x?.fullDate === fullDate);
+      // Day missing from a saved month plan → that weekday's day from the weekly plan
+      const cur = i >= 0 ? days[i] : (monthDays(doc, mk).find((x) => x.fullDate === fullDate) || defaultDay(fullDate));
+      const next = applyKind(cur, kind, leaveType, workTiming(doc, fullDate));
+      if (i >= 0) days[i] = next; else days.push(next);
+      monthly[mk] = days.sort((a, b) => String(a.fullDate).localeCompare(String(b.fullDate)));
+    }
+    doc.monthlySchedule = monthly;
+    doc.markModified('monthlySchedule');
+    if (Array.isArray(doc.weeklySchedule)) {
+      doc.weeklySchedule = doc.weeklySchedule.map((w) => (w?.fullDate && dates.includes(w.fullDate)
+        ? applyKind(w, kind, leaveType, workTiming(doc, w.fullDate))
+        : w));
+      doc.markModified('weeklySchedule');
+    }
+    await doc.save();
+  }
+  return docs.length;
+}
+
+// Roster kind for a leave type: Week Off, or On Leave for every other leave
+export const rosterKindForLeave = (leaveType) => (isWeekOffType(leaveType) ? 'Week Off' : 'On Leave');

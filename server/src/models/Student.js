@@ -545,4 +545,9 @@ studentSchema.index({ admissionDate: -1 });
 studentSchema.index({ feeStatus: 1 });
 studentSchema.index({ pendingBalance: 1 });
 
+// Scoreboard / Toppers match students by this month's fee receipts ($or with
+// registeredAt / createdAt) — without these the whole $or falls back to a full scan
+studentSchema.index({ 'receipts.date': 1 });
+studentSchema.index({ 'receipts.at': 1 });
+
 export default mongoose.models.Student || mongoose.model('Student', studentSchema);

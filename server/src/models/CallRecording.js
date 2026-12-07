@@ -134,4 +134,8 @@ callRecordingSchema.index({ leadId: 1, createdAt: -1 });
 callRecordingSchema.index({ 'ai.status': 1, createdAt: -1 });
 callRecordingSchema.index({ 'ai.category': 1, createdAt: -1 });
 
+// Telephony webhooks look up the recording by callSid on every call event
+callRecordingSchema.index({ callSid: 1 });
+callRecordingSchema.index({ originalFileName: 1, counselorName: 1 });
+
 export default mongoose.models.CallRecording || mongoose.model('CallRecording', callRecordingSchema);

@@ -60,9 +60,13 @@ const leaveDateRangeText = (leave) => {
 export const leaveKind = (leaveType = '') => {
   const t = String(leaveType || '').toLowerCase();
   if (/week\s*-?\s*off/.test(t)) return { label: 'Week Off', cls: 'bg-sky-100 text-sky-800' };
-  if (/sick|\bsl\b|medical/.test(t)) return { label: 'Sick Leave', cls: 'bg-rose-100 text-rose-800' };
-  if (/casual|\bcl\b/.test(t)) return { label: 'Casual Leave', cls: 'bg-violet-100 text-violet-800' };
-  if (/earned|\bel\b|privilege/.test(t)) return { label: 'Earned Leave', cls: 'bg-indigo-100 text-indigo-800' };
+  if (/type not set/.test(t)) return { label: 'Leave · type not set', cls: 'bg-amber-100 text-amber-800' };
+  // Leave structure: Medical Leave (ML) is paid; every other leave is LOP
+  if (/medical|\bml\b/.test(t)) return { label: /half/.test(t) ? 'Half Day ML' : 'Medical Leave (ML)', cls: 'bg-rose-100 text-rose-800' };
+  if (/half/.test(t)) return { label: 'Half Day Leave (LOP)', cls: 'bg-red-100 text-red-800' };
+  if (/sick|\bsl\b/.test(t)) return { label: 'Sick Leave (LOP)', cls: 'bg-red-100 text-red-800' };
+  if (/casual|\bcl\b/.test(t)) return { label: 'Casual Leave (LOP)', cls: 'bg-red-100 text-red-800' };
+  if (/earned|\bel\b|privilege/.test(t)) return { label: 'Earned Leave (LOP)', cls: 'bg-red-100 text-red-800' };
   if (/half/.test(t)) return { label: 'Half Day Leave', cls: 'bg-amber-100 text-amber-800' };
   if (/emergency/.test(t)) return { label: 'Emergency Leave', cls: 'bg-orange-100 text-orange-800' };
   if (/comp/.test(t)) return { label: 'Comp Off', cls: 'bg-teal-100 text-teal-800' };
@@ -75,6 +79,9 @@ const statusBadge = (sessionStatus, leaveType = '') => {
   if (sessionStatus === 'On Leave') {
     const k = leaveKind(leaveType);
     return <span title={leaveType || 'On Leave'} className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${k.cls}`}>{k.label}</span>;
+  }
+  if (sessionStatus === 'Week Off') {
+    return <span title="Week off in the roster" className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-sky-100 text-sky-800">Week Off</span>;
   }
   if (sessionStatus === 'In Progress') {
     return <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">Logged in</span>;
@@ -109,7 +116,8 @@ export default function HrAttendanceLeavesSection({
   scopeLabel = '',
   branch = '',
   canDecideLeaves = false,
-  canRelieve = false
+  canRelieve = false,
+  teamView = false // any HR's view-only "who is working / on leave" list (all branches)
 }) {
   const today = localDateKey();
   const [range, setRange] = useState('today'); // 'today' | '7' | '30' | 'date'
@@ -133,13 +141,14 @@ export default function HrAttendanceLeavesSection({
       : range === 'date'
         ? { from: pickDate, to: pickDate }
         : { from: daysAgoKey(Number(range) - 1), to: today };
+    if (teamView) base.view = 'team';
     if (scopeKind === 'branch' && branch) {
       base.branch = branch;
     } else if (branchFilter && branchFilter !== 'all') {
       base.branch = branchFilter;
     }
     return base;
-  }, [range, pickDate, today, scopeKind, branch, branchFilter]);
+  }, [range, pickDate, today, scopeKind, branch, branchFilter, teamView]);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -223,7 +232,7 @@ export default function HrAttendanceLeavesSection({
       from: row?.leaveInfo?.leaveFrom || defaultDate,
       to: row?.leaveInfo?.leaveTo || row?.leaveInfo?.leaveFrom || defaultDate,
       // Old "Marked On Leave" entries (option removed) open as Casual Leave
-      leaveType: (row?.leaveInfo?.leaveType && !/marked on leave/i.test(row.leaveInfo.leaveType)) ? row.leaveInfo.leaveType : 'Casual Leave (CL)',
+      leaveType: (row?.leaveInfo?.leaveType && !/marked on leave|type not set/i.test(row.leaveInfo.leaveType)) ? row.leaveInfo.leaveType : 'Medical Leave (ML)',
       reason: row?.leaveInfo?.description || ''
     });
   };
@@ -280,7 +289,7 @@ export default function HrAttendanceLeavesSection({
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-lg font-black text-slate-900">HR Attendance & Leave Details</h2>
+              <h2 className="text-lg font-black text-slate-900">{teamView ? 'Team Attendance' : 'HR Attendance & Leave Details'}</h2>
               {scopeLabel ? (
                 <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
                   {scopeLabel}
@@ -288,7 +297,9 @@ export default function HrAttendanceLeavesSection({
               ) : null}
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Live HR login time, logout time, working hours, and leave requests synced automatically.
+              {teamView
+                ? 'Who is working, on leave or on week off across all branches — view only.'
+                : 'Live HR login time, logout time, working hours, and leave requests synced automatically.'}
             </p>
           </div>
 
@@ -376,6 +387,11 @@ export default function HrAttendanceLeavesSection({
             {leaveBreakdown.length > 0 && (
               <div className="text-[10px] font-semibold text-violet-700 mt-0.5 leading-tight">
                 {leaveBreakdown.map(([label, n]) => `${n} ${label}`).join(' · ')}
+              </div>
+            )}
+            {(summary.weekOffToday ?? 0) > 0 && (
+              <div className="text-[10px] font-semibold text-sky-700 mt-0.5 leading-tight">
+                + {summary.weekOffToday} on Week Off (roster)
               </div>
             )}
           </div>
@@ -815,13 +831,18 @@ export default function HrAttendanceLeavesSection({
                     onChange={(e) => setLeaveModal((prev) => ({ ...prev, leaveType: e.target.value }))}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 font-semibold text-slate-800 bg-white"
                   >
+                    {/* Leave structure: Week Off (4–5 a month) and Medical Leave (12 a year) are
+                        paid; any other leave is Loss of Pay */}
                     <option value="Week Off">Week Off</option>
-                    <option value="Casual Leave (CL)">Casual Leave (CL)</option>
-                    <option value="Sick Leave (SL)">Sick Leave (SL)</option>
-                    <option value="Earned Leave (EL)">Earned Leave (EL)</option>
-                    <option value="Half Day Leave">Half Day Leave</option>
-                    <option value="Emergency Leave">Emergency Leave</option>
+                    <option value="Medical Leave (ML)">Medical Leave (ML) — paid, 12 a year</option>
+                    <option value="Half Day Medical Leave (ML)">Half Day Medical Leave (ML) — paid</option>
+                    <option value="Loss of Pay (LOP)">Loss of Pay (LOP) — casual / any other leave</option>
+                    <option value="Half Day Leave (LOP)">Half Day Leave (LOP)</option>
+                    {leaveModal.leaveType && !['Week Off', 'Medical Leave (ML)', 'Half Day Medical Leave (ML)', 'Loss of Pay (LOP)', 'Half Day Leave (LOP)'].includes(leaveModal.leaveType) && (
+                      <option value={leaveModal.leaveType}>{leaveModal.leaveType} (old type — counted as LOP)</option>
+                    )}
                   </select>
+                  <p className="mt-1 text-[11px] font-semibold text-slate-500">Only Week Off and Medical Leave are paid. Casual or any other leave is LOP.</p>
                 </div>
               )}
 

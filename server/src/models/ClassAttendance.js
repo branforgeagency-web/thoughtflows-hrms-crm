@@ -16,4 +16,8 @@ const classAttendanceSchema = new mongoose.Schema(
 
 classAttendanceSchema.index({ trainerId: 1, batch: 1, date: 1 }, { unique: true });
 
+// Batch attendance history and the Wise overview (latest days first)
+classAttendanceSchema.index({ batch: 1, date: -1 });
+classAttendanceSchema.index({ date: -1 });
+
 export default mongoose.models.ClassAttendance || mongoose.model('ClassAttendance', classAttendanceSchema);

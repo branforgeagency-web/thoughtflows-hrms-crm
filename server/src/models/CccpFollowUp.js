@@ -21,4 +21,6 @@ const cccpFollowUpSchema = new mongoose.Schema({
   timestamps: true
 });
 
+cccpFollowUpSchema.index({ status: 1, date: 1 }); // CCCP follow-ups due today
+
 export default mongoose.models.CccpFollowUp || mongoose.model('CccpFollowUp', cccpFollowUpSchema);
