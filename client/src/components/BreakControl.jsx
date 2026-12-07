@@ -1,4 +1,5 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Coffee, UtensilsCrossed, User, X, AlertTriangle, PlayCircle } from 'lucide-react';
 import { getMyAttendance, myBreakAction, onDataUpdate } from '../services/api';
 
@@ -114,8 +115,8 @@ const BreakControl = forwardRef(function BreakControl({ branch, idleClassName = 
           : <span className="text-[10px] opacity-80 hidden sm:inline">({leftMins}m left)</span>}
       </button>
 
-      {/* Pick the kind of break */}
-      {picker && !onBreak && (
+      {/* Pick the kind of break (portaled to body so backdrop-blur headers never trap fixed positioning) */}
+      {picker && !onBreak && typeof document !== 'undefined' && createPortal(
         <div className="fixed inset-0 z-[300] bg-black/50 flex items-center justify-center p-4" onClick={() => !busy && setPicker(false)}>
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md text-slate-900" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
@@ -141,11 +142,12 @@ const BreakControl = forwardRef(function BreakControl({ branch, idleClassName = 
               {err && <div className="p-2.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-semibold">{err}</div>}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* On break: the dashboard is covered until they come back */}
-      {onBreak && (
+      {onBreak && typeof document !== 'undefined' && createPortal(
         <div className="fixed inset-0 z-[300] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
           <div className={`w-full max-w-md rounded-3xl shadow-2xl p-7 text-center ${overtime ? 'bg-rose-50' : 'bg-white'} text-slate-900`}>
             <div className={`mx-auto w-16 h-16 rounded-2xl flex items-center justify-center ${overtime ? 'bg-rose-600 text-white animate-pulse' : 'bg-amber-100 text-amber-700'}`}>
@@ -167,7 +169,8 @@ const BreakControl = forwardRef(function BreakControl({ branch, idleClassName = 
             <div className="mt-3 text-[11px] text-slate-500">Breaks today: {Math.round(usedSecs / 60)} of {DAILY_BREAK_MINS} min</div>
             {err && <div className="mt-3 p-2.5 rounded-lg bg-rose-100 text-rose-700 text-xs font-semibold">{err}</div>}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
     </>
