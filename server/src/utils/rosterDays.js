@@ -43,14 +43,14 @@ export function rosterDay(sched, fullDate) {
   if (Array.isArray(month)) {
     const hit = month.find((d) => d?.fullDate === fullDate);
     const kind = kindOf(hit);
-    if (kind) return { kind, explicit: true, leaveType: hit.leaveType || '' };
+    if (kind) return { kind, explicit: true, leaveType: hit.leaveType || '', timing: hit.timing || '' };
   }
   if (Array.isArray(sched.weeklySchedule) && sched.weeklySchedule.length) {
     const hit = sched.weeklySchedule.find((d) => d?.fullDate === fullDate) || weeklyFor(sched, dayKey);
     const kind = kindOf(hit);
-    if (kind) return { kind, explicit: true, leaveType: hit.leaveType || '' };
+    if (kind) return { kind, explicit: true, leaveType: hit.leaveType || '', timing: hit.timing || '' };
   }
-  return { kind: dayKey === 'SUN' ? 'Week Off' : 'work', explicit: false, leaveType: '' };
+  return { kind: dayKey === 'SUN' ? 'Week Off' : 'work', explicit: false, leaveType: '', timing: '' };
 }
 
 // Every roster record, merged per person (any department, newest edit first):
@@ -83,7 +83,7 @@ const defaultDay = (fullDate) => {
   return {
     dayKey, dayName: DAY_NAMES[dayOfWeek], dayNum: d.getUTCDate(),
     dateStr: `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`, fullDate, dayOfWeek,
-    type: off ? 'off' : 'work', timing: off ? 'Week Off' : (dayKey === 'FRI' || dayKey === 'SAT' ? '12–9' : '10–7'), isOff: off
+    type: off ? 'off' : 'work', timing: off ? 'Week Off' : '10–7', isOff: off
   };
 };
 // Normal working shift for that date: the weekly plan's shift for the weekday, else the default
@@ -112,6 +112,9 @@ const monthDays = (doc, monthKey) => {
 const applyKind = (cur, kind, leaveType, fallbackTiming) => {
   const wasWork = cur && cur.timing && !OFF_RX.test(cur.timing) && cur.type !== 'off' && !cur.isOff;
   const { prevTiming, leaveType: _lt, ...rest } = cur || {};
+  // Clearing: only a day that is off because of leave (or a week off that leave / the
+  // attendance desk set, which remembers the shift) goes back to work
+  if (!kind && !(cur?.timing === 'On Leave' || (prevTiming && (cur?.isOff || cur?.type === 'off' || cur?.timing === 'Week Off')))) return cur;
   if (kind) {
     return {
       ...rest, timing: kind, type: 'off', isOff: true,
@@ -161,3 +164,16 @@ export async function setRosterDays(name, from, to, kind, leaveType = '') {
 
 // Roster kind for a leave type: Week Off, or On Leave for every other leave
 export const rosterKindForLeave = (leaveType) => (isWeekOffType(leaveType) ? 'Week Off' : 'On Leave');
+
+// Start of a roster shift in minutes from midnight: '8–5' → 480, '8:30–5:30' → 510,
+// '9:30–6:30' → 570, '10–7' → 600. Shifts start in the morning (before noon); a start
+// hour below 7 is read as PM (e.g. an old '1–10'). null when the timing is not a shift.
+export function shiftStartMin(timing) {
+  const m = String(timing || '').trim().match(/^(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?\s*[–-]/i);
+  if (!m) return null;
+  let h = Number(m[1]);
+  const min = Number(m[2] || 0);
+  if (/pm/i.test(m[3] || '') && h < 12) h += 12;
+  else if (!m[3] && h < 7) h += 12;
+  return h * 60 + min;
+}

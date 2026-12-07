@@ -23,9 +23,7 @@ export function getCurrentWeekScheduleDays() {
 
     let timing = '10–7';
     let type = 'work';
-    if (dayKey === 'FRI' || dayKey === 'SAT') {
-      timing = '12–9';
-    } else if (dayKey === 'SUN') {
+    if (dayKey === 'SUN') {
       timing = 'Week Off';
       type = 'off';
     }
@@ -93,8 +91,6 @@ export function getMonthDays(year, monthIndex) {
     if (dayKey === 'SUN') {
       timing = 'Week Off';
       type = 'off';
-    } else if (dayKey === 'FRI' || dayKey === 'SAT') {
-      timing = '12–9';
     }
 
     days.push({
@@ -131,3 +127,12 @@ export function getMonthWeeks(year, monthIndex) {
   }
   return weeks;
 }
+
+// Employee shift timings used on every roster (HR & trainers)
+export const SHIFT_OPTIONS = [
+  { val: '8–5', label: '08:00 AM – 05:00 PM' },
+  { val: '8:30–5:30', label: '08:30 AM – 05:30 PM' },
+  { val: '9–6', label: '09:00 AM – 06:00 PM' },
+  { val: '9:30–6:30', label: '09:30 AM – 06:30 PM' },
+  { val: '10–7', label: '10:00 AM – 07:00 PM' }
+];

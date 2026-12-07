@@ -20,7 +20,7 @@ import {
   Grid
 } from 'lucide-react';
 import { getTeamRoster, setTeamMemberShift, onDataUpdate, getTrainerSettings, getLeaderLeaves } from '../services/api';
-import { getCurrentWeekScheduleDays, localDateKey, getMonthDays, getMonthWeeks } from '../utils/dateUtils';
+import { getCurrentWeekScheduleDays, localDateKey, getMonthDays, getMonthWeeks, SHIFT_OPTIONS } from '../utils/dateUtils';
 
 // "1 Dec" for a roster day — from the day number or the YYYY-MM-DD date (saved
 // rosters only carry fullDate)
@@ -1045,7 +1045,7 @@ export default function TeamRosterBoard({
                             <div className="text-[10px] font-mono mt-0.5">
                               {isOff ? (
                                 item.timing === 'On Leave'
-                                  ? <span className="text-violet-700 font-bold">🩺 On Leave{item.leaveType ? ` · ${item.leaveType}` : ''}</span>
+                                  ? <span className="text-red-700 font-bold">🩺 {/medical|\bml\b/i.test(item.leaveType || '') ? 'Medical Leave' : 'Leave'}</span>
                                   : <span className="text-rose-700 font-bold">🏝️ Week Off</span>
                               ) : (
                                 <span className="text-emerald-700 font-bold">💼 {item.timing}</span>
@@ -1055,7 +1055,7 @@ export default function TeamRosterBoard({
 
                           {!readOnly ? (
                             <div className="flex items-center gap-1">
-                              {['10–7', '9–6', '12–9'].map((sh) => (
+                              {SHIFT_OPTIONS.map((o) => o.val).map((sh) => (
                                 <button
                                   key={sh}
                                   type="button"
@@ -1135,7 +1135,7 @@ export default function TeamRosterBoard({
                             <div className="text-[11px] font-mono mt-0.5">
                               {isOff ? (
                                 item.timing === 'On Leave'
-                                  ? <span className="text-violet-700 font-bold">🩺 On Leave{item.leaveType ? ` · ${item.leaveType}` : ''}</span>
+                                  ? <span className="text-red-700 font-bold">🩺 {/medical|\bml\b/i.test(item.leaveType || '') ? 'Medical Leave' : 'Leave'}</span>
                                   : <span className="text-rose-700 font-bold">🏝️ Week Off</span>
                               ) : (
                                 <span className="text-emerald-700 font-bold">💼 Work Day ({item.timing})</span>
@@ -1145,7 +1145,7 @@ export default function TeamRosterBoard({
 
                           {!readOnly ? (
                             <div className="flex items-center gap-1 flex-wrap">
-                              {['10–7', '9–6', '12–9'].map((sh) => (
+                              {SHIFT_OPTIONS.map((o) => o.val).map((sh) => (
                                 <button
                                   key={sh}
                                   type="button"
@@ -1175,7 +1175,7 @@ export default function TeamRosterBoard({
                             <span className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold ${
                               isOff ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800'
                             }`}>
-                              {item.timing === 'On Leave' ? `On Leave${item.leaveType ? ` · ${item.leaveType}` : ''}` : isOff ? 'Week Off' : item.timing}
+                              {item.timing === 'On Leave' ? (/medical|\bml\b/i.test(item.leaveType || '') ? 'Medical Leave' : 'Leave') : isOff ? 'Week Off' : item.timing}
                             </span>
                           )}
                         </div>
@@ -1201,11 +1201,7 @@ export default function TeamRosterBoard({
                   <div className="space-y-1.5">
                     <label className="text-[11px] font-bold text-slate-700">1. Select Standard Work Shift:</label>
                     <div className="flex items-center gap-2 flex-wrap">
-                      {[
-                        { val: '10–7', label: '10:00 AM – 07:00 PM (General)' },
-                        { val: '9–6', label: '09:00 AM – 06:00 PM (Morning)' },
-                        { val: '12–9', label: '12:00 PM – 09:00 PM (Evening)' }
-                      ].map(s => (
+                      {SHIFT_OPTIONS.map(s => (
                         <button
                           key={s.val}
                           type="button"

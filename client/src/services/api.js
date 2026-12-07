@@ -2377,6 +2377,25 @@ export const getTrainerLeaveRequests = async () => {
   return res.data;
 };
 
+// HR: batch, trainer and class attendance of their admitted students ({ studentId: status })
+export const getStudentsClassStatus = async (studentIds = []) => {
+  if (!studentIds.length) return {};
+  const res = await api.post('/hr/students/class-status', { studentIds });
+  return res.data || {};
+};
+
+// Trainer attendance & leave — same desk as HR attendance (Head / Manager / TL / trainers' team view)
+export const getTrainerTeamAttendance = async (params = {}) => {
+  const res = await api.get('/trainer/team-attendance', { params });
+  return res.data;
+};
+export const updateTrainerStaffLeave = async (payload) => {
+  const res = await api.post('/trainer/staff-leave', payload);
+  notifyDataUpdate('attendance');
+  notifyDataUpdate('team');
+  return res.data;
+};
+
 export const decideTrainerLeave = async (trainerId, leaveId, action, note = '') => {
   const res = await api.patch(`/trainer/settings/${encodeURIComponent(trainerId)}/leaves/${leaveId}/decision`, { action, note });
   notifyDataUpdate('trainers');

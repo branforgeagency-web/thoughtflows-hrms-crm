@@ -516,7 +516,6 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
                   <th className="py-3 px-4">DURATION</th>
                   <th className="py-3 px-4">OUTCOME / TYPE</th>
                   <th className="py-3 px-4">AI REVIEW</th>
-                  <th className="py-3 px-4">AUDIT</th>
                   <th className="py-3 px-4 min-w-[280px]">AUDIO RECORDING (PLAY)</th>
                   <th className="py-3 px-4 text-center">ACTIONS</th>
                 </tr>
@@ -528,6 +527,9 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
                     <td className="py-3.5 px-4">
                       <div className="font-extrabold text-slate-900 flex items-center gap-1.5 flex-wrap">
                         <span>{rec.leadName}</span>
+                        {rec.leadNameSource === 'ai' && (
+                          <span title="Name / number picked up from the call by AI" className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 whitespace-nowrap">✨ AI detected</span>
+                        )}
                         {rec.studentId && (
                           <span className="px-1.5 py-0.5 rounded bg-teal-50 text-[#0e6977] border border-teal-200 text-[10px] font-mono font-bold" title={`Student ID: ${rec.studentId}`}>
                             {rec.studentId}
@@ -605,15 +607,6 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
                       />
                     </td>
 
-                    {/* Manual audit */}
-                    <td className="py-3.5 px-4 whitespace-nowrap">
-                      <AuditBadge
-                        audit={rec.audit}
-                        canAudit={isLeaderDesk && !sameName(rec.counselorName, currentUser?.name)}
-                        isOwner={sameName(rec.counselorName, currentUser?.name)}
-                        onOpen={() => setAuditRec(rec)}
-                      />
-                    </td>
 
                     {/* Audio Player (Inline) */}
                     <td className="py-3.5 px-4">

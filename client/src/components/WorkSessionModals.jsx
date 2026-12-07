@@ -25,7 +25,8 @@ export function StartWorkConfirmationModal({
   onConfirmStart,
   loading = false,
   userName = '',
-  branchName = ''
+  branchName = '',
+  departmentLabel = 'HR'
 }) {
   const [currentTime, setCurrentTime] = useState('');
   const [locData, setLocData] = useState({ loading: true, address: '', mapsUrl: '', success: false });
@@ -101,7 +102,7 @@ export function StartWorkConfirmationModal({
               &ldquo;Are you ready to start today&apos;s work?&rdquo;
             </p>
             <p className="text-xs text-slate-600 max-w-sm mx-auto leading-relaxed pt-1">
-              Clicking <strong>Start Work</strong> will officially record your work login timestamp in the HR attendance system and initiate your daily working hours timer.
+              Clicking <strong>Start Work</strong> will officially record your work login timestamp in the {departmentLabel} attendance system and initiate your daily working hours timer.
             </p>
           </div>
 
@@ -112,10 +113,10 @@ export function StartWorkConfirmationModal({
                 Staff Name
               </div>
               <div className="font-extrabold text-slate-800 mt-0.5 truncate">
-                {userName || 'HR Staff'}
+                {userName || `${departmentLabel} Staff`}
               </div>
               <div className="text-[10.5px] text-slate-500 truncate mt-0.5">
-                {branchName || 'HR Department'}
+                {branchName || `${departmentLabel} Department`}
               </div>
             </div>
 
@@ -215,7 +216,8 @@ export function CloseWorkConfirmationModal({
   eodSummary = '',
   onEodSummaryChange = null,
   onOpenEodTab = null,
-  onSignOutOnly = null
+  onSignOutOnly = null,
+  showEodSection = true
 }) {
   const [closeTime, setCloseTime] = useState('');
   const [localSummary, setLocalSummary] = useState(eodSummary || '');
@@ -357,6 +359,7 @@ export function CloseWorkConfirmationModal({
           </div>
 
           {/* EOD Report Status Notice & Optional Summary Field */}
+          {showEodSection && (
           <div className="space-y-2">
             {closureSubmitted ? (
               <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200/80 rounded-xl p-3 text-xs text-emerald-900 font-semibold">
@@ -401,6 +404,7 @@ export function CloseWorkConfirmationModal({
               </div>
             )}
           </div>
+          )}
 
           <p className="text-[11px] text-slate-400 italic text-center">
             Clicking Cancel keeps your work session active and does not record the logout time.

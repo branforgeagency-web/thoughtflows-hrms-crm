@@ -262,6 +262,8 @@ const COMMON_RULES = `Rules:
 - wentWell: 1-4 short points the staff member did well.
 - improve: 1-5 specific, practical tips for THIS staff member based on THIS call (what to say or do differently next time). Quote short phrases from the call where useful.
 - mistakes: codes only from the scorecard's allowed list, only if they really happened.
+- candidate.name: the candidate / student's name exactly as said or used in the call (e.g. "Priya", "Rahul Kumar"), "" if their name is never said. Never put the HR's name here.
+- candidate.phone: a mobile number said for the candidate in the call (digits only), "" if none.
 - candidate.interest: hot / warm / cold / unknown, with the meaning given for this call type.
 - candidate.objections: codes only from: ${Object.keys(SHARED_OBJECTIONS).join(', ')}.
 - outcome.result: one result code from the scorecard's list that best describes how the call ended.
@@ -315,6 +317,8 @@ export function buildSchema(category) {
       candidate: {
         type: 'OBJECT',
         properties: {
+          name: { type: 'STRING' },
+          phone: { type: 'STRING' },
           interest: { type: 'STRING', enum: ['hot', 'warm', 'cold', 'unknown'] },
           objections: { type: 'ARRAY', items: { type: 'STRING', enum: Object.keys(SHARED_OBJECTIONS) } },
           notes: { type: 'STRING' }
@@ -369,6 +373,8 @@ export function cleanResult(raw, chosen) {
     improve: strList(raw.improve, 5),
     mistakes: strList(raw.mistakes, 14).filter((m) => cat.mistakes[m]),
     candidate: {
+      name: String(raw.candidate?.name || '').replace(/[^\p{L}\s.'-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 80),
+      phone: (() => { const d = String(raw.candidate?.phone || '').replace(/\D/g, ''); return d.length >= 10 ? d.slice(-10) : ''; })(),
       interest: ['hot', 'warm', 'cold', 'unknown'].includes(raw.candidate?.interest) ? raw.candidate.interest : 'unknown',
       objections: strList(raw.candidate?.objections, 10).filter((o) => SHARED_OBJECTIONS[o]),
       notes: String(raw.candidate?.notes || '').slice(0, 600)

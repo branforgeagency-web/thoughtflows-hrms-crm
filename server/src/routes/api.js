@@ -9724,7 +9724,7 @@ router.post('/trainer/settings/:id/leaves', async (req, res) => {
   try {
     const { id } = req.params;
     if (!canEditTrainer(req, id)) return res.status(403).json({ error: 'You can only change your own leave.' });
-    const { from, to = '', reason = '' } = req.body || {};
+    const { from, to = '', reason = '', leaveType = '' } = req.body || {};
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(from || ''))) return res.status(400).json({ error: 'Pick a start date' });
     const end = to && /^\d{4}-\d{2}-\d{2}$/.test(to) ? to : from;
     if (end < from) return res.status(400).json({ error: 'End date is before start date' });
@@ -9735,13 +9735,14 @@ router.post('/trainer/settings/:id/leaves', async (req, res) => {
       .select('candidateName preferredDate timeSlot bookedBy');
     const decidedByLeader = !(req.user?.trainerId && req.user.trainerId === id) && isTrainerLeaveApprover(req);
     trainer.leaves.push({
-      from, to: end, reason: String(reason).slice(0, 200),
+      from, to: end, reason: String(reason).slice(0, 200), leaveType: String(leaveType || '').slice(0, 60),
       status: decidedByLeader ? 'approved' : 'pending',
       decidedBy: decidedByLeader ? (req.user?.name || '') : '',
       decidedAt: decidedByLeader ? new Date() : undefined
     });
     await trainer.save();
     if (!decidedByLeader) await notifyTrainerLeaveApprovers(trainer, { from, to: end, reason });
+    else await setRosterDays(trainer.trainerName, from, end, rosterKindForLeave(leaveType || 'Leave'), leaveType || 'Leave').catch(() => {});
     for (const d of clashes) {
       await pushNotification({
         audience: 'hr', recipientName: d.bookedBy || '', type: 'demo',
@@ -9825,6 +9826,10 @@ router.patch('/trainer/settings/:id/leaves/:leaveId/decision', async (req, res) 
     leave.decidedAt = action === 'pending' ? undefined : new Date();
     leave.decisionNote = String(note).slice(0, 200);
     await trainer.save();
+    // Approved → on the trainer's roster (Week Off / On Leave); rejected → taken off again
+    await setRosterDays(trainer.trainerName, leave.from, leave.to || leave.from,
+      action === 'approved' ? rosterKindForLeave(leave.leaveType || 'Leave') : null, leave.leaveType || 'Leave')
+      .catch((e) => console.warn('[roster] trainer leave decision:', e.message));
     if (action !== 'pending') {
       await pushNotification({
         audience: 'trainer', recipientName: trainer.trainerName, type: 'approval',
@@ -10182,38 +10187,87 @@ async function createDemoRecord(rawData = {}, req = {}) {
     const newDemo = new Demo(enrichedPayload);
     await newDemo.save();
 
-    // Notify Trainer Head & Trainer Managers to assign — with who is free (or that nobody is)
+    // Notify the assigned trainer (if booked for a specific trainer) and ONLY
+    // the zonal Trainer Head(s) & Trainer Manager(s) — never broadcast to all trainers.
     const freeText = explicitTrainerId
       ? ''
       : freeTrainers.length
         ? ` Free ${language} trainers: ${freeTrainers.slice(0, 6).map((t) => `${t.trainerName}${t.branchName ? ` (${t.branchName})` : ''}`).join(', ')}${freeTrainers.length > 6 ? ` +${freeTrainers.length - 6} more` : ''}.${suggested ? ` HR prefers ${suggested.trainerName}.` : ''}`
         : ` ⚠ No ${language} trainer is free at this time — please arrange a trainer or reschedule.`;
-    await pushNotification({
-      audience: 'training',
-      type: !explicitTrainerId && !freeTrainers.length ? 'demo_no_trainer_available' : 'demo_assignment_pending',
-      title: `${!explicitTrainerId && !freeTrainers.length ? '⚠ No trainer free — ' : 'New Demo to Assign: '}${newDemo.candidateName}`,
-      message: `${course} · ${language} · ${newDemo.branch || newDemo.location} · ${preferredDate} ${demoSlot}. Booked by ${bookedByName || 'HR'}.${freeText}`,
-      createdBy: bookedByName
-    });
 
-    await pushNotification({
-      audience: 'trainer',
-      recipientId: '',
-      recipientName: '',
-      type: 'demo_assignment_pending',
-      title: `New Demo to Assign: ${newDemo.candidateName}`,
-      message: `${course} · ${language} · ${newDemo.branch || newDemo.location} · ${preferredDate} ${demoSlot}. Awaiting trainer assignment by Trainer Head / Manager.`,
-      createdBy: bookedByName
-    });
-
-    // Demo Requests Outside Fixed Timings — no trainer is auto-notified here;
-    // the respective Head is flagged to coordinate and handle this manually.
-    if (newDemo.outsideFixedTiming) {
+    if (explicitTrainerId) {
       await pushNotification({
-        audience: 'hr', type: 'demo_outside_timing',
+        audience: 'trainer',
+        recipientId: explicitTrainerId,
+        recipientName: explicitTrainer,
+        type: 'demo',
+        title: `New demo booked: ${newDemo.candidateName}`,
+        message: `${course} · ${language} · ${newDemo.branch || newDemo.location} · ${preferredDate} ${demoSlot}. Booked by ${bookedByName || 'HR'}.`,
+        demoId: String(newDemo._id),
+        createdBy: bookedByName
+      });
+    }
+
+    // Booked for a specific trainer → only that trainer is told (above) and the HR who
+    // booked it sees it on their own desk. Leaders are told only when a trainer still
+    // has to be picked — and only the ones responsible for this demo's branch.
+    if (!explicitTrainerId) try {
+      const assignedTrainerDoc = null;
+      const leaderNames = new Set();
+      headsForDemo(newDemo).forEach((h) => h.name && leaderNames.add(h.name.trim()));
+      if (assignedTrainerDoc?.managerName) leaderNames.add(assignedTrainerDoc.managerName.trim());
+
+      const demoBranchNorm = String(newDemo.branch || newDemo.location || '').toLowerCase();
+      const dbLeaders = await User.find({
+        $or: [
+          { role: /department head of training|head of training|head of trainer|trainer head|training head|chief trainer|trainer\s*manager|training\s*manager/i },
+          { trainerRole: { $in: ['head', 'manager'] } }
+        ],
+        status: { $not: /inactive|disabled|suspended|relieved/i }
+      }).select('name branch').lean();
+
+      dbLeaders.forEach((u) => {
+        if (!u.name) return;
+        const ub = String(u.branch || '').toLowerCase().trim();
+        // Only leaders set up for this demo's branch (no more "no branch / All = every demo")
+        const matchesBranch = Boolean(ub && demoBranchNorm && (demoBranchNorm.includes(ub) || ub.includes(demoBranchNorm)));
+        if (matchesBranch) leaderNames.add(u.name.trim());
+      });
+
+      const leaderType = explicitTrainerId
+        ? 'demo'
+        : (!freeTrainers.length ? 'demo_no_trainer_available' : 'demo_assignment_pending');
+      const leaderTitle = explicitTrainerId
+        ? `New demo booked (${explicitTrainer}): ${newDemo.candidateName}`
+        : `${!freeTrainers.length ? '⚠ No trainer free — ' : 'New Demo to Assign: '}${newDemo.candidateName}`;
+      const leaderMessage = explicitTrainerId
+        ? `${course} · ${language} · ${newDemo.branch || newDemo.location} · ${preferredDate} ${demoSlot}. Trainer: ${explicitTrainer}. Booked by ${bookedByName || 'HR'}.`
+        : `${course} · ${language} · ${newDemo.branch || newDemo.location} · ${preferredDate} ${demoSlot}. Booked by ${bookedByName || 'HR'}.${freeText}`;
+
+      for (const recipientName of leaderNames) {
+        if (explicitTrainer && recipientName.toLowerCase() === explicitTrainer.toLowerCase()) continue;
+        await pushNotification({
+          audience: 'trainer',
+          recipientName,
+          type: leaderType,
+          title: leaderTitle,
+          message: leaderMessage,
+          demoId: String(newDemo._id),
+          createdBy: bookedByName
+        });
+      }
+    } catch (e) { console.warn('demo leader notify failed:', e.message); }
+
+    // Demo Requests Outside Fixed Timings — notify only the respective HR who booked it
+    if (newDemo.outsideFixedTiming && bookedByName) {
+      await pushNotification({
+        audience: 'hr',
+        recipientName: bookedByName,
+        type: 'demo_outside_timing',
         title: `⏰ Demo Outside Fixed Timings: ${newDemo.candidateName}`,
         message: `${newDemo.candidateName} requested a demo at ${newDemo.customTimeRequested || newDemo.timeSlot} on ${newDemo.preferredDate} (${newDemo.branch || newDemo.location}, ${newDemo.language}). No trainer was auto-notified — the respective Head should coordinate and handle this request.`,
-        createdBy: newDemo.bookedBy || ''
+        demoId: String(newDemo._id),
+        createdBy: bookedByName
       });
     }
 
@@ -10294,10 +10348,12 @@ async function notifyHrOfDemo(demo, what) {
     attended: 'completed the demo — candidate was present, lead moved to Demo Attended'
   };
   if (!labels[what]) return;
+  const hrRecipient = String(demo.bookedBy || demo.counselor || '').trim();
+  if (!hrRecipient || /^booking link/i.test(hrRecipient)) return;
   const already = await Notification.exists({ audience: 'hr', demoId: String(demo._id), title: `Demo ${what}: ${demo.candidateName}` }).catch(() => null);
   if (already) return;
   await pushNotification({
-    audience: 'hr', recipientName: demo.bookedBy || '', type: 'demo',
+    audience: 'hr', recipientName: hrRecipient, type: 'demo',
     title: `Demo ${what}: ${demo.candidateName}`,
     message: `${demo.trainer || 'Trainer'} ${labels[what]} (${demo.course} · ${demo.preferredDate} ${demo.timeSlot}).`,
     demoId: String(demo._id), createdBy: demo.trainer || ''
@@ -11398,6 +11454,264 @@ router.get('/trainer/staff-attendance', async (req, res) => {
     }));
   } catch (e) {
     res.status(500).json({ error: e.message });
+  }
+});
+
+// ---- HR → their admitted students' batch & class attendance ----
+// For each student the HR can see: batch, trainer, timing, classes held / attended
+// (trainer's class attendance), today's status and whether they are in a live class now.
+router.post('/hr/students/class-status', async (req, res) => {
+  try {
+    const ids = [...new Set((Array.isArray(req.body?.studentIds) ? req.body.studentIds : []).map(String).filter(Boolean))].slice(0, 300);
+    if (!ids.length) return res.json({});
+    const students = await Student.find({ studentId: { $in: ids } })
+      .select('studentId name batchName batchId trainerName trainerId batchTiming branch leadBranch location hrName counselorAssigned counselor counselorName allocatedTo spokenBy statusGroup').lean();
+    const bmBranch = isScopedBranchManager(req) ? branchShort(getBranchManagerBranch(req)).toLowerCase() : '';
+    const visible = students.filter((st) => ownsStudent(req, st)
+      || (bmBranch && [st.branch, st.leadBranch, st.location].some((b) => String(b || '').toLowerCase().includes(bmBranch))));
+    const batches = [...new Set(visible.map((st) => String(st.batchName || '').trim()).filter(Boolean))];
+    const today = todayStr();
+    const batchRx = batches.map((b) => new RegExp(`^\\s*${escapeRegex(b)}\\s*$`, 'i'));
+    const [att, live] = batches.length ? await Promise.all([
+      ClassAttendance.find({ batch: { $in: batchRx } }).select('batch date records').sort({ date: -1 }).lean(),
+      LiveClassSession.find({ isLive: true, batch: { $in: batchRx } }).select('batch joins startedAt').lean()
+    ]) : [[], []];
+    const attByBatch = new Map();
+    for (const a of att) {
+      const k = normName(a.batch);
+      if (!attByBatch.has(k)) attByBatch.set(k, []);
+      attByBatch.get(k).push(a);
+    }
+    const out = {};
+    for (const st of visible) {
+      const bk = normName(st.batchName);
+      const days = st.batchName ? (attByBatch.get(bk) || []) : [];
+      const keys = [st.studentId, String(st._id)].filter(Boolean);
+      const mark = (doc) => {
+        const rec = doc.records || {};
+        for (const k of keys) { const v = rec instanceof Map ? rec.get(k) : rec[k]; if (v) return v; }
+        return '';
+      };
+      let held = 0, attended = 0, absent = 0;
+      let last = null;
+      for (const doc of days) {
+        const m = mark(doc);
+        if (!m) continue; // class before the student joined the batch / not on the register
+        held += 1;
+        if (/present|late/i.test(m)) attended += 1; else absent += 1;
+        if (!last) last = { date: doc.date, status: m };
+      }
+      // Consecutive absences from the latest class backwards
+      let streakAbsent = 0;
+      for (const doc of days) { const m = mark(doc); if (!m) continue; if (/present|late/i.test(m)) break; streakAbsent += 1; }
+      const todayDoc = days.find((d) => d.date === today);
+      const liveSess = live.find((l) => normName(l.batch) === bk);
+      const inClassNow = Boolean(liveSess && (liveSess.joins || []).some((j) => j.studentId && keys.includes(String(j.studentId))));
+      out[st.studentId] = {
+        batchName: st.batchName || '', trainerName: st.trainerName || '', batchTiming: st.batchTiming || '',
+        classesHeld: held, classesAttended: attended, classesAbsent: absent,
+        attendancePct: held ? Math.round((attended / held) * 100) : null,
+        lastClass: last,
+        today: todayDoc ? (mark(todayDoc) || 'Not marked') : (liveSess ? (inClassNow ? 'In class now' : 'Class live — not joined') : 'No class'),
+        classLiveNow: Boolean(liveSess), inClassNow, absentStreak: streakAbsent
+      };
+    }
+    res.json(out);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ==========================================
+// TRAINER ATTENDANCE & LEAVE — same view as the HR attendance desk:
+// login / logout, week off and leave from the roster, leave types, and leave that
+// the Training Head / Manager / TL marks goes onto the trainer's roster.
+// Head → every trainer · Manager / TL → their own team · Trainer → ?view=team: all
+// trainers, view only (no login locations, no leave reasons).
+// ==========================================
+async function trainerScope(req) {
+  const u = req.user || {};
+  const all = await Trainer.find({ active: { $ne: false } })
+    .select('trainerId trainerName name email branchName teamLeadId teamLeadName managerId managerName role leaderAccount leaves').lean();
+  if (isStrictTrainingHead(req)) return { role: 'head', list: all };
+  const role = trainingLeaderRole(req);
+  const myName = String(u.name || '').trim();
+  const me = (t) => normName(t.trainerName) === normName(myName) || (u.trainerId && t.trainerId === u.trainerId);
+  if (role === 'tl' || role === 'manager') {
+    const field = role === 'tl' ? ['teamLeadName', 'teamLeadId'] : ['managerName', 'managerId'];
+    const sup = new Set(u.supervisedTrainers || []);
+    const team = all.filter((t) => me(t) || normName(t[field[0]]) === normName(myName) || (u.leaderId && t[field[1]] === u.leaderId) || sup.has(t.trainerId)
+      || (role === 'manager' && all.some((x) => normName(x.trainerName) === normName(t.teamLeadName) && normName(x.managerName) === normName(myName))));
+    return { role, list: team };
+  }
+  return { role: 'trainer', list: all.filter(me), all };
+}
+const canMarkTrainerLeave = (scope) => ['head', 'manager', 'tl'].includes(scope.role);
+
+router.get('/trainer/team-attendance', async (req, res) => {
+  try {
+    const today = todayStr();
+    const from = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.from || '')) ? req.query.from : today;
+    const to = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.to || '')) ? req.query.to : from;
+    const scope = await trainerScope(req);
+    const teamView = String(req.query.view || '') === 'team' && scope.role === 'trainer';
+    let list = teamView ? (scope.all || []) : scope.list;
+    const branchParam = String(req.query.branch || '').trim();
+    if (branchParam && branchParam !== 'all') {
+      const bk = branchShort(branchParam).toLowerCase();
+      list = list.filter((t) => branchShort(t.branchName || '').toLowerCase().includes(bk));
+    }
+    const rosterSchedules = await loadRosterSchedules(normName);
+    const byName = new Map(list.map((t) => [normName(t.trainerName), t]));
+    const names = [...byName.values()].map((t) => t.trainerName).filter(Boolean);
+    const attDocs = names.length
+      ? await Attendance.find({ date: { $gte: from, $lte: to }, employeeName: { $in: names.map(exactNameRx) } }).sort({ date: -1, employeeName: 1 }).limit(3000)
+      : [];
+
+    // Leave of these trainers (approved + pending) in the same shape as HR leave
+    const leaves = [];
+    for (const t of byName.values()) {
+      for (const l of t.leaves || []) {
+        if (!l.from || l.status === 'rejected') continue;
+        leaves.push({
+          _id: String(l._id), trainerId: t.trainerId, requestedBy: t.trainerName, branchName: t.branchName || '',
+          requesterRole: t.role || 'Trainer', leaveType: l.leaveType || 'Leave', leaveFrom: l.from, leaveTo: l.to || l.from,
+          description: l.reason || '', title: l.leaveType || 'Leave', status: l.status || 'approved',
+          decidedBy: l.decidedBy || '', decidedAt: l.decidedAt || null, createdAt: l.createdAt || null, source: 'trainer'
+        });
+      }
+    }
+    leaves.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+    const leaveFor = (name, date) => {
+      const k = normName(name);
+      const m = leaves.filter((l) => normName(l.requestedBy) === k && l.leaveFrom <= date && date <= l.leaveTo);
+      return m.find((l) => l.status === 'approved') || m.find((l) => l.status === 'pending') || null;
+    };
+    const rosterKind = (name, date) => {
+      const { kind } = rosterDay(rosterSchedules.get(normName(name)), date);
+      return kind === 'Week Off' || kind === 'On Leave' ? kind : '';
+    };
+    const typed = (info, name, date, rk) => {
+      if (info && !/^(leave|on leave|marked on leave)?$/i.test(String(info.leaveType || '').trim())) return info;
+      const leaveType = rk === 'Week Off' ? 'Week Off' : (info?.leaveType || 'Leave');
+      return info ? { ...info, leaveType } : { _id: `roster-${date}-${normName(name)}`, requestedBy: name, leaveType, leaveFrom: date, leaveTo: date, status: 'approved', source: 'roster' };
+    };
+
+    const attendance = [];
+    const seen = new Set();
+    for (const r of attDocs) {
+      const v = attendanceView(r);
+      const t = byName.get(normName(v.employeeName));
+      if (!t) continue;
+      seen.add(`${v.date}::${normName(v.employeeName)}`);
+      const leave = leaveFor(t.trainerName, v.date);
+      const rk = rosterKind(t.trainerName, v.date);
+      const notStarted = v.sessionStatus === 'Not Started';
+      const logoutMissing = v.date < today && !v.workEndTime && v.workStartTime;
+      const status = logoutMissing ? 'Logout missing'
+        : notStarted && (leave?.status === 'approved' || rk === 'On Leave') ? 'On Leave'
+          : notStarted && rk === 'Week Off' ? 'Week Off' : v.sessionStatus;
+      attendance.push({
+        ...v, staffRole: t.role || 'Trainer', branchName: t.branchName || v.branchName || '', sessionStatus: status,
+        calculatedWorkingMinutes: logoutMissing ? 0 : v.calculatedWorkingMinutes, durationText: logoutMissing ? '—' : v.durationText,
+        leaveInfo: status === 'On Leave' ? typed(leave, t.trainerName, v.date, rk) : leave
+      });
+    }
+    // One day: every trainer in view gets a row, logged in or not
+    if (from === to) {
+      for (const t of byName.values()) {
+        if (seen.has(`${from}::${normName(t.trainerName)}`)) continue;
+        const leave = leaveFor(t.trainerName, from);
+        const rk = rosterKind(t.trainerName, from);
+        const onLeave = leave?.status === 'approved' || rk === 'On Leave';
+        attendance.push({
+          _id: `roster-${from}-${normName(t.trainerName)}`, employeeName: t.trainerName, staffRole: t.role || 'Trainer',
+          branchName: t.branchName || '', userEmail: t.email || '', date: from, checkIn: '', checkOut: '',
+          workStartTime: null, workEndTime: null, loginTime: null, logoutTime: null, loginLocation: null, loginAddress: '',
+          logoutLocation: null, logoutAddress: '', breakMinutesTotal: 0, calculatedWorkingMinutes: 0, durationText: '—',
+          sessionStatus: onLeave ? 'On Leave' : rk === 'Week Off' ? 'Week Off' : 'Not Started',
+          leaveInfo: onLeave ? typed(leave, t.trainerName, from, rk) : leave
+        });
+      }
+    }
+    attendance.sort((a, b) => (b.date || '').localeCompare(a.date || '') || String(a.employeeName).localeCompare(String(b.employeeName)));
+
+    if (teamView) {
+      attendance.forEach((r, i) => { attendance[i] = { ...r, loginLocation: null, loginAddress: '', logoutLocation: null, logoutAddress: '', leaveInfo: r.leaveInfo ? { ...r.leaveInfo, description: '' } : r.leaveInfo }; });
+    }
+    const shownLeaves = teamView ? leaves.filter((l) => l.status === 'approved').map((l) => ({ ...l, description: '', decidedBy: '' })) : leaves;
+    const refDate = from === to ? from : today;
+    const refRows = attendance.filter((r) => r.date === refDate);
+    res.json({
+      viewOnly: teamView || !canMarkTrainerLeave(scope),
+      attendance,
+      leaves: shownLeaves,
+      branches: [...new Set(list.map((t) => branchShort(t.branchName || '')).filter(Boolean))].sort(),
+      summary: {
+        dateFrom: from, dateTo: to, refDate,
+        totalStaff: byName.size,
+        loggedInNow: refRows.filter((r) => r.sessionStatus === 'In Progress').length,
+        loggedOut: refRows.filter((r) => r.sessionStatus === 'Completed').length,
+        logoutMissing: refRows.filter((r) => r.sessionStatus === 'Logout missing').length,
+        notStarted: refRows.filter((r) => r.sessionStatus === 'Not Started').length,
+        onLeaveToday: refRows.filter((r) => r.sessionStatus === 'On Leave').length,
+        weekOffToday: refRows.filter((r) => r.sessionStatus === 'Week Off').length,
+        pendingLeaves: shownLeaves.filter((l) => l.status === 'pending').length
+      }
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Mark / update / clear a trainer's leave (Training Head: all · Manager / TL: own team).
+// Goes on the trainer's leave list as approved and onto their roster.
+router.post('/trainer/staff-leave', async (req, res) => {
+  try {
+    const scope = await trainerScope(req);
+    if (!canMarkTrainerLeave(scope)) return res.status(403).json({ error: 'Only the Training Head, Trainer Manager or Training Team Lead can update trainer leave.' });
+    const { employeeName, status = 'on_leave', from, to, leaveType = 'Leave', reason = '' } = req.body || {};
+    const t = scope.list.find((x) => normName(x.trainerName) === normName(employeeName));
+    if (!t) return res.status(403).json({ error: 'This trainer is not in your team.' });
+    if (scope.role !== 'head' && normName(t.trainerName) === normName(req.user?.name)) return res.status(403).json({ error: 'You cannot update your own leave.' });
+    if (!['on_leave', 'working'].includes(status)) return res.status(400).json({ error: 'Status must be on_leave or working.' });
+    const today = todayStr();
+    const lf = /^\d{4}-\d{2}-\d{2}$/.test(String(from || '')) ? String(from) : today;
+    const lt = /^\d{4}-\d{2}-\d{2}$/.test(String(to || '')) ? String(to) : lf;
+    if (lt < lf) return res.status(400).json({ error: 'End date cannot be earlier than start date.' });
+    const doc = await Trainer.findOne({ trainerId: t.trainerId });
+    if (!doc) return res.status(404).json({ error: 'Trainer not found' });
+    const actor = req.user?.name || 'Training Lead';
+    const overlaps = (l) => l.status !== 'rejected' && l.from && l.from <= lt && (l.to || l.from) >= lf;
+    if (status === 'on_leave') {
+      const type = String(leaveType || '').trim() || 'Leave';
+      const ex = doc.leaves.find(overlaps);
+      if (ex) {
+        ex.from = ex.from < lf ? ex.from : lf;
+        ex.to = (ex.to || ex.from) > lt ? (ex.to || ex.from) : lt;
+        ex.leaveType = type; ex.status = 'approved'; ex.decidedBy = actor; ex.decidedAt = new Date();
+        if (reason) ex.reason = String(reason).slice(0, 200);
+      } else {
+        doc.leaves.push({ from: lf, to: lt, leaveType: type, reason: String(reason || `Marked by ${actor}`).slice(0, 200), status: 'approved', decidedBy: actor, decidedAt: new Date() });
+      }
+      await doc.save();
+      const kept = ex || doc.leaves[doc.leaves.length - 1];
+      await setRosterDays(doc.trainerName, kept.from, kept.to || kept.from, rosterKindForLeave(type), type).catch((e) => console.warn('[roster] trainer leave:', e.message));
+      pushNotification({ audience: 'trainer', recipientName: doc.trainerName, type: 'approval', title: `${type} marked (${lf}${lt !== lf ? ` → ${lt}` : ''})`, message: `Updated by ${actor}`, createdBy: actor }).catch(() => {});
+    } else {
+      const cleared = doc.leaves.filter(overlaps);
+      cleared.forEach((l) => { l.status = 'rejected'; l.decidedBy = actor; l.decidedAt = new Date(); });
+      await doc.save();
+      for (const l of cleared) {
+        const s0 = l.from > lf ? l.from : lf;
+        const e0 = (l.to || l.from) < lt ? (l.to || l.from) : lt;
+        await setRosterDays(doc.trainerName, s0, e0, null).catch(() => {});
+      }
+    }
+    clearHrDashboardCache();
+    res.json({ ok: true, employeeName: doc.trainerName, status, leaveFrom: lf, leaveTo: lt });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
   }
 });
 
@@ -15489,7 +15803,12 @@ router.get('/notifications', async (req, res) => {
       who = [{ recipientId: st?.studentId || sid }];
       if (batch) who.push({ recipientId: '', batch });
     } else {
-      who = [{ recipientId: '', recipientName: '' }];
+      const DEMO_NOTIF_TYPES = [
+        'demo', 'demo_assignment_pending', 'demo_no_trainer_available',
+        'demo_outside_timing', 'demo_missed', 'demo-assigned',
+        'demo-reassigned', 'demo_rescheduled'
+      ];
+      who = [{ recipientId: '', recipientName: '', type: { $nin: DEMO_NOTIF_TYPES } }];
       if (recipientId) who.push({ recipientId });
       if (recipientName) who.push({ recipientName: new RegExp(`^${escapeRegex(String(recipientName).trim())}$`, 'i') });
     }

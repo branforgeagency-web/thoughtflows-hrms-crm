@@ -135,6 +135,8 @@ const trainerSchema = new mongoose.Schema(
           from: String, // YYYY-MM-DD
           to: String, // YYYY-MM-DD (inclusive)
           reason: String,
+          // Kind of leave: 'Week Off', 'Medical Leave (ML)', 'Leave' … ('' = Leave)
+          leaveType: { type: String, default: '' },
           // Approval by the trainer's TL / Manager / Department Head.
           // Legacy rows (saved before approvals existed) default to approved.
           status: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'approved' },

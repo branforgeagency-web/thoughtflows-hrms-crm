@@ -108,6 +108,9 @@ const callRecordingSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
+  // 'ai' when the student's name / number was picked up from the call by the AI
+  // (bulk-synced recordings arrive with only a file name)
+  leadNameSource: { type: String, default: '' },
   // When the call actually happened (parsed from the phone's file name)
   recordedAt: {
     type: Date

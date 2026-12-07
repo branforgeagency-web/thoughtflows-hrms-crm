@@ -30,7 +30,7 @@ import EditStudentModal from './EditStudentModal';
 import BulkAdmitStudentsModal from './BulkAdmitStudentsModal';
 import PaginationBar from './PaginationBar';
 
-import { getStudents, getStudentFilterOptions, createStudent, updateStudent, deleteStudent, resetStudentLogin, onDataUpdate, getTeam } from '../services/api';
+import { getStudents, getStudentFilterOptions, createStudent, updateStudent, deleteStudent, resetStudentLogin, onDataUpdate, getTeam, getStudentsClassStatus } from '../services/api';
 import { getCurrentMonthYear, getCurrentMonthName, localDateKey } from '../utils/dateUtils';
 import { copyToClipboard } from '../utils/clipboard';
 import { redirectToWhatsAppWeb } from '../utils/whatsapp';
@@ -98,6 +98,9 @@ export default function HrAdmittedStudentsCrm({
   loading: propLoading = false,
   creditHrOptions = null   // Team Lead / Branch Head: HRs they may credit admissions to
 }) {
+  // Batch, trainer and class attendance of the students on screen (loaded for the visible rows)
+  const [classStatus, setClassStatus] = useState({});
+
   // Show new / reset portal credentials in the persistent card owned by the HR dashboard
   const shareLogin = (st, login) => {
     if (login?.password && onStudentLogin) onStudentLogin({ name: st.name, phone: st.phone, email: login.email, password: login.password });
@@ -430,6 +433,19 @@ export default function HrAdmittedStudentsCrm({
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 50);
   };
+
+  // Load batch / class attendance for the students on screen (refreshes every 2 minutes)
+  const visibleStudentIds = filteredStudents.map((st) => st.studentId).filter(Boolean).slice(0, 300).join(',');
+  useEffect(() => {
+    if (!visibleStudentIds) return undefined;
+    let alive = true;
+    const load = () => getStudentsClassStatus(visibleStudentIds.split(','))
+      .then((m) => { if (alive) setClassStatus((prev) => ({ ...prev, ...m })); })
+      .catch(() => {});
+    load();
+    const t = setInterval(() => { if (typeof document === 'undefined' || !document.hidden) load(); }, 120000);
+    return () => { alive = false; clearInterval(t); };
+  }, [visibleStudentIds]);
 
   return (
     <div className="space-y-4 pb-12">
@@ -785,6 +801,7 @@ export default function HrAdmittedStudentsCrm({
                 <th className="py-3 px-3">Course · Branch · Obj</th>
                 <th className="py-3 px-3">HR Name</th>
                 <th className="py-3 px-3">Batch Timing</th>
+                <th className="py-3 px-3">Batch · Classes</th>
                 <th className="py-3 px-3">Qualification</th>
                 <th className="py-3 px-3">College / Company · Location</th>
                 <th className="py-3 px-3">Mail ID</th>
@@ -900,6 +917,34 @@ export default function HrAdmittedStudentsCrm({
                     ) : (
                       <span className="text-slate-400 text-xs italic">—</span>
                     )}
+                  </td>
+
+                  {/* Batch · Classes: which batch, trainer, attending or not */}
+                  <td className="py-3 px-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                    {(() => {
+                      const cs = classStatus[s.studentId];
+                      if (!s.batchName && !cs?.batchName) return <span className="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">Not in a batch</span>;
+                      if (!cs) return <div className="text-xs font-semibold text-slate-800">{s.batchName}</div>;
+                      const pct = cs.attendancePct;
+                      const pctCls = pct === null ? 'text-slate-400' : pct >= 75 ? 'text-emerald-700' : pct >= 50 ? 'text-amber-700' : 'text-red-700';
+                      const t = String(cs.today || '');
+                      const todayCls = /in class now|present|late/i.test(t) ? 'bg-emerald-100 text-emerald-800' : /absent|not joined/i.test(t) ? 'bg-red-100 text-red-700' : 'bg-slate-100 text-slate-600';
+                      return (
+                        <div className="space-y-0.5">
+                          <div className="text-xs font-semibold text-slate-800">{cs.batchName}</div>
+                          {cs.trainerName && <div className="text-[10px] text-slate-500">Trainer: {cs.trainerName}</div>}
+                          <div className="flex items-center gap-1 flex-wrap">
+                            <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${todayCls}`} title="Today's class">
+                              {cs.inClassNow ? '● In class now' : `Today: ${t}`}
+                            </span>
+                            <span className={`text-[10px] font-bold ${pctCls}`} title="Classes attended / classes held">
+                              {cs.classesHeld ? `${cs.classesAttended}/${cs.classesHeld} · ${pct}%` : 'No classes yet'}
+                            </span>
+                          </div>
+                          {cs.absentStreak >= 2 && <div className="text-[10px] font-bold text-red-700">⚠ Absent last {cs.absentStreak} classes</div>}
+                        </div>
+                      );
+                    })()}
                   </td>
 
                   {/* Qualification */}
@@ -1110,7 +1155,7 @@ export default function HrAdmittedStudentsCrm({
               ))}
               {filteredStudents.length === 0 && (
                 <tr>
-                  <td colSpan={19} className="py-10 text-center text-xs text-slate-500 font-semibold">
+                  <td colSpan={20} className="py-10 text-center text-xs text-slate-500 font-semibold">
                     {isLoading ? (
                       <span className="inline-flex items-center gap-2 text-[#00897b] font-bold">
                         <span className="w-4 h-4 border-2 border-[#00897b] border-t-transparent rounded-full animate-spin" />

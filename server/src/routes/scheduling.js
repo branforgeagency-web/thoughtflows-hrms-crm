@@ -609,11 +609,6 @@ export function registerSchedulingRoutes(router, deps) {
         bookedBy: `Booking link · ${l.name}`, status: 'booked', source: 'booking_link', bookingLinkId: String(l._id)
       }, req);
       const withRoom = await ensureDemoClassroom(demo, publicAppBase(req));
-      notify({
-        audience: 'trainer', recipientId: trainer.trainerId, recipientName: trainer.trainerName, type: 'demo',
-        title: `New demo booked: ${name}`, message: `${course} · ${date} ${timeSlot} — booked through "${l.name}".`,
-        demoId: String(demo._id), createdBy: 'Booking link'
-      });
       res.status(201).json({ ok: true, joinLink: withRoom.link, date, timeSlot, trainerName: trainer.trainerName, course });
     } catch (e) { fail(res, e); }
   });

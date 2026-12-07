@@ -5,7 +5,7 @@ import Attendance from '../models/Attendance.js';
 import AppSetting from '../models/AppSetting.js';
 import LeaveRequest from '../models/LeaveRequest.js';
 import Approval from '../models/Approval.js';
-import { loadRosterSchedules, rosterDay, rosterNameKey, isWeekOffType } from '../utils/rosterDays.js';
+import { loadRosterSchedules, rosterDay, rosterNameKey, isWeekOffType, shiftStartMin } from '../utils/rosterDays.js';
 import { zonedParts, addDays, weekdayOf } from '../utils/trainerAvailability.js';
 import { registerPayrollRoutes, payrollAccess } from './payroll.js';
 import { registerHrPortalRoutes } from './hrportal.js';
@@ -183,7 +183,11 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
     const login = a ? (a.loginTime || a.workStartTime) : null;
     const logout = a ? (a.logoutTime || a.workEndTime) : null;
     const loginMin = minutesOf(login);
-    const startMin = tr && Number(tr.shiftStartMin) > 0 ? tr.shiftStartMin : policy.officeStartMin;
+    // Late is judged against that day's roster shift (8–5, 8:30–5:30, 9–6, 9:30–6:30, 10–7),
+    // else the trainer's shift, else the office start time
+    const rosterShift = ctx.rosters ? rosterDay(ctx.rosters.get(rosterNameKey(emp.name)), date) : null;
+    const rosterStart = rosterShift?.explicit && rosterShift.kind === 'work' ? shiftStartMin(rosterShift.timing) : null;
+    const startMin = rosterStart ?? (tr && Number(tr.shiftStartMin) > 0 ? tr.shiftStartMin : policy.officeStartMin);
     const late = loginMin !== null && loginMin > startMin + (policy.graceMin || 0);
     const mins = attMinutes(a);
     const out = {
@@ -194,7 +198,11 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
     };
     const working = Boolean(login && !logout);
     if (lr && !lr.halfDay) return { ...out, code: 'L', label: `${lr.leaveType} leave` };
-    if (tl) return { ...out, code: 'L', label: 'Leave (trainer)' };
+    if (tl) {
+      // Trainer leave marked with a type: Week Off counts as a week off, ML as medical leave
+      if (isWeekOffType(tl.leaveType)) return { ...out, code: 'WO', label: 'Week off' };
+      return { ...out, code: 'L', label: tl.leaveType || 'Leave (trainer)', leaveType: tl.leaveType || 'Trainer leave' };
+    }
     // Leave marked on the HR attendance desk (not when the person worked that day)
     const nameKey = rosterNameKey(emp.name);
     const hl = !login && (ctx.hrLeaveBy?.get(nameKey) || []).find((l) => l.from <= date && date <= l.to);

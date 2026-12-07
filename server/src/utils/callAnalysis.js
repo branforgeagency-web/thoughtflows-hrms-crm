@@ -20,6 +20,8 @@
 //   VERTEX_FALLBACK_MODELS       default 'gemini-3.5-flash-lite'
 import crypto from 'crypto';
 import CallRecording from '../models/CallRecording.js';
+import StudentLead from '../models/StudentLead.js';
+import { contactFilter } from './contactKeys.js';
 import { isS3Configured, getRecordingBuffer } from './s3Storage.js';
 import { CALL_CATEGORIES, SHARED_OBJECTIONS, ALL_MISTAKES, isCategory, buildPrompt, buildSchema, cleanResult } from './callCategories.js';
 
@@ -282,6 +284,9 @@ export async function analyseRecording(recOrId, { force = false } = {}) {
     }
     const ai = { ...cleanResult(raw, category), status: 'done', error: '', analyzedAt: new Date(), model: raw.__model || model(), attempts: rec.ai?.attempts || 1 };
     const set = { ai };
+    // Bulk-synced calls carry only a file name ("WhatsApp at 4..PM 2", "Lead (unknown)"):
+    // use the student's name / number the AI heard, and link the lead when the number matches
+    Object.assign(set, await nameFromCall(rec, ai));
     if (category === 'auto' && ai.scored && isCategory(ai.category)) {
       set.callCategory = ai.category;
       set.callCategorySource = 'ai';
@@ -302,6 +307,55 @@ export async function analyseRecording(recOrId, { force = false } = {}) {
     await CallRecording.updateOne({ _id: rec._id }, { $set: { 'ai.status': 'failed', 'ai.error': String(err.message || err).slice(0, 500) } });
     throw err;
   }
+}
+
+// A recording still named after its file / a placeholder (no real student name yet)
+export const isPlaceholderName = (name = '', fileName = '') => {
+  const n = String(name || '').trim();
+  if (!n) return true;
+  if (fileName && n.toLowerCase() === String(fileName).replace(/\.[a-z0-9]{2,5}$/i, '').trim().toLowerCase()) return true;
+  return /whatsapp|audio|record|^call\b|^ptt|^aud-|^voice|^lead \(|^inbound \(|unknown|\.(mp3|m4a|amr|aac|wav|ogg|opus|3gp|mp4|mpeg)$|^[\d\s+\-_.()]+$/i.test(n);
+};
+const PLACEHOLDER_PHONE = (p) => !String(p || '').replace(/\D/g, '') || /unknown/i.test(String(p || ''));
+
+async function nameFromCall(rec, ai) {
+  const set = {};
+  const name = ai?.candidate?.name || '';
+  const phone = ai?.candidate?.phone || '';
+  if (!rec.leadId && phone) {
+    try {
+      const lead = await StudentLead.findOne(contactFilter(StudentLead, { phones: [phone] })).select('_id fullName name phone').lean();
+      if (lead) {
+        set.leadId = lead._id;
+        set.leadName = lead.fullName || lead.name || name || rec.leadName;
+        set.leadPhone = lead.phone || phone;
+        set.leadNameSource = 'ai';
+        return set;
+      }
+    } catch (_) { /* no match → name only */ }
+  }
+  if (name && isPlaceholderName(rec.leadName, rec.originalFileName)) { set.leadName = name; set.leadNameSource = 'ai'; }
+  if (phone && PLACEHOLDER_PHONE(rec.leadPhone)) { set.leadPhone = phone; set.leadNameSource = 'ai'; }
+  return set;
+}
+
+// Calls analysed before the AI picked up names: queue the ones still named after a file once
+let namesRequeued = false;
+async function requeueForNames() {
+  if (namesRequeued) return;
+  namesRequeued = true;
+  try {
+    const since = process.env.AI_CALL_ANALYSIS_SINCE ? new Date(process.env.AI_CALL_ANALYSIS_SINCE) : new Date('2026-12-01');
+    const done = await CallRecording.find({
+      isDeleted: { $ne: true }, createdAt: { $gte: since }, leadId: { $in: [null] }, 'ai.status': 'done',
+      'ai.connection': 'connected', 'ai.candidate.name': { $exists: false }
+    }).select('_id leadName originalFileName').limit(2000).lean();
+    const ids = done.filter((r) => isPlaceholderName(r.leadName, r.originalFileName)).map((r) => r._id);
+    if (ids.length) {
+      await CallRecording.updateMany({ _id: { $in: ids } }, { $set: { 'ai.status': 'pending', 'ai.attempts': 0 } });
+      console.log(`[call-ai] re-queued ${ids.length} call(s) to pick up the student's name`);
+    }
+  } catch (e) { console.warn('[call-ai] name re-queue failed:', e.message); }
 }
 
 // ---- Background worker: analyses new recordings a few at a time --------------
@@ -340,6 +394,7 @@ async function runBatch() {
   try {
     await requeueConversionFailures();
     await backfillDetectedTypes();
+    await requeueForNames();
     const minSec = Number(process.env.AI_CALL_MIN_SECONDS || 20);
     const since = process.env.AI_CALL_ANALYSIS_SINCE ? new Date(process.env.AI_CALL_ANALYSIS_SINCE) : new Date('2026-12-01');
     const batch = Math.max(1, Math.min(20, Number(process.env.AI_CALL_BATCH || 6)));

@@ -101,6 +101,12 @@ import ClassSessionRoom from './ClassSessionRoom';
 import TeamRosterBoard from './TeamRosterBoard';
 import UtilizationDashboard from './UtilizationDashboard';
 import StaffLoginAttendance from './StaffLoginAttendance';
+import HrAttendanceLeavesSection from './HrAttendanceLeavesSection';
+import NotificationBell from './NotificationBell';
+import BreakControl from './BreakControl';
+import WorkSessionCard, { WorkSessionStatusPill } from './WorkSessionCard';
+import { StartWorkConfirmationModal, CloseWorkConfirmationModal } from './WorkSessionModals';
+import { useWorkSession, formatWorkTimeDisplay } from '../hooks/useWorkSession';
 import TrainingLibraryMaterials from './TrainingLibraryMaterials';
 import TestSeriesManager from './TestSeriesManager';
 import TestQuestionBank from './TestQuestionBank';
@@ -275,10 +281,20 @@ export default function TrainerHeadDashboard({
   const [savingDemoOutcome, setSavingDemoOutcome] = useState(false);
   const [reassigning, setReassigning] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
-  const flashToast = (msg, ms = 4000) => {
+  const flashToast = useCallback((msg, ms = 4000) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(''), ms);
-  };
+  }, []);
+
+  const hasSignedInUser = Boolean(currentUser?.name || currentUser?.userName || currentUser?.email);
+  const workSession = useWorkSession({
+    enabled: hasSignedInUser,
+    userName: currentUserName,
+    branch: currentUser?.branch || '',
+    onLogout,
+    onClose,
+    showToast: flashToast
+  });
 
   // Close mobile navigation drawer on tab switch
   useEffect(() => { setNavOpen(false); }, [activeTab]);
@@ -2011,7 +2027,7 @@ export default function TrainerHeadDashboard({
         <div className="p-3 border-t border-[#172d3b]">
           <button
             type="button"
-            onClick={() => (onLogout ? onLogout() : onClose ? onClose() : null)}
+            onClick={workSession.handleLogoutClick}
             className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-rose-950/40 border border-rose-800/50 text-rose-300 hover:text-white hover:bg-rose-900/60 transition-all text-xs font-semibold cursor-pointer shadow-xs"
             title="Sign Out of Trainer Portal"
           >
@@ -2054,6 +2070,33 @@ export default function TrainerHeadDashboard({
               <RefreshCw className="w-4 h-4" />
             </button>
 
+            {(isHeadRole || isManagerRole) && hasSignedInUser && (
+              <NotificationBell
+                audience="trainer"
+                recipientId={currentLeader?.id || ''}
+                recipientName={currentUserName}
+                onOpenItem={(n) => {
+                  if (n?.type === 'approval') setActiveTab('leave_requests');
+                  else if (n?.demoId || String(n?.type || '').includes('demo')) setActiveTab('demos');
+                }}
+              />
+            )}
+
+            {hasSignedInUser && (
+              <>
+                <BreakControl
+                  ref={workSession.breakRef}
+                  branch={currentUser?.branch || ''}
+                  onState={workSession.onBreakState}
+                />
+                <WorkSessionStatusPill
+                  sessionStatus={workSession.sessionStatus}
+                  workingDurationText={workSession.workingDurationText}
+                  onStartClick={() => workSession.setShowStartWorkModal(true)}
+                />
+              </>
+            )}
+
             {onBack && (
               <button
                 type="button"
@@ -2069,7 +2112,7 @@ export default function TrainerHeadDashboard({
             {(onLogout || onClose) && (
               <button
                 type="button"
-                onClick={onLogout || onClose}
+                onClick={workSession.handleLogoutClick}
                 className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 shadow-xs transition-all cursor-pointer"
                 title="Logout"
               >
@@ -2134,6 +2177,20 @@ export default function TrainerHeadDashboard({
           {/* ================= SECTION 0: EXECUTIVE OVERVIEW ================= */}
           {activeTab === 'overview' && (
             <div className="space-y-6">
+              {hasSignedInUser && (
+                <WorkSessionCard
+                  sessionStatus={workSession.sessionStatus}
+                  attendanceRecord={workSession.attendanceRecord}
+                  workStartTime={workSession.workStartTime}
+                  workEndTime={workSession.workEndTime}
+                  workingDurationText={workSession.workingDurationText}
+                  workModalLoading={workSession.workModalLoading}
+                  onStartWorkClick={() => workSession.setShowStartWorkModal(true)}
+                  onCloseWorkClick={() => workSession.setShowCloseWorkModal(true)}
+                  onResumeWorkClick={workSession.handleConfirmStartWork}
+                />
+              )}
+
               {/* 5 Core Milestone Counts (Requested: Total Students, Active Students, Syllabus Completed, Certified, Placed) */}
               <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 space-y-3">
                 <div className="flex items-center justify-between flex-wrap gap-2">
@@ -4673,8 +4730,13 @@ export default function TrainerHeadDashboard({
           {/* ================= SECTION 6: TRAINER ATTENDANCE DETAILS ================= */}
           {activeTab === 'trainer_attendance' && (
             <div className="space-y-6">
-              <StaffLoginAttendance
-                title={roleType === 'head' ? 'Staff Login Attendance — Managers, Team Leads & Trainers' : roleType === 'manager' ? 'Login Attendance — You, your Team Leads & Trainers' : 'Login Attendance — You & your Trainers'}
+              {/* Same attendance & leave desk as HR: login / logout, week off & leave from the
+                  roster, leave types; leave marked here goes onto the trainer's roster */}
+              <HrAttendanceLeavesSection
+                dept="training"
+                scopeKind="all"
+                scopeLabel={roleType === 'head' ? 'All Trainers' : roleType === 'manager' ? 'Your Team Leads & Trainers' : 'Your Trainers'}
+                canDecideLeaves
               />
               <div className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-xs space-y-4">
                 <div className="flex items-center justify-between pb-2 border-b border-slate-100 flex-wrap gap-2">
@@ -6221,6 +6283,32 @@ export default function TrainerHeadDashboard({
         allStudents={scopedStudents}
         onUpdated={loadDashboardData}
         flashToast={flashToast}
+      />
+
+      <StartWorkConfirmationModal
+        isOpen={workSession.showStartWorkModal && hasSignedInUser}
+        onClose={workSession.handleCancelStartWork}
+        onConfirmStart={workSession.handleConfirmStartWork}
+        loading={workSession.workModalLoading}
+        userName={currentUserName}
+        branchName={currentUser?.branch || ''}
+        departmentLabel="Training"
+      />
+
+      <CloseWorkConfirmationModal
+        isOpen={workSession.showCloseWorkModal && hasSignedInUser}
+        onClose={workSession.handleCancelCloseWork}
+        onConfirmClose={workSession.handleConfirmCloseWork}
+        loading={workSession.workModalLoading}
+        userName={currentUserName}
+        workStartTime={workSession.workStartTime}
+        workStartTimeFormatted={workSession.attendanceRecord?.checkIn || formatWorkTimeDisplay(workSession.workStartTime)}
+        workingDurationText={workSession.workingDurationText}
+        showEodSection={false}
+        onSignOutOnly={() => {
+          workSession.setShowCloseWorkModal(false);
+          workSession.signOutNow(true);
+        }}
       />
     </div>
   );

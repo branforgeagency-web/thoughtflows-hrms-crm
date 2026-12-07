@@ -15,7 +15,7 @@ import {
   Edit3,
   X
 } from 'lucide-react';
-import { decideApproval, getHrStaffAttendance, onDataUpdate, updateHrStaffLeave } from '../services/api';
+import { decideApproval, getHrStaffAttendance, onDataUpdate, updateHrStaffLeave, getTrainerTeamAttendance, updateTrainerStaffLeave, decideTrainerLeave } from '../services/api';
 import { localDateKey } from '../utils/dateUtils';
 import { HR_BRANCH_FILTERS } from '../constants/branches';
 import TransferLeadsModal from './TransferLeadsModal';
@@ -59,20 +59,12 @@ const leaveDateRangeText = (leave) => {
 // Which kind of leave → short label + colour (shown instead of a plain "On Leave")
 export const leaveKind = (leaveType = '') => {
   const t = String(leaveType || '').toLowerCase();
+  // Only Week Off and Medical Leave are named; every other leave (LOP, casual, sick,
+  // type not set …) is shown simply as "Leave" in red
   if (/week\s*-?\s*off/.test(t)) return { label: 'Week Off', cls: 'bg-sky-100 text-sky-800' };
-  if (/type not set/.test(t)) return { label: 'Leave · type not set', cls: 'bg-amber-100 text-amber-800' };
-  // Leave structure: Medical Leave (ML) is paid; every other leave is LOP
   if (/medical|\bml\b/.test(t)) return { label: /half/.test(t) ? 'Half Day ML' : 'Medical Leave (ML)', cls: 'bg-rose-100 text-rose-800' };
-  if (/half/.test(t)) return { label: 'Half Day Leave (LOP)', cls: 'bg-red-100 text-red-800' };
-  if (/sick|\bsl\b/.test(t)) return { label: 'Sick Leave (LOP)', cls: 'bg-red-100 text-red-800' };
-  if (/casual|\bcl\b/.test(t)) return { label: 'Casual Leave (LOP)', cls: 'bg-red-100 text-red-800' };
-  if (/earned|\bel\b|privilege/.test(t)) return { label: 'Earned Leave (LOP)', cls: 'bg-red-100 text-red-800' };
-  if (/half/.test(t)) return { label: 'Half Day Leave', cls: 'bg-amber-100 text-amber-800' };
-  if (/emergency/.test(t)) return { label: 'Emergency Leave', cls: 'bg-orange-100 text-orange-800' };
-  if (/comp/.test(t)) return { label: 'Comp Off', cls: 'bg-teal-100 text-teal-800' };
-  if (/lop|loss of pay|unpaid/.test(t)) return { label: 'Loss of Pay', cls: 'bg-red-100 text-red-800' };
-  if (!t || /marked on leave|^leave$/.test(t)) return { label: 'On Leave', cls: 'bg-violet-100 text-violet-800' };
-  return { label: String(leaveType).replace(/\s*\([A-Z]{1,4}\)\s*$/, '').trim(), cls: 'bg-violet-100 text-violet-800' };
+  if (/half/.test(t)) return { label: 'Half Day Leave', cls: 'bg-red-100 text-red-700' };
+  return { label: 'Leave', cls: 'bg-red-100 text-red-700' };
 };
 
 const statusBadge = (sessionStatus, leaveType = '') => {
@@ -117,8 +109,11 @@ export default function HrAttendanceLeavesSection({
   branch = '',
   canDecideLeaves = false,
   canRelieve = false,
-  teamView = false // any HR's view-only "who is working / on leave" list (all branches)
+  teamView = false, // any HR's view-only "who is working / on leave" list (all branches)
+  dept = 'hr' // 'hr' | 'training' — the same desk for trainers (Head / Manager / TL / trainers)
 }) {
+  const isTraining = dept === 'training';
+  const W = isTraining ? 'Trainer' : 'HR'; // staff word shown on the desk
   const today = localDateKey();
   const [range, setRange] = useState('today'); // 'today' | '7' | '30' | 'date'
   const [pickDate, setPickDate] = useState(today);
@@ -152,7 +147,7 @@ export default function HrAttendanceLeavesSection({
 
   const load = useCallback(() => {
     setLoading(true);
-    getHrStaffAttendance(queryParams)
+    (isTraining ? getTrainerTeamAttendance : getHrStaffAttendance)(queryParams)
       .then((res) => {
         setData({
           attendance: Array.isArray(res?.attendance) ? res.attendance : [],
@@ -162,7 +157,7 @@ export default function HrAttendanceLeavesSection({
         });
         setError('');
       })
-      .catch((e) => setError(e?.response?.data?.error || e.message || 'Failed to load HR attendance'))
+      .catch((e) => setError(e?.response?.data?.error || e.message || `Failed to load ${W} attendance`))
       .finally(() => setLoading(false));
   }, [queryParams]);
 
@@ -243,7 +238,7 @@ export default function HrAttendanceLeavesSection({
     setSavingLeave(true);
     setError('');
     try {
-      await updateHrStaffLeave({
+      await (isTraining ? updateTrainerStaffLeave : updateHrStaffLeave)({
         employeeName: leaveModal.employeeName,
         status: leaveModal.status,
         from: leaveModal.from,
@@ -262,7 +257,7 @@ export default function HrAttendanceLeavesSection({
       setLeaveModal(null);
       load();
     } catch (err) {
-      setError(err?.response?.data?.error || err.message || 'Could not update HR leave status');
+      setError(err?.response?.data?.error || err.message || `Could not update ${W} leave status`);
     } finally {
       setSavingLeave(false);
     }
@@ -271,7 +266,12 @@ export default function HrAttendanceLeavesSection({
   const handleLeaveDecision = async (id, action) => {
     setDecidingId(`${id}-${action}`);
     try {
-      await decideApproval(id, action);
+      if (isTraining) {
+        const lv = (data.leaves || []).find((l) => l._id === id);
+        await decideTrainerLeave(lv?.trainerId, id, action);
+      } else {
+        await decideApproval(id, action);
+      }
       load();
     } catch (e) {
       setError(e?.response?.data?.error || e.message || 'Could not update leave status');
@@ -289,7 +289,7 @@ export default function HrAttendanceLeavesSection({
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-lg font-black text-slate-900">{teamView ? 'Team Attendance' : 'HR Attendance & Leave Details'}</h2>
+              <h2 className="text-lg font-black text-slate-900">{teamView ? 'Team Attendance' : `${W} Attendance & Leave Details`}</h2>
               {scopeLabel ? (
                 <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
                   {scopeLabel}
@@ -299,7 +299,7 @@ export default function HrAttendanceLeavesSection({
             <p className="text-xs text-slate-500 mt-0.5">
               {teamView
                 ? 'Who is working, on leave or on week off across all branches — view only.'
-                : 'Live HR login time, logout time, working hours, and leave requests synced automatically.'}
+                : `Live ${W.toLowerCase() === 'hr' ? 'HR' : 'trainer'} login time, logout time, working hours, and leave requests synced automatically.`}
             </p>
           </div>
 
@@ -342,7 +342,7 @@ export default function HrAttendanceLeavesSection({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-600 text-white font-bold hover:bg-violet-700 shadow-xs"
               >
                 <CalendarOff size={13} />
-                Mark / Update HR Leave
+                Mark / Update {W} Leave
               </button>
             )}
           </div>
@@ -352,7 +352,7 @@ export default function HrAttendanceLeavesSection({
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
             <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
-              <span>HR Staff</span>
+              <span>{W} Staff</span>
               <Users size={13} className="text-slate-400" />
             </div>
             <div className="text-xl font-black text-slate-900 mt-1">{summary.totalStaff ?? 0}</div>
@@ -412,7 +412,7 @@ export default function HrAttendanceLeavesSection({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by HR name, branch, role, or leave reason..."
+              placeholder={`Search by ${W} name, branch, role, or leave reason...`}
               className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400"
             />
           </div>
@@ -458,7 +458,7 @@ export default function HrAttendanceLeavesSection({
       <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-3">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="text-sm font-black text-slate-900">HR Login & Logout Attendance</h3>
+            <h3 className="text-sm font-black text-slate-900">{W} Login & Logout Attendance</h3>
             <p className="text-[11px] text-slate-500">
               Showing {visibleAttendance.length} record{visibleAttendance.length === 1 ? '' : 's'}
               {summary.dateFrom ? ` (${summary.dateFrom === summary.dateTo ? fmtDateLabel(summary.dateFrom) : `${fmtDateLabel(summary.dateFrom)} – ${fmtDateLabel(summary.dateTo)}`})` : ''}
@@ -471,7 +471,7 @@ export default function HrAttendanceLeavesSection({
             <thead>
               <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 <th className="py-2.5 pr-3">Date</th>
-                <th className="py-2.5 px-3">HR Staff</th>
+                <th className="py-2.5 px-3">{W} Staff</th>
                 <th className="py-2.5 px-3">Branch</th>
                 <th className="py-2.5 px-3">Login Time</th>
                 <th className="py-2.5 px-3">Logout Time</th>
@@ -484,13 +484,13 @@ export default function HrAttendanceLeavesSection({
               {loading && visibleAttendance.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-8 text-center text-slate-400 font-semibold">
-                    Loading HR attendance records...
+                    Loading {W} attendance records...
                   </td>
                 </tr>
               ) : visibleAttendance.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-8 text-center text-slate-400 font-semibold">
-                    No HR attendance records found for this filter.
+                    No {W} attendance records found for this filter.
                   </td>
                 </tr>
               ) : (
@@ -501,7 +501,7 @@ export default function HrAttendanceLeavesSection({
                     </td>
                     <td className="py-3 px-3">
                       <div className="font-bold text-slate-900">{row.employeeName}</div>
-                      <div className="text-[11px] text-slate-500">{row.staffRole || 'HR'}</div>
+                      <div className="text-[11px] text-slate-500">{row.staffRole || W}</div>
                     </td>
                     <td className="py-3 px-3 text-slate-600 font-medium whitespace-nowrap">
                       {row.branchName || '—'}
@@ -564,7 +564,7 @@ export default function HrAttendanceLeavesSection({
                                 ? 'border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100'
                                 : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
                             }`}
-                            title={row.sessionStatus === 'On Leave' ? 'Update or clear leave status' : 'Mark this HR on leave'}
+                            title={row.sessionStatus === 'On Leave' ? 'Update or clear leave status' : `Mark this ${W} on leave`}
                           >
                             <Edit3 size={10} />
                             {row.sessionStatus === 'On Leave' ? 'Update Leave' : 'Mark Leave'}
@@ -584,9 +584,9 @@ export default function HrAttendanceLeavesSection({
       <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm font-black text-slate-900">HR Leave Details & Requests</h3>
+            <h3 className="text-sm font-black text-slate-900">{W} Leave Details & Requests</h3>
             <p className="text-[11px] text-slate-500">
-              All HR leave applications with dates, type, reason, approval status, and reviewer details.
+              All {W} leave applications with dates, type, reason, approval status, and reviewer details.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -611,7 +611,7 @@ export default function HrAttendanceLeavesSection({
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                <th className="py-2.5 pr-3">HR Staff</th>
+                <th className="py-2.5 pr-3">{W} Staff</th>
                 <th className="py-2.5 px-3">Branch</th>
                 <th className="py-2.5 px-3">Leave Type</th>
                 <th className="py-2.5 px-3">Leave Dates</th>
@@ -625,13 +625,13 @@ export default function HrAttendanceLeavesSection({
               {loading && visibleLeaves.length === 0 ? (
                 <tr>
                   <td colSpan={canDecideLeaves ? 8 : 7} className="py-8 text-center text-slate-400 font-semibold">
-                    Loading HR leave records...
+                    Loading {W} leave records...
                   </td>
                 </tr>
               ) : visibleLeaves.length === 0 ? (
                 <tr>
                   <td colSpan={canDecideLeaves ? 8 : 7} className="py-8 text-center text-slate-400 font-semibold">
-                    No HR leave requests found.
+                    No {W} leave requests found.
                   </td>
                 </tr>
               ) : (
@@ -639,7 +639,7 @@ export default function HrAttendanceLeavesSection({
                   <tr key={leave._id} className="hover:bg-slate-50/80 align-top">
                     <td className="py-3 pr-3">
                       <div className="font-bold text-slate-900">{leave.requestedBy || '—'}</div>
-                      <div className="text-[11px] text-slate-500">{leave.requesterRole || 'HR'}</div>
+                      <div className="text-[11px] text-slate-500">{leave.requesterRole || W}</div>
                     </td>
                     <td className="py-3 px-3 text-slate-600 font-medium whitespace-nowrap">
                       {leave.branchName || '—'}
@@ -717,9 +717,9 @@ export default function HrAttendanceLeavesSection({
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
-                <h3 className="text-sm font-black text-slate-900">Mark / Update HR Leave</h3>
+                <h3 className="text-sm font-black text-slate-900">Mark / Update {W} Leave</h3>
                 <p className="text-[11px] text-slate-500">
-                  Update which HR is on leave or mark them back as working.
+                  Update which {W} is on leave or mark them back as working.
                 </p>
               </div>
               <button
@@ -733,14 +733,14 @@ export default function HrAttendanceLeavesSection({
 
             <div className="space-y-3 text-xs">
               <div>
-                <label className="block font-bold text-slate-700 mb-1">HR Staff</label>
+                <label className="block font-bold text-slate-700 mb-1">{W} Staff</label>
                 <select
                   required
                   value={leaveModal.employeeName}
                   onChange={(e) => setLeaveModal((prev) => ({ ...prev, employeeName: e.target.value }))}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 font-semibold text-slate-800 bg-white"
                 >
-                  <option value="" disabled>Select HR staff</option>
+                  <option value="" disabled>Select {W} staff</option>
                   {staffOptions.map((s) => (
                     <option key={s.name} value={s.name}>
                       {s.name}{s.branchName ? ` · ${s.branchName}` : ''}
@@ -836,13 +836,13 @@ export default function HrAttendanceLeavesSection({
                     <option value="Week Off">Week Off</option>
                     <option value="Medical Leave (ML)">Medical Leave (ML) — paid, 12 a year</option>
                     <option value="Half Day Medical Leave (ML)">Half Day Medical Leave (ML) — paid</option>
-                    <option value="Loss of Pay (LOP)">Loss of Pay (LOP) — casual / any other leave</option>
-                    <option value="Half Day Leave (LOP)">Half Day Leave (LOP)</option>
-                    {leaveModal.leaveType && !['Week Off', 'Medical Leave (ML)', 'Half Day Medical Leave (ML)', 'Loss of Pay (LOP)', 'Half Day Leave (LOP)'].includes(leaveModal.leaveType) && (
-                      <option value={leaveModal.leaveType}>{leaveModal.leaveType} (old type — counted as LOP)</option>
+                    <option value="Leave">Leave</option>
+                    <option value="Half Day Leave">Half Day Leave</option>
+                    {leaveModal.leaveType && !['Week Off', 'Medical Leave (ML)', 'Half Day Medical Leave (ML)', 'Leave', 'Half Day Leave'].includes(leaveModal.leaveType) && (
+                      <option value={leaveModal.leaveType}>Leave</option>
                     )}
                   </select>
-                  <p className="mt-1 text-[11px] font-semibold text-slate-500">Only Week Off and Medical Leave are paid. Casual or any other leave is LOP.</p>
+                  <p className="mt-1 text-[11px] font-semibold text-slate-500">Only Week Off and Medical Leave are paid.</p>
                 </div>
               )}
 

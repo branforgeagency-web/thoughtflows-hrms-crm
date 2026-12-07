@@ -334,14 +334,7 @@ export default function HrDemoDesk({ demos: propDemos, onRefreshDemos, onBookDem
           </p>
         </div>
 
-        {/* Action Button: + Book New Demo */}
-        <button
-          onClick={onBookDemoClick ? onBookDemoClick : () => setShowBookingModal(true)}
-          className="flex-shrink-0 flex items-center gap-1.5 bg-[#0e6977] hover:bg-[#0a4f5a] text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-sm transition-all hover:scale-[1.02] active:scale-95 self-start md:self-auto cursor-pointer"
-        >
-          <Plus className="w-4 h-4 stroke-[2.5]" />
-          <span>Book New Demo</span>
-        </button>
+        {/* Demos are booked from the Add Enquiry form / lead call (Book Demo) — no separate button here */}
       </div>
 
       {/* 4 Metric Cards in a Row: Showing Current Stages */}
@@ -609,7 +602,7 @@ export default function HrDemoDesk({ demos: propDemos, onRefreshDemos, onBookDem
                 ? `No demos match "${searchQuery}". Try clearing your search.`
                 : activeFilter !== 'all'
                 ? `No demos currently in the "${activeFilter}" stage.`
-                : 'Click "+ Book New Demo" above to schedule candidate sessions.'}
+                : 'Demos booked from an enquiry or lead call show up here.'}
             </p>
             {activeFilter !== 'all' && (
               <button

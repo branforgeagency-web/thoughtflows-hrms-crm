@@ -112,6 +112,11 @@ import {
 import { TRAINER_COURSES } from '../constants/courses';
 import { redirectToWhatsAppWeb } from '../utils/whatsapp';
 import StaffLoginAttendance from './StaffLoginAttendance';
+import HrAttendanceLeavesSection from './HrAttendanceLeavesSection';
+import BreakControl from './BreakControl';
+import WorkSessionCard, { WorkSessionStatusPill } from './WorkSessionCard';
+import { StartWorkConfirmationModal, CloseWorkConfirmationModal } from './WorkSessionModals';
+import { useWorkSession, formatWorkTimeDisplay } from '../hooks/useWorkSession';
 import { BatchDetailModal } from './BatchManagementModals';
 import ClassRecordingsPanel from './ClassRecordingsPanel';
 
@@ -156,6 +161,21 @@ export default function TrainingDepartmentDashboard({
   const trainerId = trainerProfile?.trainerId || currentUser?.trainerId || currentUser?.id || pickedIdentity?.trainerId || '';
   const trainerShift = trainerProfile?.shift || currentUser?.shift || pickedIdentity?.shift || '';
   const trainerCourseKey = String(trainerProfile?.courseKey || currentUser?.courseKey || pickedIdentity?.courseKey || '').toUpperCase();
+
+  const [workToast, setWorkToast] = useState('');
+  const showWorkToast = React.useCallback((msg, ms = 4000) => {
+    setWorkToast(msg);
+    setTimeout(() => setWorkToast(''), ms);
+  }, []);
+
+  const workSession = useWorkSession({
+    enabled: hasSignedInUser,
+    userName: trainerName,
+    branch: trainerBranch,
+    onLogout,
+    onClose,
+    showToast: showWorkToast
+  });
   // Head of Trainer (or Academic Leadership, Admin, or Branch Trainer/Faculty) has the authority to allocate/reassign students to trainers
   const isHeadOfTrainer = Boolean(
     currentUser?.role === 'Department Head of Training' ||
@@ -1920,7 +1940,7 @@ export default function TrainingDepartmentDashboard({
         {/* Logout Bottom Action */}
         <div className="p-4 border-t border-[#172d3b]">
           <button
-            onClick={() => (onLogout ? onLogout() : onClose ? onClose() : null)}
+            onClick={workSession.handleLogoutClick}
             className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-rose-950/40 border border-rose-800/50 text-rose-300 hover:text-white hover:bg-rose-900/60 transition-all text-xs font-semibold cursor-pointer shadow-xs"
             title="Sign Out of Trainer Portal"
           >
@@ -2033,8 +2053,23 @@ export default function TrainingDepartmentDashboard({
               </button>
             )}
 
+            {hasSignedInUser && (
+              <>
+                <BreakControl
+                  ref={workSession.breakRef}
+                  branch={trainerBranch}
+                  onState={workSession.onBreakState}
+                />
+                <WorkSessionStatusPill
+                  sessionStatus={workSession.sessionStatus}
+                  workingDurationText={workSession.workingDurationText}
+                  onStartClick={() => workSession.setShowStartWorkModal(true)}
+                />
+              </>
+            )}
+
             <button
-              onClick={() => (onLogout ? onLogout() : onClose ? onClose() : null)}
+              onClick={workSession.handleLogoutClick}
               className="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 shadow-xs transition-all active:scale-95 cursor-pointer"
               title="Logout"
             >
@@ -2360,6 +2395,20 @@ export default function TrainingDepartmentDashboard({
                     </div>
                   </div>
                 </div>
+
+                {hasSignedInUser && (
+                  <WorkSessionCard
+                    sessionStatus={workSession.sessionStatus}
+                    attendanceRecord={workSession.attendanceRecord}
+                    workStartTime={workSession.workStartTime}
+                    workEndTime={workSession.workEndTime}
+                    workingDurationText={workSession.workingDurationText}
+                    workModalLoading={workSession.workModalLoading}
+                    onStartWorkClick={() => workSession.setShowStartWorkModal(true)}
+                    onCloseWorkClick={() => workSession.setShowCloseWorkModal(true)}
+                    onResumeWorkClick={workSession.handleConfirmStartWork}
+                  />
+                )}
 
                 {/* 2. Next Session Dark Card */}
                 <div className="bg-[#0b242c] rounded-2xl p-6 text-white border border-[#16414e] shadow-md relative overflow-hidden">
@@ -3047,6 +3096,8 @@ export default function TrainingDepartmentDashboard({
           {activeNav === 'attendance' && (
             <div className="space-y-6 max-w-[1280px]">
               <StaffLoginAttendance title="My Login Attendance" selfOnly />
+              {/* Every trainer: who is working, on leave or on week off today (view only) */}
+              <HrAttendanceLeavesSection dept="training" teamView scopeKind="all" scopeLabel="All Trainers · View only" />
               {attendanceSavedToast && (
                 <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold animate-fadeIn">
                   {attendanceSavedToast}
@@ -5717,6 +5768,39 @@ export default function TrainingDepartmentDashboard({
         allStudents={students}
         onUpdated={loadRealData}
         flashToast={flashDemoToast}
+      />
+
+      {workToast && (
+        <div className="fixed bottom-5 right-5 z-[110] bg-slate-900 text-white px-4 py-2.5 rounded-xl shadow-xl text-xs font-bold flex items-center gap-2 border border-slate-700 animate-fadeIn">
+          <span>{workToast}</span>
+          <button type="button" onClick={() => setWorkToast('')} className="text-slate-400 hover:text-white ml-1">✕</button>
+        </div>
+      )}
+
+      <StartWorkConfirmationModal
+        isOpen={workSession.showStartWorkModal && hasSignedInUser}
+        onClose={workSession.handleCancelStartWork}
+        onConfirmStart={workSession.handleConfirmStartWork}
+        loading={workSession.workModalLoading}
+        userName={trainerName}
+        branchName={trainerBranch}
+        departmentLabel="Training"
+      />
+
+      <CloseWorkConfirmationModal
+        isOpen={workSession.showCloseWorkModal && hasSignedInUser}
+        onClose={workSession.handleCancelCloseWork}
+        onConfirmClose={workSession.handleConfirmCloseWork}
+        loading={workSession.workModalLoading}
+        userName={trainerName}
+        workStartTime={workSession.workStartTime}
+        workStartTimeFormatted={workSession.attendanceRecord?.checkIn || formatWorkTimeDisplay(workSession.workStartTime)}
+        workingDurationText={workSession.workingDurationText}
+        showEodSection={false}
+        onSignOutOnly={() => {
+          workSession.setShowCloseWorkModal(false);
+          workSession.signOutNow(true);
+        }}
       />
 
     </div>
