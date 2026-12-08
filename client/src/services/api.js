@@ -670,6 +670,17 @@ api.interceptors.response.use(
     const status = err?.response?.status;
     const method = String(cfg?.method || 'get').toLowerCase();
     const retryable = !status || [502, 503, 504].includes(status);
+    // Saves (POST / PUT / PATCH / DELETE) that hit the hosting edge's rate limit (429).
+    // The edge refuses the request before it reaches our server, so nothing was saved —
+    // wait (Retry-After, else 2s → 4s → 8s) and send it again instead of failing the save.
+    if (cfg && status === 429 && method !== 'get' && !axios.isCancel(err) && (cfg.__retry429 || 0) < 3) {
+      const attempt = cfg.__retry429 || 0;
+      cfg.__retry429 = attempt + 1;
+      degradePacer();
+      const waitMs = parseRetryAfterMs(err, attempt);
+      rateLimitedUntil = Math.max(rateLimitedUntil, Date.now() + waitMs);
+      return new Promise((resolve) => setTimeout(resolve, waitMs)).then(() => api(cfg));
+    }
     if (cfg && method === 'get' && retryable && !cfg.__retried && !axios.isCancel(err)) {
       cfg.__retried = true;
       return new Promise((resolve) => setTimeout(resolve, 1500)).then(() => api(cfg));

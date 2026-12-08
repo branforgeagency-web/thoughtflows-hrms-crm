@@ -572,7 +572,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
     });
     const poll = setInterval(() => {
       if (typeof document === 'undefined' || !document.hidden) loadHrNotifications();
-    }, 30000);
+    }, 60000);
     return () => { unsub(); clearInterval(poll); };
   }, [currentUser?.name]);
   const unreadHrNotifs = hrNotifications.filter(n => !n.read);
