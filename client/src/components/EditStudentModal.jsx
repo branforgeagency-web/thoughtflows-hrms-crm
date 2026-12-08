@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { X, Save, User, Phone, Mail, GraduationCap, Building2, MapPin, Calendar, Clock, BookOpen, AlertCircle, Sparkles, Check, Trash2, Lock } from 'lucide-react';
-import { updateStudent, deleteStudent } from '../services/api';
+import { updateStudent, deleteStudent, correctStudentPaid } from '../services/api';
 import FeeBalancePayment from './FeeBalancePayment';
 import { COURSE_CATEGORIES } from '../constants/courses';
 import { QUALIFICATION_GROUPS } from '../constants/qualifications';
@@ -79,6 +79,12 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
   const [courseFee, setCourseFee] = useState(student.courseFee != null ? String(student.courseFee) : '');
   const [livePaid, setLivePaid] = useState(Number(student.paidAmount) || 0);
   const courseFeeNum = Number(courseFee) || 0;
+  // Paid amount correction (saved as a correction receipt with a reason)
+  const [paidInput, setPaidInput] = useState(String(Number(student.paidAmount) || 0));
+  const [paidReason, setPaidReason] = useState('');
+  const paidNum = Math.round(Number(paidInput) || 0);
+  const paidChanged = paidInput !== '' && paidNum !== livePaid;
+  const shownPaid = paidChanged ? paidNum : livePaid;
   const savedBalance = Math.max(0, savedCourseFee - livePaid);
 
   const [saving, setSaving] = useState(false);
@@ -150,6 +156,11 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
       setErrorMessage('Joining date cannot be in the future');
       return;
     }
+    if (paidChanged) {
+      if (paidNum < 0) { setErrorMessage('Paid amount cannot be negative'); return; }
+      if (courseFeeNum > 0 && paidNum > courseFeeNum) { setErrorMessage(`Paid amount can't be more than the course fee (₹${courseFeeNum.toLocaleString('en-IN')})`); return; }
+      if (paidReason.trim().length < 3) { setErrorMessage('Enter the reason for changing the paid amount'); return; }
+    }
 
     setSaving(true);
     try {
@@ -181,7 +192,15 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
         ...(joinDate !== originalJoinDate ? { admissionDate: joinDate } : {})
       };
 
-      const updated = await updateStudent(studentIdentifier, payload);
+      // Paid amount corrected → separate ledger entry. Usually after the course fee is
+      // saved; first when the new course fee is below the old paid amount.
+      const correctFirst = paidChanged && 'courseFee' in payload && courseFeeNum < livePaid;
+      let corrected = null;
+      if (correctFirst) corrected = await correctStudentPaid(studentIdentifier, { paidAmount: paidNum, reason: paidReason.trim() });
+      let updated = await updateStudent(studentIdentifier, payload);
+      if (paidChanged && !correctFirst) corrected = await correctStudentPaid(studentIdentifier, { paidAmount: paidNum, reason: paidReason.trim() });
+      // The later response is the newest record
+      if (corrected && !correctFirst) updated = { ...(updated || {}), ...corrected };
       const merged = { ...student, ...payload, ...(updated || {}) };
       if (onSuccess) onSuccess(merged);
       onClose();
@@ -641,15 +660,40 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
                   className="w-full bg-slate-50 border border-slate-200 focus:bg-white rounded-xl px-3.5 py-2 text-xs font-mono font-bold text-slate-900 outline-none focus:border-[#00897b] transition-all"
                 />
               </div>
-              <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2">
-                <div className="text-[10px] font-bold uppercase text-emerald-700">Paid</div>
-                <div className="text-sm font-black font-mono text-emerald-800">₹{livePaid.toLocaleString('en-IN')}</div>
+              <div className={`rounded-xl border px-3 py-2 ${paidChanged ? 'bg-sky-50 border-sky-300' : 'bg-emerald-50 border-emerald-200'}`}>
+                <label className="block text-[10px] font-bold uppercase text-emerald-700">Paid (₹) <span className="normal-case font-semibold text-slate-400">· editable</span></label>
+                <div className="flex items-center gap-1">
+                  <span className="text-sm font-black font-mono text-emerald-800">₹</span>
+                  <input
+                    type="number"
+                    min="0"
+                    value={paidInput}
+                    onChange={(e) => setPaidInput(e.target.value)}
+                    className="w-full bg-transparent text-sm font-black font-mono text-emerald-800 outline-none border-b border-dashed border-emerald-300 focus:border-[#00897b]"
+                  />
+                </div>
+                {paidChanged && <div className="text-[10px] text-sky-700 font-semibold mt-0.5">was ₹{livePaid.toLocaleString('en-IN')}</div>}
               </div>
-              <div className={`rounded-xl border px-3 py-2 ${Math.max(0, courseFeeNum - livePaid) > 0 ? 'bg-amber-50 border-amber-200' : 'bg-emerald-50 border-emerald-200'}`}>
+              <div className={`rounded-xl border px-3 py-2 ${Math.max(0, courseFeeNum - shownPaid) > 0 ? 'bg-amber-50 border-amber-200' : 'bg-emerald-50 border-emerald-200'}`}>
                 <div className="text-[10px] font-bold uppercase text-amber-700">Pending</div>
-                <div className="text-sm font-black font-mono text-amber-800">₹{Math.max(0, courseFeeNum - livePaid).toLocaleString('en-IN')}</div>
+                <div className="text-sm font-black font-mono text-amber-800">₹{Math.max(0, courseFeeNum - shownPaid).toLocaleString('en-IN')}</div>
               </div>
             </div>
+            {paidChanged && (
+              <div className="rounded-xl border border-sky-200 bg-sky-50/60 p-3 space-y-1.5">
+                <label className="block text-[11px] font-bold text-slate-700">Reason for changing the paid amount *</label>
+                <input
+                  type="text"
+                  value={paidReason}
+                  onChange={(e) => setPaidReason(e.target.value)}
+                  placeholder="e.g. Entered ₹9,000 by mistake — student paid ₹4,500"
+                  className="w-full bg-white border border-sky-200 rounded-xl px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#00897b]"
+                />
+                <p className="text-[10px] text-slate-500">
+                  Saved with “Save Student Details” as a correction entry in the fee receipts (₹{livePaid.toLocaleString('en-IN')} → ₹{paidNum.toLocaleString('en-IN')}), with your name and this reason. Fee reports update to match.
+                </p>
+              </div>
+            )}
             {courseFeeNum !== savedCourseFee && courseFee !== '' && (
               <p className="text-[10px] text-amber-700 font-semibold">Course fee changed — it is saved with “Save Student Details”. Pay the balance after saving, so the new fee is used.</p>
             )}
@@ -659,6 +703,8 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
               onPaid={(updated) => {
                 if (!updated) return;
                 setLivePaid(Number(updated.paidAmount) || 0);
+                setPaidInput(String(Number(updated.paidAmount) || 0));
+                setPaidReason('');
                 if (updated.nextDueDate !== undefined) setNextDueDate(updated.nextDueDate || '');
                 if (onSuccess) onSuccess({ ...student, ...updated });
               }}

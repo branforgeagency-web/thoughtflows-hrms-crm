@@ -7551,6 +7551,49 @@ function applyFeeTotals(st) {
     : `₹${paid.toLocaleString('en-IN')} / ₹${fee.toLocaleString('en-IN')}`;
 }
 
+// Correct a wrongly entered paid amount (Edit Admitted Student). Money still moves
+// only through the receipt ledger: the difference is booked as a "Paid amount
+// correction" receipt (negative when reducing), with the reason and who made it,
+// so fee-collection reports, the pending balance and incentives stay consistent.
+router.post('/students/:id/paid-correction', async (req, res) => {
+  try {
+    const st = await findStudentByAnyId(req.params.id);
+    if (!st) return res.status(404).json({ error: 'Student not found' });
+    if (!ownsStudent(req, st)) return res.status(403).json(NOT_YOURS);
+    const { paidAmount, reason = '' } = req.body || {};
+    const newPaid = Math.round(Number(paidAmount));
+    if (!Number.isFinite(newPaid) || newPaid < 0) return res.status(400).json({ error: 'Enter a valid paid amount (0 or more).' });
+    const why = String(reason || '').trim();
+    if (why.length < 3) return res.status(400).json({ error: 'Enter the reason for changing the paid amount.' });
+    const fee = Number(st.courseFee) || 0;
+    if (fee > 0 && newPaid > fee) return res.status(400).json({ error: `Paid amount can't be more than the course fee (₹${fee.toLocaleString('en-IN')}).` });
+    const oldPaid = Number(st.paidAmount) || 0;
+    const diff = newPaid - oldPaid;
+    if (diff === 0) return res.json(st);
+    const receiptNo = `RC-${st.studentId}-${String((st.receipts || []).length + 1).padStart(2, '0')}`;
+    st.receipts = [...(st.receipts || []), {
+      id: receiptNo,
+      receiptNo,
+      label: `Paid amount correction (₹${oldPaid.toLocaleString('en-IN')} → ₹${newPaid.toLocaleString('en-IN')}): ${why.slice(0, 120)}`,
+      amount: diff,
+      mode: 'Correction',
+      reference: '',
+      correction: true,
+      previousPaid: oldPaid,
+      date: todayStr(),
+      recordedBy: req.user?.name || '',
+      at: new Date()
+    }];
+    st.paidAmount = newPaid;
+    applyFeeTotals(st);
+    if (st.pendingBalance === 0) st.nextDueDate = '';
+    await st.save();
+    res.json(st);
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
 // HR records an instalment → receipt on the student record, balance recomputed
 router.post('/students/:id/payments', async (req, res) => {
   try {

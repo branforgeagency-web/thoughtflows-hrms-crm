@@ -1454,6 +1454,12 @@ export const updateStudentBatchProgress = async (studentId, data) => {
 };
 
 // HR records a fee instalment — returns the updated student (receipt added, balance recomputed)
+// Correct the paid amount: { paidAmount, reason } → booked as a correction receipt
+export const correctStudentPaid = async (id, data) => {
+  const res = await api.post(`/students/${encodeURIComponent(id)}/paid-correction`, data);
+  notifyDataUpdate('students');
+  return res.data;
+};
 export const recordStudentPayment = async (id, data) => {
   const res = await api.post(`/students/${encodeURIComponent(id)}/payments`, data);
   notifyDataUpdate('students');
