@@ -6692,7 +6692,9 @@ async function generateStandardStudentId({ branch, course, mode, date }) {
   // ED=D, E/M=N, IPDRG=I, CCS=S, CPMA=P, CIC=E, CRC=R, SUR=Y, CPT=T, ICD=Z, HCC=H, ANATOMY=O, CEMC=CN, RADIOLOGY=R
   let c = 'C';
   const cStr = String(course || '').toUpperCase().trim();
-  if (cStr.includes('CRASH')) c = 'F';
+  // CIRCC first: its full name contains "Radiology", which would otherwise map to R
+  if (cStr.includes('CIRCC') || cStr.includes('INTERVENTIONAL RADIOLOGY & CARDIO') || cStr.includes('INTERVENTIONAL RADIOLOGY AND CARDIO')) c = 'CIR';
+  else if (cStr.includes('CRASH')) c = 'F';
   else if (cStr.includes('AMCT BEGINNER') || cStr.includes('AMCT(BEGINNER)') || (cStr.includes('AMCT') && cStr.includes('BEGINNER'))) c = 'AB';
   else if (cStr.includes('AMCT INTERMEDIATE') || cStr.includes('AMCT(INTERMEDIATE)') || (cStr.includes('AMCT') && cStr.includes('INTERMEDIATE'))) c = 'AI';
   else if (cStr.includes('AMCT ADVANCED') || cStr.includes('AMCT(ADVANCED)') || (cStr.includes('AMCT') && cStr.includes('ADVANCED'))) c = 'AA';

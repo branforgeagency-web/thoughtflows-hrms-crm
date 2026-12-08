@@ -57,6 +57,7 @@ export const COURSE_MAP = {
   'PPM': 'CPPM',
   'AN': 'Anesthesia',
   'IVR': 'IVR',
+  'CIR': 'CIRCC',
   'CDI': 'CDI',
   'CSP': 'CCS-P',
   'RIA': 'RHIA',
@@ -142,6 +143,8 @@ export function getCourseCode(course) {
   const upper = str.toUpperCase();
   if (COURSE_MAP[upper]) return upper;
 
+  // CIRCC first: its full name contains "Radiology", which would otherwise map to R
+  if (upper.includes('CIRCC') || upper.includes('INTERVENTIONAL RADIOLOGY & CARDIO') || upper.includes('INTERVENTIONAL RADIOLOGY AND CARDIO')) return 'CIR';
   if (upper.includes('CRASH')) return 'F';
   if (upper.includes('AMCT BEGINNER') || upper.includes('AMCT(BEGINNER)') || (upper.includes('AMCT') && upper.includes('BEGINNER'))) return 'AB';
   if (upper.includes('AMCT INTERMEDIATE') || upper.includes('AMCT(INTERMEDIATE)') || (upper.includes('AMCT') && upper.includes('INTERMEDIATE'))) return 'AI';

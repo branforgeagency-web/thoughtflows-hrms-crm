@@ -257,6 +257,7 @@ export default function GenerateStudentIdModal({ isOpen, onClose, onConfirm, exi
                     <option value="PPM">PPM - CPPM</option>
                     <option value="AN">AN - Anesthesia</option>
                     <option value="IVR">IVR - Interventional Radiology</option>
+                    <option value="CIR">CIR - CIRCC</option>
                     <option value="CDI">CDI - Clinical Documentation Improvement</option>
                     <option value="CSP">CSP - CCS-P</option>
                     <option value="RIA">RIA - RHIA</option>

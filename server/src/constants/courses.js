@@ -767,6 +767,30 @@ export const DEFAULT_COURSE_FEE_RATES = [
     totalPayable: 17500
   },
   {
+    // AAPC CIRCC. Course fee 0 = not set yet: Admin sets it in Course Fee Rates and the
+    // startup sync keeps that value (it only overwrites fees that are non-zero here).
+    code: 'CIRCC',
+    name: 'CIRCC – Certified Interventional Radiology & Cardiovascular Coder',
+    category: 'Other Training Programmes',
+    duration: '',
+    oldFee: 0,
+    newFeeNoDiscount: 0,
+    standardFee: 0,
+    originalFee: 0,
+    courseFee: 0,
+    trainingFee: 0,
+    registrationFee: 0,
+    studyMaterialFee: 0,
+    membershipFee: 0,
+    examFeeText: '₹72,230 ($838 + ₹1k tx fees)',
+    examFee: 72230,
+    gstPercent: 18,
+    maxDiscount: 0,
+    installments: 'Full / Installment options available',
+    currency: 'INR',
+    totalPayable: 0
+  },
+  {
     code: 'Radiology',
     name: 'Radiology Specialty Coding',
     category: 'Other Training Programmes',

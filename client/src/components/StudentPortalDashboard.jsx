@@ -88,7 +88,7 @@ const PLACEMENT_STAGES = [
   { id: 7, label: 'Joined & Placed', desc: 'Onboarding complete' }
 ];
 const LOCATION_OPTIONS = ['Coimbatore', 'Chennai', 'Bangalore', 'Hyderabad', 'Kochi', 'Madurai', 'Trichy', 'Remote / Work From Home'];
-const EXAM_OPTIONS = ['CPC', 'COC', 'CIC', 'CRC', 'CPB', 'CPMA', 'CCS', 'Other'];
+const EXAM_OPTIONS = ['CPC', 'COC', 'CIC', 'CRC', 'CIRCC', 'CPB', 'CPMA', 'CCS', 'Other'];
 const TICKET_CATEGORIES = ['Fees & Receipts', 'Certificate Release', 'Batch Conversion', 'Batch Timing or Classroom Change', 'LMS / Materials Access', 'Attendance Correction', 'Placement Team Inquiry', 'Other'];
 const BREAK_REASON_CATEGORIES = [
   'Medical Emergency / Health Condition',
@@ -120,7 +120,7 @@ const fmtSize = (b) => (!b ? '' : b > 1048576 ? `${(b / 1048576).toFixed(1)} MB`
 // no base64 helper here any more.
 const MAX_UPLOAD_MB = 200;
 const errMsg = (e, fallback) => e?.response?.data?.error || e?.message || fallback;
-const shortCourse = (c = '') => (c.match(/\b(CPC|CIC|COC|CPB|CPMA|CRC|CCS|RHIT|CCA)\b/) || [])[1] || c.split(/[\s—-]/)[0] || '—';
+const shortCourse = (c = '') => (c.match(/\b(CPC|CIC|COC|CPB|CPMA|CRC|CIRCC|CCS|RHIT|CCA)\b/) || [])[1] || c.split(/[\s—-]/)[0] || '—';
 
 const PILL = {
   green: 'bg-emerald-50 text-emerald-700 border-emerald-200',

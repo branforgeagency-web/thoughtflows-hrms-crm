@@ -108,6 +108,8 @@ function CompleteRegistrationModalContent({
       'COC',
       'CRC - Certified Risk Adjustment Coder',
       'CRC',
+      'CIRCC - Certified Interventional Radiology & Cardiovascular Coder',
+      'CIRCC',
       'CPB - Certified Professional Biller',
       'CPB',
       'CEDC - Certified Emergency Department Coder',
@@ -715,6 +717,7 @@ function CompleteRegistrationModalContent({
                     <option value="CDEO - Certified Documentation Expert Outpatient">CDEO - Certified Documentation Expert Outpatient (CDO)</option>
                     <option value="CDEI - Certified Documentation Expert Inpatient">CDEI - Certified Documentation Expert Inpatient (CDEI)</option>
                     <option value="CPPM - Certified Physician Practice Manager">CPPM - Certified Physician Practice Manager (PPM)</option>
+                    <option value="CIRCC - Certified Interventional Radiology & Cardiovascular Coder">CIRCC - Certified Interventional Radiology & Cardiovascular Coder (CIR)</option>
                   </optgroup>
                   <optgroup label="Speciality Tracks">
                     <option value="Surgery - Specialty Surgery Coding">Surgery - Specialty Surgery Coding (Y)</option>

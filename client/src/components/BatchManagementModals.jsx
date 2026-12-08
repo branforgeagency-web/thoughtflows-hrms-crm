@@ -40,7 +40,7 @@ const TIME_PRESETS = [
   '7:30 PM – 9:30 PM'
 ];
 
-const COURSE_PRESETS = ['CPC', 'AMCT', 'AMCT Beginner (Online)', 'AMCT Intermediate (Online)', 'CIC', 'CCS', 'COC', 'CPMA', 'CRC', 'IP-DRG', 'Surgery', 'Anatomy Alone'];
+const COURSE_PRESETS = ['CPC', 'AMCT', 'AMCT Beginner (Online)', 'AMCT Intermediate (Online)', 'CIC', 'CCS', 'COC', 'CPMA', 'CRC', 'CIRCC', 'IP-DRG', 'Surgery', 'Anatomy Alone'];
 
 const capBadge = (count, min = 10, max = 15) => {
   if (count === 0) return { label: 'Empty (0)', cls: 'bg-slate-100 text-slate-600 border-slate-200' };

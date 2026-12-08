@@ -798,6 +798,7 @@ export default function LeadCallModal({ isOpen, onClose, leadData, onSave, curre
                   <option value="CPB - Certified Professional Biller">CPB - Certified Professional Biller</option>
                   <option value="CPMA - Certified Professional Medical Auditor">CPMA - Certified Professional Medical Auditor</option>
                   <option value="CRC - Certified Risk Adjustment Coder">CRC - Certified Risk Adjustment Coder</option>
+                  <option value="CIRCC - Certified Interventional Radiology & Cardiovascular Coder">CIRCC - Certified Interventional Radiology & Cardiovascular Coder</option>
                   <option value="IP-DRG - Inpatient Diagnosis Related Groups">IP-DRG - Inpatient Diagnosis Related Groups</option>
                 </select>
               </div>

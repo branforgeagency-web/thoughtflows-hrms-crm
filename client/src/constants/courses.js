@@ -540,6 +540,21 @@ export const COURSE_CATEGORIES = [
         desc: 'Vascular catheterization & diagnostic/therapeutic IVR coding'
       },
       {
+        code: 'CIRCC',
+        name: 'CIRCC – Certified Interventional Radiology & Cardiovascular Coder',
+        // Course fee to be set by Admin in Course Fee Rates (0 = not set yet)
+        oldFee: 0,
+        newFeeNoDiscount: 0,
+        standardFee: 0,
+        originalFee: 0,
+        courseFee: 0,
+        fee: 0,
+        duration: '',
+        examFeeText: '₹72,230 ($838 + ₹1k tx fees)',
+        examFee: 72230,
+        desc: 'AAPC credential for interventional radiology & cardiovascular coding'
+      },
+      {
         code: 'Radiology',
         name: 'Radiology Specialty Coding',
         oldFee: 15000,

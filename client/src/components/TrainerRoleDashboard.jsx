@@ -1456,7 +1456,7 @@ export default function TrainerRoleDashboard({
               <CourseSyllabusBoard
                 currentUser={currentUser}
                 roleType={roleType}
-                courseOptions={['CPC', 'AMCT Beginner', 'AMCT Intermediate', 'AMCT Advanced', 'CIC', 'CPMA', 'CRC', 'Surgery', 'Anatomy', 'ED', 'EM']}
+                courseOptions={['CPC', 'AMCT Beginner', 'AMCT Intermediate', 'AMCT Advanced', 'CIC', 'CPMA', 'CRC', 'CIRCC', 'Surgery', 'Anatomy', 'ED', 'EM']}
               />
             </div>
           )}
