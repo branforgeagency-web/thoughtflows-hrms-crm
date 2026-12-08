@@ -139,6 +139,11 @@ const studentLeadSchema = new mongoose.Schema({
   lastCallTime: {
     type: Date
   },
+  // Mode of the latest contact from the call form: Call | Message | WhatsApp Message | WhatsApp Call
+  lastContactMode: {
+    type: String,
+    default: ''
+  },
   demoBookedDate: {
     type: String
   },

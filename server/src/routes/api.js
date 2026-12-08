@@ -2486,6 +2486,69 @@ router.post('/hr/targets/:id/log', async (req, res) => {
 // Monthly task progress: one row per (task × HR) with completed counts for each
 // week of the month and the whole month, computed live from the HR's records.
 //   ?month=YYYY-MM (default: this month IST)   ?branch=  (Admin / HR Head filter)
+// Festival challenge standings (e.g. Pongal) for EVERY HR desk — HR, HR TL, Branch
+// Head, Department Head. Returns only what the standings need: HR names + branch,
+// the admission date and owning HR of admissions in the window (no student names
+// or contacts) and the month's admission targets. Payouts are worked out on the
+// client from the offer rules (client/src/constants/festivalOffers.js).
+router.get('/hr/festival-standings', async (req, res) => {
+  try {
+    if (!isStaffCaller(req)) return res.status(403).json({ error: 'Staff only' });
+    const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+    const { start, end } = req.query;
+    if (!isDay(start) || !isDay(end) || end < start) return res.status(400).json({ error: 'start and end (YYYY-MM-DD) are required' });
+    if ((new Date(end) - new Date(start)) / 86400000 > 120) return res.status(400).json({ error: 'Window too long' });
+    const fromUtc = new Date(new Date(`${start}T00:00:00Z`).getTime() - 330 * 60000);
+    const toUtc = new Date(new Date(`${end}T00:00:00Z`).getTime() + 86400000 - 330 * 60000);
+    const notHead = (r) => !isDeptHeadRole(r) && !/\bhead\b|\bhod\b|manager|business\s*lead/i.test(r || '');
+    // Targets of the challenge's month (?month=YYYY-MM), else this month
+    const month = /^\d{4}-\d{2}$/.test(String(req.query.month || '')) ? req.query.month : monthKeyIst();
+    // ?fees=1 (Bingo challenge): also students paying fees in the window, with fee fields
+    const withFees = ['1', 'true'].includes(String(req.query.fees || ''));
+    const admittedIn = [
+      { registeredAt: { $gte: fromUtc, $lt: toUtc } },
+      { registeredAt: { $in: [null, undefined] }, createdAt: { $gte: fromUtc, $lt: toUtc } }
+    ];
+    const paidIn = [
+      { 'receipts.date': { $gte: start, $lte: end } },
+      { 'receipts.at': { $gte: fromUtc, $lt: toUtc } }
+    ];
+    const studentFields = withFees
+      ? 'hrName branch leadBranch location registeredAt admissionDate createdAt source courseFee paidAmount feeStatus receipts.date receipts.at receipts.amount -_id'
+      : 'hrName branch leadBranch location registeredAt admissionDate createdAt -_id';
+    const [users, team, studs, targets] = await Promise.all([
+      User.find({ $and: [HR_STAFF, ACTIVE_USER] }).select('name role branch').lean(),
+      TeamMember.find(deptCodeQuery('DEP-HR-001')).select('name role branchName').lean(),
+      Student.find({ $or: withFees ? [...admittedIn, ...paidIn] : admittedIn }).select(studentFields).limit(20000).lean(),
+      HrTarget.find({ $or: [{ month }, ...(month === monthKeyIst() ? [{ month: { $in: ['', null] }, period: 'month' }] : [])] }).select('title assignedTo branch target -_id').lean()
+    ]);
+    const seen = new Map();
+    users.filter((u) => u.name && notHead(u.role)).forEach((u) => seen.set(normName(u.name), { name: String(u.name).trim(), branch: u.branch || '' }));
+    team.filter((m) => m.name && notHead(m.role)).forEach((m) => {
+      const k = normName(m.name);
+      if (!seen.has(k)) seen.set(k, { name: String(m.name).trim(), branch: m.branchName || '' });
+      else if (!seen.get(k).branch && m.branchName) seen.get(k).branch = m.branchName;
+    });
+    // HR, HR TL and Branch Head get only their own branch's HRs and admissions;
+    // Department Heads / Admin / leadership get every branch.
+    let hrList = [...seen.values()];
+    let studList = studs.filter((s) => s.hrName);
+    const ownBranch = isOrgWideViewer(req) ? '' : bClean(branchShort(String(req.user?.branch || '')));
+    if (ownBranch) {
+      const sameB = (b) => { const k = bClean(branchShort(b || '')); return Boolean(k && (k.includes(ownBranch) || ownBranch.includes(k))); };
+      hrList = hrList.filter((h) => sameB(h.branch));
+      studList = studList.filter((s) => hrList.some((h) => namesMatch(h.name, s.hrName, h.branch, s.branch || s.leadBranch || s.location || '')));
+    }
+    res.json({
+      hrs: hrList,
+      students: studList,
+      targets: targets.filter((t) => /admission|enrol/i.test(t.title || ''))
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 router.get('/hr/targets/progress', async (req, res) => {
   try {
     const month = /^\d{4}-\d{2}$/.test(String(req.query.month || '')) ? req.query.month : monthKeyIst();
@@ -4669,6 +4732,17 @@ router.patch('/leadership/team/:id/shift', async (req, res) => {
       }
     }
 
+    // CCCP roster: set by the CCCP head (Head / Manager / Lead of CCCP) or Admin / Leadership
+    if (/^CCCP$/i.test(String(target.departmentCode || ''))) {
+      const role = String(req.user?.role || '');
+      const dept = String(req.user?.department || '').toLowerCase();
+      const isOrgLead = /admin|leadership/.test(dept) || /\b(admin|founder|director|ceo)\b/i.test(role);
+      const isCccpHead = /cccp|placement/.test(dept) && /\b(head|hod|manager|lead|chief)\b/i.test(role);
+      if (!isOrgLead && !isCccpHead) {
+        return res.status(403).json({ error: 'The CCCP roster can only be updated by the CCCP Head or Admin.' });
+      }
+    }
+
     const updated = await TeamMember.findByIdAndUpdate(target._id, updateData, { new: true });
 
     // Synchronize shift and active status with Trainer model if exists
@@ -4879,12 +4953,13 @@ router.post('/leadership/attendance/break', async (req, res) => {
 // ---- Counsellor call log (daily call counts for the HR dashboard & closure) ----
 router.post('/calls/log', async (req, res) => {
   try {
-    const { leadId = '', leadName = '', outcome = '', durationSeconds = 0, callSid = '' } = req.body || {};
+    const { leadId = '', leadName = '', outcome = '', durationSeconds = 0, callSid = '', contactMode = '' } = req.body || {};
+    const mode = ['Call', 'Message', 'WhatsApp Message', 'WhatsApp Call'].includes(String(contactMode)) ? String(contactMode) : '';
     const counselorName = String(req.user?.name || req.body?.counselorName || '').trim();
     if (!counselorName) return res.status(400).json({ error: 'No counsellor on this login' });
     const doc = await CallLog.create({
       counselorName, date: todayStr(), leadId: String(leadId), leadName, outcome,
-      durationSeconds: Number(durationSeconds) || 0, connected: Boolean(outcome) && outcome !== 'Not Reachable', callSid
+      durationSeconds: Number(durationSeconds) || 0, connected: Boolean(outcome) && outcome !== 'Not Reachable', callSid, contactMode: mode
     });
     res.status(201).json(doc);
   } catch (e) {
@@ -5016,6 +5091,45 @@ router.get('/attendance/me', async (req, res) => {
   }
 });
 
+// HR break alert: when an HR starts a break, their branch's Branch Head /
+// Business Lead and the HR Department Head(s) get a notification on their HR
+// desk ("Priya (Gandhipuram) is on Lunch break"). Best effort, never blocks.
+async function notifyHeadsOfBreak(req, rec) {
+  try {
+    const dept = String(req.user?.department || '');
+    const role = String(req.user?.role || '');
+    const isHr = normalizeDept(dept, '') === 'hr' || /\bhr\b|counsel|admission/i.test(role) || BRANCH_ROLE_RX.test(role);
+    if (!isHr || req.user?.trainerRole || dept === 'training') return;
+    const who = String(rec.employeeName || req.user?.name || '').trim();
+    if (!who) return;
+    const branch = branchShort(rec.branchName && rec.branchName !== 'Unassigned' ? rec.branchName : req.user?.branch || '');
+    const users = await User.find({ $and: [ACTIVE_USER, { role: { $exists: true, $ne: '' } }] }).select('name role department branch').lean();
+    const names = new Map(); // normName → display name
+    const add = (u) => { const k = normName(u.name); if (k && k !== normName(who) && k !== normName(req.user?.name)) names.set(k, u.name.trim()); };
+    // Branch Head / Business Lead of the same branch (not when the one on break is the head)
+    if (branch && !BRANCH_ROLE_RX.test(role)) {
+      const bKey = bClean(branch);
+      users.filter((u) => BRANCH_ROLE_RX.test(u.role) && !isDeptHeadRole(u.role) && bKey && bClean(u.branch).includes(bKey)).forEach(add);
+    }
+    // HR Department Head(s)
+    users.filter((u) => isDeptHeadRole(u.role)
+      && !/train|placement|marketing|growth|cccp|corporate/i.test(u.role)
+      && (normalizeDept(u.department || '', '') === 'hr' || /\bhr\b|human|counsel|admission/i.test(u.role))).forEach(add);
+    if (!names.size) return;
+    const type = rec.breakType || 'Break';
+    const at = new Date(rec.breakStartedAt || Date.now()).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' });
+    const planned = rec.breakPlannedMins ? ` · ${rec.breakPlannedMins} mins` : '';
+    const title = `${who} is on ${/break/i.test(type) ? type : `${type} break`}`;
+    const tag = [role, branch].filter(Boolean).join(' · ');
+    const message = `${who}${tag ? ` (${tag})` : ''} started ${/break/i.test(type) ? type.toLowerCase() : `${type.toLowerCase()} break`} at ${at}${planned}.`;
+    await Notification.insertMany([...names.values()].map((recipientName) => ({
+      audience: 'hr', recipientName, type: 'break', title, message, createdBy: who
+    })), { ordered: false });
+  } catch (e) {
+    console.warn('break alert failed:', e.message);
+  }
+}
+
 // Core of self attendance — used by the dashboard buttons and by the automatic
 // login / logout attendance of training staff (Trainer, TL, Manager, Head)
 async function applySelfAttendance(req, action, source = '') {
@@ -5026,6 +5140,7 @@ async function applySelfAttendance(req, action, source = '') {
     const hhmmFormatted = now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' });
     const hhmm = now.toTimeString().slice(0, 5);
 
+    let breakJustStarted = false;
     let rec = await findTodayAttendance(employeeName, branchName, date);
     if (!rec) {
       rec = new Attendance({ 
@@ -5138,6 +5253,7 @@ async function applySelfAttendance(req, action, source = '') {
       if (rec.status !== 'break') rec.status = 'in';
     } else if (action === 'break') {
       if (!rec.breakStartedAt) {
+        breakJustStarted = true;
         rec.breakStartedAt = now;
         rec.breakType = String(req.body?.breakType || 'Break').trim().slice(0, 40) || 'Break';
         const planned = Math.round(Number(req.body?.plannedMins) || 0);
@@ -5171,6 +5287,7 @@ async function applySelfAttendance(req, action, source = '') {
       if (req.user?.trainerId) rec.trainerId = String(req.user.trainerId);
     }
     await rec.save();
+    if (breakJustStarted) notifyHeadsOfBreak(req, rec); // fire and forget
     return rec;
 }
 
@@ -6471,7 +6588,7 @@ router.get('/students/filter-options', async (req, res) => {
 router.get('/students/check-duplicate', async (req, res) => {
   try {
     const { phone, whatsappNumber, email, leadId, excludeStudentId } = req.query;
-    const dup = await checkDuplicateRegistration({ phone, whatsappNumber, email, leadId, excludeStudentId, ignoreLeads: !isStaffCaller(req) });
+    const dup = await checkDuplicateRegistration({ phone, whatsappNumber, email, leadId, excludeStudentId, ignoreLeads: !isStaffCaller(req), checkWhatsapp: isStaffCaller(req) });
     if (dup) {
       // Public (self-registration) callers only learn that the contact is
       // already registered — never whose record it is or which HR owns it.
@@ -6771,7 +6888,7 @@ async function findLastlyContactedHr({ student, lead, phone, email }) {
 // Split out of checkDuplicateRegistration so the bulk import route below
 // can reuse it with a candidate found via a fast in-memory index instead
 // of re-running the expensive regex collection scan for every row.
-async function buildDuplicateInfo({ matchedStudent, matchedLead, digits, mail, fast = false }) {
+async function buildDuplicateInfo({ matchedStudent, matchedLead, digits, mail, fast = false, viaWhatsapp = false }) {
   if (!matchedStudent && !matchedLead) {
     return null;
   }
@@ -6779,9 +6896,9 @@ async function buildDuplicateInfo({ matchedStudent, matchedLead, digits, mail, f
   const existingDoc = matchedStudent || matchedLead;
   const isStudent = Boolean(matchedStudent);
 
-  const docPhone = phoneDigits(existingDoc.phone || existingDoc.whatsappNumber);
+  const docPhones = ['phone', 'whatsappNumber', 'alternatePhone', 'additionalNumber'].map((f) => phoneDigits(existingDoc[f]));
   const docMail = String(existingDoc.email || '').trim().toLowerCase();
-  const phoneMatched = Boolean(digits && docPhone === digits);
+  const phoneMatched = Boolean(digits && docPhones.includes(digits));
   const emailMatched = Boolean(mail && docMail === mail);
   const bothMatched = phoneMatched && emailMatched;
 
@@ -6812,11 +6929,12 @@ async function buildDuplicateInfo({ matchedStudent, matchedLead, digits, mail, f
   const memberName = existingDoc.name || existingDoc.fullName || 'Registered Candidate';
   const memberId = matchedStudent?.studentId || matchedLead?.admittedStudentId || '';
 
+  const numLabel = viaWhatsapp ? 'WhatsApp / additional number' : 'mobile number';
   let fieldReason = '';
   if (bothMatched) {
-    fieldReason = `mobile number (${digits}) and email ID (${mail})`;
+    fieldReason = `${numLabel} (${digits}) and email ID (${mail})`;
   } else if (phoneMatched) {
-    fieldReason = `mobile number (${digits})`;
+    fieldReason = `${numLabel} (${digits})`;
   } else {
     fieldReason = `email ID (${mail})`;
   }
@@ -6834,6 +6952,8 @@ async function buildDuplicateInfo({ matchedStudent, matchedLead, digits, mail, f
     error: errorMessage,
     duplicateFields: {
       phone: phoneMatched,
+      whatsapp: phoneMatched && viaWhatsapp,
+      matchedNumber: phoneMatched ? digits : '',
       email: emailMatched,
       both: bothMatched
     },
@@ -6857,40 +6977,46 @@ async function buildDuplicateInfo({ matchedStudent, matchedLead, digits, mail, f
 // enquiry is expected to exist already — the HR added it and then sent the link —
 // so only an already-admitted Student record blocks them; the enquiry is linked
 // to the new admission afterwards.
-async function checkDuplicateRegistration({ phone, whatsappNumber, email, leadId = '', excludeStudentId = '', excludeLeadIds = [], ignoreLeads = false }) {
+// checkWhatsapp: Add Enquiry (second enquiry) — a candidate may come back by
+// message / WhatsApp from their WhatsApp / additional number, so that number is
+// checked as well as the mobile number (against every number on old records).
+async function checkDuplicateRegistration({ phone, whatsappNumber, email, leadId = '', excludeStudentId = '', excludeLeadIds = [], ignoreLeads = false, checkWhatsapp = false }) {
   const skipLeadIds = new Set([leadId, ...(excludeLeadIds || [])].filter(Boolean).map(String));
-  const digits = phoneDigits(phone || whatsappNumber);
+  const mainDigits = phoneDigits(phone || whatsappNumber);
+  const waDigits = checkWhatsapp ? phoneDigits(whatsappNumber) : '';
+  const inputs = [
+    mainDigits && mainDigits.length === 10 ? { d: mainDigits, via: 'phone' } : null,
+    waDigits && waDigits.length === 10 && waDigits !== mainDigits ? { d: waDigits, via: 'whatsapp' } : null
+  ].filter(Boolean);
   const mail = String(email || '').trim().toLowerCase();
 
-  if ((!digits || digits.length < 10) && !mail) {
+  if (!inputs.length && !mail) {
     return null;
   }
 
+  const numbersOf = (doc) => new Set(['phone', 'whatsappNumber', 'alternatePhone', 'additionalNumber']
+    .map((f) => phoneDigits(doc[f])).filter((d) => d && d.length === 10));
+  const phoneHit = (doc) => { const nums = numbersOf(doc); return inputs.find((i) => nums.has(i.d)) || null; };
+
   // 1. Search existing Student records
-  const contact = { phones: digits && digits.length === 10 ? [digits] : [], email: mail };
+  const contact = { phones: inputs.map((i) => i.d), email: mail };
   const existingStudents = await Student.find(contactFilter(Student, contact)).sort({ createdAt: -1 }).limit(100);
   const matchedStudent = existingStudents.find((s) => {
     if (excludeStudentId && (s.studentId === excludeStudentId || String(s._id) === String(excludeStudentId))) {
       return false;
     }
-    const sPhone = phoneDigits(s.phone);
-    const sWa = phoneDigits(s.whatsappNumber);
     const sMail = String(s.email || '').trim().toLowerCase();
-    const phoneMatch = Boolean(digits && (sPhone === digits || sWa === digits));
     const mailMatch = Boolean(mail && sMail === mail);
-    return phoneMatch || mailMatch;
+    return Boolean(phoneHit(s)) || mailMatch;
   });
 
   // 2. Search existing StudentLead records
   const existingLeads = ignoreLeads ? [] : await StudentLead.find(contactFilter(StudentLead, contact)).select('-whatsappMessages').sort({ createdAt: -1 }).limit(100);
   const matchedLead = existingLeads.find((l) => {
     if (skipLeadIds.has(String(l._id))) return false;
-    const lPhone = phoneDigits(l.phone);
-    const lWa = phoneDigits(l.whatsappNumber);
     const lMail = String(l.email || '').trim().toLowerCase();
-    const phoneMatch = Boolean(digits && (lPhone === digits || lWa === digits));
     const mailMatch = Boolean(mail && lMail === mail);
-    return phoneMatch || mailMatch;
+    return Boolean(phoneHit(l)) || mailMatch;
   });
 
   // If no match found in either Student or StudentLead
@@ -6898,7 +7024,8 @@ async function checkDuplicateRegistration({ phone, whatsappNumber, email, leadId
     return null;
   }
 
-  return buildDuplicateInfo({ matchedStudent, matchedLead, digits, mail });
+  const hit = phoneHit(matchedStudent || matchedLead);
+  return buildDuplicateInfo({ matchedStudent, matchedLead, digits: hit ? hit.d : mainDigits, mail, viaWhatsapp: hit?.via === 'whatsapp' });
 }
 
 // One admission — shared by POST /students (single) and POST /students/bulk.
@@ -9008,8 +9135,9 @@ router.post('/leads', async (req, res) => {
     // Check for duplicate enquiry by mobile number and/or email ID
     const dup = await checkDuplicateRegistration({
       phone: payload.phone || payload.whatsappNumber,
-      whatsappNumber: payload.whatsappNumber,
-      email: payload.email
+      whatsappNumber: payload.whatsappNumber || payload.alternatePhone || payload.additionalNumber,
+      email: payload.email,
+      checkWhatsapp: true
     });
     // Staff may still add a duplicate enquiry, but only with a reason
     const dupReason = String(payload.duplicateReason || '').trim();

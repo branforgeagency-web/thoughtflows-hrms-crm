@@ -80,6 +80,7 @@ import { redirectToWhatsAppWeb } from '../utils/whatsapp';
 import { useIncentivePolicy, progressiveIncentive } from '../utils/incentive';
 import { matchesHrOwnerName } from '../utils/hrNameMatch';
 import BreakControl from './BreakControl';
+import FestivalHomeSection from './FestivalHomeSection';
 
 // viewScope (optional, set by the HR hub for leadership desks):
 //   { mode: 'team', names: [...], label }  — HR Team Lead: their HRs' data
@@ -543,6 +544,9 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
   // came from another user's device — reload the CRM data behind it.
   const seenHrNotifIds = React.useRef(null);
   const reloadDataRef = React.useRef(null);
+  // "HR is on break" alerts for Branch Head / Business Lead / Department Head
+  const [breakAlerts, setBreakAlerts] = useState([]);
+  const shownBreakIds = React.useRef(new Set());
   const loadHrNotifications = async () => {
     try {
       const list = await getNotifications({ audience: 'hr', recipientName: currentUser?.name || currentUser?.userName || '' });
@@ -550,6 +554,13 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
       setHrNotifications(arr);
       const ids = arr.map(n => n._id);
       const hasNew = seenHrNotifIds.current && ids.some(id => !seenHrNotifIds.current.has(id));
+      // Pop up unread break alerts from the last 30 minutes, once each
+      const fresh = arr.filter(n => n.type === 'break' && !n.read && !shownBreakIds.current.has(n._id)
+        && Date.now() - new Date(n.createdAt).getTime() < 30 * 60000);
+      if (fresh.length) {
+        fresh.forEach(n => shownBreakIds.current.add(n._id));
+        setBreakAlerts(prev => [...fresh, ...prev].slice(0, 4));
+      }
       seenHrNotifIds.current = new Set(ids);
       if (hasNew && reloadDataRef.current) reloadDataRef.current();
     } catch (_) {}
@@ -561,7 +572,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
     });
     const poll = setInterval(() => {
       if (typeof document === 'undefined' || !document.hidden) loadHrNotifications();
-    }, 60000);
+    }, 30000);
     return () => { unsub(); clearInterval(poll); };
   }, [currentUser?.name]);
   const unreadHrNotifs = hrNotifications.filter(n => !n.read);
@@ -2067,6 +2078,32 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             <span className="text-[10px] hidden sm:inline">(preview)</span>
           </button>
 )}
+{!isAdminViewing && breakAlerts.length > 0 && (
+          <div className="fixed top-20 right-4 z-[70] w-[320px] space-y-2">
+            {breakAlerts.map(n => (
+              <div key={n._id} className="bg-white border border-amber-300 shadow-lg rounded-2xl p-3.5 flex items-start gap-3">
+                <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                  <Coffee className="w-4 h-4" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-[13px] font-extrabold text-slate-900">{n.title}</div>
+                  <div className="text-[11.5px] text-slate-600 mt-0.5">{n.message}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setBreakAlerts(prev => prev.filter(x => x._id !== n._id));
+                    try { await markNotificationRead(n._id); } catch (_) {}
+                    setHrNotifications(prev => prev.map(x => x._id === n._id ? { ...x, read: true } : x));
+                  }}
+                  className="text-[11px] font-bold text-amber-800 hover:text-amber-950 px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 shrink-0 cursor-pointer"
+                >
+                  OK
+                </button>
+              </div>
+            ))}
+          </div>
+)}
 {!isAdminViewing && (
           <BreakControl
             ref={breakRef}
@@ -2638,6 +2675,11 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
           </div>
         </div>
         </>)}
+
+        {/* Festival incentive challenge (e.g. Pongal for Tamil Nadu branches) */}
+        <FestivalHomeSection currentUser={currentUser} students={scopedStudents} scopeKind={scopeKind}
+          branch={viewScope?.branch || (scopeKind === 'branch' ? currentUser?.branch : '') || ''}
+          onOpen={() => setActiveTab('My Targets')} />
 
         {!isHeadHome && (<>
         {/* Golden Target Progress Banner — click to open the Targets section
@@ -3279,6 +3321,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             const update = {
               callCount: (freshLead.callCount ?? selectedCallLead.callCount ?? 0) + 1,
               lastCallTime: new Date().toISOString(),
+              lastContactMode: data.contactMode || undefined,
               notes: data.notes || undefined,
               followUpNote: data.notes || undefined,
               followUpDate: data.followUpDate || undefined,
@@ -3325,7 +3368,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             connected: data.outcome !== 'Not Reachable'
           };
           setTodayCallLogs((prev) => [newCallEntry, ...prev]);
-          logCall({ leadId, leadName: data.leadForm?.name || selectedCallLead?.name || '', outcome: data.outcome, durationSeconds: data.durationSeconds || 0 })
+          logCall({ leadId, leadName: data.leadForm?.name || selectedCallLead?.name || '', outcome: data.outcome, durationSeconds: data.durationSeconds || 0, contactMode: data.contactMode || '' })
             .catch(() => showToast('⚠ Call saved on the record, but the daily call counter could not be updated'));
 
           showToast(`✓ Call outcome saved for ${data.leadForm?.name || selectedCallLead.name} (${data.outcome}, ${Math.round(data.durationSeconds || 0)}s)`);

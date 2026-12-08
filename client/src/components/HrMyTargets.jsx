@@ -8,6 +8,11 @@ import {
 import { getStudents, getHrTargets, onDataUpdate } from '../services/api';
 import { useIncentivePolicy, progressiveIncentive } from '../utils/incentive';
 import HrMonthlyTasks from './HrMonthlyTasks';
+import FestivalChallengeCard from './FestivalChallengeCard';
+import FestivalTeamBoard from './FestivalTeamBoard';
+import ChristmasBingoBoard from './ChristmasBingoBoard';
+import { bingoOffersFor } from './FestivalHomeSection';
+import { activeFestivalOffer, istDayKey } from '../constants/festivalOffers';
 import { matchesHrOwnerName, normHrName as normName } from '../utils/hrNameMatch';
 
 const monthKey = (d) => {
@@ -21,7 +26,16 @@ const inr = (n) => `₹${(Number(n) || 0).toLocaleString('en-IN')}`;
 export default function HrMyTargets(props) {
   // Branch Head / HR Department Head: assign month-wise tasks & track their HRs
   if (props.scopeKind === 'branch' || props.scopeKind === 'all') {
-    return <HrMonthlyTasks currentUser={props.currentUser} scopeKind={props.scopeKind} branch={props.branch} />;
+    return (
+      <div className="space-y-4">
+        {bingoOffersFor(props.scopeKind, props.branch || props.currentUser?.branch || '', props.currentUser).map((o) => (
+          <ChristmasBingoBoard key={o.id} offer={o} currentUser={props.currentUser} scopeKind={props.scopeKind}
+            branch={props.scopeKind === 'all' ? '' : (props.branch || props.currentUser?.branch || '')} />
+        ))}
+        <FestivalTeamBoard students={props.students} scopeKind={props.scopeKind} branch={props.branch || props.currentUser?.branch || ''} />
+        <HrMonthlyTasks currentUser={props.currentUser} scopeKind={props.scopeKind} branch={props.branch} />
+      </div>
+    );
   }
   return <HrMyTargetsCounsellor {...props} />;
 }
@@ -87,6 +101,13 @@ function HrMyTargetsCounsellor({ students: propStudents, currentUser, scopeKind 
     return { rank: ranked.findIndex(([n]) => n === myName) + 1, of: ranked.length };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allStudents, myName, thisMonth, currentUser?.branch, admissionsThisMonth]);
+
+  // Festival challenge (e.g. Pongal for Tamil Nadu branches) — admissions in its window
+  const festivalOffer = activeFestivalOffer(myBranch);
+  const festivalAdmissions = festivalOffer ? mine.filter((s) => {
+    const d = istDayKey(s.registeredAt || s.admissionDate || s.createdAt);
+    return d && d >= festivalOffer.start && d <= festivalOffer.end;
+  }).length : 0;
 
   const policyTarget = Number(policy?.defaultTarget) > 0 ? Number(policy.defaultTarget) : null;
   const target = headTarget || policyTarget;
@@ -159,6 +180,13 @@ function HrMyTargetsCounsellor({ students: propStudents, currentUser, scopeKind 
           </div>
         </div>
       </div>
+
+      {festivalOffer && (
+        <FestivalChallengeCard offer={festivalOffer} admissions={festivalAdmissions} target={target} />
+      )}
+      {bingoOffersFor(scopeKind, myBranch, currentUser).map((o) => (
+        <ChristmasBingoBoard key={o.id} offer={o} currentUser={currentUser} scopeKind={scopeKind} branch={myBranch} />
+      ))}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-1">
         <div className={card}>

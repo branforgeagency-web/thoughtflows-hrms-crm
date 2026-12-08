@@ -78,9 +78,11 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
 
   useEffect(() => {
     const digits = String(mobileNumber || '').replace(/\D/g, '').slice(-10);
+    // Second enquiry by message / WhatsApp: check the WhatsApp / Addl number too
+    const waDigits = sameAsMobile ? '' : String(whatsappNumber || '').replace(/\D/g, '').slice(-10);
     const mail = String(email || '').trim().toLowerCase();
     const mailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail);
-    if (digits.length < 10 && !mailOk) {
+    if (digits.length < 10 && waDigits.length < 10 && !mailOk) {
       setDupInfo(null);
       setDupChecking(false);
       return undefined;
@@ -91,6 +93,7 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
       try {
         const params = {};
         if (digits.length === 10) params.phone = digits;
+        if (waDigits.length === 10 && waDigits !== digits) params.whatsappNumber = waDigits;
         if (mailOk) params.email = mail;
         const res = await checkDuplicateStudent(params);
         if (!cancelled) setDupInfo(res?.isDuplicate ? res : null);
@@ -101,7 +104,7 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
       }
     }, 450);
     return () => { cancelled = true; clearTimeout(t); };
-  }, [mobileNumber, email]);
+  }, [mobileNumber, whatsappNumber, sameAsMobile, email]);
 
   // A different matched record needs its own reason
   const dupKey = dupInfo ? `${dupInfo.firstRegistrationMember?.name}|${dupInfo.firstRegistrationMember?.phone}|${dupInfo.firstRegistrationMember?.email}` : '';
@@ -660,7 +663,8 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
                 const hr = m.lastContactedHr && m.lastContactedHr !== 'Not Assigned' ? m.lastContactedHr : '';
                 const isMe = hr && currentUser?.name && hr.trim().toLowerCase() === String(currentUser.name).trim().toLowerCase();
                 const fmt = (d) => { try { return d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : ''; } catch (_) { return ''; } };
-                const what = f.both ? 'mobile number and email' : f.phone ? 'mobile number' : 'email';
+                const num = f.whatsapp ? `WhatsApp / Addl number${f.matchedNumber ? ` (${f.matchedNumber})` : ''}` : 'mobile number';
+                const what = f.both ? `${num} and email` : f.phone ? num : 'email';
                 return (
                   <div className="p-4 rounded-2xl border-2 border-amber-300 bg-amber-50 space-y-3">
                     <div className="flex items-start gap-3">
@@ -697,7 +701,7 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
                         rows={2}
                         value={dupReason}
                         onChange={(e) => setDupReason(e.target.value)}
-                        placeholder="e.g. Candidate called again for a different course / previous HR left / re-enquiry after 6 months"
+                        placeholder="e.g. Candidate called / messaged / WhatsApped again for a different course / previous HR left / re-enquiry after 6 months"
                         className="w-full bg-white border border-amber-300 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 outline-none focus:border-amber-500 transition-all"
                       />
                       <p className="text-[10px] text-amber-700 mt-1">
@@ -711,17 +715,16 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
               {/* Row 3: Student Email */}
               <div>
                 <label className="block text-[10.5px] font-bold font-mono tracking-wider text-slate-400 uppercase mb-1.5">
-                  STUDENT EMAIL *
+                  STUDENT EMAIL <span className="normal-case tracking-normal text-slate-400">(optional)</span>
                 </label>
                 <input
                   type="email"
-                  required
-                  placeholder="student's existing email"
+                  placeholder="student's existing email (optional)"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full bg-slate-50/70 hover:bg-slate-50 focus:bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 outline-none focus:border-[#0e6977] transition-all font-sans"
                 />
-                <p className="text-[10px] text-slate-400 mt-1">Student dashboard login: this email + an auto-generated TF password.</p>
+                <p className="text-[10px] text-slate-400 mt-1">Optional. If given, it is used for the student dashboard login (this email + an auto-generated TF password).</p>
               </div>
 
               {Array.isArray(assignableCounsellors) && assignableCounsellors.length > 0 && (

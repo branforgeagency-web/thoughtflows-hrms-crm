@@ -9,6 +9,8 @@ const callLogSchema = new mongoose.Schema(
     leadId: { type: String, default: '' },
     leadName: { type: String, default: '' },
     outcome: { type: String, default: '' },
+    // How the HR reached the candidate: Call | Message | WhatsApp Message | WhatsApp Call
+    contactMode: { type: String, default: '' },
     durationSeconds: { type: Number, default: 0 },
     connected: { type: Boolean, default: false },
     callSid: { type: String, default: '' }

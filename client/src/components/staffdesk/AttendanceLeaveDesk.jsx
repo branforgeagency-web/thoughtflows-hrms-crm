@@ -90,7 +90,7 @@ function useFilters(rows) {
 }
 
 // ---------------------------------------------------------------- Today
-function TodayTab() {
+export function TodayTab() {
   const [date, setDate] = useState(todayKey());
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -178,7 +178,7 @@ function TodayTab() {
 }
 
 // ---------------------------------------------------------------- Login / Logout log
-function LogTab() {
+export function LogTab() {
   const [from, setFrom] = useState(addDays(todayKey(), -6));
   const [to, setTo] = useState(todayKey());
   const [data, setData] = useState(null);

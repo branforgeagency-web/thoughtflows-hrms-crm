@@ -61,6 +61,12 @@ import {
 import { effectiveStage } from '../utils/placement';
 import { COURSE_CATEGORIES } from '../constants/courses';
 import NotificationBell from './NotificationBell';
+import BreakControl from './BreakControl';
+import WorkSessionCard, { WorkSessionStatusPill } from './WorkSessionCard';
+import { StartWorkConfirmationModal, CloseWorkConfirmationModal } from './WorkSessionModals';
+import { useWorkSession, formatWorkTimeDisplay } from '../hooks/useWorkSession';
+import TeamRosterBoard from './TeamRosterBoard';
+import { TodayTab as StaffTodayAttendance, LogTab as StaffLoginLog } from './staffdesk/AttendanceLeaveDesk';
 
 // Readiness comes from the Training dashboard (tests + attendance + mock +
 // trainer scores → Student.readinessScore). Older records fall back to the
@@ -152,6 +158,20 @@ export default function CccpDashboard({
   const [dateDisplay, setDateDisplay] = useState(
     new Date().toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })
   );
+
+  // ---- Login / logout attendance, breaks and roster (same as the HR & Trainer desks) ----
+  const staffName = String(currentUser?.name || currentUser?.userName || '').trim();
+  const hasSignedInUser = Boolean(staffName) && !/^cccp desk$/i.test(staffName);
+  const isCccpHead = /\b(head|hod|manager|lead|chief|director)\b/i.test(String(currentUser?.role || ''))
+    || /admin|leadership/i.test(String(currentUser?.department || ''));
+  const workSession = useWorkSession({
+    enabled: hasSignedInUser,
+    userName: staffName,
+    branch: currentUser?.branch || '',
+    onLogout,
+    onClose,
+    showToast: (m) => { setToastMsg(m); setTimeout(() => setToastMsg(null), 4000); }
+  });
 
   const showToast = (msg) => {
     setToastMsg(msg);
@@ -757,6 +777,30 @@ export default function CccpDashboard({
           <span className="text-xs font-semibold">{toastMsg}</span>
         </div>
       )}
+      <StartWorkConfirmationModal
+        isOpen={workSession.showStartWorkModal && hasSignedInUser}
+        onClose={workSession.handleCancelStartWork}
+        onConfirmStart={workSession.handleConfirmStartWork}
+        loading={workSession.workModalLoading}
+        userName={staffName}
+        branchName={currentUser?.branch || ''}
+        departmentLabel="CCCP"
+      />
+      <CloseWorkConfirmationModal
+        isOpen={workSession.showCloseWorkModal && hasSignedInUser}
+        onClose={workSession.handleCancelCloseWork}
+        onConfirmClose={workSession.handleConfirmCloseWork}
+        loading={workSession.workModalLoading}
+        userName={staffName}
+        workStartTime={workSession.workStartTime}
+        workStartTimeFormatted={workSession.attendanceRecord?.checkIn || formatWorkTimeDisplay(workSession.workStartTime)}
+        workingDurationText={workSession.workingDurationText}
+        showEodSection={false}
+        onSignOutOnly={() => {
+          workSession.setShowCloseWorkModal(false);
+          workSession.signOutNow(true);
+        }}
+      />
       {/* ================= LEFT SIDEBAR ================= */}
       <aside className="w-[220px] sm:w-[240px] bg-white border-r border-slate-200/80 flex flex-col justify-between p-4 shrink-0 z-20 shadow-[2px_0_12px_rgba(0,0,0,0.02)]">
         <div>
@@ -945,6 +989,44 @@ export default function CccpDashboard({
                 <span className="text-sm font-semibold tracking-tight">Reports & MIS</span>
               </div>
             </button>
+
+            {/* Attendance (login / logout / breaks) */}
+            <button
+              onClick={() => setActiveNav('attendance')}
+              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition-all ${
+                activeNav === 'attendance'
+                  ? 'bg-[#102a45] text-white shadow-md'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${
+                  activeNav === 'attendance' ? 'bg-[#1d3d60] text-teal-300' : 'bg-slate-100 text-slate-600'
+                }`}>
+                  <Clock className="w-4 h-4 text-teal-600" />
+                </div>
+                <span className="text-sm font-semibold tracking-tight">Attendance</span>
+              </div>
+            </button>
+
+            {/* Roster */}
+            <button
+              onClick={() => setActiveNav('roster')}
+              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition-all ${
+                activeNav === 'roster'
+                  ? 'bg-[#102a45] text-white shadow-md'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${
+                  activeNav === 'roster' ? 'bg-[#1d3d60] text-sky-300' : 'bg-slate-100 text-slate-600'
+                }`}>
+                  <Users className="w-4 h-4 text-sky-600" />
+                </div>
+                <span className="text-sm font-semibold tracking-tight">Roster</span>
+              </div>
+            </button>
           </nav>
         </div>
 
@@ -963,7 +1045,7 @@ export default function CccpDashboard({
 
 
           <button
-            onClick={onLogout || onClose}
+            onClick={hasSignedInUser ? workSession.handleLogoutClick : (onLogout || onClose)}
             title="Sign Out"
             className="w-full text-xs font-bold text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100/80 border border-rose-100 py-2 px-3 rounded-xl transition-all flex items-center justify-center gap-2 active:scale-[0.99] shadow-sm cursor-pointer"
           >
@@ -982,6 +1064,20 @@ export default function CccpDashboard({
               ThoughtFlows · CCCP &amp; Placements Desk
             </div>
             <div className="flex items-center gap-2.5 ml-auto">
+              {hasSignedInUser && (
+                <>
+                  <BreakControl
+                    ref={workSession.breakRef}
+                    branch={currentUser?.branch || ''}
+                    onState={workSession.onBreakState}
+                  />
+                  <WorkSessionStatusPill
+                    sessionStatus={workSession.sessionStatus}
+                    workingDurationText={workSession.workingDurationText}
+                    onStartClick={() => workSession.setShowStartWorkModal(true)}
+                  />
+                </>
+              )}
               <NotificationBell audience="cccp" onOpenItem={(n) => setActiveNav(n?.type === 'exam' ? 'certification' : 'placement')} />
             </div>
           </div>
@@ -2623,6 +2719,52 @@ export default function CccpDashboard({
           {/* ======================================================== */}
           {/* VERTICAL VIEW: REPORTS & MIS                             */}
           {/* ======================================================== */}
+          {activeNav === 'attendance' && (
+            <div className="space-y-6">
+              <div>
+                <h2 className="text-xl font-extrabold text-slate-900">Attendance</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Login (start work), logout (close work) and breaks{isCccpHead ? ' — your own and the CCCP team\'s' : ' — your own record'}.
+                </p>
+              </div>
+              {hasSignedInUser && (
+                <WorkSessionCard
+                  sessionStatus={workSession.sessionStatus}
+                  attendanceRecord={workSession.attendanceRecord}
+                  workStartTime={workSession.workStartTime}
+                  workEndTime={workSession.workEndTime}
+                  workingDurationText={workSession.workingDurationText}
+                  workModalLoading={workSession.workModalLoading}
+                  onStartWorkClick={() => workSession.setShowStartWorkModal(true)}
+                  onCloseWorkClick={() => workSession.setShowCloseWorkModal(true)}
+                  onResumeWorkClick={workSession.handleConfirmStartWork}
+                />
+              )}
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5">
+                <div className="text-sm font-extrabold text-slate-900 mb-3">{isCccpHead ? 'CCCP team today' : 'Today'}</div>
+                <StaffTodayAttendance />
+              </div>
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5">
+                <div className="text-sm font-extrabold text-slate-900 mb-3">Login / logout log</div>
+                <StaffLoginLog />
+              </div>
+            </div>
+          )}
+
+          {activeNav === 'roster' && (
+            <TeamRosterBoard
+              departmentCode="CCCP"
+              managerLabel="CCCP Head"
+              readOnly={!isCccpHead}
+              readOnlyTitle="CCCP Roster & Shifts"
+              readOnlyNotice="The CCCP roster is set by the CCCP Head."
+              editorRole="head"
+              currentUser={currentUser}
+              staffLabel="CCCP Team"
+              editorLabel="CCCP Head"
+            />
+          )}
+
           {activeNav === 'reports' && (
             <div className="space-y-6 animate-fadeIn">
               {/* Header */}

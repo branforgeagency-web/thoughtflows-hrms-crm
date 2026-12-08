@@ -1157,6 +1157,11 @@ export const updateHrTarget = async (id, targetData) => {
 };
 
 // Monthly tasks: weekly & monthly completion per HR (Branch Head / HR Head / HR)
+// Festival challenge standings for every HR desk (names, admission dates, targets only)
+export const getFestivalStandings = async (params) => {
+  const res = await api.get('/hr/festival-standings', { params });
+  return res.data;
+};
 export const getHrTargetProgress = async (params) => {
   const res = await api.get('/hr/targets/progress', { params });
   return res.data;

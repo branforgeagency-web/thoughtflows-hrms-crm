@@ -38,6 +38,14 @@ import { copyToClipboard } from '../utils/clipboard';
 import { COURSE_CATEGORIES } from '../constants/courses';
 import RecordingAudio from './RecordingAudio';
 
+// How the HR reached the candidate — picked on every submit (mandatory)
+export const CONTACT_MODES = [
+  { key: 'Call', label: 'Call', icon: '📞', sub: 'Phone call' },
+  { key: 'Message', label: 'Message', icon: '💬', sub: 'SMS / text' },
+  { key: 'WhatsApp Message', label: 'WhatsApp Message', icon: '💚', sub: 'WhatsApp chat' },
+  { key: 'WhatsApp Call', label: 'WhatsApp Call', icon: '📲', sub: 'Voice / video call' }
+];
+
 // Maps a real call outcome to a real pipeline stage change.
 const OUTCOME_STAGE = {
   'Will Join 🚀': 'fee_followup',
@@ -54,6 +62,9 @@ export default function LeadCallModal({ isOpen, onClose, leadData, onSave, curre
   useFileToken(); // keeps file links (downloads / audio) signed with a fresh short-lived token
 
   const [selectedOutcome, setSelectedOutcome] = useState('');
+  // How the HR reached the candidate this time — mandatory on every submit
+  const [contactMode, setContactMode] = useState('');
+  const contactModeRef = React.useRef(null);
   const [followUpDate, setFollowUpDate] = useState('');
   const [followUpTime, setFollowUpTime] = useState('');
   const followUpPickerRef = useRef(null);
@@ -224,6 +235,7 @@ export default function LeadCallModal({ isOpen, onClose, leadData, onSave, curre
         notes: ld.followUpNote || ld.notes || ld.discussionNote || ''
       });
       setSelectedOutcome(ld.callOutcome || ld.lastCallOutcome || ld.outcome || '');
+      setContactMode('');
       setFollowUpDate(ld.followUpDate || '');
       setFollowUpTime(ld.followUpTime || '');
       setChecklist((prev) => prev.map((item) => ({ ...item, checked: false })));
@@ -263,6 +275,11 @@ export default function LeadCallModal({ isOpen, onClose, leadData, onSave, curre
 
   // Save student details & uploaded recording
   const handleSaveAndClose = async () => {
+    if (!contactMode) {
+      showToast('Select the mode of contact — Call, Message, WhatsApp Message or WhatsApp Call.');
+      if (contactModeRef.current) contactModeRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
     if (NEEDS_FOLLOW_UP_DATE.includes(selectedOutcome) && !followUpDate) {
       showToast('Please schedule next follow-up date before submitting.');
       return;
@@ -298,6 +315,7 @@ export default function LeadCallModal({ isOpen, onClose, leadData, onSave, curre
           counselorPhone: currentUser?.phone || '',
           durationSeconds: uploadedDuration || 60,
           outcome: selectedOutcome || 'Follow-up Needed',
+          contactMode,
           notes: leadForm.notes,
           storageKey: s3Result.storageKey,
           storageUrl: s3Result.storageUrl,
@@ -318,6 +336,7 @@ export default function LeadCallModal({ isOpen, onClose, leadData, onSave, curre
       : (selectedOutcome ? OUTCOME_STAGE[selectedOutcome] : undefined);
 
     const payload = {
+      contactMode,
       outcome: selectedOutcome || undefined,
       stage: nextStage,
       notes: leadForm.notes,
@@ -837,6 +856,38 @@ export default function LeadCallModal({ isOpen, onClose, leadData, onSave, curre
               </div>
 
               {/* Call Outcome Options */}
+              <div className="pt-1" ref={contactModeRef}>
+                <div className="text-[10px] font-black uppercase tracking-wider text-slate-400 mb-2">
+                  MODE OF CONTACT <span className="text-rose-500">*</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {CONTACT_MODES.map((m) => {
+                    const isSel = contactMode === m.key;
+                    return (
+                      <button
+                        key={m.key}
+                        type="button"
+                        onClick={() => setContactMode(m.key)}
+                        className={`h-[52px] px-3 rounded-xl border transition-all flex items-center gap-2.5 text-left cursor-pointer ${
+                          isSel
+                            ? 'bg-[#e6fffa] border-[#00897b] ring-1 ring-[#00897b] text-[#00695c] shadow-xs'
+                            : 'bg-white border-slate-200 hover:border-slate-300 text-slate-800'
+                        }`}
+                      >
+                        <span className="w-7 h-7 shrink-0 rounded-lg bg-slate-50 flex items-center justify-center text-sm leading-none">{m.icon}</span>
+                        <span className="min-w-0">
+                          <span className="block font-extrabold text-xs whitespace-nowrap truncate">{m.label}</span>
+                          <span className="block text-[10px] text-slate-400 whitespace-nowrap truncate">{m.sub}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {!contactMode && (
+                  <p className="text-[10px] text-rose-500 mt-1.5 font-semibold">Required — choose how you contacted the candidate.</p>
+                )}
+              </div>
+
               <div className="pt-1">
                 <div className="text-[10px] font-black uppercase tracking-wider text-slate-400 mb-2">
                   CONVERSATION OUTCOME
