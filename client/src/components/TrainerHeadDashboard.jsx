@@ -12,7 +12,6 @@ import {
 import TrainerHoursScorecard from './TrainerHoursScorecard';
 import SchedulingCalendar from './scheduling/SchedulingCalendar';
 import AvailabilityFinder from './scheduling/AvailabilityFinder';
-import ConsultationsDesk from './scheduling/ConsultationsDesk';
 import OneOnOneDesk from './scheduling/OneOnOneDesk';
 import LiveClassMonitor from './scheduling/LiveClassMonitor';
 import {
@@ -114,6 +113,7 @@ import '../styles/trainerTheme.css';
 import { CreateBatchModal, AutoGroupBatchModal, BatchDetailModal } from './BatchManagementModals';
 import { getCurrentWeekScheduleDays, getWeekRangeString, localDateKey } from '../utils/dateUtils';
 import ClassRecordingsPanel from './ClassRecordingsPanel';
+import { countStudentsByMode, isClassroomStudent } from '../constants/studentMode';
 const MyProfileModal = React.lazy(() => import('./staffdesk/MyProfileModal'));
 
 export default function TrainerHeadDashboard({
@@ -127,7 +127,8 @@ export default function TrainerHeadDashboard({
 }) {
   const [activeTab, setActiveTab] = useState(() => {
     try {
-      return sessionStorage.getItem(`thoughtflows_trainer_tab_${roleType}`) || 'overview';
+      const saved = sessionStorage.getItem(`thoughtflows_trainer_tab_${roleType}`) || 'overview';
+      return saved === 'sched_consultations' ? 'overview' : saved; // removed section
     } catch (_) {
       return 'overview';
     }
@@ -203,6 +204,7 @@ export default function TrainerHeadDashboard({
   const [studentCertifiedFilter, setStudentCertifiedFilter] = useState('all'); // 'all' | 'certified' | 'uncertified'
   const [studentPlacementFilter, setStudentPlacementFilter] = useState('all'); // 'all' | 'placed' | 'in_course'
   const [studentHandoverFilter, setStudentHandoverFilter] = useState('all'); // 'all' | 'pending' | 'allocated'
+  const [studentModeFilter, setStudentModeFilter] = useState('all'); // 'all' | 'online' | 'classroom'
 
   // Allocation Desk State & Filters
   const [allocationTabFilter, setAllocationTabFilter] = useState('pending'); // 'pending' | 'allocated' | 'all'
@@ -873,6 +875,19 @@ export default function TrainerHeadDashboard({
     };
   }, [scopedStudents, isStudentActive, isStudentSyllabusCompleted, isStudentCertified, isStudentPlaced]);
 
+  // Online vs Classroom split (scoped like the milestone counts above)
+  const studentModeStats = useMemo(() => {
+    const all = countStudentsByMode(scopedStudents);
+    const activeList = scopedStudents.filter(isStudentActive);
+    const activeClassroom = activeList.filter(isClassroomStudent).length;
+    return {
+      online: all.online,
+      classroom: all.classroom,
+      activeOnline: activeList.length - activeClassroom,
+      activeClassroom
+    };
+  }, [scopedStudents, isStudentActive]);
+
   // Selected Branch Milestones
   const selectedBranchMilestones = useMemo(() => {
     const list = selectedBranch === 'all'
@@ -909,6 +924,7 @@ export default function TrainerHeadDashboard({
       ).length;
 
       const totalStudents = branchStudents.length;
+      const { online: onlineStudents, classroom: classroomStudents } = countStudentsByMode(branchStudents);
       const activeStudents = branchStudents.filter(isStudentActive).length;
       const syllabusCompleted = branchStudents.filter(isStudentSyllabusCompleted).length;
       const certified = branchStudents.filter(isStudentCertified).length;
@@ -917,6 +933,8 @@ export default function TrainerHeadDashboard({
       return {
         branchName,
         totalStudents,
+        onlineStudents,
+        classroomStudents,
         activeStudents,
         syllabusCompleted,
         certified,
@@ -1505,7 +1523,7 @@ export default function TrainerHeadDashboard({
   const studentUniqueBatches = useMemo(() => Array.from(new Set(scopedStudents.map((s) => s.batch || s.batchName).filter(Boolean))).sort(), [scopedStudents]);
   const studentUniqueTrainers = useMemo(() => Array.from(new Set(scopedStudents.map((s) => s.trainer || s.faculty).filter(Boolean))).sort(), [scopedStudents]);
 
-  const filteredStudents = useMemo(() => {
+  const filteredStudentsAllModes = useMemo(() => {
     return scopedStudents.filter((s) => {
       if (selectedBranch !== 'all' && String(s.branch || s.location || s.leadBranch || '').toLowerCase() !== selectedBranch.toLowerCase()) {
         return false;
@@ -1563,6 +1581,14 @@ export default function TrainerHeadDashboard({
     studentCertifiedFilter, studentPlacementFilter, studentHandoverFilter,
     isStudentHandedOver, searchQuery
   ]);
+
+  // Online / Classroom split of the student table (counts follow the other filters)
+  const filteredModeCounts = useMemo(() => countStudentsByMode(filteredStudentsAllModes), [filteredStudentsAllModes]);
+  const filteredStudents = useMemo(() => {
+    if (studentModeFilter === 'all') return filteredStudentsAllModes;
+    const wantClassroom = studentModeFilter === 'classroom';
+    return filteredStudentsAllModes.filter((s) => isClassroomStudent(s) === wantClassroom);
+  }, [filteredStudentsAllModes, studentModeFilter]);
 
   // Filtered Trainer Attendance Report
   const attUniqueBranches = useMemo(() => Array.from(new Set(trainerAttendanceReport.map(t => t.branch).filter(Boolean))).sort(), [trainerAttendanceReport]);
@@ -2002,7 +2028,6 @@ export default function TrainerHeadDashboard({
             ] },
             { id: 'scheduling', title: 'Scheduling', items: [
               { id: 'sched_availability', label: 'Availability', icon: MenuAvailIcon, hidden: !isHeadRole, hint: 'Find free trainers' },
-              { id: 'sched_consultations', label: 'Consultations', icon: MenuLinkIcon, hidden: !isHeadRole, hint: 'Booking links for demos' },
               { id: 'sched_one_on_one', label: '1:1 Sessions', icon: MenuOneIcon, hidden: !isHeadRole },
               { id: 'shift_availability', label: 'Shifts & Week-offs', icon: MenuShiftIcon, hint: 'Shift & availability' }
             ] },
@@ -2298,6 +2323,32 @@ export default function TrainerHeadDashboard({
                     <div className="text-2xl font-black text-teal-950">{studentMilestoneStats.placed}</div>
                     <div className="text-[11px] text-teal-800 font-medium mt-1">
                       Job offer &amp; joined
+                    </div>
+                  </div>
+                </div>
+
+                {/* Online vs Classroom students — shown separately */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div
+                    onClick={() => { setStudentModeFilter('online'); setActiveTab('branches'); }}
+                    className="p-4 rounded-xl border border-sky-200 bg-sky-50/60 hover:bg-sky-100/60 hover:border-sky-300 transition-all cursor-pointer flex items-center gap-4"
+                  >
+                    <div className="w-11 h-11 rounded-xl bg-sky-600 text-white flex items-center justify-center shrink-0"><Video className="w-5 h-5" /></div>
+                    <div className="flex-1">
+                      <div className="text-[10.5px] font-bold text-sky-700 uppercase tracking-wider">Online Students</div>
+                      <div className="text-2xl font-black text-sky-900">{studentModeStats.online}</div>
+                      <div className="text-[11px] text-sky-700 font-medium">{studentModeStats.activeOnline} currently in training</div>
+                    </div>
+                  </div>
+                  <div
+                    onClick={() => { setStudentModeFilter('classroom'); setActiveTab('branches'); }}
+                    className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/60 hover:bg-emerald-100/60 hover:border-emerald-300 transition-all cursor-pointer flex items-center gap-4"
+                  >
+                    <div className="w-11 h-11 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0"><Building2 className="w-5 h-5" /></div>
+                    <div className="flex-1">
+                      <div className="text-[10.5px] font-bold text-emerald-700 uppercase tracking-wider">Classroom Students</div>
+                      <div className="text-2xl font-black text-emerald-900">{studentModeStats.classroom}</div>
+                      <div className="text-[11px] text-emerald-700 font-medium">{studentModeStats.activeClassroom} currently in training</div>
                     </div>
                   </div>
                 </div>
@@ -2601,6 +2652,7 @@ export default function TrainerHeadDashboard({
                       key={b.branchName}
                       onClick={() => {
                         setSelectedBranch(b.branchName);
+                        setStudentModeFilter('all');
                         setActiveTab('branches');
                       }}
                       className="p-4 rounded-xl border border-slate-200 bg-white hover:bg-teal-50/40 hover:border-teal-300 transition-all cursor-pointer shadow-2xs"
@@ -2609,6 +2661,21 @@ export default function TrainerHeadDashboard({
                         <span className="text-xs font-black text-slate-900">{b.branchName}</span>
                         <span className="text-[10.5px] font-extrabold text-[#00897b] bg-teal-50 px-2 py-0.5 rounded-md border border-teal-200/60">
                           {b.totalStudents} Students
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 mt-2 text-[10.5px] font-bold">
+                        <span
+                          onClick={(e) => { e.stopPropagation(); setSelectedBranch(b.branchName); setStudentModeFilter('online'); setActiveTab('branches'); }}
+                          className="px-2 py-0.5 rounded-md bg-sky-50 text-sky-800 border border-sky-200 hover:bg-sky-100"
+                        >
+                          Online {b.onlineStudents}
+                        </span>
+                        <span
+                          onClick={(e) => { e.stopPropagation(); setSelectedBranch(b.branchName); setStudentModeFilter('classroom'); setActiveTab('branches'); }}
+                          className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100"
+                        >
+                          Classroom {b.classroomStudents}
                         </span>
                       </div>
 
@@ -3490,7 +3557,7 @@ export default function TrainerHeadDashboard({
                       <option value="allocated">✓ Allocated to Faculty</option>
                     </select>
 
-                    {(selectedBranch !== 'all' || selectedBatch !== 'all' || selectedTrainer !== 'all' || studentCourseFilter !== 'all' || studentAttendanceFilter !== 'all' || studentSyllabusFilter !== 'all' || studentCertifiedFilter !== 'all' || studentPlacementFilter !== 'all' || studentHandoverFilter !== 'all' || searchQuery) && (
+                    {(selectedBranch !== 'all' || selectedBatch !== 'all' || selectedTrainer !== 'all' || studentCourseFilter !== 'all' || studentAttendanceFilter !== 'all' || studentSyllabusFilter !== 'all' || studentCertifiedFilter !== 'all' || studentPlacementFilter !== 'all' || studentHandoverFilter !== 'all' || studentModeFilter !== 'all' || searchQuery) && (
                       <button
                         type="button"
                         onClick={() => {
@@ -3503,6 +3570,7 @@ export default function TrainerHeadDashboard({
                           setStudentCertifiedFilter('all');
                           setStudentPlacementFilter('all');
                           setStudentHandoverFilter('all');
+                          setStudentModeFilter('all');
                           setSearchQuery('');
                         }}
                         className="px-2.5 py-1.5 rounded-lg text-xs font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-all cursor-pointer"
@@ -3513,12 +3581,31 @@ export default function TrainerHeadDashboard({
                   </div>
                 </div>
 
+                {/* Online / Classroom tabs */}
+                <div className="flex items-center gap-2 flex-wrap">
+                  {[
+                    { id: 'all', label: 'All Students', count: filteredModeCounts.online + filteredModeCounts.classroom, on: 'bg-slate-800 text-white border-slate-800', off: 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50' },
+                    { id: 'online', label: 'Online Students', count: filteredModeCounts.online, on: 'bg-sky-600 text-white border-sky-600', off: 'bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100' },
+                    { id: 'classroom', label: 'Classroom Students', count: filteredModeCounts.classroom, on: 'bg-emerald-600 text-white border-emerald-600', off: 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100' }
+                  ].map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setStudentModeFilter(t.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${studentModeFilter === t.id ? t.on : t.off}`}
+                    >
+                      {t.label} <span className="ml-1 opacity-80">({t.count})</span>
+                    </button>
+                  ))}
+                </div>
+
                 <div className="overflow-x-auto border border-slate-200 rounded-xl">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
                       <tr>
                         <th className="py-3 px-3">Student ID</th>
                         <th className="py-3 px-3">Student Name</th>
+                        <th className="py-3 px-3">Mode</th>
                         <th className="py-3 px-3">Contact</th>
                         <th className="py-3 px-3">Branch</th>
                         <th className="py-3 px-3">Course</th>
@@ -3543,6 +3630,13 @@ export default function TrainerHeadDashboard({
                                 <div className="text-[10px] text-amber-800 font-medium bg-amber-50 border border-amber-200/60 rounded px-1.5 py-0.5 mt-0.5 inline-block">
                                   HR Note: {st.trainerNote || st.handoverNote}
                                 </div>
+                              )}
+                            </td>
+                            <td className="py-3 px-3">
+                              {isClassroomStudent(st) ? (
+                                <span className="px-2 py-0.5 rounded-md font-bold text-[10px] bg-emerald-100 text-emerald-800 border border-emerald-200">Classroom</span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded-md font-bold text-[10px] bg-sky-100 text-sky-800 border border-sky-200">Online</span>
                               )}
                             </td>
                             <td className="py-3 px-3 font-mono text-[11px] text-slate-500">{st.phone || 'N/A'}</td>
@@ -3624,7 +3718,7 @@ export default function TrainerHeadDashboard({
                       })}
                       {filteredStudents.length === 0 && (
                         <tr>
-                          <td colSpan={11} className="py-8 text-center text-xs text-slate-400">
+                          <td colSpan={12} className="py-8 text-center text-xs text-slate-400">
                             No students match the selected filter criteria.
                           </td>
                         </tr>
@@ -4444,7 +4538,7 @@ export default function TrainerHeadDashboard({
           {/* Head of Trainer scheduling (Wise-style) */}
           {isHeadRole && activeTab === 'sched_calendar' && <SchedulingCalendar />}
           {isHeadRole && activeTab === 'sched_availability' && <AvailabilityFinder />}
-          {isHeadRole && activeTab === 'sched_consultations' && <ConsultationsDesk />}
+          {/* Consultations (booking links) removed from the menu */}
           {isHeadRole && activeTab === 'sched_one_on_one' && <OneOnOneDesk students={students} />}
 
           {activeTab === 'shift_availability' && (

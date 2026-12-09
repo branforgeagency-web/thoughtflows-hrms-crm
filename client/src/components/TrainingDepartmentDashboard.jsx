@@ -119,6 +119,7 @@ import { StartWorkConfirmationModal, CloseWorkConfirmationModal } from './WorkSe
 import { useWorkSession, formatWorkTimeDisplay } from '../hooks/useWorkSession';
 import { BatchDetailModal } from './BatchManagementModals';
 import ClassRecordingsPanel from './ClassRecordingsPanel';
+import { countStudentsByMode, isClassroomStudent } from '../constants/studentMode';
 const MyProfileModal = React.lazy(() => import('./staffdesk/MyProfileModal'));
 
 export default function TrainingDepartmentDashboard({
@@ -307,6 +308,7 @@ export default function TrainingDepartmentDashboard({
   const [showConversionModal, setShowConversionModal] = useState(false);
   const [selectedBatchDrilldown, setSelectedBatchDrilldown] = useState(null);
   const [cccpToast, setCccpToast] = useState(null);
+  const [myStudentModeFilter, setMyStudentModeFilter] = useState('all'); // 'all' | 'online' | 'classroom'
   const [activeWeakStudentModal, setActiveWeakStudentModal] = useState(null);
   const [remedialNote, setRemedialNote] = useState('');
   const [weakStudentToast, setWeakStudentToast] = useState(null);
@@ -499,6 +501,14 @@ export default function TrainingDepartmentDashboard({
       return isChiefFaculty || courseMatches(st.course);
     });
   }, [students, trainerId, trainerName, isChiefFaculty, courseMatches]);
+
+  // Online vs Classroom split of this trainer's students (Home page)
+  const myStudentModeCounts = React.useMemo(() => countStudentsByMode(myStudents), [myStudents]);
+  const myStudentsByMode = React.useMemo(() => {
+    if (myStudentModeFilter === 'all') return myStudents;
+    const wantClassroom = myStudentModeFilter === 'classroom';
+    return myStudents.filter((st) => isClassroomStudent(st) === wantClassroom);
+  }, [myStudents, myStudentModeFilter]);
 
   // Match student against branch filter
   const studentMatchesBranch = React.useCallback((st, filter) => {
@@ -1788,7 +1798,7 @@ export default function TrainingDepartmentDashboard({
                 </button>
 
                 <button
-                  onClick={() => setActiveNav('students')}
+                  onClick={() => { setMyStudentModeFilter('all'); setActiveNav('students'); }}
                   className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
                     activeNav === 'students'
                       ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
@@ -2407,6 +2417,32 @@ export default function TrainingDepartmentDashboard({
                         <div className="text-2xl font-black text-slate-900">{myDoubts.filter(d => d.status !== 'Replied').length}</div>
                         <div className="text-[10px] font-bold text-slate-400 tracking-wider uppercase">DOUBTS</div>
                       </div>
+                    </div>
+
+                    {/* Online vs Classroom students — shown separately */}
+                    <div className="grid grid-cols-2 gap-3 mt-4">
+                      <button
+                        type="button"
+                        onClick={() => { setMyStudentModeFilter('online'); setActiveNav('students'); }}
+                        className="flex items-center gap-3 p-3 rounded-xl border border-sky-200 bg-sky-50/70 hover:bg-sky-100/70 transition-colors text-left"
+                      >
+                        <span className="w-9 h-9 rounded-lg bg-sky-600 text-white flex items-center justify-center shrink-0"><Video className="w-4 h-4" /></span>
+                        <span>
+                          <span className="block text-xl font-black text-sky-900 leading-none">{myStudentModeCounts.online}</span>
+                          <span className="block text-[10px] font-bold text-sky-700 tracking-wider uppercase mt-1">Online Students</span>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setMyStudentModeFilter('classroom'); setActiveNav('students'); }}
+                        className="flex items-center gap-3 p-3 rounded-xl border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100/70 transition-colors text-left"
+                      >
+                        <span className="w-9 h-9 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0"><Building2 className="w-4 h-4" /></span>
+                        <span>
+                          <span className="block text-xl font-black text-emerald-900 leading-none">{myStudentModeCounts.classroom}</span>
+                          <span className="block text-[10px] font-bold text-emerald-700 tracking-wider uppercase mt-1">Classroom Students</span>
+                        </span>
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -4138,12 +4174,33 @@ export default function TrainingDepartmentDashboard({
                   </span>
                 </div>
 
+                {/* Online / Classroom tabs */}
+                <div className="flex items-center gap-2 flex-wrap">
+                  {[
+                    { id: 'all', label: 'All Students', count: myStudents.length, on: 'bg-slate-800 text-white border-slate-800', off: 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50' },
+                    { id: 'online', label: 'Online Students', count: myStudentModeCounts.online, on: 'bg-sky-600 text-white border-sky-600', off: 'bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100' },
+                    { id: 'classroom', label: 'Classroom Students', count: myStudentModeCounts.classroom, on: 'bg-emerald-600 text-white border-emerald-600', off: 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100' }
+                  ].map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setMyStudentModeFilter(t.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${myStudentModeFilter === t.id ? t.on : t.off}`}
+                    >
+                      {t.label} <span className="ml-1 opacity-80">({t.count})</span>
+                    </button>
+                  ))}
+                </div>
+
                 {/* Real Students Rows */}
                 <div className="space-y-3">
                   {myStudents.length === 0 && (
                     <div className="py-8 text-center text-xs text-slate-500">No students allocated to you yet. Head of Trainer allocates students from the Allocation Desk.</div>
                   )}
-                  {myStudents.map((student) => {
+                  {myStudents.length > 0 && myStudentsByMode.length === 0 && (
+                    <div className="py-8 text-center text-xs text-slate-500">No {myStudentModeFilter === 'classroom' ? 'classroom' : 'online'} students allocated to you.</div>
+                  )}
+                  {myStudentsByMode.map((student) => {
                     const weakInfo = weakStudents.find(w => w.id === (student._id || studentKeyOf(student)));
                     const isWeak = Boolean(weakInfo);
                     const sId = student._id || student.studentId;
@@ -4163,6 +4220,11 @@ export default function TrainingDepartmentDashboard({
                           <div className="min-w-0">
                             <div className="flex items-center gap-2 flex-wrap">
                               <span className="text-sm font-bold text-slate-900 group-hover:text-teal-700 transition-colors truncate">{student.name}</span>
+                              {isClassroomStudent(student) ? (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">Classroom</span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 text-sky-800 border border-sky-200">Online</span>
+                              )}
                               {isWeak && <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#fee2e2] text-[#dc2626]">weak</span>}
                               {(() => {
                                 const rawSt = student.jobReadyStatus || (student.trainerRecommendation === 'Ready' ? 'Job Ready' : student.trainerRecommendation);
