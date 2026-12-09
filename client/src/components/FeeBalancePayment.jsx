@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { IndianRupee, CheckCircle2 } from 'lucide-react';
 import { recordStudentPayment } from '../services/api';
 
@@ -15,7 +15,7 @@ const todayKey = () => {
 };
 const inr = (n) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
 
-export default function FeeBalancePayment({ student, balance, onPaid }) {
+export default function FeeBalancePayment({ student, balance, onPaid, beforePay }) {
   const [open, setOpen] = useState(false);
   const [amount, setAmount] = useState('');
   const [mode, setMode] = useState(MODES[0]);
@@ -27,6 +27,11 @@ export default function FeeBalancePayment({ student, balance, onPaid }) {
 
   const id = student?.studentId || student?._id || student?.id;
   const bal = Math.max(0, Number(balance) || 0);
+
+  // Balance changed while the form is open (e.g. offer applied) → amount follows it
+  useEffect(() => {
+    if (open) setAmount(bal ? String(bal) : '');
+  }, [bal]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const start = () => {
     setAmount(bal ? String(bal) : '');
@@ -43,6 +48,8 @@ export default function FeeBalancePayment({ student, balance, onPaid }) {
     setSaving(true);
     setMsg(null);
     try {
+      // Unsaved course fee / offer change → save it first so the server checks the same balance
+      if (beforePay) await beforePay();
       const updated = await recordStudentPayment(id, {
         amount: amt, mode, date, reference: reference.trim(), note: 'Balance fee', ...(amt < bal ? { nextDueDate } : {})
       });

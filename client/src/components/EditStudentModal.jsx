@@ -76,7 +76,7 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
   const [source, setSource] = useState(student.source || 'WALK-IN');
   const [nextDueDate, setNextDueDate] = useState(student.nextDueDate || '');
   // Fees: course fee is editable here; paid / balance follow the receipts
-  const savedCourseFee = Number(student.courseFee) || 0;
+  const [savedCourseFee, setSavedCourseFee] = useState(Number(student.courseFee) || 0);
   // New Year 2027 offer (₹2,027 off): applied only when the HR clicks the offer button.
   // With the offer on, the Course Fee box holds the normal fee and the saved fee is that minus ₹2,027.
   const hadOffer = Number(student.feeOfferDiscount) > 0 && Number(student.feeBeforeOffer) > 0;
@@ -97,6 +97,7 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
   const paidChanged = paidInput !== '' && paidNum !== livePaid;
   const shownPaid = paidChanged ? paidNum : livePaid;
   const savedBalance = Math.max(0, savedCourseFee - livePaid);
+  const feeEdited = courseFee !== '' && courseFeeNum !== savedCourseFee;
 
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -744,13 +745,23 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
               </div>
             )}
             {courseFeeNum !== savedCourseFee && courseFee !== '' && (
-              <p className="text-[10px] text-amber-700 font-semibold">Course fee changed — it is saved with “Save Student Details”. Pay the balance after saving, so the new fee is used.</p>
+              <p className="text-[10px] text-amber-700 font-semibold">Course fee changed — it is saved with “Save Student Details”, or straight away when you save a balance payment below.</p>
             )}
             <FeeBalancePayment
               student={student}
-              balance={savedBalance}
+              balance={feeEdited ? Math.max(0, courseFeeNum - livePaid) : savedBalance}
+              beforePay={feeEdited ? async () => {
+                const saved = await updateStudent(studentIdentifier, {
+                  courseFee: courseFeeNum,
+                  feeOfferDiscount: offerOn ? offerAmount : 0,
+                  feeOfferName: offerOn ? (student.feeOfferName || NEW_YEAR_2027_OFFER.name) : '',
+                  feeBeforeOffer: offerOn ? feeBeforeOfferNum : 0
+                });
+                setSavedCourseFee(Number(saved?.courseFee ?? courseFeeNum) || 0);
+              } : undefined}
               onPaid={(updated) => {
                 if (!updated) return;
+                if (updated.courseFee !== undefined) setSavedCourseFee(Number(updated.courseFee) || 0);
                 setLivePaid(Number(updated.paidAmount) || 0);
                 setPaidInput(String(Number(updated.paidAmount) || 0));
                 setPaidReason('');

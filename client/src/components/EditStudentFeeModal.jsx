@@ -89,7 +89,10 @@ function EditStudentFeeModalContent({ isOpen, onClose, student, courseRates = []
   const courseFeeNum = offerOn ? Math.max(0, feeBeforeOfferNum - offerAmount) : feeBeforeOfferNum;
   const remainingBalance = Math.max(0, courseFeeNum - paidAmount);
   // Balance the server will check a payment against (the saved course fee)
-  const savedBalance = Math.max(0, (Number(student.courseFee) || 0) - paidAmount);
+  const [savedFee, setSavedFee] = useState(Number(student.courseFee) || 0);
+  useEffect(() => { setSavedFee(Number(student.courseFee) || 0); }, [student]);
+  const savedBalance = Math.max(0, savedFee - paidAmount);
+  const feeEdited = courseFee !== '' && courseFeeNum !== savedFee;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -278,17 +281,27 @@ function EditStudentFeeModalContent({ isOpen, onClose, student, courseRates = []
           {/* Pay the balance fee (records a receipt) */}
           <FeeBalancePayment
             student={student}
-            balance={savedBalance}
+            balance={feeEdited ? Math.max(0, courseFeeNum - paidAmount) : savedBalance}
+            beforePay={feeEdited ? async () => {
+              const saved = await updateStudent(studentIdentifier, {
+                courseFee: courseFeeNum,
+                feeOfferDiscount: offerOn ? offerAmount : 0,
+                feeOfferName: offerOn ? (student.feeOfferName || NEW_YEAR_2027_OFFER.name) : '',
+                feeBeforeOffer: offerOn ? feeBeforeOfferNum : 0
+              });
+              setSavedFee(Number(saved?.courseFee ?? courseFeeNum) || 0);
+            } : undefined}
             onPaid={(updated) => {
               if (updated) {
+                if (updated.courseFee !== undefined) setSavedFee(Number(updated.courseFee) || 0);
                 setLivePaid(Number(updated.paidAmount) || 0);
                 if (updated.nextDueDate !== undefined) setNextDueDate(updated.nextDueDate || '');
                 if (onSave) onSave(updated);
               }
             }}
           />
-          {courseFeeNum !== (Number(student.courseFee) || 0) && (
-            <p className="text-[10px] text-amber-700 font-semibold -mt-2">Course fee changed — click “Update Fee Record” to save it; the balance above uses the saved fee until then.</p>
+          {feeEdited && (
+            <p className="text-[10px] text-amber-700 font-semibold -mt-2">Course fee changed — it is saved with “Update Fee Record”, or straight away when you save a balance payment above.</p>
           )}
 
           {/* Payment Plan & Next Due Date */}
