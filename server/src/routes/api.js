@@ -991,6 +991,12 @@ router.get('/recordings', async (req, res) => {
     if (leadId && mongoose.isValidObjectId(leadId)) {
       query.leadId = leadId;
     }
+    // ?date=YYYY-MM-DD → recordings uploaded that day (IST) — the daily call count
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || ''))) {
+      const [yy, mm, dd] = String(req.query.date).split('-').map(Number);
+      const dayStart = new Date(Date.UTC(yy, mm - 1, dd) - 330 * 60000);
+      query.createdAt = { $gte: dayStart, $lt: new Date(dayStart.getTime() + 86400000) };
+    }
     if (studentId) {
       query.$or = [
         { studentId: studentId },
@@ -1899,10 +1905,11 @@ const eodRows = (rows, fields, maxRows = 40) => (Array.isArray(rows) ? rows : []
 // Only the known fields, sized — the sheet is stored as-is on the day's closure
 function cleanEodSheet(b = {}) {
   const calls = {};
-  for (const k of ['newCalls', 'followUpCalls', 'ownFetchups', 'unproductiveCalls', 'pendingFeeCalls', 'existingStudentCalls', 'collegeCalls', 'collegeVisits', 'collegeSeminars', 'slotPaymentCount']) calls[k] = eodNum(b.calls?.[k], 5000);
+  for (const k of ['newCalls', 'followUpCalls', 'ownFetchups', 'unproductiveCalls', 'repeatCalls', 'aiPendingCalls', 'pendingFeeCalls', 'existingStudentCalls', 'collegeCalls', 'collegeVisits', 'collegeSeminars', 'slotPaymentCount', 'recordingsUploaded']) calls[k] = eodNum(b.calls?.[k], 5000);
   calls.productionCalls = calls.newCalls + calls.followUpCalls;
   calls.validCalls = calls.productionCalls + calls.pendingFeeCalls + calls.existingStudentCalls + calls.collegeCalls;
-  calls.totalCalls = calls.validCalls + calls.unproductiveCalls;
+  // Total = every recording uploaded: valid + unproductive + repeats + not yet analysed by AI
+  calls.totalCalls = calls.validCalls + calls.unproductiveCalls + calls.repeatCalls + calls.aiPendingCalls;
   const chatting = {};
   for (const k of ['facebook', 'linkedin', 'insta', 'fbShares', 'instaPost']) {
     chatting[k] = { msgs: eodNum(b.chatting?.[k]?.msgs, 10000), positive: eodNum(b.chatting?.[k]?.positive, 10000), friends: eodNum(b.chatting?.[k]?.friends, 100000) };
@@ -1940,7 +1947,7 @@ async function buildAutoEod(name, branch, date) {
   const nameRx = exactNameRx(name);
   const leadMine = leadOwnerQuery(name, branch);
   const [recordings, logs, todayLeads, ownAdded, leadsTillDate, demos, demosBooked, feeStudents, admissions, requests] = await Promise.all([
-    CallRecording.find({ counselorName: nameRx, isDeleted: { $ne: true }, createdAt: inDay }).select('leadId callCategory ai.category durationSeconds').lean(),
+    CallRecording.find({ counselorName: nameRx, isDeleted: { $ne: true }, createdAt: inDay }).select('leadId leadPhone outcome createdAt callCategory durationSeconds ai.status ai.connection ai.category ai.detectedCategory ai.summary ai.nextAction ai.candidate.phone ai.outcome.result').sort({ createdAt: 1 }).lean(),
     CallLog.find({ date, counselorName: nameRx, ...CALL_LOG_CALLS_ONLY }).select('leadId connected durationSeconds').lean(),
     StudentLead.find({ $and: [leadMine, { createdAt: inDay }] }).select('branch location').lean(),
     StudentLead.countDocuments({ addedBy: nameRx, addedVia: 'single', createdAt: inDay }),
@@ -1954,29 +1961,47 @@ async function buildAutoEod(name, branch, date) {
   ]);
 
   // ---- calls ----
-  const recByLead = new Map(recordings.filter((r) => r.leadId).map((r) => [String(r.leadId), r]));
-  const useLogs = logs.length > recordings.length;
-  const calls = useLogs
-    ? logs.map((l) => ({ leadId: String(l.leadId || ''), connected: Boolean(l.connected), dur: Number(l.durationSeconds) || 0, cat: (recByLead.get(String(l.leadId)) || {}).callCategory || (recByLead.get(String(l.leadId)) || {}).ai?.category || '' }))
-    : recordings.map((r) => ({ leadId: String(r.leadId || ''), connected: true, dur: Number(r.durationSeconds) || 0, cat: r.callCategory || r.ai?.category || '' }));
+  // Calls = ONLY the call recordings the HR uploaded today (sole source of truth).
+  // Student forms, enquiries and admissions never add calls. A second or later
+  // recording for the same student the same day (same lead, else same phone) is
+  // a repeat call — counted in the total, never as a valid call.
+  // Every recording is MAPPED FROM ITS AI TRANSCRIPT ANALYSIS: the AI's connection
+  // (connected / not connected / wrong number / unrelated) and the call purpose it
+  // detected from the transcript. Recordings the AI has not analysed yet are only
+  // counted as "awaiting AI analysis".
+  const seenStudents = new Set();
+  const calls = recordings.map((r) => {
+    const phone = String(r.leadPhone || '').replace(/\D/g, '').slice(-10) || String(r.ai?.candidate?.phone || '').replace(/\D/g, '').slice(-10);
+    const key = r.leadId ? `L:${r.leadId}` : (phone ? `P:${phone}` : `R:${r._id}`);
+    const repeat = seenStudents.has(key);
+    seenStudents.add(key);
+    const analysed = r.ai?.status === 'done';
+    const aiText = `${r.ai?.summary || ''} ${r.ai?.nextAction || ''}`;
+    return {
+      leadId: String(r.leadId || ''),
+      phone,
+      repeat,
+      analysed,
+      connected: analysed && r.ai?.connection === 'connected',
+      cat: analysed ? (r.ai?.detectedCategory || r.ai?.category || 'other') : '',
+      onlineDemo: /online|zoom|google\s*meet|\bmeet\b|virtual|video\s*call|\blink\b/i.test(aiText)
+    };
+  });
   const leadIds = [...new Set(calls.map((c) => c.leadId).filter((x) => mongoose.isValidObjectId(x)))];
-  const callLeads = leadIds.length ? await StudentLead.find({ _id: { $in: leadIds } }).select('createdAt stage admittedStudentId').lean() : [];
+  const callLeads = leadIds.length ? await StudentLead.find({ _id: { $in: leadIds } }).select('createdAt stage admittedStudentId branch location phone').lean() : [];
   const leadById = new Map(callLeads.map((l) => [String(l._id), l]));
-  const c = { newCalls: 0, followUpCalls: 0, ownFetchups: ownAdded, unproductiveCalls: 0, pendingFeeCalls: 0, existingStudentCalls: 0, collegeCalls: 0, collegeVisits: 0, collegeSeminars: 0, slotPaymentCount: 0 };
+  const c = { newCalls: 0, followUpCalls: 0, ownFetchups: ownAdded, unproductiveCalls: 0, repeatCalls: 0, aiPendingCalls: 0, pendingFeeCalls: 0, existingStudentCalls: 0, collegeCalls: 0, collegeVisits: 0, collegeSeminars: 0, slotPaymentCount: 0, recordingsUploaded: recordings.length };
   for (const call of calls) {
-    // Not connected, or cut within 20 seconds → unproductive
-    if (!call.connected || (call.dur > 0 && call.dur < 20)) { c.unproductiveCalls += 1; continue; }
+    if (call.repeat) { c.repeatCalls += 1; continue; }
+    if (!call.analysed) { c.aiPendingCalls += 1; continue; }
+    // AI heard no real conversation (not connected / wrong number / unrelated) → unproductive
+    if (!call.connected) { c.unproductiveCalls += 1; continue; }
     const cat = String(call.cat || '');
     if (cat === 'new_enquiry') c.newCalls += 1;
     else if (cat === 'follow_up' || cat === 'demo_visit') c.followUpCalls += 1;
     else if (cat === 'fees_collection') c.pendingFeeCalls += 1;
     else if (cat === 'student_support') c.existingStudentCalls += 1;
-    else {
-      const lead = leadById.get(call.leadId);
-      if (lead && new Date(lead.createdAt) >= start) c.newCalls += 1;
-      else if (lead && (lead.stage === 'admitted' || lead.admittedStudentId)) c.existingStudentCalls += 1;
-      else c.followUpCalls += 1;
-    }
+    else c.followUpCalls += 1; // 'other' connected call
   }
 
   // ---- fees & exam slot payments (receipts this HR took today) ----
@@ -2011,11 +2036,27 @@ async function buildAutoEod(name, branch, date) {
     }
   }
 
-  // ---- demo / walk-in, leads by branch ----
+  // ---- demo / walk-in, enquiries by branch — ALSO only from today's call recordings ----
+  // The students this HR spoke to today = valid (non-repeat, reachable) recordings.
+  // New = enquiry added today (or no enquiry on record yet); Existing = older enquiry.
+  // Mapped from the AI transcript analysis of today's valid recordings:
+  //   New enquiry → New Enquiries · Follow-up → Existing Enquiries
+  //   Demo / visit → Online demo (AI mentions online / Zoom / Meet / link) else Offline demo
+  //   Enquiries by branch = the new + existing enquiry calls, by the enquiry's branch
+  const spokenTo = calls.filter((x) => !x.repeat && x.connected);
   const production = {};
-  for (const l of todayLeads) { const k = eodBranchKey(l.branch || l.location); production[k] = (production[k] || 0) + 1; }
-  const onlineDemo = demos.filter((x) => /online|zoom|meet|virtual/i.test(x.mode || '')).length;
-  const existingEnquiries = new Set(calls.filter((x) => x.connected && leadById.get(x.leadId) && new Date(leadById.get(x.leadId).createdAt) < start).map((x) => x.leadId)).size;
+  let newEnquiries = 0;
+  let existingEnquiries = 0;
+  let onlineDemo = 0;
+  let offlineDemo = 0;
+  for (const x of spokenTo) {
+    if (x.cat === 'demo_visit') { if (x.onlineDemo) onlineDemo += 1; else offlineDemo += 1; continue; }
+    if (x.cat !== 'new_enquiry' && x.cat !== 'follow_up') continue;
+    if (x.cat === 'new_enquiry') newEnquiries += 1; else existingEnquiries += 1;
+    const lead = leadById.get(x.leadId);
+    const k = eodBranchKey(lead ? (lead.branch || lead.location) : '');
+    production[k] = (production[k] || 0) + 1;
+  }
 
   // ---- other work ----
   const reqCount = requests.length;
@@ -2023,12 +2064,12 @@ async function buildAutoEod(name, branch, date) {
     admissions ? `Admissions today: ${admissions}` : '',
     demosBooked ? `Demos booked: ${demosBooked}` : '',
     reqCount ? `Student requests answered: ${reqCount}` : '',
-    calls.length ? `Calls logged in the app: ${calls.length}` : ''
+    calls.length ? `Call recordings uploaded: ${calls.length}` : ''
   ].filter(Boolean).join('\n');
 
   const sheet = cleanEodSheet({
     calls: c,
-    demo: { newEnquiries: todayLeads.length, existingEnquiries, onlineDemoAttended: onlineDemo, offlineDemoAttended: demos.length - onlineDemo },
+    demo: { newEnquiries, existingEnquiries, onlineDemoAttended: onlineDemo, offlineDemoAttended: offlineDemo },
     production, leadsTillDate, fees, slots, otherWork: other
   });
   return { ...sheet, auto: true, generatedAt: new Date(), untracked: EOD_UNTRACKED, admissions, demosBooked, requestsAnswered: reqCount };
@@ -2069,9 +2110,14 @@ async function buildBranchEod(headName, branch, date) {
     Trainer.find({ active: { $ne: false }, branchName: bRx }).select('trainerId trainerName').lean()
   ]);
   const reportBy = new Map(reports.map((r) => [normName(r.counselorName), r]));
-  const empReports = hrNames.map((name) => {
+  // Live: each employee's EOD is built from their work so far today — the branch
+  // report no longer waits for them to submit (submitted / not is still shown)
+  const liveSheets = await Promise.all(hrNames.map((name) => buildAutoEod(name, branch, date).catch(() => null)));
+  const empReports = hrNames.map((name, i) => {
     const r = reportBy.get(normName(name));
-    return { name, s: r?.eodSheet && r.eodSheet.kind !== 'branch' ? r.eodSheet : null, submittedAt: r?.submittedAt || null, submitted: Boolean(r) };
+    const live = liveSheets[i];
+    const fallback = r?.eodSheet && r.eodSheet.kind !== 'branch' ? r.eodSheet : null;
+    return { name, s: live || fallback, submittedAt: r?.submittedAt || null, submitted: Boolean(r) };
   });
   const counted = empReports.filter((x) => x.s);
   const sum = (fn) => counted.reduce((t, x) => t + (Number(fn(x.s)) || 0), 0);

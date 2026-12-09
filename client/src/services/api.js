@@ -2574,6 +2574,7 @@ export const getLmsCertifications = async () => {
 // Counsellor call log (server-side daily call count)
 export const logCall = async (data) => {
   const res = await api.post('/calls/log', data);
+  notifyDataUpdate('calls');
   return res.data;
 };
 export const getTodayCallLog = async (params) => {

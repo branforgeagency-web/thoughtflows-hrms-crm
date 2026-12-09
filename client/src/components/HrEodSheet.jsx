@@ -17,6 +17,8 @@ export const CALL_ROWS = [
   ['ownFetchups', 'Own Fetchups'],
   ['productionCalls', 'Total Production calls', true],
   ['unproductiveCalls', 'Total Unproductive calls'],
+  ['repeatCalls', 'Repeat calls (same student)'],
+  ['aiPendingCalls', 'Awaiting AI analysis'],
   ['pendingFeeCalls', 'Pending fee calls'],
   ['existingStudentCalls', 'Existing student calls'],
   ['collegeCalls', 'College Call'],
@@ -55,7 +57,8 @@ export function withTotals(sheet) {
   const c = { ...emptyEodSheet().calls, ...(s.calls || {}) };
   c.productionCalls = n(c.newCalls) + n(c.followUpCalls);
   c.validCalls = c.productionCalls + n(c.pendingFeeCalls) + n(c.existingStudentCalls) + n(c.collegeCalls);
-  c.totalCalls = c.validCalls + n(c.unproductiveCalls);
+  // Total = every call recording uploaded today (valid + unproductive + repeats)
+  c.totalCalls = c.validCalls + n(c.unproductiveCalls) + n(c.repeatCalls) + n(c.aiPendingCalls);
   const chatting = { ...emptyEodSheet().chatting, ...(s.chatting || {}) };
   const demo = { ...emptyEodSheet().demo, ...(s.demo || {}) };
   const production = { ...emptyEodSheet().production, ...(s.production || {}) };
@@ -103,16 +106,23 @@ const photoToDataUrl = (file, maxSide = 640) => new Promise((resolve, reject) =>
 });
 
 // ---- small building blocks ----
+const ACCENT = {
+  yellow: { bar: 'bg-indigo-500', chip: 'bg-indigo-50 text-indigo-700' },
+  teal: { bar: 'bg-violet-500', chip: 'bg-violet-50 text-violet-700' },
+  green: { bar: 'bg-emerald-500', chip: 'bg-emerald-50 text-emerald-700' },
+  orange: { bar: 'bg-amber-500', chip: 'bg-amber-50 text-amber-700' }
+};
 const Box = ({ title, tone = 'yellow', children, className = '' }) => (
-  <div className={`rounded-2xl border border-slate-300 overflow-hidden bg-white ${className}`}>
-    <div className={`px-3 py-1.5 text-[11px] font-black uppercase tracking-wide text-center ${
-      tone === 'teal' ? 'bg-[#2f7f8a] text-white' : tone === 'green' ? 'bg-emerald-600 text-white' : 'bg-yellow-300 text-slate-900'
-    }`}>{title}</div>
+  <section className={`rounded-2xl border border-slate-200/80 overflow-hidden bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] ${className}`}>
+    <header className="flex items-center gap-2.5 px-4 py-3 border-b border-slate-100">
+      <span className={`w-1.5 h-4 rounded-full ${(ACCENT[tone] || ACCENT.yellow).bar}`} />
+      <h4 className="text-[13px] font-bold text-slate-800 tracking-tight">{title}</h4>
+    </header>
     {children}
-  </div>
+  </section>
 );
-const Th = ({ children, className = '' }) => <th className={`bg-lime-600/90 text-white text-[10px] font-extrabold uppercase px-2 py-1.5 text-left ${className}`}>{children}</th>;
-const Td = ({ children, className = '' }) => <td className={`border-t border-slate-200 px-2 py-1 text-xs ${className}`}>{children}</td>;
+const Th = ({ children, className = '' }) => <th className={`bg-slate-50/80 text-slate-500 text-[10px] font-bold uppercase tracking-wider px-4 py-2 text-left ${className}`}>{children}</th>;
+const Td = ({ children, className = '' }) => <td className={`border-t border-slate-100 px-4 py-1.5 text-xs text-slate-700 ${className}`}>{children}</td>;
 const NumIn = ({ value, onChange, disabled }) => (
   <input type="number" min="0" value={value ?? 0} disabled={disabled}
     onChange={(e) => onChange(Math.max(0, Number(e.target.value) || 0))}
@@ -133,7 +143,7 @@ const DelBtn = ({ onClick }) => (
 );
 
 // ============================================================================
-export default function HrEodSheet({ sheet, onChange, readOnly = false, onRefreshFromApp = null, refreshing = false, saveState = '' }) {
+export default function HrEodSheet({ sheet, onChange, readOnly = false, onRefreshFromApp = null, refreshing = false, saveState = '', hideOtherWork = false }) {
   const s = withTotals(sheet);
   const set = (patch) => onChange && onChange({ ...(sheet || emptyEodSheet()), ...patch });
   const setCall = (k, v) => set({ calls: { ...s.calls, [k]: v } });
@@ -178,7 +188,7 @@ export default function HrEodSheet({ sheet, onChange, readOnly = false, onRefres
             <thead><tr><Th>Calls list</Th><Th className="text-right">Count</Th></tr></thead>
             <tbody>
               {CALL_ROWS.filter(([k]) => !(auto && AUTO_HIDDEN_CALLS.includes(k))).map(([k, label, computed]) => (
-                <tr key={k} className={computed ? 'bg-slate-50' : ''}>
+                <tr key={k} className={computed ? 'bg-indigo-50/50 text-indigo-950' : ''}>
                   <Td className={computed ? 'font-extrabold' : ''}>{label}</Td>
                   <Td className="text-right">
                     {computed || ro ? <span className="font-mono font-black">{n(s.calls[k])}</span> : <NumIn value={s.calls[k]} onChange={(v) => setCall(k, v)} />}
@@ -203,7 +213,7 @@ export default function HrEodSheet({ sheet, onChange, readOnly = false, onRefres
                     ))}
                   </tr>
                 ))}
-                <tr className="bg-slate-50"><Td className="font-extrabold">Total chats</Td><Td className="text-right font-mono font-black">{s.totalChats}</Td><Td /><Td /></tr>
+                <tr className="bg-indigo-50/50"><Td className="font-extrabold">Total chats</Td><Td className="text-right font-mono font-black">{s.totalChats}</Td><Td /><Td /></tr>
               </tbody>
             </table>
           </Box>}
@@ -216,22 +226,22 @@ export default function HrEodSheet({ sheet, onChange, readOnly = false, onRefres
                 {DEMO_ROWS.map(([k, label]) => (
                   <tr key={k}><Td>{label}</Td><Td className="text-right">{ro ? <span className="font-mono font-bold">{n(s.demo[k])}</span> : <NumIn value={s.demo[k]} onChange={(v) => set({ demo: { ...s.demo, [k]: v } })} />}</Td></tr>
                 ))}
-                <tr className="bg-slate-50"><Td className="font-extrabold">Total</Td><Td className="text-right font-mono font-black">{s.demoTotal}</Td></tr>
+                <tr className="bg-indigo-50/50"><Td className="font-extrabold">Total</Td><Td className="text-right font-mono font-black">{s.demoTotal}</Td></tr>
               </tbody>
             </table>
           </Box>
         </div>
 
         {/* PRODUCTION DATA */}
-        <Box title="Production data">
+        <Box title="Enquiries by branch (production)">
           <table className="w-full">
-            <thead><tr><Th>Leads</Th><Th className="text-right">Count</Th></tr></thead>
+            <thead><tr><Th>Enquiries</Th><Th className="text-right">Count</Th></tr></thead>
             <tbody>
               {BRANCH_ROWS.filter((b) => b !== 'OTHER' || n(s.production.OTHER) > 0 || !ro).map((b) => (
                 <tr key={b}><Td>{b}</Td><Td className="text-right">{ro ? <span className="font-mono font-bold">{n(s.production[b])}</span> : <NumIn value={s.production[b]} onChange={(v) => set({ production: { ...s.production, [b]: v } })} />}</Td></tr>
               ))}
-              <tr className="bg-slate-50"><Td className="font-extrabold">Total</Td><Td className="text-right font-mono font-black">{s.productionTotal}</Td></tr>
-              <tr className="bg-slate-50"><Td className="font-extrabold">No of leads till date</Td><Td className="text-right">{ro ? <span className="font-mono font-black">{n(s.leadsTillDate)}</span> : <NumIn value={s.leadsTillDate} onChange={(v) => set({ leadsTillDate: v })} />}</Td></tr>
+              <tr className="bg-indigo-50/50"><Td className="font-extrabold">Total</Td><Td className="text-right font-mono font-black">{s.productionTotal}</Td></tr>
+              <tr className="bg-indigo-50/50"><Td className="font-extrabold">No of enquiries till date</Td><Td className="text-right">{ro ? <span className="font-mono font-black">{n(s.leadsTillDate)}</span> : <NumIn value={s.leadsTillDate} onChange={(v) => set({ leadsTillDate: v })} />}</Td></tr>
             </tbody>
           </table>
         </Box>
@@ -258,7 +268,7 @@ export default function HrEodSheet({ sheet, onChange, readOnly = false, onRefres
                   </tr>
                 ))}
                 {!(s.fees || []).length && <tr><Td className="text-slate-400 italic">No fee collected today</Td><Td /><Td /><Td /><Td />{!ro && <Td />}</tr>}
-                <tr className="bg-slate-50"><Td className="font-extrabold">Total</Td><Td /><Td className="text-right font-mono font-black">{inr(s.feeTotals.newAmt)}</Td><Td className="text-right font-mono font-black">{inr(s.feeTotals.oldAmt)}</Td><Td />{!ro && <Td />}</tr>
+                <tr className="bg-indigo-50/50"><Td className="font-extrabold">Total</Td><Td /><Td className="text-right font-mono font-black">{inr(s.feeTotals.newAmt)}</Td><Td className="text-right font-mono font-black">{inr(s.feeTotals.oldAmt)}</Td><Td />{!ro && <Td />}</tr>
               </tbody>
             </table>
           </div>
@@ -346,13 +356,13 @@ export default function HrEodSheet({ sheet, onChange, readOnly = false, onRefres
 
       {auto && (
         <p className="text-[11px] text-slate-500">
-          Built automatically from today&apos;s calls, leads, demos, fee receipts and requests{s.generatedAt ? ` · updated ${new Date(s.generatedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}` : ''}.
+          Built automatically from today&apos;s calls, enquiries, demos, admitted students, fee receipts and requests{s.generatedAt ? ` · updated ${new Date(s.generatedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}` : ''}.
           {Array.isArray(s.untracked) && s.untracked.length ? ` Not recorded in the app, so not shown: ${s.untracked.join(', ')}.` : ''}
         </p>
       )}
 
-      {/* OTHER WORK */}
-      <Box title="Other work">
+      {/* OTHER WORK (hidden on the HR's own live EOD — they write it in the box below it) */}
+      {!hideOtherWork && <Box title="Other work">
         {ro ? (
           <div className="p-3 space-y-2">
             {s.otherWorkNote ? <p className="text-xs whitespace-pre-wrap text-slate-800 leading-relaxed">{s.otherWorkNote}</p> : null}
@@ -364,14 +374,14 @@ export default function HrEodSheet({ sheet, onChange, readOnly = false, onRefres
             placeholder="Describe any other work done today (descriptive format)…"
             className="w-full p-3 text-xs sm:text-sm outline-none bg-white leading-relaxed" />
         )}
-      </Box>
+      </Box>}
     </div>
   );
 }
 
 // Read-only report (managers reviewing an HR's EOD)
-export function HrEodSheetView({ sheet }) {
+export function HrEodSheetView({ sheet, hideOtherWork = false }) {
   if (!sheet) return null;
-  if (sheet.kind === 'branch') return <HrBranchEodView sheet={sheet} />;
-  return <HrEodSheet sheet={sheet} readOnly />;
+  if (sheet.kind === 'branch') return <HrBranchEodView sheet={sheet} hideOtherWork={hideOtherWork} />;
+  return <HrEodSheet sheet={sheet} readOnly hideOtherWork={hideOtherWork} />;
 }

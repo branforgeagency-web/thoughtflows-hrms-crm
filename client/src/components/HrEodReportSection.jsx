@@ -19,8 +19,9 @@ import {
   LogOut,
   Sparkles
 } from 'lucide-react';
-import { getDailyClosures, reviewDailyClosure, getEodAuto } from '../services/api';
-import { HrEodSheetView } from './HrEodSheet';
+import { getDailyClosures, reviewDailyClosure, getEodAuto, onDataUpdate } from '../services/api';
+import { HrEodSheetView, withTotals } from './HrEodSheet';
+import HrEodDashboardView from './HrEodDashboardView';
 
 export default function HrEodReportSection({
   currentUser,
@@ -50,8 +51,8 @@ export default function HrEodReportSection({
 }) {
   // One-line summary of a stored EOD (HR sheet or branch report)
   const eodLine = (sh) => (sh?.kind === 'branch'
-    ? `Branch EOD · enquiries ${sh.production?.enquiries ?? 0} · production calls ${sh.production?.productionCalls ?? 0} · admissions ${(sh.admissions || []).length} · fees ₹${(((sh.feeTotals?.newAmt) || 0) + ((sh.feeTotals?.oldAmt) || 0)).toLocaleString('en-IN')}`
-    : `Calls ${sh?.calls?.totalCalls ?? 0} (valid ${sh?.calls?.validCalls ?? 0}) · Demo/walk-in ${sh?.demo?.total ?? 0} · Leads ${sh?.productionTotal ?? 0} · Fees ₹${(((sh?.feeTotals?.newAmt) || 0) + ((sh?.feeTotals?.oldAmt) || 0)).toLocaleString('en-IN')}`);
+    ? `Branch EOD · enquiries ${sh.production?.enquiries ?? 0} · production calls ${sh.production?.productionCalls ?? 0} · students admitted ${(sh.admissions || []).length} · fees ₹${(((sh.feeTotals?.newAmt) || 0) + ((sh.feeTotals?.oldAmt) || 0)).toLocaleString('en-IN')}`
+    : `Calls ${sh?.calls?.totalCalls ?? 0} (valid ${sh?.calls?.validCalls ?? 0}) · Demo/walk-in ${sh?.demo?.total ?? 0} · Enquiries ${sh?.productionTotal ?? 0} · Fees ₹${(((sh?.feeTotals?.newAmt) || 0) + ((sh?.feeTotals?.oldAmt) || 0)).toLocaleString('en-IN')}`);
   const [submitting, setSubmitting] = useState(false);
   const [reviewMode, setReviewMode] = useState(false);
   const [editingMetric, setEditingMetric] = useState(null);
@@ -97,9 +98,16 @@ export default function HrEodReportSection({
   useEffect(() => {
     if (!userName || !todayKey) return undefined;
     loadAutoSheet();
-    // Kept current while the tab is open
-    const t = setInterval(() => { if (typeof document === 'undefined' || !document.hidden) loadAutoSheet(); }, 120000);
-    return () => clearInterval(t);
+    // Live: rebuilt the moment a call / enquiry / demo / admission / fee is saved here,
+    // and every 30 s (Branch Head: 45 s) for work saved by others on their own screens
+    let pending = null;
+    const off = onDataUpdate((entity) => {
+      if (!['leads', 'students', 'demos', 'recordings', 'calls', 'closures', 'requests'].includes(entity)) return;
+      if (pending) clearTimeout(pending);
+      pending = setTimeout(() => { pending = null; loadAutoSheet(); }, 800);
+    });
+    const t = setInterval(() => { if (typeof document === 'undefined' || !document.hidden) loadAutoSheet(); }, isBranchHead ? 45000 : 30000);
+    return () => { clearInterval(t); off(); if (pending) clearTimeout(pending); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userName, todayKey]);
 
@@ -148,7 +156,7 @@ export default function HrEodReportSection({
         const c = sheet?.calls || {};
         const note = otherWork.trim();
         const summary = note
-          || `Auto EOD · Calls ${c.totalCalls || 0} (valid ${c.validCalls || 0}) · Demo/walk-in ${sheet?.demo?.total || 0} · Leads ${sheet?.productionTotal || 0}`;
+          || `Auto EOD · Calls ${c.totalCalls || 0} (valid ${c.validCalls || 0}) · Demo/walk-in ${sheet?.demo?.total || 0} · Enquiries ${sheet?.productionTotal || 0}`;
         if (setEodSummaryText) setEodSummaryText(note);
         await onSubmitEod(summary, null, { otherWork: note });
         loadAutoSheet();
@@ -168,84 +176,108 @@ export default function HrEodReportSection({
 
   const charCount = (eodSummaryText || '').length;
 
+  // ---- Headline numbers from today's live EOD ----
+  const inrFmt = (v) => `₹${Math.round(Number(v) || 0).toLocaleString('en-IN')}`;
+  const kpis = useMemo(() => {
+    if (!sheet) return [];
+    if (sheet.kind === 'branch') {
+      const p = sheet.production || {};
+      return [
+        { label: 'Enquiries', value: p.enquiries || 0, tone: 'indigo' },
+        { label: 'Production calls', value: p.productionCalls || 0, tone: 'violet' },
+        { label: 'Students admitted today', value: (p.leadsOffline || 0) + (p.leadsOnline || 0), tone: 'emerald' },
+        { label: 'Students admitted · month', value: p.leadsTillDate || 0, tone: 'sky' },
+        { label: 'Fees collected', value: inrFmt((sheet.feeTotals?.newAmt || 0) + (sheet.feeTotals?.oldAmt || 0)), tone: 'amber' },
+        { label: 'EODs submitted', value: `${sheet.reportsSubmitted || 0}/${sheet.reportsExpected || 0}`, tone: 'rose' }
+      ];
+    }
+    const t = withTotals(sheet);
+    return [
+      { label: 'Total calls', value: t.calls.totalCalls, tone: 'indigo' },
+      { label: 'Valid calls', value: t.calls.validCalls, tone: 'violet' },
+      { label: 'Demo / walk-in', value: t.demoTotal, tone: 'sky' },
+      { label: 'Enquiries', value: t.productionTotal, tone: 'emerald' },
+      { label: 'Fees collected', value: inrFmt(t.feeTotals.newAmt + t.feeTotals.oldAmt), tone: 'amber' },
+      { label: 'Slots booked', value: (t.slots || []).length, tone: 'rose' }
+    ];
+  }, [sheet]);
+  const KPI_TONE = {
+    indigo: { text: 'text-indigo-600', bar: 'bg-indigo-500' },
+    violet: { text: 'text-violet-600', bar: 'bg-violet-500' },
+    sky: { text: 'text-sky-600', bar: 'bg-sky-500' },
+    emerald: { text: 'text-emerald-600', bar: 'bg-emerald-500' },
+    amber: { text: 'text-amber-600', bar: 'bg-amber-500' },
+    rose: { text: 'text-rose-600', bar: 'bg-rose-500' }
+  };
+  // Report view: dashboard with charts (default) or the full tables
+  const [reportView, setReportView] = useState(() => {
+    try { return localStorage.getItem('tf_eod_report_view') || 'charts'; } catch (_) { return 'charts'; }
+  });
+  const pickReportView = (v) => { setReportView(v); try { localStorage.setItem('tf_eod_report_view', v); } catch (_) {} };
+  const updatedAt = sheet?.generatedAt ? new Date(sheet.generatedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '';
+  const TABS = [
+    { key: 'my-eod', label: "Today's EOD", icon: Sparkles },
+    { key: 'history', label: 'Past reports', icon: Calendar },
+    ...(isElevatedUser ? [{ key: 'team-submissions', label: `Team (${teamClosures.length})`, icon: User }] : [])
+  ];
+
   return (
-    <div className="w-full space-y-6 text-left">
-      {/* Top Banner / Header */}
-      <div className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-7 shadow-xs">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-[#0e6977]/10 text-[#0e6977] border border-[#0e6977]/20 flex items-center justify-center flex-shrink-0 shadow-2xs">
-              <FileText className="w-6 h-6 stroke-[2.2]" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#0e6977] bg-teal-50 border border-teal-200 px-2.5 py-0.5 rounded-full">
-                  Official End-of-Day
+    <div className="w-full space-y-5 text-left">
+      {/* ===== Hero header ===== */}
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-700 via-violet-600 to-fuchsia-600 text-white p-6 sm:p-7 shadow-lg shadow-indigo-900/10">
+        <div className="pointer-events-none absolute -right-20 -top-24 w-72 h-72 rounded-full bg-white/10 blur-2xl" />
+        <div className="pointer-events-none absolute -left-10 -bottom-24 w-56 h-56 rounded-full bg-fuchsia-300/20 blur-2xl" />
+        <div className="relative flex flex-col lg:flex-row lg:items-end justify-between gap-5">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap text-[11px] font-semibold text-indigo-100">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/15 ring-1 ring-white/20">
+                <FileText className="w-3.5 h-3.5" /> End-of-Day Report
+              </span>
+              <span>{todayDisplay}</span>
+              {updatedAt && (
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-300 animate-pulse" /> Live · updated {updatedAt}
                 </span>
-                <span className="text-xs font-mono text-slate-400 font-semibold">
-                  {todayDisplay} ({todayKey})
-                </span>
-              </div>
-              <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight mt-1">
-                HR Daily EOD Report &amp; Work Session
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Record your work summary and submit directly to the <strong>HR Head</strong> for review.
-              </p>
+              )}
             </div>
+            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight mt-2 truncate">
+              {isBranchHead ? `${branchName || 'Branch'} · Branch EOD` : (userName ? `${userName}'s day` : 'My day')}
+            </h2>
+            <p className="text-sm text-indigo-100/90 mt-1 max-w-xl">
+              {isBranchHead
+                ? "Your branch HRs' and trainers' work today plus your own calls — built live, nothing to type except Other works."
+                : 'Built live from your calls, enquiries, demos, admissions and fee receipts — nothing to type except Other work.'}
+            </p>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
-            {(
-              <div className="flex items-center bg-slate-100 p-1 rounded-xl text-xs font-bold border border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setElevatedTab('my-eod')}
-                  className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                    elevatedTab === 'my-eod' ? 'bg-white text-[#0e6977] shadow-xs' : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  📝 Today&apos;s EOD
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setElevatedTab('history')}
-                  className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                    elevatedTab === 'history' ? 'bg-white text-[#0e6977] shadow-xs' : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  📂 My Past Reports
-                </button>
-                {isElevatedUser && <button
-                  type="button"
-                  onClick={() => setElevatedTab('team-submissions')}
-                  className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                    elevatedTab === 'team-submissions' ? 'bg-white text-[#0e6977] shadow-xs' : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  👥 Team Submissions ({teamClosures.length})
-                </button>}
-              </div>
-            )}
-
-            {closureSubmitted ? (
-              <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-300/80 px-3.5 py-2 rounded-2xl text-xs font-bold text-emerald-800 shadow-2xs">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-                <span>Submitted to HR Head ({closureSubmittedAt || 'Today'})</span>
-              </div>
-            ) : (
-              <div className="flex items-center gap-2 bg-amber-50 border border-amber-300/80 px-3.5 py-2 rounded-2xl text-xs font-bold text-amber-800 shadow-2xs">
-                <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0" />
-                <span>Pending EOD Submission</span>
-              </div>
-            )}
+          <div className="flex flex-col items-start lg:items-end gap-3 shrink-0">
+            <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold ring-1 ${
+              closureSubmitted ? 'bg-emerald-400/20 ring-emerald-200/50 text-emerald-50' : 'bg-amber-300/20 ring-amber-200/50 text-amber-50'
+            }`}>
+              {closureSubmitted ? <CheckCircle2 className="w-3.5 h-3.5" /> : <AlertCircle className="w-3.5 h-3.5" />}
+              {closureSubmitted ? `Submitted · ${closureSubmittedAt || 'today'}` : 'Not submitted yet'}
+            </span>
+            <div className="flex items-center gap-1 p-1 rounded-2xl bg-white/10 ring-1 ring-white/15">
+              {TABS.map((t) => {
+                const Icon = t.icon;
+                const active = elevatedTab === t.key;
+                return (
+                  <button key={t.key} type="button" onClick={() => setElevatedTab(t.key)}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                      active ? 'bg-white text-indigo-700 shadow-sm' : 'text-white/85 hover:bg-white/10'
+                    }`}>
+                    <Icon className="w-3.5 h-3.5" /> {t.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>
 
       {/* ELEVATED VIEW: Review Team Submissions */}
       {isElevatedUser && elevatedTab === 'team-submissions' ? (
-        <div className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-7 shadow-xs space-y-5">
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-5">
           <div className="flex items-center justify-between pb-3 border-b border-slate-100">
             <div>
               <h3 className="text-lg font-bold text-slate-900">
@@ -284,12 +316,12 @@ export default function HrEodReportSection({
                 return (
                   <div
                     key={c._id || c.id || idx}
-                    className="bg-white border border-slate-200/90 hover:border-teal-300 rounded-2xl p-5 shadow-2xs transition-all space-y-4"
+                    className="bg-white border border-slate-200/90 hover:border-indigo-300 rounded-2xl p-5 shadow-2xs transition-all space-y-4"
                   >
                     {/* Header */}
                     <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
                       <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-full bg-teal-100 text-teal-800 font-bold flex items-center justify-center text-sm">
+                        <div className="w-10 h-10 rounded-full bg-indigo-100 text-indigo-800 font-bold flex items-center justify-center text-sm">
                           {(c.counselorName || 'HR')[0]}
                         </div>
                         <div>
@@ -324,7 +356,7 @@ export default function HrEodReportSection({
                     <div className="flex flex-wrap items-center justify-between gap-2.5 bg-slate-50/90 border border-slate-200/70 rounded-xl px-4 py-2.5 text-xs">
                       <div className="flex items-center gap-4 flex-wrap">
                         <div className="flex items-center gap-1.5 text-slate-700">
-                          <Clock className="w-3.5 h-3.5 text-teal-600" />
+                          <Clock className="w-3.5 h-3.5 text-indigo-600" />
                           <span className="font-medium text-slate-500">Work Session:</span>
                           <span className="font-bold text-slate-900">{c.workStartTime || 'Not Recorded'}</span>
                           <span className="text-slate-400">→</span>
@@ -333,7 +365,7 @@ export default function HrEodReportSection({
                         {Boolean(c.workingHoursText || c.workingMinutes) && (
                           <div className="flex items-center gap-1.5 text-slate-700">
                             <span className="font-medium text-slate-500">Duration:</span>
-                            <span className="font-extrabold text-[#0e6977] bg-teal-100/70 px-2 py-0.5 rounded-md font-mono">
+                            <span className="font-extrabold text-indigo-700 bg-indigo-100/70 px-2 py-0.5 rounded-md font-mono">
                               {c.workingHoursText || `${Math.floor((c.workingMinutes || 0) / 60)}h ${(c.workingMinutes || 0) % 60}m`}
                             </span>
                           </div>
@@ -355,7 +387,7 @@ export default function HrEodReportSection({
                       <details className="group rounded-xl border border-slate-200 bg-slate-50/60" open={teamClosures.length <= 3}>
                         <summary className="cursor-pointer select-none px-4 py-2.5 text-xs font-extrabold text-slate-800 flex items-center justify-between">
                           <span>{eodLine(c.eodSheet)}</span>
-                          <span className="text-[11px] text-teal-700 group-open:hidden">Show</span>
+                          <span className="text-[11px] text-indigo-700 group-open:hidden">Show</span>
                         </summary>
                         <div className="p-3 pt-0"><HrEodSheetView sheet={c.eodSheet} /></div>
                       </details>
@@ -363,12 +395,12 @@ export default function HrEodReportSection({
 
                     {/* Detailed Summary */}
                     {!c.eodSheet && (c.summary || c.notes) && (
-                      <div className="bg-teal-50/50 border border-teal-100 rounded-xl p-4 text-xs space-y-1.5">
-                        <div className="font-bold text-teal-950 flex items-center gap-1.5">
-                          <FileText className="w-3.5 h-3.5 text-teal-700" />
+                      <div className="bg-indigo-50/50 border border-indigo-100 rounded-xl p-4 text-xs space-y-1.5">
+                        <div className="font-bold text-indigo-950 flex items-center gap-1.5">
+                          <FileText className="w-3.5 h-3.5 text-indigo-700" />
                           <span>Detailed Work Completed Summary:</span>
                         </div>
-                        <p className="whitespace-pre-wrap leading-relaxed text-slate-800 bg-white/80 p-3 rounded-lg border border-teal-100 font-sans">
+                        <p className="whitespace-pre-wrap leading-relaxed text-slate-800 bg-white/80 p-3 rounded-lg border border-indigo-100 font-sans">
                           {c.summary || c.notes}
                         </p>
                       </div>
@@ -379,7 +411,7 @@ export default function HrEodReportSection({
                       <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-100">
                         <div className="text-[10px] text-slate-500 font-semibold">Calls Made</div>
                         <div className="text-base font-black text-slate-900 mt-0.5">{c.callsMade || 0}</div>
-                        <div className="text-[9px] text-teal-600 font-medium">{c.connected || 0} conn</div>
+                        <div className="text-[9px] text-indigo-600 font-medium">{c.connected || 0} conn</div>
                       </div>
                       <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-100">
                         <div className="text-[10px] text-slate-500 font-semibold">Demos Booked</div>
@@ -408,7 +440,7 @@ export default function HrEodReportSection({
         /* MY PAST EOD REPORTS (every HR) */
         <>
           {/* 5. My past EOD reports */}
-          <div className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-7 shadow-xs space-y-4">
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
               <div>
                 <h3 className="text-base sm:text-lg font-extrabold text-slate-900">My past EOD reports</h3>
@@ -439,11 +471,11 @@ export default function HrEodReportSection({
                           </span>
                         </div>
                         <div className="flex items-center gap-2 text-[11px] font-bold">
-                          {c.workingHoursText && <span className="text-teal-700">{c.workingHoursText}</span>}
+                          {c.workingHoursText && <span className="text-indigo-700">{c.workingHoursText}</span>}
                           {c.reviewedAt
                             ? <span className="text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">Reviewed{c.reviewedBy ? ` · ${c.reviewedBy}` : ''}</span>
                             : <span className="text-slate-500 bg-white border border-slate-200 px-2 py-0.5 rounded-full">Submitted</span>}
-                          <span className="text-teal-700">{open ? 'Hide' : 'View'}</span>
+                          <span className="text-indigo-700">{open ? 'Hide' : 'View'}</span>
                         </div>
                       </button>
                       {open && (
@@ -464,189 +496,135 @@ export default function HrEodReportSection({
           </div>
         </>
       ) : (
-        /* STANDARD VIEW: My EOD Report Form & Work Session Card */
+        /* STANDARD VIEW: today's live EOD */
         <>
-          {/* 1. Official Work Session Information Card */}
-          <div className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-6 shadow-xs space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
-              <div className="flex items-center gap-2">
-                <Clock className="w-5 h-5 text-[#0e6977]" />
-                <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
-                  Today&apos;s Work Session &amp; Attendance Details
-                </h3>
+          {/* Headline numbers */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
+            {(kpis.length ? kpis : Array.from({ length: 6 }, (_, i) => ({ label: '—', value: '…', tone: 'indigo', key: i }))).map((k, i) => {
+              const tone = KPI_TONE[k.tone] || KPI_TONE.indigo;
+              return (
+                <div key={k.label + i} className="rounded-2xl bg-white border border-slate-200/80 p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                  <div className={`text-[10.5px] font-bold uppercase tracking-wider ${tone.text}`}>{k.label}</div>
+                  <div className="text-2xl font-extrabold text-slate-900 mt-1.5 font-mono tracking-tight">{k.value}</div>
+                  <div className={`mt-3 h-1 w-10 rounded-full ${tone.bar}`} />
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="grid gap-5 xl:grid-cols-3 items-start">
+            {/* ---- Report (left) ---- */}
+            <div className="xl:col-span-2 space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">{isBranchHead ? 'Branch report' : 'Today\'s report'}</h3>
+                  <p className="text-xs text-slate-500">Read-only · updates by itself as work is saved</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="flex items-center p-1 rounded-xl bg-slate-100 text-xs font-bold">
+                    {[['charts', 'Charts'], ['table', 'Table']].map(([k, label]) => (
+                      <button key={k} type="button" onClick={() => pickReportView(k)}
+                        className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${reportView === k ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <button type="button" onClick={loadAutoSheet} disabled={refreshingSheet}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60 shadow-sm">
+                    <RefreshCw className={`w-3.5 h-3.5 ${refreshingSheet ? 'animate-spin' : ''}`} /> Refresh
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-slate-500 font-medium">Session Status:</span>
-                <span className={`px-3 py-1 rounded-full text-xs font-extrabold uppercase border flex items-center gap-1.5 ${
-                  sessionStatus === 'Completed'
-                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                    : sessionStatus === 'In Progress'
-                      ? 'bg-teal-50 text-teal-800 border-teal-300 ring-2 ring-teal-200/60'
-                      : 'bg-amber-50 text-amber-700 border-amber-200'
-                }`}>
-                  <span className={`w-2 h-2 rounded-full ${
-                    sessionStatus === 'Completed' ? 'bg-emerald-500' : sessionStatus === 'In Progress' ? 'bg-teal-500 animate-ping' : 'bg-amber-400'
-                  }`} />
-                  {sessionStatus}
-                </span>
-              </div>
+              {sheetError && <div className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-2.5 text-xs font-semibold text-rose-700">{sheetError}</div>}
+              {!sheet ? (
+                <div className="rounded-2xl bg-white border border-dashed border-slate-300 py-16 text-center text-xs text-slate-400 font-semibold">
+                  <RefreshCw className="w-5 h-5 mx-auto mb-2 animate-spin text-indigo-400" />
+                  Building today&apos;s EOD from your work…
+                </div>
+              ) : reportView === 'charts' ? (
+                <HrEodDashboardView sheet={sheet} />
+              ) : (
+                <HrEodSheetView sheet={sheet} hideOtherWork />
+              )}
             </div>
 
-            {/* 4 Detail Metric Cards */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-              {/* Card 1: Work Start Time */}
-              <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-4 text-center">
-                <div className="text-[10.5px] font-bold text-slate-400 uppercase tracking-wider">
-                  Work Start Time
+            {/* ---- Side column (right) ---- */}
+            <aside className="space-y-4 xl:sticky xl:top-4">
+              {/* Work session */}
+              <div className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2"><Clock className="w-4 h-4 text-indigo-600" /> Work session</h3>
+                  <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10.5px] font-bold ${
+                    sessionStatus === 'Completed' ? 'bg-emerald-50 text-emerald-700' : sessionStatus === 'In Progress' ? 'bg-indigo-50 text-indigo-700' : 'bg-amber-50 text-amber-700'
+                  }`}>
+                    <span className={`w-1.5 h-1.5 rounded-full ${sessionStatus === 'Completed' ? 'bg-emerald-500' : sessionStatus === 'In Progress' ? 'bg-indigo-500 animate-pulse' : 'bg-amber-400'}`} />
+                    {sessionStatus}
+                  </span>
                 </div>
-                <div className="text-lg sm:text-xl font-black text-slate-900 mt-1 font-mono">
-                  {workStartTimeFormatted || 'Not Started'}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="rounded-xl bg-slate-50 px-3 py-2.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Started</div>
+                    <div className="text-sm font-extrabold text-slate-900 font-mono mt-0.5">{workStartTimeFormatted || '—'}</div>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 px-3 py-2.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Closed</div>
+                    <div className="text-sm font-extrabold text-slate-900 font-mono mt-0.5">{workEndTimeFormatted || (sessionStatus === 'In Progress' ? 'Working…' : '—')}</div>
+                  </div>
                 </div>
-                <div className="text-[10px] text-slate-400 mt-0.5">
-                  Confirmed Check-in
+                <div className="rounded-xl bg-gradient-to-r from-indigo-50 to-violet-50 px-4 py-3 flex items-center justify-between">
+                  <span className="text-xs font-semibold text-indigo-700">{sessionStatus === 'In Progress' ? 'Working (live)' : 'Working hours'}</span>
+                  <span className="text-base font-extrabold text-indigo-800 font-mono">{workingDurationText || '0 hrs 0 mins'}</span>
                 </div>
-              </div>
-
-              {/* Card 2: Work End Time */}
-              <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-4 text-center">
-                <div className="text-[10.5px] font-bold text-slate-400 uppercase tracking-wider">
-                  Work End Time
-                </div>
-                <div className={`text-lg sm:text-xl font-black mt-1 font-mono ${
-                  workEndTimeFormatted ? 'text-slate-900' : sessionStatus === 'In Progress' ? 'text-teal-600' : 'text-slate-400'
-                }`}>
-                  {workEndTimeFormatted || (sessionStatus === 'In Progress' ? 'In Progress' : '--:--')}
-                </div>
-                <div className="text-[10px] text-slate-400 mt-0.5">
-                  Confirmed Logout
-                </div>
-              </div>
-
-              {/* Card 3: Total Working Hours & Minutes */}
-              <div className="bg-teal-50/60 border border-teal-200/80 rounded-2xl p-4 text-center">
-                <div className="text-[10.5px] font-extrabold text-[#0e6977] uppercase tracking-wider">
-                  Working Hours
-                </div>
-                <div className="text-lg sm:text-xl font-black text-[#0e6977] mt-1 font-mono">
-                  {workingDurationText || '0 hrs 0 mins'}
-                </div>
-                <div className="text-[10px] text-teal-600 mt-0.5 font-medium">
-                  {sessionStatus === 'In Progress' ? 'Live duration' : 'Total duration'}
-                </div>
-              </div>
-
-              {/* Card 4: Quick Action */}
-              <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-3 flex flex-col justify-center items-center gap-2">
                 {sessionStatus === 'Not Started' && onStartWorkClick && (
-                  <button
-                    type="button"
-                    onClick={onStartWorkClick}
-                    className="w-full py-2.5 rounded-xl bg-[#0e6977] hover:bg-[#0a4f5a] text-white text-xs font-bold shadow-xs active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-white stroke-none" />
-                    <span>Start Work</span>
+                  <button type="button" onClick={onStartWorkClick}
+                    className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm active:scale-[0.98] transition-all flex items-center justify-center gap-1.5 cursor-pointer">
+                    <Play className="w-3.5 h-3.5 fill-white stroke-none" /> Start work
                   </button>
                 )}
                 {sessionStatus === 'In Progress' && onCloseWorkClick && (
-                  <button
-                    type="button"
-                    onClick={onCloseWorkClick}
-                    className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>Close Work</span>
+                  <button type="button" onClick={onCloseWorkClick}
+                    className="w-full py-2.5 rounded-xl bg-white border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-bold active:scale-[0.98] transition-all flex items-center justify-center gap-1.5 cursor-pointer">
+                    <LogOut className="w-3.5 h-3.5" /> Close work
                   </button>
                 )}
                 {sessionStatus === 'Completed' && (
-                  <div className="text-center">
-                    <span className="text-xs font-bold text-emerald-700 bg-emerald-100/70 px-3 py-1 rounded-full">
-                      ✓ Work Closed
-                    </span>
-                    <p className="text-[10px] text-slate-400 mt-1">Shift completed for today</p>
-                  </div>
+                  <div className="text-center text-xs font-bold text-emerald-700 bg-emerald-50 rounded-xl py-2">✓ Shift completed for today</div>
                 )}
               </div>
-            </div>
 
-            <p className="text-[11px] text-slate-500 italic pl-1">
-              * Working hours are automatically calculated strictly between confirmed <strong>Start Work</strong> and <strong>Close Work</strong> timestamps.
-            </p>
-          </div>
-
-          {/* 2. HR Executive EOD — automatic, read-only */}
-          <div className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-7 shadow-xs space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
-              <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="text-base sm:text-lg font-extrabold text-slate-900">{isBranchHead ? `Branch EOD${branchName ? ` · ${branchName}` : ''}` : 'HR Executive EOD'}</h3>
-                  <span className="text-[10px] font-extrabold uppercase text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-full">Auto · no editing</span>
+              {/* Other work — written by the HR */}
+              <div className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2"><Edit3 className="w-4 h-4 text-violet-600" /> {isBranchHead ? 'Other works' : 'Other work'}</h3>
+                  <span className="text-[10.5px] font-semibold text-slate-400">{otherWork.length}/5000</span>
                 </div>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  {todayDisplay} · {userName}{branchName ? ` · ${branchName}` : ''} — {isBranchHead ? 'made from your branch HRs\' and trainers\' work today, plus your own calls.' : 'made from your calls, leads, demos, fee receipts and requests today.'}
+                <textarea value={otherWork} onChange={(e) => setOtherWork(e.target.value)} rows={6} maxLength={5000}
+                  placeholder="Meetings, college coordination, social media, admin work…"
+                  className="w-full rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-violet-400 focus:ring-4 focus:ring-violet-100 p-3 text-xs sm:text-sm outline-none leading-relaxed transition-all" />
+                <p className="text-[11px] text-slate-400">The only part you write — everything else is counted from the app.</p>
+              </div>
+
+              {/* Submit */}
+              <div className="rounded-2xl bg-slate-900 text-white p-5 shadow-lg space-y-3">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className={`w-5 h-5 ${closureSubmitted ? 'text-emerald-400' : 'text-indigo-300'}`} />
+                  <h4 className="text-sm font-bold">{closureSubmitted ? 'EOD submitted' : 'Ready to submit?'}</h4>
+                </div>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  {closureSubmitted
+                    ? `Sent at ${closureSubmittedAt}. Re-submit before closing work to send the latest numbers.`
+                    : `Your EOD${isBranchHead ? '' : ' and shift timings'} go to the ${isBranchHead ? 'HR Head' : 'HR Head and your Branch Head'} for review.`}
                 </p>
+                <button type="button" onClick={handleSubmit} disabled={submitting}
+                  className={`w-full py-3 rounded-xl font-bold text-xs transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2 disabled:opacity-70 ${
+                    closureSubmitted ? 'bg-emerald-500 hover:bg-emerald-400 text-white' : 'bg-gradient-to-r from-indigo-500 to-violet-500 hover:from-indigo-400 hover:to-violet-400 text-white'
+                  }`}>
+                  {submitting
+                    ? <><span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" /> Submitting…</>
+                    : <><Send className="w-4 h-4" /> {closureSubmitted ? 'Update & re-submit' : 'Submit EOD'}</>}
+                </button>
               </div>
-              <button type="button" onClick={loadAutoSheet} disabled={refreshingSheet}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60">
-                <RefreshCw className={`w-3.5 h-3.5 ${refreshingSheet ? 'animate-spin' : ''}`} /> Refresh
-              </button>
-            </div>
-            {sheetError && <div className="text-xs font-semibold text-rose-700">{sheetError}</div>}
-            {!sheet ? (
-              <div className="py-10 text-center text-xs text-slate-400 font-semibold">Building today&apos;s EOD from your work…</div>
-            ) : (
-              <HrEodSheetView sheet={sheet} />
-            )}
-
-            {/* Other work — written by the HR */}
-            <div className="rounded-2xl border border-slate-300 overflow-hidden">
-              <div className="px-3 py-1.5 text-[11px] font-black uppercase tracking-wide text-center bg-yellow-300 text-slate-900">{isBranchHead ? 'Other works' : 'Other work'} · write your own</div>
-              <textarea value={otherWork} onChange={(e) => setOtherWork(e.target.value)} rows={5} maxLength={5000}
-                placeholder="Describe any other work you did today (meetings, college coordination, social media, admin work…)"
-                className="w-full p-3 text-xs sm:text-sm outline-none bg-white leading-relaxed" />
-            </div>
-          </div>
-
-          {/* 4. Submission Bar to HR Head */}
-          <div className="bg-gradient-to-r from-teal-900 via-[#0e6977] to-teal-950 text-white rounded-3xl p-5 sm:p-6 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-teal-300" />
-                <h4 className="text-base font-extrabold text-white">
-                  {closureSubmitted ? 'EOD Report Submitted' : 'Ready to Submit to HR Head?'}
-                </h4>
-              </div>
-              <p className="text-xs text-teal-100/80 max-w-lg leading-relaxed">
-                {closureSubmitted 
-                  ? `Report delivered to the HR Head on ${closureSubmittedAt}. Re-submit before closing work to send the latest numbers.`
-                  : 'Your automatic EOD (calls, leads, demos, fees, exam slots, requests) and shift timings go to the HR Head for daily review.'}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-3 flex-wrap">
-              <button
-                type="button"
-                onClick={handleSubmit}
-                disabled={submitting}
-                className={`px-6 py-3 rounded-2xl font-extrabold text-xs shadow-md transition-all active:scale-[0.98] cursor-pointer flex items-center gap-2 ${
-                  closureSubmitted 
-                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white ring-2 ring-emerald-400/40' 
-                    : 'bg-white hover:bg-teal-50 text-[#073734]'
-                }`}
-              >
-                {submitting ? (
-                  <>
-                    <div className="w-3.5 h-3.5 border-2 border-teal-900 border-t-transparent rounded-full animate-spin" />
-                    <span>Submitting EOD...</span>
-          
-        </>
-                ) : (
-                  <>
-                    <Send className="w-4 h-4" />
-                    <span>{closureSubmitted ? 'Update & Re-Submit to HR Head' : 'Submit EOD to HR Head'}</span>
-                  </>
-                )}
-              </button>
-            </div>
+            </aside>
           </div>
         </>
       )}

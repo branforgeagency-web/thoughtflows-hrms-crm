@@ -9,28 +9,35 @@ import React from 'react';
 const n = (v) => Math.max(0, Number(v) || 0);
 const inr = (v) => `₹${Math.round(n(v)).toLocaleString('en-IN')}`;
 
+const ACCENT = {
+  yellow: { bar: 'bg-indigo-500', chip: 'bg-indigo-50 text-indigo-700' },
+  teal: { bar: 'bg-violet-500', chip: 'bg-violet-50 text-violet-700' },
+  green: { bar: 'bg-emerald-500', chip: 'bg-emerald-50 text-emerald-700' },
+  orange: { bar: 'bg-amber-500', chip: 'bg-amber-50 text-amber-700' }
+};
 const Box = ({ title, tone = 'yellow', children }) => (
-  <div className="rounded-2xl border border-slate-300 overflow-hidden bg-white">
-    <div className={`px-3 py-1.5 text-[11px] font-black uppercase tracking-wide text-center ${
-      tone === 'teal' ? 'bg-[#2f7f8a] text-white' : tone === 'orange' ? 'bg-orange-400 text-slate-900' : tone === 'green' ? 'bg-lime-500 text-slate-900' : 'bg-yellow-300 text-slate-900'
-    }`}>{title}</div>
+  <section className="rounded-2xl border border-slate-200/80 overflow-hidden bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+    <header className="flex items-center gap-2.5 px-4 py-3 border-b border-slate-100">
+      <span className={`w-1.5 h-4 rounded-full ${(ACCENT[tone] || ACCENT.yellow).bar}`} />
+      <h4 className="text-[13px] font-bold text-slate-800 tracking-tight">{title}</h4>
+    </header>
     {children}
-  </div>
+  </section>
 );
-const Th = ({ children, right }) => <th className={`bg-violet-200/80 text-slate-800 text-[10px] font-extrabold uppercase px-2 py-1.5 ${right ? 'text-right' : 'text-left'}`}>{children}</th>;
-const Td = ({ children, right, bold }) => <td className={`border-t border-slate-200 px-2 py-1 text-xs ${right ? 'text-right font-mono' : ''} ${bold ? 'font-extrabold' : ''}`}>{children}</td>;
-const Empty = ({ cols, text = 'None today' }) => <tr><td colSpan={cols} className="border-t border-slate-200 px-2 py-2 text-xs text-slate-400 italic">{text}</td></tr>;
+const Th = ({ children, right }) => <th className={`bg-slate-50/80 text-slate-500 text-[10px] font-bold uppercase tracking-wider px-4 py-2 ${right ? 'text-right' : 'text-left'}`}>{children}</th>;
+const Td = ({ children, right, bold }) => <td className={`border-t border-slate-100 px-4 py-1.5 text-xs text-slate-700 ${right ? 'text-right font-mono' : ''} ${bold ? 'font-bold text-slate-900' : ''}`}>{children}</td>;
+const Empty = ({ cols, text = 'None today' }) => <tr><td colSpan={cols} className="border-t border-slate-100 px-4 py-3 text-xs text-slate-400 italic">{text}</td></tr>;
 const KV = ({ rows }) => (
   <table className="w-full">
     <tbody>
       {rows.map(([label, value, bold]) => (
-        <tr key={label} className={bold ? 'bg-slate-50' : ''}><Td bold={bold}>{label}</Td><Td right bold>{value}</Td></tr>
+        <tr key={label} className={bold ? 'bg-indigo-50/50' : ''}><Td bold={bold}>{label}</Td><Td right bold>{value}</Td></tr>
       ))}
     </tbody>
   </table>
 );
 
-export default function HrBranchEodView({ sheet }) {
+export default function HrBranchEodView({ sheet, hideOtherWork = false }) {
   if (!sheet) return null;
   const p = sheet.production || {};
   const c = sheet.calls || {};
@@ -52,9 +59,9 @@ export default function HrBranchEodView({ sheet }) {
             ['Total pending fee calls', n(p.pendingFeeCalls)],
             ['Total existing calls', n(p.existingCalls)],
             ['No of enquiries', n(p.enquiries)],
-            [`No of leads in offline (${branch}) · admitted today`, n(p.leadsOffline), true],
-            ['No of leads in online · admitted today', n(p.leadsOnline), true],
-            [`No of leads till date (${branch}) · admitted this month`, n(p.leadsTillDate), true],
+            [`Students admitted today · offline (${branch})`, n(p.leadsOffline), true],
+            ['Students admitted today · online', n(p.leadsOnline), true],
+            [`Students admitted this month (${branch})`, n(p.leadsTillDate), true],
             ['No of slot collected', n(p.slotsCollected)]
           ]} />
         </Box>
@@ -73,14 +80,14 @@ export default function HrBranchEodView({ sheet }) {
 
       {sheet.reportsExpected !== undefined && (
         <div className={`rounded-xl border px-3 py-2 text-xs font-bold ${n(sheet.reportsSubmitted) < n(sheet.reportsExpected) ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
-          {n(sheet.reportsSubmitted)} of {n(sheet.reportsExpected)} employee EOD reports submitted — the branch numbers add up the submitted reports only.
+          {n(sheet.reportsSubmitted)} of {n(sheet.reportsExpected)} employees have submitted their EOD — branch numbers are live from everyone&apos;s work today.
         </div>
       )}
 
       <Box title="Employee data" tone="teal">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[600px]">
-            <thead><tr><Th>Employee</Th><Th>EOD</Th><Th right>New lead</Th><Th right>Online demo</Th><Th right>Walk-in</Th><Th right>Existing walk-in</Th><Th right>Calls</Th></tr></thead>
+            <thead><tr><Th>Employee</Th><Th>EOD</Th><Th right>New enquiries</Th><Th right>Online demo</Th><Th right>Walk-in</Th><Th right>Existing walk-in</Th><Th right>Calls</Th></tr></thead>
             <tbody>
               {emp.map((e) => (
                 <tr key={e.name} className={e.submitted === false ? 'text-slate-400' : ''}>
@@ -92,7 +99,7 @@ export default function HrBranchEodView({ sheet }) {
                 </tr>
               ))}
               {!emp.length && <Empty cols={7} text="No HR staff found for this branch" />}
-              <tr className="bg-slate-50"><Td bold>Total</Td><Td /><Td right bold>{empTotal('newLeads')}</Td><Td right bold>{empTotal('onlineDemo')}</Td><Td right bold>{empTotal('walkin')}</Td><Td right bold>{empTotal('existingWalkin')}</Td><Td right bold>{empTotal('calls')}</Td></tr>
+              <tr className="bg-indigo-50/50"><Td bold>Total</Td><Td /><Td right bold>{empTotal('newLeads')}</Td><Td right bold>{empTotal('onlineDemo')}</Td><Td right bold>{empTotal('walkin')}</Td><Td right bold>{empTotal('existingWalkin')}</Td><Td right bold>{empTotal('calls')}</Td></tr>
             </tbody>
           </table>
         </div>
@@ -107,7 +114,7 @@ export default function HrBranchEodView({ sheet }) {
                 <tr key={i}><Td>{f.name}</Td><Td right>{n(f.newAmt) ? inr(f.newAmt) : ''}</Td><Td right>{n(f.oldAmt) ? inr(f.oldAmt) : ''}</Td><Td>{f.mode}</Td><Td>{f.collectedBy}</Td></tr>
               ))}
               {!fees.length && <Empty cols={5} text="No fee collected today" />}
-              <tr className="bg-slate-50">
+              <tr className="bg-indigo-50/50">
                 <Td bold>Total</Td><Td right bold>{inr(sheet.feeTotals?.newAmt)}</Td><Td right bold>{inr(sheet.feeTotals?.oldAmt)}</Td>
                 <Td /><Td bold>{inr(n(sheet.feeTotals?.newAmt) + n(sheet.feeTotals?.oldAmt))}</Td>
               </tr>
@@ -116,13 +123,13 @@ export default function HrBranchEodView({ sheet }) {
         </div>
       </Box>
 
-      <Box title="New admissions" tone="teal">
+      <Box title="Students admitted today" tone="teal">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[520px]">
             <thead><tr><Th>Student</Th><Th>Course</Th><Th>Branch</Th><Th>Mode</Th><Th>HR</Th></tr></thead>
             <tbody>
               {adm.map((a, i) => <tr key={i}><Td>{a.name}</Td><Td>{a.course}</Td><Td>{a.branch}</Td><Td>{a.mode}</Td><Td>{a.hr}</Td></tr>)}
-              {!adm.length && <Empty cols={5} text="No admissions today" />}
+              {!adm.length && <Empty cols={5} text="No students admitted today" />}
             </tbody>
           </table>
         </div>
@@ -152,16 +159,18 @@ export default function HrBranchEodView({ sheet }) {
         </div>
       </Box>
 
-      <Box title="Other works">
-        <div className="p-3">
-          {sheet.otherWorkNote
-            ? <p className="text-xs whitespace-pre-wrap text-slate-800 leading-relaxed">{sheet.otherWorkNote}</p>
-            : <span className="text-xs text-slate-400 italic">—</span>}
-        </div>
-      </Box>
+      {!hideOtherWork && (
+        <Box title="Other works">
+          <div className="p-3">
+            {sheet.otherWorkNote
+              ? <p className="text-xs whitespace-pre-wrap text-slate-800 leading-relaxed">{sheet.otherWorkNote}</p>
+              : <span className="text-xs text-slate-400 italic">—</span>}
+          </div>
+        </Box>
+      )}
 
       <p className="text-[11px] text-slate-500">
-        Built from your branch employees&apos; submitted EOD reports, plus your own calls, the branch&apos;s leads and admissions, and the branch trainers&apos; sessions
+        Built live from your branch employees&apos; work today (no need to wait for their EOD submission), plus your own calls, the branch&apos;s leads and admissions, and the branch trainers&apos; sessions
         {sheet.generatedAt ? ` · updated ${new Date(sheet.generatedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}` : ''}.
         {Array.isArray(sheet.untracked) && sheet.untracked.length ? ` Not recorded in the app, so not shown: ${sheet.untracked.join(', ')}.` : ''}
       </p>

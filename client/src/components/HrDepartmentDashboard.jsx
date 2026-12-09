@@ -468,6 +468,8 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
   const [customMetrics, setCustomMetrics] = useState(null);
   const [editingMetric, setEditingMetric] = useState(null);
   const [callRecordings, setCallRecordings] = useState([]);
+  // Every call recording uploaded TODAY in this desk's scope — the only source of the daily call count
+  const [todayRecordings, setTodayRecordings] = useState([]);
   const [leadsPage, setLeadsPage] = useState(1);
   const [leadsTotalCount, setLeadsTotalCount] = useState(0);
   const [leadsTotalPages, setLeadsTotalPages] = useState(1);
@@ -773,6 +775,13 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
           setCallRecordings(recList);
         })
         .catch(() => {});
+      // Today's uploaded call recordings (all of them, not just the newest page)
+      getRecordings({ ...(shouldFilterOnServer ? { counselor: counselorFilter } : {}), ...branchParam, date: dKey, page: 1, limit: 500 })
+        .then((recRes) => {
+          const recList = Array.isArray(recRes) ? recRes : (Array.isArray(recRes?.recordings) ? recRes.recordings : []);
+          setTodayRecordings(recList);
+        })
+        .catch(() => {});
 
       // Desk-wide list & counts: scope only (no Pipeline filters, first page)
       const deskLeadParams = {
@@ -1047,6 +1056,12 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [callRecordings, myName]);
 
+  const myTodayRecordings = useMemo(() => {
+    if (!myName) return todayRecordings;
+    return todayRecordings.filter((r) => matchesMyName(r.counselorName, myName));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [todayRecordings, myName]);
+
   const myTodayCallLogs = useMemo(() => {
     if (!myName) return todayCallLogs;
     return todayCallLogs.filter((c) => !c.counselorName || matchesMyName(c.counselorName, myName));
@@ -1182,6 +1197,13 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
     const names = teamNames || branchOwnerNames || Array.from(new Set(scopedLeads.map((l) => l.counselorAssigned || l.allocatedTo).filter(Boolean)));
     return Array.from(new Set([currentUser?.name, ...(names || [])].filter(Boolean))).sort((a, b) => a.localeCompare(b));
   }, [teamNames, branchOwnerNames, scopedLeads, currentUser?.name]);
+  const scopedTodayRecordings = useMemo(() => (
+    recordingScopeNames
+      ? todayRecordings.filter((r) => recordingScopeNames.some((n) => matchesMyName(r.counselorName, n)))
+      : todayRecordings
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  ), [todayRecordings, recordingScopeNames]);
+
   const scopedRecordings = useMemo(() => (
     recordingScopeNames
       ? callRecordings.filter((r) => recordingScopeNames.some((n) => matchesMyName(r.counselorName, n)))
@@ -1262,22 +1284,36 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
     return myLeads.filter(l => l.stage === 'fee_followup' || l.stage === 'demo_attended').length;
   }, [myLeads]);
 
+  // Today's uploaded recordings → total calls, valid (unique student) calls, repeat flags
+  const recordingStudentKey = (r) => {
+    const phone = String(r.leadPhone || '').replace(/\D/g, '').slice(-10);
+    return r.leadId ? `L:${r.leadId}` : (phone ? `P:${phone}` : `R:${r._id || r.id}`);
+  };
+  const markRepeatCalls = (recs) => {
+    const seen = new Set();
+    return [...(recs || [])]
+      .filter((r) => isToday(r.createdAt))
+      .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
+      .map((r) => { const k = recordingStudentKey(r); const repeat = seen.has(k); seen.add(k); return { rec: r, repeat }; });
+  };
+  // Valid = first recording for that student today AND the AI transcript analysis
+  // found a real conversation (connected). Not yet analysed → not valid yet.
+  const aiValid = (r) => r?.ai?.status === 'done' && r?.ai?.connection === 'connected';
+  const countRecordedCalls = (recs) => {
+    const marked = markRepeatCalls(recs);
+    return { total: marked.length, valid: marked.filter((m) => !m.repeat && aiValid(m.rec)).length };
+  };
+
   // End of day numbers (strictly calculated for TODAY - resets each day)
   const buildDailyMetrics = (L, S, D, R, C, admissionOwner) => {
-    // 1. Calls made TODAY — the server call log is the record (every call saved
-    //    from the call modal writes one row). Uploaded recordings only count if
-    //    they outnumber it, e.g. calls made outside the modal.
-    //    Only Student Form / Add Enquiry saves with mode of contact "Call" count
-    //    (older saves without a mode were calls). Per day — resets daily.
-    const callLogs = C.filter(c => !c.contactMode || c.contactMode === 'Call');
-    const recordingsToday = R.filter(r => isToday(r.createdAt));
-    const callsMadeToday = callLogs.length;
+    // 1. Calls TODAY = ONLY the call recordings uploaded today (sole source of truth).
+    //    Student forms, enquiries and admissions never add calls.
+    //    Valid calls = unique students: a second or later recording for the same
+    //    student the same day (same lead, else same phone) is a repeat call.
+    const { total: callsMadeToday, valid: validCallsToday } = countRecordedCalls(R);
 
-    // 2. Connected calls TODAY (same sources, same rule)
-    const connectedToday = Math.max(
-      callLogs.filter(c => c.connected).length,
-      recordingsToday.filter(r => r.outcome && r.outcome !== 'Not Reachable').length
-    );
+    // 2. (kept for older EOD reports) = valid calls
+    const connectedToday = validCallsToday;
 
     // 3. Demos BOOKED today (not demos that merely take place today)
     const demosBookedToday = D.filter(d => isToday(d.createdAt)).length;
@@ -1308,6 +1344,8 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
 
     return {
       callsMade: callsMadeToday,
+      validCalls: validCallsToday,
+      repeatCalls: callsMadeToday - validCallsToday,
       connected: connectedToday,
       demosBooked: demosBookedToday,
       admissions: admissionsToday,
@@ -1317,9 +1355,9 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
     };
   };
   const computedDailyMetrics = useMemo(
-    () => buildDailyMetrics(scopedLeads, scopedStudents, scopedDemos, scopedRecordings, todayCallLogs, (!viewAll && myName) ? ownerMatch : null),
+    () => buildDailyMetrics(scopedLeads, scopedStudents, scopedDemos, scopedTodayRecordings, todayCallLogs, (!viewAll && myName) ? ownerMatch : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [scopedLeads, scopedStudents, scopedDemos, scopedRecordings, todayCallLogs, todayKey, viewAll, myName, teamNames]
+    [scopedLeads, scopedStudents, scopedDemos, scopedTodayRecordings, todayCallLogs, todayKey, viewAll, myName, teamNames]
   );
   // The EOD report and Home dashboard cards are ALWAYS strictly the signed-in person's OWN day
   const eodDailyMetrics = useMemo(() => {
@@ -1327,12 +1365,12 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
       myLeads,
       myStudents,
       myDemos,
-      myRecordings,
+      myTodayRecordings,
       myTodayCallLogs,
       (n, rb = '') => matchesMyName(n, myName, rb, branchName)
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [myLeads, myStudents, myDemos, myRecordings, myTodayCallLogs, myName, branchName, todayKey]);
+  }, [myLeads, myStudents, myDemos, myTodayRecordings, myTodayCallLogs, myName, branchName, todayKey]);
 
   // If user corrected/edited numbers, use customMetrics; otherwise use live computed daily metrics
   const closureMetrics = useMemo(() => {
@@ -1342,6 +1380,8 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
         : (parseInt(String(customMetrics.feesCollected).replace(/\D/g, '')) || 0);
       return {
         callsMade: customMetrics.callsMade ?? eodDailyMetrics.callsMade,
+        validCalls: eodDailyMetrics.validCalls,
+        repeatCalls: eodDailyMetrics.repeatCalls,
         connected: customMetrics.connected ?? eodDailyMetrics.connected,
         demosBooked: customMetrics.demosBooked ?? eodDailyMetrics.demosBooked,
         admissions: customMetrics.admissions ?? eodDailyMetrics.admissions,
@@ -1362,12 +1402,12 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
   const kpiDrillData = useMemo(() => {
     if (!kpiDrill) return null;
     const leadById = new Map(leads.map((l) => [String(l._id || l.id), l]));
-    // Same rule as Calls Made: Student Form / Add Enquiry saves marked "Call", today
-    const calls = myTodayCallLogs
-      .filter((c) => !c.contactMode || c.contactMode === 'Call')
-      .map((c, i) => {
-        const lead = leadById.get(String(c.id)) || null;
-        return { key: `c${i}`, time: c.time, name: c.leadName || lead?.fullName || lead?.name || '', phone: lead?.phone || '', outcome: c.outcome, duration: c.duration, connected: Boolean(c.connected), lead };
+    // Same rule as the call count: today's uploaded recordings, repeats flagged
+    const calls = markRepeatCalls(myTodayRecordings)
+      .map(({ rec: r, repeat }, i) => {
+        const lead = leadById.get(String(r.leadId)) || null;
+        const aiStatus = r.ai?.status === 'done' ? (r.ai?.connection === 'connected' ? 'valid' : 'unproductive') : 'pending';
+        return { key: `r${i}`, time: r.createdAt, name: r.leadName || lead?.fullName || '', phone: r.leadPhone || lead?.phone || '', outcome: r.outcome, duration: r.durationSeconds, connected: !repeat && aiStatus === 'valid', repeat, aiStatus, aiCategory: r.ai?.detectedCategory || r.ai?.category || '', lead };
       })
       .sort((a, b) => new Date(b.time) - new Date(a.time));
 
@@ -1401,7 +1441,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
 
     return { calls, followups, demos, admissions };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kpiDrill, leads, myRecordings, myTodayCallLogs, myLeads, myDemos, myStudents, todayKey, monthPrefix, myName, branchName]);
+  }, [kpiDrill, leads, myRecordings, myTodayRecordings, myTodayCallLogs, myLeads, myDemos, myStudents, todayKey, monthPrefix, myName, branchName]);
 
   // 3. Submit EOD Report to HR Head (saves report with HR user details, date, submission time, work session info, and CRM metrics)
   // extra.eodSheet: the HR Executive EOD sheet (calls list, chats, demo / walk-in, leads by branch, fees …)
@@ -2788,7 +2828,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
               </div>
             </div>
             <div className="text-3xl font-extrabold text-slate-900">{homeMetrics.callsMade}</div>
-            <div className="text-xs text-slate-500 mt-1 font-medium">Marked as Call today · Student Form &amp; Add Enquiry</div>
+            <div className="text-xs text-slate-500 mt-1 font-medium">{homeMetrics.validCalls ?? homeMetrics.callsMade} valid · from today&apos;s uploaded recordings</div>
           </div>
 
           {/* Card 2 */}
@@ -3084,6 +3124,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
               <div className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-400 mt-1">
                 CALLS MADE
               </div>
+              <div className="text-[10px] text-slate-500 mt-0.5">{closureMetrics.validCalls ?? closureMetrics.callsMade} valid · recordings</div>
             </div>
 
             {/* Box 3: Demos Booked */}

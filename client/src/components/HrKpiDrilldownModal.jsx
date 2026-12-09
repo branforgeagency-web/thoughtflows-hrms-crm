@@ -34,16 +34,25 @@ export default function HrKpiDrilldownModal({ kind, data, onClose, onCallLead, o
     switch (kind) {
       case 'calls':
         return {
-          title: 'Calls Logged Today (marked as Call)',
-          tabs: [['all', 'All']],
+          title: 'Calls Today (uploaded call recordings)',
+          tabs: [['all', 'All'], ['valid', 'Valid'], ['repeat', 'Repeat (same student)'], ['unproductive', 'Unproductive (AI)'], ['pending', 'Awaiting AI']],
           rows: data.calls,
-          filter: () => true,
+          filter: (r) => sub === 'all'
+            || (sub === 'valid' && r.connected)
+            || (sub === 'repeat' && r.repeat)
+            || (sub === 'unproductive' && !r.repeat && r.aiStatus === 'unproductive')
+            || (sub === 'pending' && !r.repeat && r.aiStatus === 'pending'),
           cols: ['Time', 'Candidate', 'Mobile', 'Outcome', ''],
           render: (r) => [
             fmtTime(r.time),
             r.name || '—',
             r.phone || '—',
-            <Pill tone="green">{r.outcome || 'Call'}</Pill>,
+            <Pill tone={r.repeat || r.aiStatus === 'unproductive' ? 'red' : r.aiStatus === 'pending' ? 'slate' : 'green'}>
+              {r.repeat ? 'Repeat · same student'
+                : r.aiStatus === 'pending' ? 'Awaiting AI'
+                : r.aiStatus === 'unproductive' ? 'Unproductive (AI)'
+                : `Valid · ${({ new_enquiry: 'New enquiry', follow_up: 'Follow-up', demo_visit: 'Demo / visit', fees_collection: 'Fees', student_support: 'Student support', other: 'Other' })[r.aiCategory] || 'call'}`}
+            </Pill>,
             r.lead ? <CallBtn onClick={() => onCallLead(r.lead)} /> : null
           ]
         };
