@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Users, Search, ChevronLeft, ChevronRight, Phone, Monitor, GraduationCap, AlertTriangle, PhoneCall, Clock, Calendar } from 'lucide-react';
-import { getHrStaffAttendance, getTeam, getLeads, onDataUpdate } from '../services/api';
+import { getHrStaffAttendance, getTeam, getLeads, getStudents, getDemos, getRecordings, onDataUpdate } from '../services/api';
 import { localDateKey } from '../utils/dateUtils';
 import { matchesHrOwnerName } from '../utils/hrNameMatch';
 import CallQualityReport from './CallQualityReport';
@@ -114,12 +114,12 @@ export default function HrTeamDataSection({
     const open = myLeads.filter(isOpenLead);
     const feesMonth = myStudents.reduce((acc, s) => {
       const receipts = Array.isArray(s.receipts) ? s.receipts : [];
-      if (!receipts.length) return acc + (dayKey(s.admissionDate || s.createdAt).startsWith(monthKey) ? Number(s.paidAmount) || 0 : 0);
+      if (!receipts.length) return acc + (dayKey(s.registeredAt || s.admissionDate || s.createdAt).startsWith(monthKey) ? Number(s.paidAmount) || 0 : 0);
       return acc + receipts
         .filter((r) => String(r.date || dayKey(r.at)).startsWith(monthKey))
         .reduce((a, r) => a + (Number(r.amount) || 0), 0);
     }, 0);
-    const admissionsMonth = myStudents.filter((s) => dayKey(s.admissionDate || s.createdAt).startsWith(monthKey)).length;
+    const admissionsMonth = myStudents.filter((s) => dayKey(s.registeredAt || s.admissionDate || s.createdAt).startsWith(monthKey)).length;
     const balance = myStudents.reduce((acc, s) => {
       const bal = s.pendingBalance != null && !isNaN(Number(s.pendingBalance)) ? Number(s.pendingBalance) : Math.max(0, (Number(s.courseFee) || 0) - (Number(s.paidAmount) || 0));
       return acc + bal;
@@ -432,16 +432,65 @@ function HrDrillDown({ row, todayKey, leadParams = {}, onBack, onTransfer }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [row.name, paramsKey]);
 
+  // Admissions, demos and calls of this HR — also straight from the server, so the
+  // count tiles and tabs never depend on what the desk happened to load
+  const [own, setOwn] = useState({ students: null, demos: null, calls: null });
+  useEffect(() => {
+    let cancelled = false;
+    const asList = (res, key) => (Array.isArray(res) ? res : (Array.isArray(res?.[key]) ? res[key] : null));
+    const load = () => {
+      Promise.allSettled([
+        getStudents({ ...(leadParams || {}), hrName: row.name }),
+        getDemos({ ...(leadParams || {}), counselor: row.name }),
+        getRecordings({ counselor: row.name })
+      ]).then(([st, dm, rc]) => {
+        if (cancelled) return;
+        setOwn({
+          students: st.status === 'fulfilled' ? asList(st.value, 'students') : null,
+          demos: dm.status === 'fulfilled' ? asList(dm.value, 'demos') : null,
+          calls: rc.status === 'fulfilled' ? asList(rc.value, 'recordings') : null
+        });
+      });
+    };
+    load();
+    const unsub = onDataUpdate((entity) => { if (['students', 'demos', 'recordings', 'calls'].includes(entity)) load(); });
+    return () => { cancelled = true; unsub(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [row.name, paramsKey]);
+
   const leadList = allLeads || row.leads;
+  const hrStudents = own.students || row.students;
+  const hrDemos = own.demos || row.demos;
+  const hrCalls = own.calls || row.calls;
+
+  // Count tiles — worked out from this HR's own lists (same records as the tabs)
+  const monthKey = todayKey.slice(0, 7);
+  const openLeads = leadList.filter(isOpenLead);
+  const stats = {
+    totalLeads: allLeads ? allLeads.length : row.totalLeads,
+    newToday: allLeads ? allLeads.filter((l) => dayKey(l.createdAt) === todayKey).length : row.newToday,
+    dueToday: allLeads ? openLeads.filter((l) => l.followUpDate === todayKey).length : row.dueToday,
+    overdue: allLeads ? openLeads.filter((l) => l.followUpDate && l.followUpDate < todayKey).length : row.overdue,
+    callsToday: hrCalls.filter((r) => dayKey(r.createdAt) === todayKey).length,
+    demosBooked: hrDemos.length,
+    admissionsMonth: hrStudents.filter((s) => dayKey(s.registeredAt || s.admissionDate || s.createdAt).startsWith(monthKey)).length,
+    feesMonth: hrStudents.reduce((acc, s) => {
+      const receipts = Array.isArray(s.receipts) ? s.receipts : [];
+      if (!receipts.length) return acc + (dayKey(s.registeredAt || s.admissionDate || s.createdAt).startsWith(monthKey) ? Number(s.paidAmount) || 0 : 0);
+      return acc + receipts
+        .filter((r) => String(r.date || dayKey(r.at)).startsWith(monthKey))
+        .reduce((a, r) => a + (Number(r.amount) || 0), 0);
+    }, 0)
+  };
   const followups = leadList
     .filter(isOpenLead)
     .sort((a, b) => String(a.followUpDate || '9999').localeCompare(String(b.followUpDate || '9999')));
   const TABS = [
     { key: 'followups', label: `Follow-ups (${allLeads || !leadsLoading ? followups.length : '…'})`, icon: Phone },
     { key: 'leads', label: `All Enquiries (${allLeads ? allLeads.length : (leadsLoading ? '…' : row.leads.length)})`, icon: Users },
-    { key: 'demos', label: `Demos (${row.demos.length})`, icon: Monitor },
-    { key: 'admissions', label: `Admissions (${row.students.length})`, icon: GraduationCap },
-    { key: 'calls', label: `Calls (${row.calls.length})`, icon: PhoneCall },
+    { key: 'demos', label: `Demos (${hrDemos.length})`, icon: Monitor },
+    { key: 'admissions', label: `Admissions (${hrStudents.length})`, icon: GraduationCap },
+    { key: 'calls', label: `Calls (${hrCalls.length})`, icon: PhoneCall },
     { key: 'attendance', label: `Attendance & Leaves (${(row.myLeaves || []).length})`, icon: Calendar }
   ];
   // Paging for the enquiry tables: 10 rows by default, 25 / 50 on demand
@@ -506,14 +555,14 @@ function HrDrillDown({ row, todayKey, leadParams = {}, onBack, onTransfer }) {
           </div>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3 mt-4">
-          <Tile label="Enquiries" value={row.totalLeads} />
-          <Tile label="New Today" value={row.newToday} tone="text-sky-600" />
-          <Tile label="F/U Today" value={row.dueToday} tone="text-amber-600" />
-          <Tile label="Overdue" value={row.overdue} tone={row.overdue ? 'text-rose-600' : 'text-emerald-600'} />
-          <Tile label="Calls Today" value={row.callsToday} tone="text-teal-600" />
-          <Tile label="Demos" value={row.demosBooked} tone="text-purple-600" />
-          <Tile label="Admits (Month)" value={row.admissionsMonth} tone="text-emerald-600" />
-          <Tile label="Fees (Month)" value={inr(row.feesMonth)} tone="text-amber-600" />
+          <Tile label="Enquiries" value={stats.totalLeads} />
+          <Tile label="New Today" value={stats.newToday} tone="text-sky-600" />
+          <Tile label="F/U Today" value={stats.dueToday} tone="text-amber-600" />
+          <Tile label="Overdue" value={stats.overdue} tone={stats.overdue ? 'text-rose-600' : 'text-emerald-600'} />
+          <Tile label="Calls Today" value={stats.callsToday} tone="text-teal-600" />
+          <Tile label="Demos" value={stats.demosBooked} tone="text-purple-600" />
+          <Tile label="Admits (Month)" value={stats.admissionsMonth} tone="text-emerald-600" />
+          <Tile label="Fees (Month)" value={inr(stats.feesMonth)} tone="text-amber-600" />
         </div>
       </div>
 
@@ -573,18 +622,18 @@ function HrDrillDown({ row, todayKey, leadParams = {}, onBack, onTransfer }) {
         {tab === 'demos' && (
           <Table
             head={['Candidate', 'Phone', 'Course', 'Demo Date', 'Slot', 'Trainer', 'Status']}
-            rows={row.demos.map((d) => [d.candidateName || '—', d.phone || '—', d.course || '—', d.preferredDate ? fmt(d.preferredDate) : '—', d.timeSlot || d.time || '—', d.trainer || '—', d.status || '—'])}
+            rows={hrDemos.map((d) => [d.candidateName || '—', d.phone || '—', d.course || '—', d.preferredDate ? fmt(d.preferredDate) : '—', d.timeSlot || d.time || '—', d.trainer || '—', d.status || '—'])}
             empty="No demos"
           />
         )}
         {tab === 'admissions' && (
           <Table
             head={['Student', 'ID', 'Course', 'Admitted', 'Fee', 'Paid', 'Balance']}
-            rows={row.students.map((s) => {
+            rows={[...hrStudents].sort((a, b) => String(dayKey(b.registeredAt || b.admissionDate || b.createdAt)).localeCompare(String(dayKey(a.registeredAt || a.admissionDate || a.createdAt)))).map((s) => {
               const fee = Number(s.courseFee) || 0;
               const paid = Number(s.paidAmount) || 0;
               const bal = s.pendingBalance != null && !isNaN(Number(s.pendingBalance)) ? Number(s.pendingBalance) : Math.max(0, fee - paid);
-              return [s.name || '—', s.studentId || '—', s.course || '—', fmt(s.admissionDate || s.createdAt), inr(fee), inr(paid), <span className={bal > 0 ? 'text-rose-600 font-bold' : 'text-emerald-600 font-bold'}>{inr(bal)}</span>];
+              return [s.name || '—', s.studentId || '—', s.course || '—', fmt(s.registeredAt || s.admissionDate || s.createdAt), inr(fee), inr(paid), <span className={bal > 0 ? 'text-rose-600 font-bold' : 'text-emerald-600 font-bold'}>{inr(bal)}</span>];
             })}
             empty="No admissions"
           />
@@ -597,7 +646,7 @@ function HrDrillDown({ row, todayKey, leadParams = {}, onBack, onTransfer }) {
         {tab === 'calls' && (
           <Table
             head={['Enquiry', 'Phone', 'Outcome', 'AI Review', 'Date', 'Notes']}
-            rows={row.calls.map((r) => [r.leadName || '—', r.leadPhone || '—', r.outcome || '—', <AiScoreBadge ai={r.ai} onClick={() => setAiReportId(r._id)} />, fmt(r.createdAt), r.notes || '—'])}
+            rows={hrCalls.map((r) => [r.leadName || '—', r.leadPhone || '—', r.outcome || '—', <AiScoreBadge ai={r.ai} onClick={() => setAiReportId(r._id)} />, fmt(r.createdAt), r.notes || '—'])}
             empty="No call recordings"
           />
         )}

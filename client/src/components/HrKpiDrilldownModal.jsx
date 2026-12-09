@@ -34,16 +34,16 @@ export default function HrKpiDrilldownModal({ kind, data, onClose, onCallLead, o
     switch (kind) {
       case 'calls':
         return {
-          title: 'Calls Logged Today',
-          tabs: [['all', 'All'], ['connected', 'Connected'], ['not', 'Not connected']],
+          title: 'Calls Logged Today (marked as Call)',
+          tabs: [['all', 'All']],
           rows: data.calls,
-          filter: (r) => sub === 'all' || (sub === 'connected' ? r.connected : !r.connected),
+          filter: () => true,
           cols: ['Time', 'Candidate', 'Mobile', 'Outcome', ''],
           render: (r) => [
             fmtTime(r.time),
             r.name || '—',
             r.phone || '—',
-            <Pill tone={r.connected ? 'green' : 'red'}>{r.outcome || (r.connected ? 'Connected' : 'Not connected')}</Pill>,
+            <Pill tone="green">{r.outcome || 'Call'}</Pill>,
             r.lead ? <CallBtn onClick={() => onCallLead(r.lead)} /> : null
           ]
         };

@@ -318,7 +318,7 @@ export default function AdminManagementDashboard({
       const counts = {};
       setAllStudents(Array.isArray(list) ? list : []);
       (Array.isArray(list) ? list : []).forEach((s) => {
-        const d = new Date(s.admissionDate || s.createdAt);
+        const d = new Date(s.registeredAt || s.admissionDate || s.createdAt);
         if (!s.hrName || d.getMonth() !== now.getMonth() || d.getFullYear() !== now.getFullYear()) return;
         counts[s.hrName] = (counts[s.hrName] || 0) + 1;
       });

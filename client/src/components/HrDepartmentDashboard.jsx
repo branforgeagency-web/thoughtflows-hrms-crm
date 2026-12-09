@@ -489,6 +489,8 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
   const [admitted, setAdmitted] = useState({ rows: [], page: 1, limit: 10, totalCount: 0, totalPages: 1, stats: null });
   const LEADS_BOARD_LIMIT = 150;
   const LEADS_PER_STAGE = 40; // board: up to 40 newest leads in each stage
+  // Board "Load more": the filters the board was loaded with + server totals per stage
+  const [pipelineMore, setPipelineMore] = useState({ params: null, stageTotals: null });
   
   // Local daily calls cache for instant reactivity when calling through modal
   // Today's calls come from the server call log (works across devices / browsers)
@@ -497,15 +499,17 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
     if (!userName) return undefined;
     let alive = true;
     // Leadership desks count the whole desk's calls (team / branch / all)
-    const load = () => getTodayCallLog(viewScope?.mode ? { scope: 'desk' } : undefined)
-      .then((r) => { if (alive && Array.isArray(r?.list)) setTodayCallLogs(r.list.map((c) => ({ id: c.leadId, time: c.createdAt, outcome: c.outcome, duration: c.durationSeconds, connected: c.connected, counselorName: c.counselorName || '', leadName: c.leadName || '' }))); })
+    // Admin viewing one HR's own desk → that HR's calls (not the admin's)
+    const params = viewScope?.mode ? { scope: 'desk' } : (viewScope?.adminView ? { counselorName: userName } : undefined);
+    const load = () => getTodayCallLog(params)
+      .then((r) => { if (alive && Array.isArray(r?.list)) setTodayCallLogs(r.list.map((c) => ({ id: c.leadId, time: c.createdAt, outcome: c.outcome, duration: c.durationSeconds, connected: c.connected, contactMode: c.contactMode || '', counselorName: c.counselorName || '', leadName: c.leadName || '' }))); })
       .catch(() => {});
     load();
     const t = setInterval(() => {
       if (typeof document === 'undefined' || !document.hidden) load();
     }, 120000);
     return () => { alive = false; clearInterval(t); };
-  }, [userName, viewScope?.mode]);
+  }, [userName, viewScope?.mode, viewScope?.adminView]);
 
   const [dashMenuOpen, setDashMenuOpen] = useState(false);
   const [barTheme, setBarTheme] = useState(() => {
@@ -839,6 +843,9 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
           setPipelineFiltered(pipelineHasFilters);
           setLeadsTotalCount(typeof pipeRes?.totalCount === 'number' ? pipeRes.totalCount : pipeList.length);
           setLeadsTotalPages(pipeRes?.totalPages || 1);
+          const totals = {};
+          (Array.isArray(pipeRes?.stages) ? pipeRes.stages : []).forEach((st) => { if (st?.key) totals[st.key] = Number(st.count) || 0; });
+          setPipelineMore({ params: { ...countParams }, stageTotals: Object.keys(totals).length ? totals : null });
         }
       } else {
         console.error('Leads load failed (keeping the current board):', ldR.reason);
@@ -883,9 +890,17 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
         counselorAssigned: owner,
         allocatedTo: owner
       };
+      delete payload.contactMode;
       const created = await createLead(payload);
       setLeads(prev => [created, ...prev]);
       setShowAddLeadModal(false);
+      // Mode of contact on the Add Enquiry form → today's call log ("Call" counts in Calls Made)
+      if (leadData.contactMode) {
+        const leadId = created?._id || created?.id || '';
+        setTodayCallLogs((prev) => [{ id: leadId, time: new Date().toISOString(), outcome: 'Enquiry added', duration: 0, connected: true, contactMode: leadData.contactMode, counselorName: currentUser?.name || '', leadName: created?.fullName || payload.fullName || '' }, ...prev]);
+        logCall({ leadId, leadName: created?.fullName || payload.fullName || '', outcome: 'Enquiry added', durationSeconds: 0, contactMode: leadData.contactMode })
+          .catch(() => showToast('⚠ Enquiry saved, but the daily call counter could not be updated'));
+      }
       if (created.studentLogin?.password) setStudentLogin({ name: created.fullName, phone: created.phone, ...created.studentLogin });
       showToast(created.studentLogin?.existing ? `✓ Added lead: ${created.fullName} (login already exists for this email)` : `✓ Added real lead: ${created.fullName}`);
     } catch (err) {
@@ -1233,7 +1248,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
   // Home Golden Target & KPI card 4: strictly this logged-in person's closed admissions
   const admissionsThisMonth = useMemo(() => myStudents.filter(s => {
     if (myName && !matchesMyName(s.hrName, myName, s.branch || s.leadBranch || s.location || '', branchName)) return false;
-    const d = new Date(s.admissionDate || s.createdAt);
+    const d = new Date(s.registeredAt || s.admissionDate || s.createdAt);
     return !isNaN(d.getTime()) && localDateKey(d).slice(0, 7) === monthPrefix;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }).length, [myStudents, monthPrefix, myName, branchName]);
@@ -1252,12 +1267,15 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
     // 1. Calls made TODAY — the server call log is the record (every call saved
     //    from the call modal writes one row). Uploaded recordings only count if
     //    they outnumber it, e.g. calls made outside the modal.
+    //    Only Student Form / Add Enquiry saves with mode of contact "Call" count
+    //    (older saves without a mode were calls). Per day — resets daily.
+    const callLogs = C.filter(c => !c.contactMode || c.contactMode === 'Call');
     const recordingsToday = R.filter(r => isToday(r.createdAt));
-    const callsMadeToday = Math.max(C.length, recordingsToday.length);
+    const callsMadeToday = callLogs.length;
 
     // 2. Connected calls TODAY (same sources, same rule)
     const connectedToday = Math.max(
-      C.filter(c => c.connected).length,
+      callLogs.filter(c => c.connected).length,
       recordingsToday.filter(r => r.outcome && r.outcome !== 'Not Reachable').length
     );
 
@@ -1344,17 +1362,14 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
   const kpiDrillData = useMemo(() => {
     if (!kpiDrill) return null;
     const leadById = new Map(leads.map((l) => [String(l._id || l.id), l]));
-    const recordingsToday = myRecordings.filter((r) => isToday(r.createdAt));
-    const calls = (myTodayCallLogs.length >= recordingsToday.length
-      ? myTodayCallLogs.map((c, i) => {
-          const lead = leadById.get(String(c.id)) || null;
-          return { key: `c${i}`, time: c.time, name: c.leadName || lead?.fullName || lead?.name || '', phone: lead?.phone || '', outcome: c.outcome, duration: c.duration, connected: Boolean(c.connected), lead };
-        })
-      : recordingsToday.map((r, i) => {
-          const lead = leadById.get(String(r.leadId)) || null;
-          return { key: `r${i}`, time: r.createdAt, name: r.leadName || lead?.fullName || '', phone: r.leadPhone || lead?.phone || '', outcome: r.outcome, duration: r.durationSeconds, connected: Boolean(r.outcome && r.outcome !== 'Not Reachable'), lead };
-        })
-    ).sort((a, b) => new Date(b.time) - new Date(a.time));
+    // Same rule as Calls Made: Student Form / Add Enquiry saves marked "Call", today
+    const calls = myTodayCallLogs
+      .filter((c) => !c.contactMode || c.contactMode === 'Call')
+      .map((c, i) => {
+        const lead = leadById.get(String(c.id)) || null;
+        return { key: `c${i}`, time: c.time, name: c.leadName || lead?.fullName || lead?.name || '', phone: lead?.phone || '', outcome: c.outcome, duration: c.duration, connected: Boolean(c.connected), lead };
+      })
+      .sort((a, b) => new Date(b.time) - new Date(a.time));
 
     const followups = myLeads
       .filter((l) => {
@@ -1379,7 +1394,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
     const admissions = myStudents
       .filter((s) => !myName || matchesMyName(s.hrName, myName, s.branch || s.leadBranch || s.location || '', branchName))
       .map((s) => {
-        const d = new Date(s.admissionDate || s.createdAt);
+        const d = new Date(s.registeredAt || s.admissionDate || s.createdAt);
         return { key: String(s._id || s.id), student: s, thisMonth: !isNaN(d.getTime()) && localDateKey(d).slice(0, 7) === monthPrefix, at: d.getTime() || 0 };
       })
       .sort((a, b) => b.at - a.at);
@@ -2385,6 +2400,9 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             initialViewMode={activeTab === 'Follow-up Board' ? 'followup' : 'kanban'}
             currentUser={currentUser}
             hrLeadCounts={pipelineLeadCounts || hrLeadCounts}
+            loadMoreParams={pipelineMore.params}
+            stageTotals={pipelineMore.stageTotals}
+            loadMorePageSize={LEADS_PER_STAGE}
             page={leadsPage}
             totalPages={leadsTotalPages}
             totalCount={leadsTotalCount}
@@ -2770,7 +2788,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
               </div>
             </div>
             <div className="text-3xl font-extrabold text-slate-900">{homeMetrics.callsMade}</div>
-            <div className="text-xs text-slate-500 mt-1 font-medium">{homeMetrics.connected} connected</div>
+            <div className="text-xs text-slate-500 mt-1 font-medium">Marked as Call today · Student Form &amp; Add Enquiry</div>
           </div>
 
           {/* Card 2 */}
@@ -3040,7 +3058,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
           </div>
 
           {/* 6 Metric Boxes */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 mb-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 mb-4">
             {/* Box 1: Calls Made */}
             <div className="bg-white/5 border border-white/10 rounded-xl p-3 text-center transition-all hover:bg-white/10">
               {editingMetric === 'callsMade' ? (
@@ -3065,33 +3083,6 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
               )}
               <div className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-400 mt-1">
                 CALLS MADE
-              </div>
-            </div>
-
-            {/* Box 2: Connected */}
-            <div className="bg-white/5 border border-white/10 rounded-xl p-3 text-center transition-all hover:bg-white/10">
-              {editingMetric === 'connected' ? (
-                <input
-                  type="number"
-                  min="0"
-                  autoFocus
-                  value={closureMetrics.connected}
-                  onChange={(e) => setCustomMetrics(prev => ({ ...(prev || closureMetrics), connected: Math.max(0, parseInt(e.target.value) || 0) }))}
-                  onBlur={() => setEditingMetric(null)}
-                  onKeyDown={(e) => e.key === 'Enter' && setEditingMetric(null)}
-                  className="w-16 bg-white/20 text-center text-xl font-extrabold text-[#73C1CC] rounded outline-none border border-[#73C1CC] mx-auto block"
-                />
-              ) : (
-                <div 
-                  onClick={() => !closureSubmitted && setEditingMetric('connected')}
-                  className={`text-xl sm:text-2xl font-extrabold text-[#73C1CC] ${!closureSubmitted ? 'cursor-pointer hover:scale-105' : ''} transition-transform`}
-                  title={!closureSubmitted ? "Click to correct connected calls today" : "Connected calls today"}
-                >
-                  {closureMetrics.connected}
-                </div>
-              )}
-              <div className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-400 mt-1">
-                CONNECTED
               </div>
             </div>
 
@@ -3365,7 +3356,8 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             time: new Date().toISOString(),
             outcome: data.outcome,
             duration: data.durationSeconds || 0,
-            connected: data.outcome !== 'Not Reachable'
+            connected: data.outcome !== 'Not Reachable',
+            contactMode: data.contactMode || ''
           };
           setTodayCallLogs((prev) => [newCallEntry, ...prev]);
           logCall({ leadId, leadName: data.leadForm?.name || selectedCallLead?.name || '', outcome: data.outcome, durationSeconds: data.durationSeconds || 0, contactMode: data.contactMode || '' })

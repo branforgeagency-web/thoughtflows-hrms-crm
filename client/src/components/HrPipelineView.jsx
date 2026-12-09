@@ -182,7 +182,10 @@ export default function HrPipelineView({
   onLimitChange,
   onFilterChange,
   onViewModeChange,
-  scopeBranch = ''       // Branch Head desk: HR & branch lists limited to this branch
+  scopeBranch = '',      // Branch Head desk: HR & branch lists limited to this branch
+  loadMoreParams = null, // filters the board was loaded with → "Load more" per column
+  stageTotals = null,    // { stageKey: count } from the server for those filters
+  loadMorePageSize = 40  // board loads this many newest leads per stage
 }) {
   const [viewMode, setViewMode] = useState(initialViewMode); // 'kanban' | 'followup' | 'table'
   const [boardRenderLimit, setBoardRenderLimit] = useState(50);
@@ -610,9 +613,82 @@ export default function HrPipelineView({
     setActiveFilter('all');
   };
 
+  // "Load more" per board column: the board only gets the newest N leads of each
+  // stage, so the next pages of a stage are fetched on demand (same filters).
+  const [extraLeads, setExtraLeads] = useState([]);
+  const [moreState, setMoreState] = useState({}); // colId → { page, done, loading }
+  const loadMoreKey = JSON.stringify(loadMoreParams || null);
+  // Filter buttons (Overdue / Today / Fees …): the board loads THAT button's leads
+  // from the server (newest N per stage), so a 2,000+ button isn't limited to
+  // whatever happened to be in the first 40 of each stage.
+  const chipDue = activeFilter !== 'all' && loadMoreParams ? activeFilter : '';
+  const [chipBoard, setChipBoard] = useState({ key: '', leads: null, totals: null, loading: false });
+  useEffect(() => { setExtraLeads([]); setMoreState({}); }, [loadMoreKey, chipDue]);
+  useEffect(() => {
+    if (!chipDue) { setChipBoard({ key: '', leads: null, totals: null, loading: false }); return undefined; }
+    let cancelled = false;
+    const key = `${chipDue}|${loadMoreKey}`;
+    setChipBoard((b) => ({ ...b, key, loading: true }));
+    getLeads({ ...loadMoreParams, due: chipDue, page: 1, limit: 200, perStage: loadMorePageSize })
+      .then((res) => {
+        if (cancelled) return;
+        const list = Array.isArray(res) ? res : (res?.leads || []);
+        const totals = {};
+        (Array.isArray(res?.stages) ? res.stages : []).forEach((st) => { if (st?.key) totals[st.key] = Number(st.count) || 0; });
+        setChipBoard({ key, leads: list, totals, loading: false });
+      })
+      .catch(() => { if (!cancelled) setChipBoard({ key, leads: null, totals: null, loading: false }); });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chipDue, loadMoreKey, loadMorePageSize]);
+  const chipActive = Boolean(chipDue) && Array.isArray(chipBoard.leads) && chipBoard.key === `${chipDue}|${loadMoreKey}`;
+  const baseLeads = chipActive ? chipBoard.leads : leads;
+  const activeStageTotals = chipActive ? chipBoard.totals : stageTotals;
+  const mergedLeads = useMemo(() => {
+    if (!extraLeads.length) return baseLeads;
+    const seen = new Set(baseLeads.map((l) => String(l._id || l.id)));
+    return [...baseLeads, ...extraLeads.filter((l) => !seen.has(String(l._id || l.id)))];
+  }, [baseLeads, extraLeads]);
+  const COLUMN_STAGE_KEYS = {
+    new: ['new'], contacted: ['contacted'], pitched: ['demo_booked', 'demo_attended'],
+    fees: ['fee_followup'], done: ['done'], admitted: ['admitted'], not_mentioned: ['not_mentioned']
+  };
+  const columnTotal = (colId) => {
+    if (!activeStageTotals || colId === 'done' || colId === 'admitted') return null;
+    const keys = COLUMN_STAGE_KEYS[colId] || [];
+    return keys.reduce((acc, k) => acc + (activeStageTotals[k] || 0), 0);
+  };
+  const loadMoreForColumn = async (colId) => {
+    if (!loadMoreParams) return;
+    const cur = moreState[colId] || { page: 1, done: false, loading: false };
+    if (cur.loading || cur.done) return;
+    let stages = COLUMN_STAGE_KEYS[colId] || [];
+    if (loadMoreParams.stage) {
+      const wanted = String(loadMoreParams.stage).split(',');
+      stages = stages.filter((s) => wanted.includes(s));
+    }
+    if (!stages.length) { setMoreState((m) => ({ ...m, [colId]: { ...cur, done: true } })); return; }
+    const nextPage = cur.page + 1;
+    setMoreState((m) => ({ ...m, [colId]: { ...cur, loading: true } }));
+    try {
+      const res = await getLeads({ ...loadMoreParams, ...(chipDue ? { due: chipDue } : {}), stage: stages.join(','), page: nextPage, limit: loadMorePageSize });
+      const list = Array.isArray(res) ? res : (res?.leads || []);
+      setExtraLeads((prev) => {
+        const seen = new Set(prev.map((l) => String(l._id || l.id)));
+        return [...prev, ...list.filter((l) => !seen.has(String(l._id || l.id)))];
+      });
+      const done = list.length < loadMorePageSize || (res?.totalPages && nextPage >= res.totalPages);
+      setMoreState((m) => ({ ...m, [colId]: { page: nextPage, done: Boolean(done), loading: false } }));
+      setBoardRenderLimit((n) => Math.max(n, 1000));
+    } catch (err) {
+      setMoreState((m) => ({ ...m, [colId]: { ...cur, loading: false } }));
+      triggerAction(`Could not load more leads: ${err?.response?.data?.error || err.message}`);
+    }
+  };
+
   // Search + dropdown filtered leads
   const searchFilteredLeads = useMemo(() => {
-    let out = leads;
+    let out = mergedLeads;
     // When the parent reloads leads from the server on every filter change
     // (onFilterChange), the server has already applied the HR / branch / course /
     // source filters — with loose name matching ("Jeba" = "Jeba Sorna"). Filtering
@@ -653,7 +729,7 @@ export default function HrPipelineView({
       );
     }
     return out;
-  }, [leads, searchQuery, monthFilter, counselorFilter, branchFilter, courseFilter, sourceFilter, stageFilter, onFilterChange]);
+  }, [mergedLeads, searchQuery, monthFilter, counselorFilter, branchFilter, courseFilter, sourceFilter, stageFilter, onFilterChange]);
 
   // Stage Pipeline columns
   const PIPELINE_COLUMNS = useMemo(() => {
@@ -1156,6 +1232,13 @@ export default function HrPipelineView({
               if (activeFilter === 'admitted') return c.isAdmitted;
               return true;
             });
+            // Server total for this column (only when the chip doesn't narrow it further)
+            const chipKeepsColumn = activeFilter === 'all' || chipActive;
+            const colTotal = chipKeepsColumn ? columnTotal(col.id) : null;
+            const more = moreState[col.id] || {};
+            const canLoadMore = Boolean(loadMoreParams) && !more.done && (
+              colTotal !== null ? colTotal > col.cards.length : col.cards.length >= loadMorePageSize
+            );
 
             return (
               <div key={col.id} className="w-[275px] shrink-0 flex flex-col space-y-2.5">
@@ -1169,6 +1252,9 @@ export default function HrPipelineView({
                   </div>
                   <span className="px-2 py-0.5 rounded-full text-xs font-black bg-slate-100 text-slate-700 shrink-0 ml-1">
                     {visibleCards.length}
+                    {colTotal !== null && colTotal > visibleCards.length && (
+                      <span className="font-bold text-slate-400"> / {colTotal}</span>
+                    )}
                   </span>
                 </div>
 
@@ -1254,6 +1340,18 @@ export default function HrPipelineView({
                               <div className="text-[11px] text-slate-600 font-medium mt-1">
                                 {card.sub}
                               </div>
+
+                              {/* Remarks — latest follow-up note, falls back to uploaded notes (same as list view) */}
+                              {(() => {
+                                const remark = String(card.rawLead?.followUpNote || card.rawLead?.notes || '').trim();
+                                if (!remark) return null;
+                                return (
+                                  <div className="mt-2 rounded-lg bg-amber-50/70 border border-amber-200/80 px-2.5 py-1.5" title={remark}>
+                                    <div className="text-[9px] font-black uppercase tracking-wider text-amber-700">Remarks</div>
+                                    <div className="text-[11px] leading-snug text-slate-700 line-clamp-3 break-words whitespace-pre-line">{remark}</div>
+                                  </div>
+                                );
+                              })()}
                             </div>
 
                             <div className="mt-3 pt-2.5 border-t border-slate-200 space-y-2">
@@ -1364,6 +1462,18 @@ export default function HrPipelineView({
                             )}
                           </div>
 
+                          {/* Remarks — latest follow-up note, falls back to uploaded notes (same as list view) */}
+                          {(() => {
+                            const remark = String(card.rawLead?.followUpNote || card.rawLead?.notes || '').trim();
+                            if (!remark) return null;
+                            return (
+                              <div className="mt-2 rounded-lg bg-amber-50/70 border border-amber-200/80 px-2.5 py-1.5" title={remark}>
+                                <div className="text-[9px] font-black uppercase tracking-wider text-amber-700">Remarks</div>
+                                <div className="text-[11px] leading-snug text-slate-700 line-clamp-3 break-words whitespace-pre-line">{remark}</div>
+                              </div>
+                            );
+                          })()}
+
                           {/* Action Buttons for leads */}
                           {card.hasActions && (
                             <div className="space-y-1.5 mt-3 pt-2 border-t border-slate-100">
@@ -1435,6 +1545,20 @@ export default function HrPipelineView({
                       </button>
                     )}
                     </>
+                  )}
+                  {canLoadMore && (
+                    <button
+                      type="button"
+                      disabled={more.loading}
+                      onClick={() => loadMoreForColumn(col.id)}
+                      className="w-full py-2 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-xs font-bold text-teal-800 transition cursor-pointer disabled:opacity-60 flex items-center justify-center gap-1.5"
+                    >
+                      {more.loading ? (
+                        <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading…</>
+                      ) : (
+                        <>Load more{colTotal !== null ? ` (${Math.max(0, colTotal - col.cards.length)} more)` : ''}</>
+                      )}
+                    </button>
                   )}
                 </div>
               </div>

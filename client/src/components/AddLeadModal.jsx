@@ -49,6 +49,9 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
   // Leadership desks pick the counsellor; a counsellor's own leads stay theirs
   const [assignTo, setAssignTo] = useState(currentUser?.name || '');
   useEffect(() => { if (isOpen) setAssignTo(currentUser?.name || ''); }, [isOpen, currentUser?.name]);
+  // How the HR reached this enquiry — "Call" counts in the day's Calls Made (EOD)
+  const [contactMode, setContactMode] = useState('');
+  const contactModeRef = React.useRef(null);
 
   // Mode: 'single' (individual enquiry form) or 'bulk' (Google Sheet / CSV import)
   const [importMode, setImportMode] = useState(initialMode || 'single');
@@ -266,6 +269,12 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
       return;
     }
 
+    if (!contactMode) {
+      showToast('Select the mode of contact (Call / Message / WhatsApp)');
+      if (contactModeRef.current) contactModeRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+
     if (dupInfo && !dupReason.trim()) {
       showToast('This candidate is already registered — enter a reason to add again');
       if (dupReasonRef.current) { dupReasonRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' }); dupReasonRef.current.focus(); }
@@ -292,6 +301,8 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
       source: currentSelectedSource.name,
       sourceBadge: currentSelectedSource.badge,
       category: selectedCategory,
+      contactMode,
+      lastContactMode: contactMode,
       ...(assignableCounsellors && assignTo ? { counselorAssigned: assignTo, allocatedTo: assignTo } : {}),
       ...(dupInfo && dupReason.trim() ? { duplicateReason: dupReason.trim() } : {}),
       createdAt: new Date().toISOString()
@@ -871,6 +882,35 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
                 </div>
               </div>
             </div>
+          </div>
+
+          {/* MODE OF CONTACT (required) — "Call" counts in today's Calls Made */}
+          <div ref={contactModeRef} className="space-y-2 pt-4 border-t border-slate-100">
+            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide">
+              Mode of Contact <span className="text-rose-600">*</span>
+            </label>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {[
+                { key: 'Call', icon: '📞', sub: 'Phone call' },
+                { key: 'Message', icon: '💬', sub: 'SMS / text' },
+                { key: 'WhatsApp Message', icon: '💚', sub: 'WhatsApp chat' },
+                { key: 'WhatsApp Call', icon: '📲', sub: 'Voice / video call' }
+              ].map((m) => {
+                const sel = contactMode === m.key;
+                return (
+                  <button
+                    key={m.key}
+                    type="button"
+                    onClick={() => setContactMode(m.key)}
+                    className={`text-left px-3 py-2.5 rounded-xl border-2 transition-all cursor-pointer ${sel ? 'border-[#0e6977] bg-teal-50 shadow-sm' : 'border-slate-200 bg-white hover:border-slate-300'}`}
+                  >
+                    <div className={`text-xs font-extrabold ${sel ? 'text-[#0e6977]' : 'text-slate-800'}`}>{m.icon} {m.key}</div>
+                    <div className="text-[10.5px] text-slate-500">{m.sub}</div>
+                  </button>
+                );
+              })}
+            </div>
+            {!contactMode && <p className="text-[11px] text-amber-700 font-semibold">Pick how you contacted this candidate — required.</p>}
           </div>
 
           {/* SECTION 3: LEAD CATEGORY */}

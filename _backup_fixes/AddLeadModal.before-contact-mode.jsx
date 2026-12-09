@@ -715,17 +715,16 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
               {/* Row 3: Student Email */}
               <div>
                 <label className="block text-[10.5px] font-bold font-mono tracking-wider text-slate-400 uppercase mb-1.5">
-                  STUDENT EMAIL *
+                  STUDENT EMAIL <span className="normal-case tracking-normal text-slate-400">(optional)</span>
                 </label>
                 <input
                   type="email"
-                  required
-                  placeholder="student's existing email"
+                  placeholder="student's existing email (optional)"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full bg-slate-50/70 hover:bg-slate-50 focus:bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 outline-none focus:border-[#0e6977] transition-all font-sans"
                 />
-                <p className="text-[10px] text-slate-400 mt-1">Student dashboard login: this email + an auto-generated TF password.</p>
+                <p className="text-[10px] text-slate-400 mt-1">Optional. If given, it is used for the student dashboard login (this email + an auto-generated TF password).</p>
               </div>
 
               {Array.isArray(assignableCounsellors) && assignableCounsellors.length > 0 && (

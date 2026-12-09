@@ -1941,7 +1941,7 @@ async function buildAutoEod(name, branch, date) {
   const leadMine = leadOwnerQuery(name, branch);
   const [recordings, logs, todayLeads, ownAdded, leadsTillDate, demos, demosBooked, feeStudents, admissions, requests] = await Promise.all([
     CallRecording.find({ counselorName: nameRx, isDeleted: { $ne: true }, createdAt: inDay }).select('leadId callCategory ai.category durationSeconds').lean(),
-    CallLog.find({ date, counselorName: nameRx }).select('leadId connected durationSeconds').lean(),
+    CallLog.find({ date, counselorName: nameRx, ...CALL_LOG_CALLS_ONLY }).select('leadId connected durationSeconds').lean(),
     StudentLead.find({ $and: [leadMine, { createdAt: inDay }] }).select('branch location').lean(),
     StudentLead.countDocuments({ addedBy: nameRx, addedVia: 'single', createdAt: inDay }),
     StudentLead.countDocuments(leadMine),
@@ -2661,7 +2661,7 @@ router.get('/hr/targets/progress', async (req, res) => {
           })));
       }
       if (metricsNeeded.has('calls') || needDaily) {
-        jobs.push(CallLog.find({ date: { $gte: `${month}-01`, $lte: `${month}-31` } }).select('counselorName date').lean()
+        jobs.push(CallLog.find({ date: { $gte: `${month}-01`, $lte: `${month}-31` }, ...CALL_LOG_CALLS_ONLY }).select('counselorName date').lean()
           .then((list) => list.forEach((c) => {
             const owner = ownerOf([c.counselorName], '', hrBranchOf);
             if (owner) add('calls', owner, c.date);
@@ -4952,6 +4952,11 @@ router.post('/leadership/attendance/break', async (req, res) => {
 });
 
 // ---- Counsellor call log (daily call counts for the HR dashboard & closure) ----
+// A Student Form / Add Enquiry save counts as a CALL only when its mode of contact
+// is "Call" (older saves have no mode → were calls). Message, WhatsApp Message and
+// WhatsApp Call saves are not counted as calls.
+const CALL_LOG_CALLS_ONLY = { contactMode: { $in: ['Call', '', null] } };
+
 router.post('/calls/log', async (req, res) => {
   try {
     const { leadId = '', leadName = '', outcome = '', durationSeconds = 0, callSid = '', contactMode = '' } = req.body || {};
@@ -8464,8 +8469,8 @@ router.get('/hr/month-summary', async (req, res) => {
       StudentLead.countDocuments(and(leadScope, enquiryCond)),
       Demo.find(and(demoScope, { createdAt: { $gte: startUtc, $lt: endUtc } })).select('status').lean(),
       Student.find(and(studentScope, studentCand)).select('registeredAt admissionDate createdAt receipts paidAmount mode').lean(),
-      CallLog.countDocuments(and(callScope, { date: { $regex: `^${month}` } })),
-      CallLog.countDocuments(and(callScope, { date: { $regex: `^${month}` }, connected: true })),
+      CallLog.countDocuments(and(callScope, { date: { $regex: `^${month}` }, ...CALL_LOG_CALLS_ONLY })),
+      CallLog.countDocuments(and(callScope, { date: { $regex: `^${month}` }, connected: true, ...CALL_LOG_CALLS_ONLY })),
       // All students of the branch (not just this month): online vs offline (classroom)
       Student.aggregate([
         { $match: and(studentScope) },
@@ -9020,6 +9025,42 @@ router.get('/hr/lead-counts', async (req, res) => {
   }
 });
 
+// Pipeline filter buttons (?due=overdue|today|tomorrow|demo|fee|done|admitted) —
+// exactly the same rules as the button counts in GET /hr/lead-counts.
+function leadDueFilterCond(due) {
+  const key = String(due || '').trim().toLowerCase();
+  if (!key || key === 'all') return null;
+  const now = new Date();
+  const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const tomorrowKey = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}`;
+  const EMPTY = { $in: [null, ''] };
+  const noStudent = [{ admittedStudentId: EMPTY }, { studentId: EMPTY }];
+  switch (key) {
+    case 'overdue':
+      return { $and: [
+        { stage: { $nin: ['admitted', 'done', 'closed'] } },
+        { admittedStudentId: EMPTY },
+        { $or: [
+          { $and: [{ followUpDate: { $nin: [null, ''] } }, { followUpDate: { $lt: todayKey } }] },
+          { $and: [{ followUpDate: EMPTY }, { stage: 'new' }] }
+        ] }
+      ] };
+    case 'today': return { followUpDate: todayKey };
+    case 'tomorrow': return { followUpDate: tomorrowKey };
+    case 'demo': return { stage: { $in: ['demo_booked', 'demo_attended'] } };
+    case 'fee': return { stage: 'fee_followup' };
+    case 'admitted': return { $or: [{ admittedStudentId: { $nin: [null, ''] } }, { studentId: { $nin: [null, ''] } }] };
+    case 'done':
+      return { $and: [...noStudent, { $or: [
+        { stage: { $in: ['done', 'closed', 'admitted'] } },
+        { status: /^completed$/i },
+        { followUpStatus: { $in: [/^done$/i, /^no_followup_needed$/i, /^not_interested$/i] } }
+      ] }] };
+    default: return null;
+  }
+}
+
 router.get('/leads', async (req, res) => {
   try {
     await ensureStaffNamesLoaded();
@@ -9062,6 +9103,8 @@ router.get('/leads', async (req, res) => {
         ]
       });
     }
+    const dueCond = leadDueFilterCond(req.query.due);
+    if (dueCond) baseConditions.push(dueCond);
     const andConditions = [...baseConditions];
     const stageCond = stageFilterCond(stage);
     if (stageCond) andConditions.push(stageCond);
@@ -22534,7 +22577,7 @@ async function hrPerformanceFor({ name, branch = '', months = 3 }) {
     metrics.has('fees')
       ? Student.find({ $and: [ownerStudents, { $or: [{ 'receipts.0': { $exists: true } }, { createdAt: { $gte: startUtc } }, { registeredAt: { $gte: startUtc } }] }] }).select('receipts paidAmount registeredAt admissionDate createdAt').lean()
       : [],
-    CallLog.find({ date: { $gte: firstDay, $lt: endDay } }).select('counselorName date').lean(),
+    CallLog.find({ date: { $gte: firstDay, $lt: endDay }, ...CALL_LOG_CALLS_ONLY }).select('counselorName date').lean(),
     metrics.has('demos') ? Demo.find({ createdAt: { $gte: startUtc, $lt: endUtc } }).select('bookedBy counselor counselorName hrName allocatedTo branch location createdAt').lean() : [],
     metrics.has('leads') ? StudentLead.find({ createdAt: { $gte: startUtc, $lt: endUtc } }).select('counselorAssigned allocatedTo branch createdAt').lean() : [],
     CallRecording.find({ isDeleted: { $ne: true }, 'ai.status': 'done', 'ai.scored': true, createdAt: { $gte: ninetyAgo } }).select('counselorName ai.score').lean(),
