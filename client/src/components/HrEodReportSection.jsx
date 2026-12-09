@@ -148,7 +148,12 @@ export default function HrEodReportSection({
     }
   };
 
+  // HR EOD: calls are counted ONLY from today's uploaded call recordings — none uploaded, no EOD
+  const recordingsToday = Number(sheet?.calls?.recordingsUploaded) || 0;
+  const needsRecordings = !isBranchHead && Boolean(sheet) && sheet.kind !== 'branch' && recordingsToday === 0;
+
   const handleSubmit = async () => {
+    if (needsRecordings) { showToast('⚠ Upload today\'s call recordings first — your EOD calls are counted from them.'); return; }
     setSubmitting(true);
     try {
       if (onSubmitEod) {
@@ -498,6 +503,26 @@ export default function HrEodReportSection({
       ) : (
         /* STANDARD VIEW: today's live EOD */
         <>
+          {/* Call recordings are required for the EOD */}
+          {!isBranchHead && sheet && sheet.kind !== 'branch' && (
+            <div className={`rounded-2xl border px-4 py-3 flex items-start gap-3 ${needsRecordings ? 'bg-rose-50 border-rose-200' : 'bg-emerald-50 border-emerald-200'}`}>
+              {needsRecordings
+                ? <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                : <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />}
+              <div className="text-xs leading-relaxed">
+                <div className={`font-extrabold text-sm ${needsRecordings ? 'text-rose-700' : 'text-emerald-800'}`}>
+                  {needsRecordings
+                    ? 'You must upload your today\'s call recordings to submit the EOD'
+                    : `${recordingsToday} call recording${recordingsToday === 1 ? '' : 's'} uploaded today`}
+                </div>
+                <div className={needsRecordings ? 'text-rose-700/90' : 'text-emerald-800/80'}>
+                  Calls in your EOD are counted only from the call recordings you upload today: every recording = 1 call,
+                  connected calls = valid calls (after AI analysis), the same student again = repeat call. Upload all of today&apos;s recordings before you submit.
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Headline numbers */}
           <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
             {(kpis.length ? kpis : Array.from({ length: 6 }, (_, i) => ({ label: '—', value: '…', tone: 'indigo', key: i }))).map((k, i) => {
@@ -615,7 +640,10 @@ export default function HrEodReportSection({
                     ? `Sent at ${closureSubmittedAt}. Re-submit before closing work to send the latest numbers.`
                     : `Your EOD${isBranchHead ? '' : ' and shift timings'} go to the ${isBranchHead ? 'HR Head' : 'HR Head and your Branch Head'} for review.`}
                 </p>
-                <button type="button" onClick={handleSubmit} disabled={submitting}
+                {needsRecordings && (
+                  <p className="text-[11px] font-bold text-rose-300">Upload today&apos;s call recordings to unlock Submit EOD.</p>
+                )}
+                <button type="button" onClick={handleSubmit} disabled={submitting || needsRecordings}
                   className={`w-full py-3 rounded-xl font-bold text-xs transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2 disabled:opacity-70 ${
                     closureSubmitted ? 'bg-emerald-500 hover:bg-emerald-400 text-white' : 'bg-gradient-to-r from-indigo-500 to-violet-500 hover:from-indigo-400 hover:to-violet-400 text-white'
                   }`}>

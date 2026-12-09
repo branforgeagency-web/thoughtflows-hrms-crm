@@ -889,12 +889,13 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
             <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide">
               Mode of Contact <span className="text-rose-600">*</span>
             </label>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
               {[
                 { key: 'Call', icon: '📞', sub: 'Phone call' },
                 { key: 'Message', icon: '💬', sub: 'SMS / text' },
                 { key: 'WhatsApp Message', icon: '💚', sub: 'WhatsApp chat' },
-                { key: 'WhatsApp Call', icon: '📲', sub: 'Voice / video call' }
+                { key: 'WhatsApp Call', icon: '📲', sub: 'Voice / video call' },
+                { key: 'Direct Walk-in', icon: '🚶', sub: 'Came to the branch' }
               ].map((m) => {
                 const sel = contactMode === m.key;
                 return (
@@ -1222,6 +1223,7 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
                         <option value="Fresh Graduate">Fresh Graduate</option>
                         <option value="Job Seeker">Job Seeker</option>
                         <option value="Working Professional">Working Professional</option>
+                        <option value="Experienced in Medical Coding">Experienced in Medical Coding</option>
                         <option value="College Final Year">College Final Year</option>
                         <option value="Career Break / Relaunch">Career Break / Relaunch</option>
                       </select>

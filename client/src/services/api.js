@@ -1138,6 +1138,7 @@ export const getTrainerHoursScorecard = async (params) => (await api.get('/train
 export const saveTrainerHoursPolicy = async (body) => (await api.put('/trainer/hours-scorecard/policy', body)).data;
 export const getHrLeaderboard = async (params) => (await api.get('/hr/leaderboard', { params, skipCache: true })).data;
 export const getHrToppers = async () => (await api.get('/hr/toppers', { skipCache: true })).data;
+export const congratulateTopper = async (kind) => (await api.post('/hr/toppers/congratulate', { kind })).data;
 // photo: small data URL ('' removes); name: another employee (heads / Branch Head only)
 export const setStaffPhoto = async (photo, name) => (await api.put('/staff/photo', { photo, ...(name ? { name } : {}) })).data;
 // My Profile (navbar): own personal details

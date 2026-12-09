@@ -1948,7 +1948,8 @@ async function buildAutoEod(name, branch, date) {
   const leadMine = leadOwnerQuery(name, branch);
   const [recordings, logs, todayLeads, ownAdded, leadsTillDate, demos, demosBooked, feeStudents, admissions, requests] = await Promise.all([
     CallRecording.find({ counselorName: nameRx, isDeleted: { $ne: true }, createdAt: inDay }).select('leadId leadPhone outcome createdAt callCategory durationSeconds ai.status ai.connection ai.category ai.detectedCategory ai.summary ai.nextAction ai.candidate.phone ai.outcome.result').sort({ createdAt: 1 }).lean(),
-    CallLog.find({ date, counselorName: nameRx, ...CALL_LOG_CALLS_ONLY }).select('leadId connected durationSeconds').lean(),
+    // Every enquiry the HR worked on today (Student Form / Add Enquiry saves, any mode of contact)
+    CallLog.find({ date, counselorName: nameRx }).select('leadId').lean(),
     StudentLead.find({ $and: [leadMine, { createdAt: inDay }] }).select('branch location').lean(),
     StudentLead.countDocuments({ addedBy: nameRx, addedVia: 'single', createdAt: inDay }),
     StudentLead.countDocuments(leadMine),
@@ -2036,27 +2037,22 @@ async function buildAutoEod(name, branch, date) {
     }
   }
 
-  // ---- demo / walk-in, enquiries by branch — ALSO only from today's call recordings ----
-  // The students this HR spoke to today = valid (non-repeat, reachable) recordings.
-  // New = enquiry added today (or no enquiry on record yet); Existing = older enquiry.
-  // Mapped from the AI transcript analysis of today's valid recordings:
-  //   New enquiry → New Enquiries · Follow-up → Existing Enquiries
-  //   Demo / visit → Online demo (AI mentions online / Zoom / Meet / link) else Offline demo
-  //   Enquiries by branch = the new + existing enquiry calls, by the enquiry's branch
-  const spokenTo = calls.filter((x) => !x.repeat && x.connected);
+  // ---- demo / walk-in, enquiries & follow-ups — from the CRM records (NOT from recordings) ----
+  // Only the calls above come from call recordings. Here:
+  //   New Enquiries      = enquiries added today that belong to this HR
+  //   Existing Enquiries = older enquiries (added before today) this HR followed up today
+  //                        through the Student Form (any mode of contact)
+  //   Enquiries by branch = today's new enquiries, by their branch
+  //   Online / Offline demo = demos attended today (Demo records)
   const production = {};
-  let newEnquiries = 0;
-  let existingEnquiries = 0;
-  let onlineDemo = 0;
-  let offlineDemo = 0;
-  for (const x of spokenTo) {
-    if (x.cat === 'demo_visit') { if (x.onlineDemo) onlineDemo += 1; else offlineDemo += 1; continue; }
-    if (x.cat !== 'new_enquiry' && x.cat !== 'follow_up') continue;
-    if (x.cat === 'new_enquiry') newEnquiries += 1; else existingEnquiries += 1;
-    const lead = leadById.get(x.leadId);
-    const k = eodBranchKey(lead ? (lead.branch || lead.location) : '');
-    production[k] = (production[k] || 0) + 1;
-  }
+  for (const l of todayLeads) { const k = eodBranchKey(l.branch || l.location); production[k] = (production[k] || 0) + 1; }
+  const newEnquiries = todayLeads.length;
+  const fuIds = [...new Set(logs.map((x) => String(x.leadId || '')).filter((x) => mongoose.isValidObjectId(x)))];
+  const existingEnquiries = fuIds.length
+    ? await StudentLead.countDocuments({ _id: { $in: fuIds }, createdAt: { $lt: start } })
+    : 0;
+  const onlineDemo = demos.filter((x) => /online|zoom|meet|virtual/i.test(x.mode || '')).length;
+  const offlineDemo = demos.length - onlineDemo;
 
   // ---- other work ----
   const reqCount = requests.length;
@@ -2205,6 +2201,31 @@ router.post('/closures', async (req, res) => {
     if (!counselorName || !date) {
       return res.status(400).json({ error: 'counselorName and date are required' });
     }
+    // The EOD sheet is always built by the server from the HR's own records
+    // …plus "Other work", the one part the HR writes themselves
+    const isBranchEod = isBranchEodUser(req.user) && normName(counselorName) === normName(req.user?.name) && (branch || req.user?.branch);
+    const eodSheet = await (isBranchEod
+      ? buildBranchEod(counselorName.trim(), String(branch || req.user?.branch || ''), date)
+      : buildAutoEod(counselorName.trim(), String(branch || req.user?.branch || ''), date))
+      .then((auto) => ({
+        ...auto,
+        // Close Work's automatic submit sends no otherWork → keep what the HR wrote (the summary)
+        otherWorkNote: String(req.body.otherWork ?? (/^Auto EOD/.test(String(summary || notes || '')) ? '' : (summary || notes || ''))).slice(0, 5000)
+      }))
+      .catch((e) => { console.warn('[eod] auto sheet failed:', e.message); return null; });
+    // HR EOD: calls come ONLY from today's uploaded call recordings — no recordings, no EOD
+    const recCalls = !isBranchEod && eodSheet?.calls ? eodSheet.calls : null;
+    if (recCalls && !(Number(recCalls.recordingsUploaded) > 0)) {
+      return res.status(400).json({ error: 'Upload today\'s call recordings before submitting your EOD — your calls are counted from the recordings you upload.' });
+    }
+    const callsFromRecordings = recCalls ? Number(recCalls.totalCalls) || 0 : null;
+    const validFromRecordings = recCalls ? Number(recCalls.validCalls) || 0 : null;
+    const callsMadeFinal = callsFromRecordings ?? (Number(callsMade) || 0);
+    const connectedFinal = validFromRecordings ?? (Number(connected) || 0);
+    const sysMetrics = systemMetrics
+      ? { ...systemMetrics, ...(recCalls ? { callsMade: callsMadeFinal, connected: connectedFinal } : {}) }
+      : null;
+    const finalBody = { ...req.body, callsMade: callsMadeFinal, connected: connectedFinal };
     const closure = await DailyClosure.findOneAndUpdate(
       {
         counselorName: exactNameRx(counselorName),
@@ -2221,8 +2242,8 @@ router.post('/closures', async (req, res) => {
           workingMinutes: Number(workingMinutes) || 0,
           workingHoursText: workingHoursText || '',
           workSessionStatus: workSessionStatus || 'In Progress',
-          callsMade: Number(callsMade) || 0,
-          connected: Number(connected) || 0,
+          callsMade: callsMadeFinal,
+          connected: connectedFinal,
           demosBooked: Number(demosBooked) || 0,
           admissions: Number(admissions) || 0,
           feesCollected: Number(feesCollected) || 0,
@@ -2233,23 +2254,13 @@ router.post('/closures', async (req, res) => {
           submittedAt: new Date(),
           counselorEmail: req.body.counselorEmail || req.user?.email || '',
           // What the system counted, so any hand-corrected number is visible to managers
-          systemMetrics: systemMetrics || null,
-          editedFields: systemMetrics
+          systemMetrics: sysMetrics,
+          editedFields: sysMetrics
             ? ['callsMade', 'connected', 'demosBooked', 'admissions', 'feesCollected', 'pendingFus']
-                .filter((k) => Number(systemMetrics[k] ?? 0) !== Number(req.body[k] ?? 0))
+                .filter((k) => Number(sysMetrics[k] ?? 0) !== Number(finalBody[k] ?? 0))
             : [],
           submittedBy: req.user?.name || '',
-          // The EOD sheet is always built by the server from the HR's own records
-          // …plus "Other work", the one part the HR writes themselves
-          eodSheet: await (isBranchEodUser(req.user) && normName(counselorName) === normName(req.user?.name) && (branch || req.user?.branch)
-            ? buildBranchEod(counselorName.trim(), String(branch || req.user?.branch || ''), date)
-            : buildAutoEod(counselorName.trim(), String(branch || req.user?.branch || ''), date))
-            .then((auto) => ({
-              ...auto,
-              // Close Work's automatic submit sends no otherWork → keep what the HR wrote (the summary)
-              otherWorkNote: String(req.body.otherWork ?? (/^Auto EOD/.test(String(summary || notes || '')) ? '' : (summary || notes || ''))).slice(0, 5000)
-            }))
-            .catch((e) => { console.warn('[eod] auto sheet failed:', e.message); return null; })
+          eodSheet
         }
       },
       { new: true, upsert: true }
@@ -2338,7 +2349,7 @@ const TARGET_METRICS = {
   demos: 'Demos Booked',
   calls: 'Calls Made',
   leads: 'Leads Added',
-  daily: 'Daily Target (any one option)',
+  daily: 'Daily Target (multiple tasks)',
   custom: 'Custom Task'
 };
 // ---- Daily target with options (metric "daily") ----
@@ -2367,6 +2378,32 @@ const dailyDayPct = (options = [], calls = 0, admissions = 0) => {
   }
   return best;
 };
+// ---- Daily target with several tasks (newer "daily" targets) ----
+// The head sets the day's tasks, e.g. 60 calls + 2 admissions + 3 demos. The HR
+// must do ALL of them: a day's % = average of every task (each capped at 100%).
+const DAILY_TASK_METRICS = { calls: 'calls', admissions: 'admissions', demos: 'demos booked', leads: 'new leads' };
+const cleanDailyTasks = (raw) => {
+  const byMetric = new Map();
+  (Array.isArray(raw) ? raw : []).forEach((x) => {
+    const metric = String(x?.metric || '');
+    const count = Math.max(0, Math.round(Number(x?.count) || 0));
+    if (DAILY_TASK_METRICS[metric] && count > 0) byMetric.set(metric, Math.min(10000, count));
+  });
+  return [...byMetric].map(([metric, count]) => ({ metric, count }));
+};
+const describeDailyTasks = (tasks = []) => tasks.map((t) => `${t.count} ${DAILY_TASK_METRICS[t.metric] || t.metric}`).join(' + ');
+const dailyTasksDayPct = (tasks = [], doneOf = () => 0) => {
+  if (!tasks.length) return 0;
+  const parts = tasks.map((t) => Math.min(1, (Number(doneOf(t.metric)) || 0) / t.count));
+  return (parts.reduce((a, b) => a + b, 0) / parts.length) * 100;
+};
+// Which way a daily HrTarget is scored: new "all tasks" list, or older "any one option"
+const dailyPlanOf = (t) => {
+  const tasks = cleanDailyTasks(t?.dailyTasks);
+  if (tasks.length) return { mode: 'all', tasks, options: [], text: describeDailyTasks(tasks) };
+  const options = cleanDailyOptions(t?.options);
+  return { mode: 'any', tasks: [], options, text: describeDailyOptions(options) };
+};
 // Working days of a month (Mon–Sat) up to and including `uptoDay` ("YYYY-MM-DD"), minus `skip` days
 const workingDaysOf = (month, uptoDay = '', skip = new Set()) => {
   const [y, m] = month.split('-').map(Number);
@@ -2393,10 +2430,15 @@ async function approvedLeaveDays(fromDay, toDay) {
   });
 }
 // Score one HR's month against a daily task: per-day counts come as Maps day → n
-const scoreDailyMonth = ({ options, month, uptoDay, leave = new Set(), callsByDay, admByDay }) => {
+// byDay: { calls, admissions, demos, leads } → Map day → count
+const scoreDailyMonth = ({ plan, month, uptoDay, leave = new Set(), byDay = {} }) => {
   const days = workingDaysOf(month, uptoDay, leave);
+  const at = (metric, day) => (byDay[metric] ? byDay[metric].get(day) || 0 : 0);
   const perDay = days.map((day) => {
-    const pct = dailyDayPct(options, callsByDay.get(day) || 0, admByDay.get(day) || 0);
+    const raw = plan.mode === 'all'
+      ? dailyTasksDayPct(plan.tasks, (m) => at(m, day))
+      : dailyDayPct(plan.options, at('calls', day), at('admissions', day));
+    const pct = raw >= 99.999 ? 100 : raw;
     return { day, pct };
   });
   const pct = perDay.length ? Math.round(perDay.reduce((a, d) => a + d.pct, 0) / perDay.length) : null;
@@ -2441,14 +2483,16 @@ router.post('/hr/targets', async (req, res) => {
         }
       }
     }
-    const options = metricKey === 'daily' ? cleanDailyOptions(req.body.options) : [];
-    if (metricKey === 'daily' && !options.length) return res.status(400).json({ error: 'Add at least one option (calls and / or admissions per day).' });
+    const dailyTasks = metricKey === 'daily' ? cleanDailyTasks(req.body.dailyTasks) : [];
+    const options = metricKey === 'daily' && !dailyTasks.length ? cleanDailyOptions(req.body.options) : [];
+    if (metricKey === 'daily' && !dailyTasks.length && !options.length) return res.status(400).json({ error: 'Add at least one task for the day (calls, admissions, demos or new leads).' });
     const newTarget = await HrTarget.create({
       title: metricKey === 'daily' ? (String(title || '').trim() || 'Daily target') : (title || (metricKey ? TARGET_METRICS[metricKey] : 'New Target')),
       target: metricKey === 'daily' ? 100 : (Number(target) || 0),
       achieved: Number(achieved) || 0,
       unit: metricKey === 'daily' ? '%' : (unit || (metricKey === 'fees' ? '₹' : 'Count')),
       options,
+      dailyTasks,
       period: month ? 'month' : (period || 'today'),
       assignedTo: who,
       assignedBy: assignedBy || req.user?.name || '',
@@ -2483,11 +2527,15 @@ router.put('/hr/targets/:id', async (req, res) => {
     if (update.target !== undefined) update.target = Number(update.target) || 0;
     if (existing.metric === 'daily') {
       update.target = 100;
-      if (update.options !== undefined) {
+      if (update.dailyTasks !== undefined) {
+        update.dailyTasks = cleanDailyTasks(update.dailyTasks);
+        if (!update.dailyTasks.length) return res.status(400).json({ error: 'Add at least one task for the day (calls, admissions, demos or new leads).' });
+        update.options = [];
+      } else if (update.options !== undefined) {
         update.options = cleanDailyOptions(update.options);
         if (!update.options.length) return res.status(400).json({ error: 'Add at least one option (calls and / or admissions per day).' });
       }
-    } else delete update.options;
+    } else { delete update.options; delete update.dailyTasks; }
     const updated = await HrTarget.findByIdAndUpdate(req.params.id, update, { new: true });
     res.json(updated);
   } catch (err) {
@@ -2698,7 +2746,7 @@ router.get('/hr/targets/progress', async (req, res) => {
             }
           })));
       }
-      if (metricsNeeded.has('demos')) {
+      if (metricsNeeded.has('demos') || needDaily) {
         jobs.push(Demo.find({ createdAt: { $gte: startUtc, $lt: endUtc } })
           .select('bookedBy counselor counselorName hrName allocatedTo branch location createdAt').lean()
           .then((list) => list.forEach((d) => {
@@ -2713,7 +2761,7 @@ router.get('/hr/targets/progress', async (req, res) => {
             if (owner) add('calls', owner, c.date);
           })));
       }
-      if (metricsNeeded.has('leads')) {
+      if (metricsNeeded.has('leads') || needDaily) {
         jobs.push(StudentLead.find({ createdAt: { $gte: startUtc, $lt: endUtc } })
           .select('counselorAssigned allocatedTo branch createdAt').lean()
           .then((list) => list.forEach((l) => {
@@ -2736,11 +2784,11 @@ router.get('/hr/targets/progress', async (req, res) => {
     const rows = rowsSeed.map(({ t, hr, hrBranch }) => {
       const metric = t.metric || 'custom';
       if (metric === 'daily') {
-        const options = cleanDailyOptions(t.options);
+        const plan = dailyPlanOf(t);
+        const dayMap = (m) => (tally.get(`${m}::${normName(hr)}`) || empty()).days;
         const sc = scoreDailyMonth({
-          options, month, uptoDay, leave: leaveOf(hr),
-          callsByDay: (tally.get(`calls::${normName(hr)}`) || empty()).days,
-          admByDay: (tally.get(`admissions::${normName(hr)}`) || empty()).days
+          plan, month, uptoDay, leave: leaveOf(hr),
+          byDay: { calls: dayMap('calls'), admissions: dayMap('admissions'), demos: dayMap('demos'), leads: dayMap('leads') }
         });
         const weekPct = weeks.map((w) => {
           const ds = sc.perDay.filter((d) => d.day >= w.from && d.day <= w.to);
@@ -2750,7 +2798,7 @@ router.get('/hr/targets/progress', async (req, res) => {
           taskId: String(t._id), title: t.title, metric, metricLabel: TARGET_METRICS.daily,
           unit: '%', notes: t.notes || '', assignedTo: t.assignedTo, assignedBy: t.assignedBy || '',
           taskBranch: t.branch || '', hr, hrBranch,
-          options, optionsText: describeDailyOptions(options),
+          options: plan.options, dailyTasks: plan.tasks, dailyMode: plan.mode, optionsText: plan.text,
           target: 100, weeklyTargets: weeks.map(() => 100), weeks: weekPct,
           monthDone: sc.pct ?? 0, percent: sc.pct ?? 0,
           daysMet: sc.daysMet, daysCounted: sc.daysCounted
@@ -4024,6 +4072,46 @@ router.get('/hr/toppers', async (req, res) => {
   }
 });
 
+// ---- 👏 Congratulate the Topper: a notification in the topper's HR bell ----
+// The topper is read from the server's own toppers list (not trusted from the
+// client). One congratulation per person per topper per day; joint toppers all
+// get it; nobody congratulates themselves.
+router.post('/hr/toppers/congratulate', async (req, res) => {
+  try {
+    const sender = String(req.user?.name || '').trim();
+    if (!sender) return res.status(400).json({ error: 'No employee on this login' });
+    const kind = req.body?.kind === 'yesterday' ? 'yesterday' : 'today';
+    const today = dayKeyIst(new Date());
+    let data = toppersCache.day === today && toppersCache.data ? toppersCache.data : null;
+    if (!data) data = await computeHrToppers(today);
+    const person = kind === 'today' ? data?.day : data?.yesterday;
+    if (!person?.name) return res.status(404).json({ error: 'No topper to congratulate right now.' });
+    const dateKey = kind === 'today' ? data.date : data.yesterdayDate;
+    const pretty = new Date(`${dateKey}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+    const label = kind === 'today' ? 'Topper of the Day' : "Yesterday's Topper";
+    const startOfDay = new Date(new Date(`${today}T00:00:00.000Z`).getTime() - 330 * 60000);
+    const recipients = [person.name, ...(person.tiedWith || [])].filter((n) => n && normName(n) !== normName(sender));
+    let sent = 0;
+    for (const name of recipients) {
+      const already = await Notification.exists({
+        audience: 'hr', type: 'topper_congrats', recipientName: exactNameRx(name),
+        createdBy: exactNameRx(sender), createdAt: { $gte: startOfDay }
+      });
+      if (already) continue;
+      const n = await pushNotification({
+        audience: 'hr', type: 'topper_congrats', recipientName: name,
+        title: `👏 ${sender} congratulated you!`,
+        message: `For being ${label} (${pretty})${person.admissions ? ` · ${person.admissions} admission${person.admissions === 1 ? '' : 's'}` : ''}. Keep it up! 🏆`,
+        createdBy: sender
+      });
+      if (n) sent += 1;
+    }
+    res.json({ ok: true, sent, already: recipients.length - sent, topper: person.name });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // ---- My Profile (navbar): every staff login reads / updates their own personal details ----
 const PROFILE_FIELDS = {
   fullName: 120, dateOfJoining: 10, dob: 10, gender: 20, bloodGroup: 10, maritalStatus: 20, fatherName: 120,
@@ -5000,13 +5088,13 @@ router.post('/leadership/attendance/break', async (req, res) => {
 // ---- Counsellor call log (daily call counts for the HR dashboard & closure) ----
 // A Student Form / Add Enquiry save counts as a CALL only when its mode of contact
 // is "Call" (older saves have no mode → were calls). Message, WhatsApp Message and
-// WhatsApp Call saves are not counted as calls.
+// WhatsApp Call and Direct Walk-in saves are not counted as calls.
 const CALL_LOG_CALLS_ONLY = { contactMode: { $in: ['Call', '', null] } };
 
 router.post('/calls/log', async (req, res) => {
   try {
     const { leadId = '', leadName = '', outcome = '', durationSeconds = 0, callSid = '', contactMode = '' } = req.body || {};
-    const mode = ['Call', 'Message', 'WhatsApp Message', 'WhatsApp Call'].includes(String(contactMode)) ? String(contactMode) : '';
+    const mode = ['Call', 'Message', 'WhatsApp Message', 'WhatsApp Call', 'Direct Walk-in'].includes(String(contactMode)) ? String(contactMode) : '';
     const counselorName = String(req.user?.name || req.body?.counselorName || '').trim();
     if (!counselorName) return res.status(400).json({ error: 'No counsellor on this login' });
     const doc = await CallLog.create({
@@ -7068,6 +7156,8 @@ async function checkDuplicateRegistration({ phone, whatsappNumber, email, leadId
   const existingLeads = ignoreLeads ? [] : await StudentLead.find(contactFilter(StudentLead, contact)).select('-whatsappMessages').sort({ createdAt: -1 }).limit(100);
   const matchedLead = existingLeads.find((l) => {
     if (skipLeadIds.has(String(l._id))) return false;
+    // Leftover lead of a deleted admission — not a duplicate any more
+    if (l.admissionRemovedAt) return false;
     const lMail = String(l.email || '').trim().toLowerCase();
     const mailMatch = Boolean(mail && lMail === mail);
     return Boolean(phoneHit(l)) || mailMatch;
@@ -7959,7 +8049,11 @@ router.delete('/students/:id', async (req, res) => {
         { $or: leadOr, stage: 'admitted' },
         { $set: { stage: 'fee_followup', status: 'in_progress' }, $unset: { admittedStudentId: 1 } }
       ));
-      cleanup.push(StudentLead.updateMany({ $or: leadOr }, { $unset: { admittedStudentId: 1 } }));
+      cleanup.push(StudentLead.updateMany({ $or: leadOr }, {
+        $unset: { admittedStudentId: 1 },
+        // Deleted admission: its old lead must not block this number for other HRs
+        $set: { admissionRemovedAt: new Date(), admissionRemovedStudentId: existing.studentId || '' }
+      }));
     }
     if (existing.studentId) {
       cleanup.push(PlacementRecord.deleteMany({ $or: [{ studentId: existing.studentId }, { tfId: existing.studentId }] }));
@@ -9383,7 +9477,7 @@ router.post('/leads/bulk', async (req, res) => {
       }).lean(),
       StudentLead.find({}, {
         phone: 1, whatsappNumber: 1, email: 1, fullName: 1, admittedStudentId: 1,
-        course: 1, branch: 1, counselorAssigned: 1, allocatedTo: 1, createdAt: 1, updatedAt: 1
+        course: 1, branch: 1, counselorAssigned: 1, allocatedTo: 1, createdAt: 1, updatedAt: 1, admissionRemovedAt: 1
       }).lean()
     ]);
 
@@ -9409,7 +9503,8 @@ router.post('/leads/bulk', async (req, res) => {
     // record — more authoritative — wins the slot on a shared phone/email,
     // same priority as the old matchedStudent || matchedLead lookup.
     allStudentsLite.forEach((s) => indexDupRecord(s, 'student'));
-    allLeadsLite.forEach((l) => indexDupRecord(l, 'lead'));
+    // Leftover leads of deleted admissions are not duplicates
+    allLeadsLite.forEach((l) => { if (!l.admissionRemovedAt) indexDupRecord(l, 'lead'); });
 
     const findDupRef = (phone, whatsappNumber, email) => {
       const digits = phoneDigits(phone || whatsappNumber);
@@ -22624,8 +22719,8 @@ async function hrPerformanceFor({ name, branch = '', months = 3 }) {
       ? Student.find({ $and: [ownerStudents, { $or: [{ 'receipts.0': { $exists: true } }, { createdAt: { $gte: startUtc } }, { registeredAt: { $gte: startUtc } }] }] }).select('receipts paidAmount registeredAt admissionDate createdAt').lean()
       : [],
     CallLog.find({ date: { $gte: firstDay, $lt: endDay }, ...CALL_LOG_CALLS_ONLY }).select('counselorName date').lean(),
-    metrics.has('demos') ? Demo.find({ createdAt: { $gte: startUtc, $lt: endUtc } }).select('bookedBy counselor counselorName hrName allocatedTo branch location createdAt').lean() : [],
-    metrics.has('leads') ? StudentLead.find({ createdAt: { $gte: startUtc, $lt: endUtc } }).select('counselorAssigned allocatedTo branch createdAt').lean() : [],
+    (metrics.has('demos') || metrics.has('daily')) ? Demo.find({ createdAt: { $gte: startUtc, $lt: endUtc } }).select('bookedBy counselor counselorName hrName allocatedTo branch location createdAt').lean() : [],
+    (metrics.has('leads') || metrics.has('daily')) ? StudentLead.find({ createdAt: { $gte: startUtc, $lt: endUtc } }).select('counselorAssigned allocatedTo branch createdAt').lean() : [],
     CallRecording.find({ isDeleted: { $ne: true }, 'ai.status': 'done', 'ai.scored': true, createdAt: { $gte: ninetyAgo } }).select('counselorName ai.score').lean(),
     metrics.has('daily') ? approvedLeaveDays(firstDay, `${monthList[monthList.length - 1]}-31`) : []
   ]);
@@ -22634,6 +22729,8 @@ async function hrPerformanceFor({ name, branch = '', months = 3 }) {
   const admByDay = new Map();
   admAgg.forEach((r) => admByDay.set(r._id, (admByDay.get(r._id) || 0) + r.n));
   logs.forEach((c) => { if (isMine(c.counselorName)) { const d = String(c.date).slice(0, 10); callsByDay.set(d, (callsByDay.get(d) || 0) + 1); } });
+  const demosByDay = new Map();
+  const leadsByDay = new Map();
   const myLeave = new Set();
   leaveList.forEach((l) => { if (namesMatch(who, l.name)) l.days.forEach((d) => myLeave.add(d)); });
 
@@ -22642,8 +22739,18 @@ async function hrPerformanceFor({ name, branch = '', months = 3 }) {
   const bump = (metric, month, n = 1) => { if (monthList.includes(month)) done.set(`${metric}|${month}`, (done.get(`${metric}|${month}`) || 0) + n); };
   admAgg.forEach((r) => bump('admissions', String(r._id).slice(0, 7), r.n));
   logs.forEach((c) => { if (isMine(c.counselorName)) bump('calls', String(c.date).slice(0, 7)); });
-  demos.forEach((d) => { if ([d.bookedBy, d.counselor, d.counselorName, d.hrName, d.allocatedTo].some((c) => isMine(c, d.branch || d.location || ''))) bump('demos', String(dayKeyIst(d.createdAt)).slice(0, 7)); });
-  leads.forEach((l) => { if ([l.counselorAssigned, l.allocatedTo].some((c) => isMine(c, l.branch || ''))) bump('leads', String(dayKeyIst(l.createdAt)).slice(0, 7)); });
+  demos.forEach((d) => {
+    if (![d.bookedBy, d.counselor, d.counselorName, d.hrName, d.allocatedTo].some((c) => isMine(c, d.branch || d.location || ''))) return;
+    const day = dayKeyIst(d.createdAt);
+    bump('demos', String(day).slice(0, 7));
+    demosByDay.set(day, (demosByDay.get(day) || 0) + 1);
+  });
+  leads.forEach((l) => {
+    if (![l.counselorAssigned, l.allocatedTo].some((c) => isMine(c, l.branch || ''))) return;
+    const day = dayKeyIst(l.createdAt);
+    bump('leads', String(day).slice(0, 7));
+    leadsByDay.set(day, (leadsByDay.get(day) || 0) + 1);
+  });
   feeStudents.forEach((st) => {
     const receipts = Array.isArray(st.receipts) ? st.receipts : [];
     if (receipts.length) receipts.forEach((r) => bump('fees', String(dayKeyIst(r.date || r.at)).slice(0, 7), Number(r.amount) || 0));
@@ -22663,10 +22770,10 @@ async function hrPerformanceFor({ name, branch = '', months = 3 }) {
     const items = [...byMetric.values()].map(({ t }) => {
       const metric = t.metric || 'custom';
       if (metric === 'daily') {
-        const options = cleanDailyOptions(t.options);
-        const sc = scoreDailyMonth({ options, month, uptoDay: '', leave: myLeave, callsByDay, admByDay });
+        const plan = dailyPlanOf(t);
+        const sc = scoreDailyMonth({ plan, month, uptoDay: '', leave: myLeave, byDay: { calls: callsByDay, admissions: admByDay, demos: demosByDay, leads: leadsByDay } });
         return {
-          title: t.title, metric, label: describeDailyOptions(options) ? `Daily: ${describeDailyOptions(options)}` : 'Daily target',
+          title: t.title, metric, label: plan.text ? `Daily: ${plan.text}` : 'Daily target',
           target: sc.daysCounted, done: sc.daysMet, pct: sc.pct, daily: true, setBy: t.assignedBy || ''
         };
       }

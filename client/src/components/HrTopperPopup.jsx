@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Trophy, Crown, X, MapPin, Target, GraduationCap, Sparkles, Camera, Trash2, RefreshCw } from 'lucide-react';
-import { getHrToppers, setStaffPhoto, onDataUpdate } from '../services/api';
+import { getHrToppers, setStaffPhoto, onDataUpdate, congratulateTopper } from '../services/api';
 
 // 🏆 Daily "Topper of the Day" popup — shown on every HR dashboard after login.
 //  Photo: the topper (or Admin / HR heads / Branch Head) can add, change or remove it here.
@@ -42,6 +42,7 @@ export default function HrTopperPopup({ currentUser, active = true }) {
   const shownKeys = useRef(new Set()); // toppers already auto-shown since this dashboard was opened
   const [busy, setBusy] = useState(false);
   const [photoErr, setPhotoErr] = useState('');
+  const [cheer, setCheer] = useState(''); // '' | 'sending' | 'sent' | error text
   const fileRef = useRef(null);
 
   const load = useCallback(async () => {
@@ -89,7 +90,7 @@ export default function HrTopperPopup({ currentUser, active = true }) {
     if (fresh && norm(fresh.name) === norm(open.person.name) && fresh.photo !== open.person.photo) setOpen((o) => (o ? { ...o, person: fresh } : o));
   }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const close = () => setOpen(null);
+  const close = () => { setOpen(null); setCheer(''); };
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (e) => { if (e.key === 'Escape') close(); };
@@ -144,6 +145,18 @@ export default function HrTopperPopup({ currentUser, active = true }) {
     if (!file) return;
     if (!/^image\//.test(file.type)) { setPhotoErr('Please choose a photo (JPG or PNG).'); return; }
     try { await savePhoto(await resizeImage(file)); } catch (err) { setPhotoErr(err.message); }
+  };
+  // 👏 sends a notification to the topper's bell, then closes
+  const congratulate = async () => {
+    if (cheer === 'sending') return;
+    setCheer('sending');
+    try {
+      const r = await congratulateTopper(open.kind);
+      setCheer(r?.sent ? 'sent' : 'already');
+      setTimeout(close, 1400);
+    } catch (err) {
+      setCheer(err?.response?.data?.error || 'Could not send — please try again.');
+    }
   };
   const removePhoto = () => {
     if (window.confirm(isMe ? 'Remove your photo?' : `Remove ${p.name}'s photo?`)) savePhoto('');
@@ -255,9 +268,20 @@ export default function HrTopperPopup({ currentUser, active = true }) {
           )}
 
 
-          <button onClick={close} className="mt-5 w-full py-3 rounded-2xl bg-white text-[#7c2d12] font-black text-sm hover:bg-amber-50 shadow-lg cursor-pointer">
-            {isMe ? 'Thank you! 🙌' : '👏 Congratulate & continue'}
+          {cheer && !['sending', 'sent', 'already'].includes(cheer) && (
+            <div className="mt-4 text-[12px] font-bold text-rose-100 bg-rose-900/50 rounded-lg px-2 py-1">{cheer}</div>
+          )}
+          <button onClick={isMe ? close : congratulate} disabled={cheer === 'sending'}
+            className="mt-5 w-full py-3 rounded-2xl bg-white text-[#7c2d12] font-black text-sm hover:bg-amber-50 shadow-lg cursor-pointer disabled:opacity-70">
+            {isMe ? 'Thank you! 🙌'
+              : cheer === 'sending' ? 'Sending…'
+                : cheer === 'sent' ? `✓ ${p.name.split(' ')[0]} has been notified 🎉`
+                  : cheer === 'already' ? '✓ You already congratulated today'
+                    : '👏 Congratulate & continue'}
           </button>
+          {!isMe && !cheer && (
+            <button onClick={close} className="mt-2 text-[11px] font-bold text-amber-100/80 hover:text-white cursor-pointer">Just close</button>
+          )}
         </div>
       </div>
     </div>

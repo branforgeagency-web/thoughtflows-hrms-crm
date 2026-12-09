@@ -224,6 +224,10 @@ const studentLeadSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
+  // Set when the admission made from this lead was deleted: the leftover lead
+  // then no longer blocks the same number as a "duplicate" for other HRs.
+  admissionRemovedAt: { type: Date, default: null },
+  admissionRemovedStudentId: { type: String, default: '' },
   // Student ID created when this lead was admitted (guards double admission)
   admittedStudentId: {
     type: String,

@@ -12,7 +12,7 @@ import {
 // calls, leads); "Custom" tasks are logged by the HR with "+ Log".
 
 const METRICS = [
-  { key: 'daily', label: 'Daily Target (any one option)' },
+  { key: 'daily', label: 'Daily Target (multiple tasks)' },
   { key: 'admissions', label: 'Admissions' },
   { key: 'fees', label: 'Fees Collected (₹)' },
   { key: 'demos', label: 'Demos Booked' },
@@ -25,7 +25,14 @@ const istNow = () => new Date(Date.now() + 330 * 60000);
 const thisMonthKey = () => istNow().toISOString().slice(0, 7);
 const todayKey = () => istNow().toISOString().slice(0, 10);
 const fmtNum = (n, unit) => (unit === '₹' ? `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}` : unit === '%' ? `${Math.round(Number(n) || 0)}%` : (Number(n) || 0).toLocaleString('en-IN'));
-const DEFAULT_OPTIONS = [{ calls: '60', admissions: '' }, { calls: '', admissions: '5' }, { calls: '40', admissions: '2' }];
+// Daily target: every task listed must be done each working day
+const DAILY_TASK_TYPES = [
+  { key: 'calls', label: 'Calls' },
+  { key: 'admissions', label: 'Admissions' },
+  { key: 'demos', label: 'Demos booked' },
+  { key: 'leads', label: 'New leads added' }
+];
+const DEFAULT_DAILY_TASKS = [{ metric: 'calls', count: '60' }, { metric: 'admissions', count: '2' }];
 const fmtDay = (k) => new Date(`${k}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 const monthLabel = (m) => new Date(`${m}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
 const pctTone = (p) => (p >= 100 ? 'bg-emerald-500' : p >= 60 ? 'bg-teal-500' : p >= 30 ? 'bg-amber-500' : 'bg-rose-500');
@@ -39,8 +46,8 @@ export default function HrMonthlyTasks({ currentUser, scopeKind = null, branch =
   const [error, setError] = useState('');
   const [roster, setRoster] = useState([]);
   const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState({ assignedTo: 'All HR', metric: 'daily', title: '', target: '', notes: '', options: DEFAULT_OPTIONS });
-  const setOption = (i, k, v) => setForm((f) => ({ ...f, options: f.options.map((o, j) => (j === i ? { ...o, [k]: v } : o)) }));
+  const [form, setForm] = useState({ assignedTo: 'All HR', metric: 'daily', title: '', target: '', notes: '', dailyTasks: DEFAULT_DAILY_TASKS });
+  const setDailyTask = (i, k, v) => setForm((f) => ({ ...f, dailyTasks: f.dailyTasks.map((o, j) => (j === i ? { ...o, [k]: v } : o)) }));
   const [saving, setSaving] = useState(false);
   const [logFor, setLogFor] = useState(null); // row being logged
   const [logCount, setLogCount] = useState('1');
@@ -102,8 +109,9 @@ export default function HrMonthlyTasks({ currentUser, scopeKind = null, branch =
   const submit = async (e) => {
     e.preventDefault();
     const isDaily = form.metric === 'daily';
-    const options = (form.options || []).map((o) => ({ calls: Number(o.calls) || 0, admissions: Number(o.admissions) || 0 })).filter((o) => o.calls > 0 || o.admissions > 0);
-    if (isDaily && !options.length) return say('Add at least one option — calls and / or admissions per day');
+    const dailyTasks = (form.dailyTasks || []).map((o) => ({ metric: o.metric, count: Number(o.count) || 0 })).filter((o) => o.count > 0);
+    if (isDaily && !dailyTasks.length) return say('Add at least one task for the day — e.g. 60 calls');
+    if (isDaily && new Set(dailyTasks.map((o) => o.metric)).size !== dailyTasks.length) return say('Each task type can be added only once per day');
     const target = isDaily ? 100 : Number(form.target);
     if (!target || target < 0) return say('Enter the target number');
     if (form.metric === 'custom' && !form.title.trim()) return say('Enter the task name');
@@ -115,13 +123,13 @@ export default function HrMonthlyTasks({ currentUser, scopeKind = null, branch =
         title: form.title.trim() || METRICS.find((m) => m.key === form.metric)?.label.replace(/ \(.*\)$/, ''),
         target,
         unit: isDaily ? '%' : form.metric === 'fees' ? '₹' : 'Count',
-        ...(isDaily ? { options } : {}),
+        ...(isDaily ? { dailyTasks } : {}),
         assignedTo: form.assignedTo,
         branch: activeBranch,
         notes: form.notes.trim()
       });
       say(`✓ Task assigned for ${monthLabel(month)}`);
-      setForm((f) => ({ ...f, title: '', target: '', notes: '', options: DEFAULT_OPTIONS }));
+      setForm((f) => ({ ...f, title: '', target: '', notes: '', dailyTasks: DEFAULT_DAILY_TASKS }));
       setShowForm(false);
       load();
     } catch (err) {
@@ -262,7 +270,7 @@ export default function HrMonthlyTasks({ currentUser, scopeKind = null, branch =
             </div>
             <div className="md:col-span-1">
               {form.metric === 'daily' ? (
-                <div className="text-[11px] text-slate-500 pb-2">Set the per-day options below ↓</div>
+                <div className="text-[11px] text-slate-500 pb-2">Set the day's tasks below ↓</div>
               ) : (
                 <>
                   <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Monthly target {form.metric === 'fees' ? '(₹)' : ''}</label>
@@ -275,25 +283,33 @@ export default function HrMonthlyTasks({ currentUser, scopeKind = null, branch =
             </button>
             {form.metric === 'daily' && (
               <div className="md:col-span-6 p-3 rounded-xl bg-teal-50/60 border border-teal-200 space-y-2">
-                <div className="text-[11px] font-bold text-teal-900 uppercase tracking-wide">Per day — the HR must complete ANY ONE option</div>
-                {(form.options || []).map((o, i) => (
+                <div className="text-[11px] font-bold text-teal-900 uppercase tracking-wide">Every day the HR must complete ALL these tasks</div>
+                {(form.dailyTasks || []).map((o, i) => (
                   <div key={i} className="flex flex-wrap items-center gap-2 text-sm">
-                    <span className="text-xs font-bold text-slate-500 w-16">{i === 0 ? 'Option 1' : `OR opt. ${i + 1}`}</span>
-                    <input type="number" min="0" value={o.calls} onChange={(e) => setOption(i, 'calls', e.target.value)} className={`${input} w-24`} placeholder="0" />
-                    <span className="text-slate-600">calls +</span>
-                    <input type="number" min="0" value={o.admissions} onChange={(e) => setOption(i, 'admissions', e.target.value)} className={`${input} w-24`} placeholder="0" />
-                    <span className="text-slate-600">admissions</span>
-                    {form.options.length > 1 && (
-                      <button type="button" onClick={() => setForm((f) => ({ ...f, options: f.options.filter((_, j) => j !== i) }))} className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer" title="Remove option">
+                    <span className="text-xs font-bold text-slate-500 w-14">{i === 0 ? 'Task 1' : `+ Task ${i + 1}`}</span>
+                    <input type="number" min="0" value={o.count} onChange={(e) => setDailyTask(i, 'count', e.target.value)} className={`${input} w-24`} placeholder="0" />
+                    <select value={o.metric} onChange={(e) => setDailyTask(i, 'metric', e.target.value)} className={`${input} w-48`}>
+                      {DAILY_TASK_TYPES.map((t) => (
+                        <option key={t.key} value={t.key} disabled={t.key !== o.metric && form.dailyTasks.some((x) => x.metric === t.key)}>{t.label}</option>
+                      ))}
+                    </select>
+                    <span className="text-slate-500 text-xs">per day</span>
+                    {form.dailyTasks.length > 1 && (
+                      <button type="button" onClick={() => setForm((f) => ({ ...f, dailyTasks: f.dailyTasks.filter((_, j) => j !== i) }))} className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer" title="Remove task">
                         <X className="w-4 h-4" />
                       </button>
                     )}
                   </div>
                 ))}
-                {(form.options || []).length < 6 && (
-                  <button type="button" onClick={() => setForm((f) => ({ ...f, options: [...f.options, { calls: '', admissions: '' }] }))} className="text-xs font-bold text-teal-800 hover:underline cursor-pointer">+ Add option</button>
+                {(form.dailyTasks || []).length < DAILY_TASK_TYPES.length && (
+                  <button type="button"
+                    onClick={() => setForm((f) => {
+                      const free = DAILY_TASK_TYPES.find((t) => !f.dailyTasks.some((x) => x.metric === t.key));
+                      return free ? { ...f, dailyTasks: [...f.dailyTasks, { metric: free.key, count: '' }] } : f;
+                    })}
+                    className="text-xs font-bold text-teal-800 hover:underline cursor-pointer">+ Add task</button>
                 )}
-                <p className="text-[11px] text-slate-500">Leave a box at 0 to skip it. Each working day (Mon–Sat, approved leave excluded): any option met = 100% for that day, otherwise the best option's %. The month = average of the days.</p>
+                <p className="text-[11px] text-slate-500">Each working day (Mon–Sat, approved leave excluded): all tasks done = 100% for that day; otherwise the average of the tasks (each counted up to its target). The month = average of the days. For other daily work (e.g. college visits) add a separate Custom Task.</p>
               </div>
             )}
             <div className="md:col-span-6">
@@ -302,7 +318,7 @@ export default function HrMonthlyTasks({ currentUser, scopeKind = null, branch =
                 {form.metric === 'custom'
                   ? 'Custom tasks are updated by the HR with "+ Log".'
                   : form.metric === 'daily'
-                  ? 'Calls and admissions are counted automatically from the HR\'s own records, day by day.'
+                  ? 'Calls, admissions, demos and new leads are counted automatically from the HR\'s own records, day by day.'
                   : 'Counted automatically from the HR\'s own records — no manual update needed.'}
               </p>
             </div>

@@ -43,7 +43,8 @@ export const CONTACT_MODES = [
   { key: 'Call', label: 'Call', icon: '📞', sub: 'Phone call' },
   { key: 'Message', label: 'Message', icon: '💬', sub: 'SMS / text' },
   { key: 'WhatsApp Message', label: 'WhatsApp Message', icon: '💚', sub: 'WhatsApp chat' },
-  { key: 'WhatsApp Call', label: 'WhatsApp Call', icon: '📲', sub: 'Voice / video call' }
+  { key: 'WhatsApp Call', label: 'WhatsApp Call', icon: '📲', sub: 'Voice / video call' },
+  { key: 'Direct Walk-in', label: 'Direct Walk-in', icon: '🚶', sub: 'Came to the branch' }
 ];
 
 // Maps a real call outcome to a real pipeline stage change.
@@ -56,7 +57,8 @@ const OUTCOME_STAGE = {
   'Not Interested': 'closed'
 };
 
-const NEEDS_FOLLOW_UP_DATE = ['Follow-up Needed', 'Call Back Later'];
+// Not Reachable also needs a retry date so the lead comes back in the follow-up queue
+const NEEDS_FOLLOW_UP_DATE = ['Follow-up Needed', 'Call Back Later', 'Not Reachable'];
 
 export default function LeadCallModal({ isOpen, onClose, leadData, onSave, currentUser }) {
   useFileToken(); // keeps file links (downloads / audio) signed with a fresh short-lived token
@@ -902,6 +904,13 @@ export default function LeadCallModal({ isOpen, onClose, leadData, onSave, curre
                         type="button"
                         onClick={() => {
                           setSelectedOutcome(oc.title);
+                          // Not Reachable: pre-fill tomorrow as the retry date (editable)
+                          if (oc.title === 'Not Reachable' && !followUpDate) {
+                            const t = new Date();
+                            t.setDate(t.getDate() + 1);
+                            const pad = (n) => String(n).padStart(2, '0');
+                            setFollowUpDate(`${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`);
+                          }
                           if (oc.title.includes('Demo Booked')) {
                             setShowBookDemoModal(true);
                           }
@@ -924,7 +933,7 @@ export default function LeadCallModal({ isOpen, onClose, leadData, onSave, curre
               {NEEDS_FOLLOW_UP_DATE.includes(selectedOutcome) && (
                 <div ref={followUpPickerRef} className="p-3 bg-amber-50/70 border border-amber-200 rounded-xl space-y-2">
                   <div className="text-[10px] font-black uppercase tracking-wider text-amber-800 font-mono">
-                    SCHEDULE NEXT FOLLOW-UP
+                    {selectedOutcome === 'Not Reachable' ? 'SCHEDULE RETRY CALL' : 'SCHEDULE NEXT FOLLOW-UP'}
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <input

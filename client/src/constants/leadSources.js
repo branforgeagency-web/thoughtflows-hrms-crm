@@ -86,6 +86,7 @@ export const LEAD_SOURCE_GROUPS = [
 export const PRIMARY_CATEGORIES = [
   { id: 'c1', label: 'BPO Reject', icon: '💼' },
   { id: 'c3', label: 'Working Pro (BPO/Hospital)', icon: '👩‍💼' },
+  { id: 'c26', label: 'Experienced in Medical Coding', icon: '🩺' },
   { id: 'c4', label: 'Final Year Student', icon: '🎓' },
   { id: 'c5', label: 'BPharm / BSc Nursing', icon: '💊' },
   { id: 'c6', label: 'Allied Health Graduate', icon: '🧬' },
