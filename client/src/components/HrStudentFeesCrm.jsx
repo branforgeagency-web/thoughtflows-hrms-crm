@@ -22,6 +22,7 @@ import { normHrName, normalizeBranchKey, branchesCompatible, matchesHrOwnerName 
 import AddCourseRateModal from './AddCourseRateModal';
 import EditStudentFeeModal from './EditStudentFeeModal';
 import { PAYMENT_MODES, needsTxnId } from './FeeBalancePayment';
+import { NEW_YEAR_2027_OFFER, isOfferActive } from '../constants/feeOffers';
 
 function FeeFilterSelect({ label, k, options, allLabel = 'All', value, onChange }) {
   const on = Boolean(value);
@@ -616,6 +617,22 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
         </div>
       )}
 
+      {/* New Year 2027 Instant Offer banner (shows until 1 Jan 2027) */}
+      {isOfferActive(NEW_YEAR_2027_OFFER) && (
+        <div className="rounded-2xl border-2 border-amber-400 bg-gradient-to-r from-amber-50 via-rose-50 to-amber-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-xl bg-amber-500 text-white flex items-center justify-center text-xl shrink-0">🎉</div>
+            <div>
+              <div className="text-sm font-black text-amber-950">{NEW_YEAR_2027_OFFER.name} — ₹{NEW_YEAR_2027_OFFER.amount.toLocaleString('en-IN')} OFF on all courses</div>
+              <div className="text-[11px] text-amber-800 font-medium">
+                Valid till 1 Jan 2027. New students: tick “Apply offer” in the admission form. Existing students: open Edit Fee and tick “Apply offer”.
+              </div>
+            </div>
+          </div>
+          <span className="self-start sm:self-center px-3 py-1 rounded-full bg-amber-600 text-white text-[11px] font-black whitespace-nowrap">Ends 1 Jan 2027</span>
+        </div>
+      )}
+
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-1 border-b border-slate-200/80 pb-3">
         <div>
@@ -994,6 +1011,11 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
                     </td>
                     <td className="py-3 px-4 text-right font-bold text-slate-800 font-mono">
                       ₹{(Number(stu.courseFee) || 0).toLocaleString('en-IN')}
+                      {Number(stu.feeOfferDiscount) > 0 && (
+                        <div className="text-[9.5px] font-sans font-bold text-amber-700 whitespace-nowrap" title={stu.feeOfferName || NEW_YEAR_2027_OFFER.name}>
+                          🎉 −₹{Number(stu.feeOfferDiscount).toLocaleString('en-IN')} offer
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-4 text-right font-bold text-emerald-700 font-mono">
                       ₹{(Number(stu.paidAmount) || 0).toLocaleString('en-IN')}
@@ -1099,6 +1121,9 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
                 <th className="py-3 px-4 text-right">ORIGINAL FEE</th>
                 <th className="py-3 px-4 text-right">STANDARD FEE</th>
                 <th className="py-3 px-4 text-right">DISCOUNTED FEE</th>
+                {isOfferActive(NEW_YEAR_2027_OFFER) && (
+                  <th className="py-3 px-4 text-right text-amber-700">🎉 NEW YEAR OFFER FEE</th>
+                )}
                 <th className="py-3 px-4 text-right">EXAM FEE (CCCP)</th>
               </tr>
             </thead>
@@ -1120,6 +1145,11 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
                   <td className="py-3 px-4 text-right font-black text-emerald-700 font-mono">
                     ₹{Number(cr.courseFee).toLocaleString('en-IN')}
                   </td>
+                  {isOfferActive(NEW_YEAR_2027_OFFER) && (
+                    <td className="py-3 px-4 text-right font-black text-amber-700 font-mono bg-amber-50/60">
+                      ₹{Math.max(0, (Number(cr.courseFee) || 0) - NEW_YEAR_2027_OFFER.amount).toLocaleString('en-IN')}
+                    </td>
+                  )}
                   <td className="py-3 px-4 text-right font-bold text-slate-800 font-mono">
                     <span className="inline-flex items-center gap-1">
                       <span>₹{(cr.examFee || 0).toLocaleString('en-IN')}</span>

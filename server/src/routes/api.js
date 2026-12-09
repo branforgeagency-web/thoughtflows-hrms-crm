@@ -80,6 +80,7 @@ import { registerDailyTargetRoutes } from './dailyTargets.js';
 import { isS3Configured, copyRemoteRecordingToS3, putRecordingBuffer, streamS3Object, signedUrlForStoredFile, streamS3File, getObjectBuffer, deleteObjectIn, s3Bucket, presignPutUrl, headObject, checkObject, streamRecording, checkRecordingObject } from '../utils/s3Storage.js';
 import { livekitConfigured, livekitUrl, livekitToken, classRoomName, endLivekitRoom, LIVEKIT_NOT_CONFIGURED, classRecordingEnabled, startRoomRecording, stopRoomRecording } from '../utils/livekit.js';
 import { randomInt as cryptoRandomInt } from 'crypto';
+import { NEW_YEAR_2027_OFFER, isOfferActive } from '../constants/feeOffers.js';
 
 const router = express.Router();
 
@@ -7235,7 +7236,16 @@ async function admitStudentRecordNow(req, rawBody, opts = {}) {
       const rate = await CourseFeeRate.findOne({ $or: [{ code: exactNameRx(code) }, { name: exactNameRx(payload.course) }] });
       if (rate?.courseFee > 0) payload.courseFee = rate.courseFee;
     }
-    if (!staff) { delete payload.courseFee; delete payload.paidAmount; }
+    if (!staff) { delete payload.courseFee; delete payload.paidAmount; delete payload.feeOfferName; delete payload.feeOfferDiscount; delete payload.feeBeforeOffer; }
+    // Instant fee offer: only the current offer, only while it is running, only its fixed amount
+    if (Number(payload.feeOfferDiscount) > 0) {
+      if (!isOfferActive(NEW_YEAR_2027_OFFER)) return __admitResult(400, { error: `The ${NEW_YEAR_2027_OFFER.name} ended on 1 Jan 2027 — it can't be applied to new admissions.` });
+      payload.feeOfferName = NEW_YEAR_2027_OFFER.name;
+      payload.feeOfferDiscount = NEW_YEAR_2027_OFFER.amount;
+      payload.feeBeforeOffer = Math.max(0, Number(payload.feeBeforeOffer) || 0);
+    } else {
+      delete payload.feeOfferName; delete payload.feeOfferDiscount; delete payload.feeBeforeOffer;
+    }
     payload.courseFee = Math.max(0, Number(payload.courseFee) || 0);
     payload.paidAmount = Math.max(0, Number(payload.paidAmount) || 0);
     if (!bulk && payload.courseFee > 0 && payload.paidAmount > payload.courseFee) {
@@ -7705,6 +7715,21 @@ router.put('/students/:id', async (req, res) => {
     }
     // Money only moves through POST /students/:id/payments (receipt ledger);
     // Admin / Leadership may still correct the totals directly.
+    // Instant fee offer: can be newly applied only while it is running; an offer
+    // already on the record stays valid (and can be removed) after it ends.
+    if ('feeOfferDiscount' in payload) {
+      if (Number(payload.feeOfferDiscount) > 0) {
+        const alreadyHad = Number(existing.feeOfferDiscount) > 0;
+        if (!alreadyHad && !isOfferActive(NEW_YEAR_2027_OFFER)) {
+          return res.status(400).json({ error: `The ${NEW_YEAR_2027_OFFER.name} ended on 1 Jan 2027 — it can't be applied now.` });
+        }
+        payload.feeOfferName = alreadyHad ? (existing.feeOfferName || NEW_YEAR_2027_OFFER.name) : NEW_YEAR_2027_OFFER.name;
+        payload.feeOfferDiscount = alreadyHad ? Number(existing.feeOfferDiscount) : NEW_YEAR_2027_OFFER.amount;
+        payload.feeBeforeOffer = Math.max(0, Number(payload.feeBeforeOffer) || 0);
+      } else {
+        payload.feeOfferName = ''; payload.feeOfferDiscount = 0; payload.feeBeforeOffer = 0;
+      }
+    }
     if ('courseFee' in payload) {
       payload.courseFee = Math.max(0, Number(payload.courseFee) || 0);
       const paid = 'paidAmount' in payload ? Number(payload.paidAmount) || 0 : Number(existing.paidAmount) || 0;

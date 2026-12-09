@@ -16,6 +16,8 @@ import {
   generateStudentIdDetails 
 } from '../utils/studentIdGenerator';
 import { getStudents } from '../services/api';
+import NewYearOfferToggle from './NewYearOfferToggle';
+import { NEW_YEAR_2027_OFFER, isOfferActive } from '../constants/feeOffers';
 
 const CURRENT_YEAR = new Date().getFullYear();
 const PASSOUT_YEARS = Array.from({ length: CURRENT_YEAR - 1980 + 1 }, (_, i) => String(CURRENT_YEAR - i));
@@ -179,7 +181,12 @@ function CompleteRegistrationModalContent({
   const separateExamTxn = hasExamFee && !examPaidTogether;
 
   // Auto calculate pending balance and fee status safely from inputs
-  const numTotalFee = Number(totalCourseFee) || 0;
+  // New Year 2027 instant offer (₹2,027 off) — HR ticks it when the student asks;
+  // TOTAL COURSE FEE stays the normal fee, the final fee is that minus the offer.
+  const [newYearOfferApplied, setNewYearOfferApplied] = useState(false);
+  const feeBeforeOffer = Number(totalCourseFee) || 0;
+  const offerOn = newYearOfferApplied && isOfferActive(NEW_YEAR_2027_OFFER) && feeBeforeOffer > 0;
+  const numTotalFee = offerOn ? Math.max(0, feeBeforeOffer - NEW_YEAR_2027_OFFER.amount) : feeBeforeOffer;
   const numPaidNow = Number(amountPaidNow) || 0;
   const pendingBalance = numTotalFee > 0 ? Math.max(0, numTotalFee - numPaidNow) : 0;
   const feeStatus = numTotalFee > 0 && pendingBalance === 0 
@@ -218,6 +225,7 @@ function CompleteRegistrationModalContent({
   }, [isOpen, existingStudents]);
 
   // Sync initialData changes when opening modal
+  useEffect(() => { if (isOpen) setNewYearOfferApplied(false); }, [isOpen]);
   useEffect(() => {
     if (!isOpen || !initialData) return;
     if (initialData.fullName || initialData.name) setFullName(initialData.fullName || initialData.name);
@@ -313,11 +321,14 @@ function CompleteRegistrationModalContent({
       batchTiming,
       batchType,
       batchDate: dateOfJoining,
-      courseFee: Number(totalCourseFee),
+      courseFee: numTotalFee,
+      feeOfferDiscount: offerOn ? NEW_YEAR_2027_OFFER.amount : 0,
+      feeOfferName: offerOn ? NEW_YEAR_2027_OFFER.name : '',
+      feeBeforeOffer: offerOn ? feeBeforeOffer : 0,
       paidAmount: Number(amountPaidNow),
       pendingBalance,
       feeStatus,
-      feeAmount: pendingBalance === 0 ? `₹${Number(totalCourseFee).toLocaleString('en-IN')}` : `₹${Number(amountPaidNow).toLocaleString('en-IN')} / ₹${Number(totalCourseFee).toLocaleString('en-IN')}`,
+      feeAmount: pendingBalance === 0 ? `₹${numTotalFee.toLocaleString('en-IN')}` : `₹${Number(amountPaidNow).toLocaleString('en-IN')} / ₹${numTotalFee.toLocaleString('en-IN')}`,
       paymentPlan,
       nextDueDate,
       examStatus: examBooked,
@@ -895,7 +906,7 @@ function CompleteRegistrationModalContent({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
                 <label className="block text-[10.5px] font-bold font-mono tracking-wider text-slate-500 uppercase mb-1">
-                  TOTAL COURSE FEE
+                  {offerOn ? 'TOTAL COURSE FEE (BEFORE OFFER)' : 'TOTAL COURSE FEE'}
                 </label>
                 <input
                   type="number"
@@ -919,6 +930,12 @@ function CompleteRegistrationModalContent({
                 />
               </div>
             </div>
+
+            <NewYearOfferToggle
+              applied={newYearOfferApplied}
+              onChange={setNewYearOfferApplied}
+              baseFee={feeBeforeOffer}
+            />
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>

@@ -3,6 +3,8 @@ import { X, Save, IndianRupee, BookOpen, Calendar, User, Sparkles, CheckCircle2,
 import { updateStudent } from '../services/api';
 import { COURSE_CATEGORIES } from '../constants/courses';
 import FeeBalancePayment from './FeeBalancePayment';
+import NewYearOfferToggle from './NewYearOfferToggle';
+import { NEW_YEAR_2027_OFFER, isOfferActive } from '../constants/feeOffers';
 
 export default function EditStudentFeeModal(props) {
   if (!props.isOpen || !props.student) return null;
@@ -15,7 +17,12 @@ function EditStudentFeeModalContent({ isOpen, onClose, student, courseRates = []
 
   const [name, setName] = useState(student.name || '');
   const [course, setCourse] = useState(student.course || 'CPC');
-  const [courseFee, setCourseFee] = useState(student.courseFee !== undefined && student.courseFee !== null ? student.courseFee : '');
+  const hadOffer = Number(student.feeOfferDiscount) > 0;
+  const feeInputOf = (st) => (Number(st.feeOfferDiscount) > 0 && Number(st.feeBeforeOffer) > 0
+    ? st.feeBeforeOffer
+    : (st.courseFee !== undefined && st.courseFee !== null ? st.courseFee : ''));
+  const [courseFee, setCourseFee] = useState(feeInputOf(student));
+  const [offerApplied, setOfferApplied] = useState(hadOffer);
   const [examFee, setExamFee] = useState(student.examFee !== undefined && student.examFee !== null ? student.examFee : '');
   const [nextDueDate, setNextDueDate] = useState(student.nextDueDate || '');
   const [paymentPlan, setPaymentPlan] = useState(student.paymentPlan || 'Full Payment');
@@ -36,7 +43,8 @@ function EditStudentFeeModalContent({ isOpen, onClose, student, courseRates = []
     if (student) {
       setName(student.name || '');
       setCourse(student.course || 'CPC');
-      setCourseFee(student.courseFee !== undefined && student.courseFee !== null ? student.courseFee : '');
+      setCourseFee(feeInputOf(student));
+      setOfferApplied(Number(student.feeOfferDiscount) > 0);
       setExamFee(student.examFee !== undefined && student.examFee !== null ? student.examFee : '');
       setNextDueDate(student.nextDueDate || '');
       setPaymentPlan(student.paymentPlan || 'Full Payment');
@@ -74,7 +82,11 @@ function EditStudentFeeModalContent({ isOpen, onClose, student, courseRates = []
   const [livePaid, setLivePaid] = useState(Number(student.paidAmount) || 0);
   useEffect(() => { setLivePaid(Number(student.paidAmount) || 0); }, [student]);
   const paidAmount = livePaid;
-  const courseFeeNum = Number(courseFee) || 0;
+  // Course Fee input = normal fee; with the offer ticked the agreed fee is that minus the offer
+  const offerAmount = hadOffer ? Number(student.feeOfferDiscount) : NEW_YEAR_2027_OFFER.amount;
+  const feeBeforeOfferNum = Number(courseFee) || 0;
+  const offerOn = offerApplied && (hadOffer || isOfferActive(NEW_YEAR_2027_OFFER)) && feeBeforeOfferNum > 0;
+  const courseFeeNum = offerOn ? Math.max(0, feeBeforeOfferNum - offerAmount) : feeBeforeOfferNum;
   const remainingBalance = Math.max(0, courseFeeNum - paidAmount);
   // Balance the server will check a payment against (the saved course fee)
   const savedBalance = Math.max(0, (Number(student.courseFee) || 0) - paidAmount);
@@ -94,6 +106,9 @@ function EditStudentFeeModalContent({ isOpen, onClose, student, courseRates = []
         name: name.trim().toUpperCase(),
         course,
         courseFee: courseFeeNum,
+        feeOfferDiscount: offerOn ? offerAmount : 0,
+        feeOfferName: offerOn ? (student.feeOfferName || NEW_YEAR_2027_OFFER.name) : '',
+        feeBeforeOffer: offerOn ? feeBeforeOfferNum : 0,
         nextDueDate,
         paymentPlan,
         hrName: hrName.trim(),
@@ -239,7 +254,7 @@ function EditStudentFeeModalContent({ isOpen, onClose, student, courseRates = []
           {/* Course Fee */}
           <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-2xl space-y-1">
             <label className="block text-[10.5px] font-mono font-black text-emerald-900 uppercase">
-              Course Fee (₹) *
+              {offerOn ? 'Course Fee before offer (₹) *' : 'Course Fee (₹) *'}
             </label>
             <input
               type="number"
@@ -250,8 +265,15 @@ function EditStudentFeeModalContent({ isOpen, onClose, student, courseRates = []
               placeholder="e.g. 21000"
               className="w-full bg-white border border-emerald-300 focus:border-emerald-600 rounded-xl px-3 py-2 text-emerald-950 font-mono font-black text-xs outline-none shadow-2xs"
             />
-            <p className="text-[10px] text-emerald-700">Agreed course fee — the balance is this minus what is paid.</p>
+            <p className="text-[10px] text-emerald-700">{offerOn ? `Agreed fee after the offer: ₹${courseFeeNum.toLocaleString('en-IN')} — the balance is this minus what is paid.` : 'Agreed course fee — the balance is this minus what is paid.'}</p>
           </div>
+
+          <NewYearOfferToggle
+            applied={offerApplied}
+            onChange={setOfferApplied}
+            baseFee={feeBeforeOfferNum}
+            alreadyApplied={hadOffer}
+          />
 
           {/* Pay the balance fee (records a receipt) */}
           <FeeBalancePayment

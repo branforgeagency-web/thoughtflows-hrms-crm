@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { X, Save, User, Phone, Mail, GraduationCap, Building2, MapPin, Calendar, Clock, BookOpen, AlertCircle, Sparkles, Check, Trash2, Lock } from 'lucide-react';
 import { updateStudent, deleteStudent, correctStudentPaid } from '../services/api';
 import FeeBalancePayment from './FeeBalancePayment';
+import { NEW_YEAR_2027_OFFER, isOfferActive } from '../constants/feeOffers';
 import { COURSE_CATEGORIES } from '../constants/courses';
 import { QUALIFICATION_GROUPS } from '../constants/qualifications';
 import { LEAD_SOURCE_GROUPS } from '../constants/leadSources';
@@ -76,9 +77,19 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
   const [nextDueDate, setNextDueDate] = useState(student.nextDueDate || '');
   // Fees: course fee is editable here; paid / balance follow the receipts
   const savedCourseFee = Number(student.courseFee) || 0;
-  const [courseFee, setCourseFee] = useState(student.courseFee != null ? String(student.courseFee) : '');
+  // New Year 2027 offer (₹2,027 off): applied only when the HR clicks the offer button.
+  // With the offer on, the Course Fee box holds the normal fee and the saved fee is that minus ₹2,027.
+  const hadOffer = Number(student.feeOfferDiscount) > 0 && Number(student.feeBeforeOffer) > 0;
+  const offerRunning = isOfferActive(NEW_YEAR_2027_OFFER);
+  const offerAmount = hadOffer ? Number(student.feeOfferDiscount) : NEW_YEAR_2027_OFFER.amount;
+  const [offerApplied, setOfferApplied] = useState(hadOffer);
+  const [courseFee, setCourseFee] = useState(
+    hadOffer ? String(student.feeBeforeOffer) : (student.courseFee != null ? String(student.courseFee) : '')
+  );
   const [livePaid, setLivePaid] = useState(Number(student.paidAmount) || 0);
-  const courseFeeNum = Number(courseFee) || 0;
+  const feeBeforeOfferNum = Number(courseFee) || 0;
+  const offerOn = offerApplied && (hadOffer || offerRunning) && feeBeforeOfferNum > 0;
+  const courseFeeNum = offerOn ? Math.max(0, feeBeforeOfferNum - offerAmount) : feeBeforeOfferNum;
   // Paid amount correction (saved as a correction receipt with a reason)
   const [paidInput, setPaidInput] = useState(String(Number(student.paidAmount) || 0));
   const [paidReason, setPaidReason] = useState('');
@@ -187,6 +198,12 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
         nextDueDate,
         // Course fee only when changed (the server recomputes balance & fee status)
         ...(courseFee !== '' && courseFeeNum !== savedCourseFee ? { courseFee: courseFeeNum } : {}),
+        // Offer details only when the offer is on, or is being removed
+        ...((offerOn || hadOffer) ? {
+          feeOfferDiscount: offerOn ? offerAmount : 0,
+          feeOfferName: offerOn ? (student.feeOfferName || NEW_YEAR_2027_OFFER.name) : '',
+          feeBeforeOffer: offerOn ? feeBeforeOfferNum : 0
+        } : {}),
         ...(hrOptionList.length && hrName && hrName !== (student.hrName || '') ? { hrName } : {}),
         // Only sent when changed, so an untouched edit never rewrites the admission date
         ...(joinDate !== originalJoinDate ? { admissionDate: joinDate } : {})
@@ -650,7 +667,7 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
             <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-500 border-b border-slate-100 pb-1.5">Fees</h4>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">Course Fee (₹)</label>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">{offerOn ? 'Course Fee before offer (₹)' : 'Course Fee (₹)'}</label>
                 <input
                   type="number"
                   min="0"
@@ -679,6 +696,38 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
                 <div className="text-sm font-black font-mono text-amber-800">₹{Math.max(0, courseFeeNum - shownPaid).toLocaleString('en-IN')}</div>
               </div>
             </div>
+
+            {/* Offer ₹2,027 button — applies only when clicked */}
+            {(offerRunning || hadOffer) && (
+              offerApplied ? (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border-2 border-amber-400 bg-gradient-to-r from-amber-50 to-rose-50 px-3.5 py-2.5">
+                  <div className="text-xs">
+                    <div className="font-black text-amber-900">🎉 Offer ₹{offerAmount.toLocaleString('en-IN')} applied</div>
+                    <div className="text-[11px] text-amber-800 font-medium font-mono">
+                      ₹{feeBeforeOfferNum.toLocaleString('en-IN')} − ₹{offerAmount.toLocaleString('en-IN')} = <strong className="text-emerald-800">₹{courseFeeNum.toLocaleString('en-IN')}</strong> final fee
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setOfferApplied(false)}
+                    className="px-3 py-1.5 rounded-lg text-[11px] font-bold text-rose-700 bg-white hover:bg-rose-50 border border-rose-200 cursor-pointer shrink-0"
+                  >
+                    Remove offer
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setOfferApplied(true)}
+                  disabled={!(offerRunning || hadOffer)}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-black shadow-sm cursor-pointer transition-all active:scale-[0.98]"
+                  title={`${NEW_YEAR_2027_OFFER.name} — valid till 1 Jan 2027`}
+                >
+                  🎉 Offer ₹{offerAmount.toLocaleString('en-IN')}
+                  <span className="font-semibold text-amber-100">· click to apply · till 1 Jan 2027</span>
+                </button>
+              )
+            )}
             {paidChanged && (
               <div className="rounded-xl border border-sky-200 bg-sky-50/60 p-3 space-y-1.5">
                 <label className="block text-[11px] font-bold text-slate-700">Reason for changing the paid amount *</label>

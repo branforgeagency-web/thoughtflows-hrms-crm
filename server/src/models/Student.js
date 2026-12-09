@@ -174,6 +174,11 @@ const studentSchema = new mongoose.Schema({
     type: Number,
     default: 0
   },
+  // Instant fee offer applied by HR (e.g. New Year 2027 — ₹2,027 off).
+  // courseFee is the final fee AFTER the offer; feeBeforeOffer keeps the original.
+  feeOfferName: { type: String, default: '' },
+  feeOfferDiscount: { type: Number, default: 0 },
+  feeBeforeOffer: { type: Number, default: 0 },
   paidAmount: {
     type: Number,
     default: 0
