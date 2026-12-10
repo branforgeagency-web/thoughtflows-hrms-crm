@@ -222,11 +222,16 @@ class MainActivity : AppCompatActivity() {
         s.addView(divider())
         infoLine(s, "Last activity", status)
 
-        if (!hasAccess) {
+        val hasCallLog = CallLogMatcher.hasAccess(this)
+        if (!hasAccess || !hasCallLog) {
             val st = card(body)
             st.addView(sectionTitle("Setup"))
-            step(st, 1, false, "File access", "Lets the app list the call recordings on this phone.", "Allow file access") { requestFileAccess() }
-        } else {
+            step(st, 1, hasAccess, "File access", "Lets the app list the call recordings on this phone.", "Allow file access") { requestFileAccess() }
+            step(st, 2, hasCallLog, "Call log access", "Fills in each student's real number and saved name automatically.", "Allow call log access") {
+                requestPermissions(arrayOf(Manifest.permission.READ_CALL_LOG), 3)
+            }
+        }
+        if (hasAccess) {
             renderRecordings(body, folders.isEmpty(), syncing)
         }
 
@@ -279,6 +284,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val files = RecordingScanner.recent(this, days)
+        val calls = CallLogMatcher.load(this, days)
         val done = Prefs.doneKeys(this)
         val fresh = files.filter { Prefs.keyOf(it) !in done }
         selected.retainAll(fresh.map { it.absolutePath }.toSet())
@@ -314,10 +320,15 @@ class MainActivity : AppCompatActivity() {
                 }
                 rowView.addView(cb)
                 val typed = Prefs.contact(this, f)
-                val shownName = typed?.name?.takeIf { it.isNotBlank() } ?: RecordingScanner.displayName(f)
+                val found = CallLogMatcher.match(f, calls)
+                val shownName = typed?.name?.takeIf { it.isNotBlank() } ?: found?.name?.takeIf { it.isNotBlank() } ?: RecordingScanner.displayName(f)
+                val shownPhone = typed?.phone?.takeIf { it.isNotBlank() } ?: found?.number.orEmpty()
                 val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(6), 0, dp(8), 0) }
                 col.addView(label(shownName, 15f, if (isDone) muted else ink, bold = !isDone).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
-                typed?.phone?.takeIf { it.isNotBlank() }?.let { col.addView(label("📞 $it", 13f, tealDark, bold = true)) }
+                if (shownPhone.isNotBlank()) {
+                    val dir = when { found == null || typed?.phone?.isNotBlank() == true -> "📞"; found.incoming -> "↙"; else -> "↗" }
+                    col.addView(label("$dir $shownPhone", 13f, tealDark, bold = true))
+                }
                 col.addView(label("${fmt.format(Date(f.lastModified()))}  ·  ${sizeText(f.length())}", 12f, muted))
                 rowView.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 // Right side: "Synced" badge (if sent) + Edit
@@ -325,7 +336,7 @@ class MainActivity : AppCompatActivity() {
                 if (isDone) side.addView(pill("Synced", green))
                 side.addView(label("✏️ Edit", 13f, tealDark, bold = true).apply {
                     setPadding(dp(8), dp(6), dp(2), dp(6))
-                    setOnClickListener { editContact(f, isDone) }
+                    setOnClickListener { editContact(f, isDone, found) }
                 })
                 rowView.addView(side)
                 if (!isDone) {
@@ -358,16 +369,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Name / number for one call. Before syncing it goes up with the recording; after, it updates the dashboard. */
-    private fun editContact(f: File, isDone: Boolean) {
+    private fun editContact(f: File, isDone: Boolean, found: CallLogMatcher.Call? = null) {
         val typed = Prefs.contact(this, f)
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
         box.addView(label("Student name", 12f, muted, bold = true).apply { setPadding(0, 0, 0, dp(4)) })
         val name = field(box, "e.g. Priya R", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS).apply {
-            setText(typed?.name?.takeIf { it.isNotBlank() } ?: RecordingScanner.displayName(f).takeUnless { n -> n.any { it.isDigit() } }.orEmpty())
+            setText(typed?.name?.takeIf { it.isNotBlank() } ?: found?.name?.takeIf { it.isNotBlank() }
+                ?: RecordingScanner.displayName(f).takeUnless { n -> n.any { it.isDigit() } }.orEmpty())
         }
         box.addView(label("Phone number", 12f, muted, bold = true).apply { setPadding(0, dp(4), 0, dp(4)) })
         val phone = field(box, "10-digit mobile number", InputType.TYPE_CLASS_PHONE).apply {
-            setText(typed?.phone?.takeIf { it.isNotBlank() } ?: RecordingScanner.displayName(f).filter { it.isDigit() }.takeLast(10).takeIf { it.length == 10 }.orEmpty())
+            setText(typed?.phone?.takeIf { it.isNotBlank() } ?: found?.number
+                ?: RecordingScanner.displayName(f).filter { it.isDigit() }.takeLast(10).takeIf { it.length == 10 }.orEmpty())
         }
         val err = label("", 13f, red).apply { visibility = View.GONE }
         box.addView(err)

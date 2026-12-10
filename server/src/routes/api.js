@@ -1821,7 +1821,7 @@ router.post('/recordings/phone-sync', async (req, res) => {
   try {
     const {
       fileName, audioBase64, durationSeconds, lastModified, leadId: forcedLeadId,
-      storageKey, storageUrl: s3StorageUrl, leadName: typedName, leadPhone: typedPhone
+      storageKey, storageUrl: s3StorageUrl, leadName: typedName, leadPhone: typedPhone, contactSource
     } = req.body || {};
     if (audioBase64) {
       return res.status(400).json({
@@ -1861,7 +1861,9 @@ router.post('/recordings/phone-sync', async (req, res) => {
     if (typedDigits.length >= 10 && typedDigits.length <= 13) parsed.phone = typedDigits.slice(-10);
     const typedLeadName = String(typedName || '').trim().slice(0, 120);
     if (typedLeadName) parsed.name = typedLeadName;
-    const hrTyped = Boolean(typedLeadName || typedDigits);
+    // 'calllog' = the app matched the call in the phone's call log (real number + saved contact name)
+    const fromCallLog = contactSource === 'calllog';
+    const hrTyped = !fromCallLog && Boolean(typedLeadName || typedDigits);
     const recordedAt = parsed.recordedAt || (lastModified ? new Date(Number(lastModified)) : null);
 
     // Match the lead: chosen lead → phone number → exact contact name
@@ -1888,8 +1890,8 @@ router.post('/recordings/phone-sync', async (req, res) => {
 
     const recording = await CallRecording.create({
       leadId: lead?._id,
-      leadName: (typedLeadName || lead?.fullName || parsed.name || 'Unknown caller'),
-      leadNameSource: hrTyped ? 'hr' : '',
+      leadName: (fromCallLog ? (lead?.fullName || typedLeadName) : (typedLeadName || lead?.fullName)) || parsed.name || 'Unknown caller',
+      leadNameSource: hrTyped ? 'hr' : (fromCallLog ? 'phone' : ''),
       leadPhone: lead?.phone || parsed.phone || 'unknown',
       counselorName,
       counselorPhone: req.user?.phone || '',

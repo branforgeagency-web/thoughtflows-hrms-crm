@@ -31,6 +31,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         var sent = 0
         var failed = 0
         var lastError = ""
+        val calls = CallLogMatcher.load(c, 31) // student numbers from the phone's call log
         Prefs.setSyncing(c, true)
         try {
             files.forEachIndexed { i, f ->
@@ -39,9 +40,15 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                     val r = Api.uploadUrl(base, token, f)
                     if (r.optString("status") == "duplicate") { Prefs.markDone(c, Prefs.keyOf(f)); return@forEachIndexed }
                     Api.putFile(r.getString("uploadUrl"), f, mimeOf(f))
+                    // Typed by the HR wins; otherwise the number / contact name from the call log
                     val typed = Prefs.contact(c, f)
-                    val saved = Api.phoneSync(base, token, f, r.getString("storageKey"), r.optString("storageUrl"), durationOf(f),
-                        typed?.name.orEmpty(), typed?.phone.orEmpty())
+                    val found = CallLogMatcher.match(f, calls)
+                    val typedAny = !typed?.name.isNullOrBlank() || !typed?.phone.isNullOrBlank()
+                    val phone = typed?.phone?.takeIf { it.isNotBlank() } ?: found?.number.orEmpty()
+                    val name = typed?.name?.takeIf { it.isNotBlank() } ?: found?.name.orEmpty()
+                    val source = if (typedAny) "hr" else if (found != null) "calllog" else ""
+                    val saved = Api.phoneSync(base, token, f, r.getString("storageKey"), r.optString("storageUrl"),
+                        found?.durationSec?.toInt()?.takeIf { it > 0 } ?: durationOf(f), name, phone, source)
                     saved.optJSONObject("recording")?.optString("_id")?.takeIf { it.isNotBlank() }?.let { Prefs.saveContact(c, f, recId = it) }
                     Prefs.markDone(c, Prefs.keyOf(f))
                     sent++

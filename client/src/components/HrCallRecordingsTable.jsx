@@ -558,6 +558,9 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
                     <td className="py-3.5 px-4">
                       <div className="font-extrabold text-slate-900 flex items-center gap-1.5 flex-wrap">
                         <span>{rec.leadName}</span>
+                        {rec.leadNameSource === 'phone' && (
+                          <span title="Number and name taken from the HR's phone call log" className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 whitespace-nowrap">📱 Call log</span>
+                        )}
                         {rec.leadNameSource === 'hr' && (
                           <span title="Name / number corrected by HR" className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-sky-100 text-sky-700 whitespace-nowrap">✏️ Edited</span>
                         )}
