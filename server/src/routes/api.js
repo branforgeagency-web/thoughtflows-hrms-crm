@@ -2135,6 +2135,7 @@ async function buildBranchEod(headName, branch, date) {
   const fees = all.flatMap((x) => (x.s.fees || []).map((f) => ({ ...f, collectedBy: x.name })));
   const slots = all.flatMap((x) => (x.s.slots || []).map((f) => ({ ...f, by: x.name })));
   const ownN = (fn) => Number(fn(own)) || 0;
+  const n0 = (v) => Math.max(0, Number(v) || 0);
   return {
     kind: 'branch', auto: true, generatedAt: new Date(), branch: short, date,
     // Totals of the branch employees' submitted EOD reports (+ the Branch Head's own calls)
@@ -2144,6 +2145,12 @@ async function buildBranchEod(headName, branch, date) {
       pendingFeeCalls: sum((x) => x.calls?.pendingFeeCalls) + ownN((x) => x.calls?.pendingFeeCalls),
       existingCalls: sum((x) => x.calls?.existingStudentCalls) + ownN((x) => x.calls?.existingStudentCalls),
       enquiries: sum((x) => x.demo?.newEnquiries) + ownN((x) => x.demo?.newEnquiries),
+      // Calls = from call recordings only · enquiries & follow-ups = from the CRM records
+      totalCalls: sum((x) => x.calls?.totalCalls) + ownN((x) => x.calls?.totalCalls),
+      validCalls: sum((x) => x.calls?.validCalls) + ownN((x) => x.calls?.validCalls),
+      otherCalls: sum((x) => n0(x.calls?.totalCalls) - n0(x.calls?.validCalls)) + ownN((x) => n0(x.calls?.totalCalls) - n0(x.calls?.validCalls)),
+      recordingsUploaded: sum((x) => x.calls?.recordingsUploaded) + ownN((x) => x.calls?.recordingsUploaded),
+      followUps: sum((x) => x.demo?.existingEnquiries) + ownN((x) => x.demo?.existingEnquiries),
       leadsOffline: admissions.length - onlineAdmitted, // admitted today, offline
       leadsOnline: onlineAdmitted, // admitted today, online
       leadsTillDate: admittedMonth, // admitted this month so far
@@ -2160,7 +2167,11 @@ async function buildBranchEod(headName, branch, date) {
       onlineDemo: Number(x.s?.demo?.onlineDemoAttended) || 0,
       walkin: Number(x.s?.demo?.offlineDemoAttended) || 0,
       existingWalkin: Number(x.s?.demo?.existingEnquiries) || 0,
-      calls: Number(x.s?.calls?.totalCalls) || 0
+      followUps: Number(x.s?.demo?.existingEnquiries) || 0,
+      calls: Number(x.s?.calls?.totalCalls) || 0,
+      validCalls: Number(x.s?.calls?.validCalls) || 0,
+      otherCalls: Math.max(0, (Number(x.s?.calls?.totalCalls) || 0) - (Number(x.s?.calls?.validCalls) || 0)),
+      recordings: Number(x.s?.calls?.recordingsUploaded) || 0
     })),
     fees,
     feeTotals: { newAmt: fees.reduce((t, f) => t + (Number(f.newAmt) || 0), 0), oldAmt: fees.reduce((t, f) => t + (Number(f.oldAmt) || 0), 0) },

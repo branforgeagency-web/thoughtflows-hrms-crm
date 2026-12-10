@@ -188,10 +188,12 @@ export default function HrEodReportSection({
     if (sheet.kind === 'branch') {
       const p = sheet.production || {};
       return [
-        { label: 'Enquiries', value: p.enquiries || 0, tone: 'indigo' },
-        { label: 'Production calls', value: p.productionCalls || 0, tone: 'violet' },
+        { label: 'Total calls', value: p.totalCalls || 0, tone: 'indigo' },
+        { label: 'Valid calls', value: p.validCalls || 0, tone: 'violet' },
+        { label: 'Other calls', value: p.otherCalls || 0, tone: 'rose' },
+        { label: 'Enquiries', value: p.enquiries || 0, tone: 'sky' },
+        { label: 'Follow-ups', value: p.followUps || 0, tone: 'emerald' },
         { label: 'Students admitted today', value: (p.leadsOffline || 0) + (p.leadsOnline || 0), tone: 'emerald' },
-        { label: 'Students admitted · month', value: p.leadsTillDate || 0, tone: 'sky' },
         { label: 'Fees collected', value: inrFmt((sheet.feeTotals?.newAmt || 0) + (sheet.feeTotals?.oldAmt || 0)), tone: 'amber' },
         { label: 'EODs submitted', value: `${sheet.reportsSubmitted || 0}/${sheet.reportsExpected || 0}`, tone: 'rose' }
       ];
@@ -524,7 +526,7 @@ export default function HrEodReportSection({
           )}
 
           {/* Headline numbers */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
+          <div className={`grid grid-cols-2 sm:grid-cols-3 gap-3 ${sheet?.kind === 'branch' ? 'xl:grid-cols-4' : 'xl:grid-cols-6'}`}>
             {(kpis.length ? kpis : Array.from({ length: 6 }, (_, i) => ({ label: '—', value: '…', tone: 'indigo', key: i }))).map((k, i) => {
               const tone = KPI_TONE[k.tone] || KPI_TONE.indigo;
               return (

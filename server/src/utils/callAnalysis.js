@@ -220,6 +220,12 @@ async function askGemini(buffer, mimeType, category = 'auto') {
   throw lastErr;
 }
 
+// Gemini 3.x "thinks" before answering and bills those hidden tokens as OUTPUT — that was
+// most of the cost per call. 'low' keeps the scoring sensible at a fraction of the price.
+// AI_CALL_THINKING: minimal | low | medium | high | default (= Google's own, most expensive)
+const thinkingLevel = () => String(process.env.AI_CALL_THINKING || 'low').toLowerCase();
+const noThinkingConfig = new Set(); // models that rejected thinkingConfig → sent without it
+
 async function generateOnce(modelName, audioPart, category = 'auto') {
   const vertex = useVertex();
   const url = vertex ? vertexUrl(modelName) : `${API_BASE}/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
@@ -229,10 +235,20 @@ async function generateOnce(modelName, audioPart, category = 'auto') {
     headers: { ...auth, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       contents: [{ role: 'user', parts: [{ text: process.env.AI_CALL_TRANSCRIPT === 'off' ? `${buildPrompt(category)}\n- Leave transcript as an empty string.` : buildPrompt(category) }, audioPart] }],
-      generationConfig: { responseMimeType: 'application/json', responseSchema: buildSchema(category), maxOutputTokens: 8192 }
+      generationConfig: {
+        responseMimeType: 'application/json', responseSchema: buildSchema(category), maxOutputTokens: 8192,
+        ...(thinkingLevel() !== 'default' && !noThinkingConfig.has(modelName) ? { thinkingConfig: { thinkingLevel: thinkingLevel() } } : {})
+      }
     })
   });
   const body = await r.json().catch(() => ({}));
+  if (!r.ok && r.status === 400 && /thinking/i.test(body?.error?.message || '') && !noThinkingConfig.has(modelName)) {
+    console.warn(`[call-ai] ${modelName} rejected thinkingLevel "${thinkingLevel()}" — sending without it`);
+    noThinkingConfig.add(modelName);
+    return generateOnce(modelName, audioPart, category);
+  }
+  const u = body?.usageMetadata;
+  if (u) console.log(`[call-ai] ${modelName} tokens — in ${u.promptTokenCount || 0}, out ${u.candidatesTokenCount || 0}, thinking ${u.thoughtsTokenCount || 0}`);
   if (!r.ok) {
     const e = new Error(body?.error?.message || `Gemini request failed (${r.status})`);
     e.status = r.status;

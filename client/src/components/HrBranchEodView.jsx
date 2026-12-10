@@ -54,11 +54,15 @@ export default function HrBranchEodView({ sheet, hideOtherWork = false }) {
       <div className="grid gap-4 lg:grid-cols-2">
         <Box title={`Production data · ${branch}`}>
           <KV rows={[
+            ['Total calls (call recordings)', n(p.totalCalls), true],
+            ['Valid calls', n(p.validCalls), true],
+            ['Other calls (not connected / repeat / awaiting AI)', n(p.otherCalls)],
+            ['No of enquiries (new)', n(p.enquiries), true],
+            ['No of follow-ups (existing enquiries)', n(p.followUps), true],
             ['Total no of new calls', n(p.newCalls)],
             ['Total production calls', n(p.productionCalls)],
             ['Total pending fee calls', n(p.pendingFeeCalls)],
             ['Total existing calls', n(p.existingCalls)],
-            ['No of enquiries', n(p.enquiries)],
             [`Students admitted today · offline (${branch})`, n(p.leadsOffline), true],
             ['Students admitted today · online', n(p.leadsOnline), true],
             [`Students admitted this month (${branch})`, n(p.leadsTillDate), true],
@@ -73,6 +77,7 @@ export default function HrBranchEodView({ sheet, hideOtherWork = false }) {
             ['Pending fee calls', n(c.pendingFeeCalls)],
             ['Existing student calls', n(c.existingStudentCalls)],
             ['Total unproductive calls', n(c.unproductiveCalls)],
+            ['Valid calls', n(c.validCalls), true],
             ['Total calls', n(c.totalCalls), true]
           ]} />
         </Box>
@@ -85,9 +90,10 @@ export default function HrBranchEodView({ sheet, hideOtherWork = false }) {
       )}
 
       <Box title="Employee data" tone="teal">
+        <p className="px-4 pt-2.5 text-[11px] text-slate-500">Calls, valid calls &amp; other calls = from each employee&apos;s call recordings today. New enquiries &amp; follow-ups = from the CRM records.</p>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[600px]">
-            <thead><tr><Th>Employee</Th><Th>EOD</Th><Th right>New enquiries</Th><Th right>Online demo</Th><Th right>Walk-in</Th><Th right>Existing walk-in</Th><Th right>Calls</Th></tr></thead>
+          <table className="w-full min-w-[860px]">
+            <thead><tr><Th>Employee</Th><Th>EOD</Th><Th right>Calls</Th><Th right>Valid calls</Th><Th right>Other calls</Th><Th right>New enquiries</Th><Th right>Follow-ups</Th><Th right>Online demo</Th><Th right>Offline demo / walk-in</Th></tr></thead>
             <tbody>
               {emp.map((e) => (
                 <tr key={e.name} className={e.submitted === false ? 'text-slate-400' : ''}>
@@ -95,11 +101,12 @@ export default function HrBranchEodView({ sheet, hideOtherWork = false }) {
                   <Td>{e.submitted === false
                     ? <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">Not submitted</span>
                     : <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">Submitted{e.submittedAt ? ` ${new Date(e.submittedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}` : ''}</span>}</Td>
-                  <Td right>{n(e.newLeads)}</Td><Td right>{n(e.onlineDemo)}</Td><Td right>{n(e.walkin)}</Td><Td right>{n(e.existingWalkin)}</Td><Td right>{n(e.calls)}</Td>
+                  <Td right>{n(e.calls)}{n(e.recordings) === 0 ? <span className="ml-1 text-[10px] font-bold text-rose-500" title="No call recordings uploaded today">· no rec.</span> : null}</Td><Td right>{n(e.validCalls)}</Td><Td right>{n(e.otherCalls ?? (n(e.calls) - n(e.validCalls)))}</Td>
+                  <Td right>{n(e.newLeads)}</Td><Td right>{n(e.followUps ?? e.existingWalkin)}</Td><Td right>{n(e.onlineDemo)}</Td><Td right>{n(e.walkin)}</Td>
                 </tr>
               ))}
-              {!emp.length && <Empty cols={7} text="No HR staff found for this branch" />}
-              <tr className="bg-indigo-50/50"><Td bold>Total</Td><Td /><Td right bold>{empTotal('newLeads')}</Td><Td right bold>{empTotal('onlineDemo')}</Td><Td right bold>{empTotal('walkin')}</Td><Td right bold>{empTotal('existingWalkin')}</Td><Td right bold>{empTotal('calls')}</Td></tr>
+              {!emp.length && <Empty cols={9} text="No HR staff found for this branch" />}
+              <tr className="bg-indigo-50/50"><Td bold>Total</Td><Td /><Td right bold>{empTotal('calls')}</Td><Td right bold>{empTotal('validCalls')}</Td><Td right bold>{empTotal('otherCalls')}</Td><Td right bold>{empTotal('newLeads')}</Td><Td right bold>{empTotal('followUps')}</Td><Td right bold>{empTotal('onlineDemo')}</Td><Td right bold>{empTotal('walkin')}</Td></tr>
             </tbody>
           </table>
         </div>
