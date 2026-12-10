@@ -11,8 +11,8 @@ android {
         applicationId = "com.thoughtflows.callsync"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
         // Change here if the API moves (HR can also edit it on the sign-in screen)
         buildConfigField("String", "DEFAULT_API", "\"https://thoughtflows-hrms-crm.onrender.com/api\"")
     }
@@ -20,8 +20,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Signed with the debug key so "Build APK" gives an installable file straight away
-            signingConfig = signingConfigs.getByName("debug")
+            // Signed with ThoughtFlows' own key: Build → Generate Signed App Bundle / APK → APK
         }
     }
     compileOptions {
