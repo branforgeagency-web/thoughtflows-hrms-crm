@@ -18,9 +18,11 @@ import {
   Smartphone,
   UploadCloud,
   Loader2,
-  HardDrive
+  HardDrive,
+  Pencil,
+  X
 } from 'lucide-react';
-import { getRecordings, deleteRecording, onDataUpdate, recordingUrl, downloadRecordingAudio, syncEdesyRecordings, getStudents, getLeads, analyseRecordingAi, reattachRecordingAudio, checkRecordingStorage } from '../services/api';
+import { getRecordings, deleteRecording, onDataUpdate, recordingUrl, downloadRecordingAudio, syncEdesyRecordings, getStudents, getLeads, analyseRecordingAi, reattachRecordingAudio, checkRecordingStorage, updateRecordingContact } from '../services/api';
 import { uploadRecordingFile } from '../services/amplifyStorage';
 import CallAiReportModal, { AiScoreBadge } from './CallAiReportModal';
 import CallQualityReport from './CallQualityReport';
@@ -55,6 +57,35 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
   const isLeaderDesk = aiReportMode === 'team';
   // AI call analysis
   const [aiReportId, setAiReportId] = useState(null);
+  // Edit the student name / phone number on a recording
+  const [editRec, setEditRec] = useState(null);
+  const [editName, setEditName] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [savingContact, setSavingContact] = useState(false);
+  const [editError, setEditError] = useState('');
+  const openEdit = (rec) => {
+    setEditRec(rec);
+    setEditName(rec.leadName && !/unknown/i.test(rec.leadName) ? rec.leadName : '');
+    setEditPhone(/^\d{10,13}$/.test(String(rec.leadPhone || '').replace(/\D/g, '')) ? String(rec.leadPhone).replace(/\D/g, '').slice(-10) : '');
+    setEditError('');
+  };
+  const saveContact = async () => {
+    const digits = editPhone.replace(/\D/g, '');
+    if (!editName.trim() && !digits) { setEditError('Enter the student name or phone number.'); return; }
+    if (digits && digits.length !== 10) { setEditError('Phone number should have 10 digits.'); return; }
+    setSavingContact(true);
+    setEditError('');
+    try {
+      const res = await updateRecordingContact(editRec._id, { leadName: editName.trim(), leadPhone: digits });
+      setRecordings((prev) => prev.map((r) => (r._id === editRec._id ? { ...r, ...res.recording } : r)));
+      showToast(res.lead ? `Saved — linked to lead ${res.lead.fullName || ''}` : 'Saved');
+      setEditRec(null);
+    } catch (err) {
+      setEditError(err?.response?.data?.error || err.message || 'Could not save');
+    } finally {
+      setSavingContact(false);
+    }
+  };
   const [analysingId, setAnalysingId] = useState(null);
   const runAnalysis = async (rec) => {
     setAnalysingId(rec._id);
@@ -527,6 +558,9 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
                     <td className="py-3.5 px-4">
                       <div className="font-extrabold text-slate-900 flex items-center gap-1.5 flex-wrap">
                         <span>{rec.leadName}</span>
+                        {rec.leadNameSource === 'hr' && (
+                          <span title="Name / number corrected by HR" className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-sky-100 text-sky-700 whitespace-nowrap">✏️ Edited</span>
+                        )}
                         {rec.leadNameSource === 'ai' && (
                           <span title="Name / number picked up from the call by AI" className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 whitespace-nowrap">✨ AI detected</span>
                         )}
@@ -675,6 +709,14 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
                           </button>
                         )}
                         <button
+                          type="button"
+                          onClick={() => openEdit(rec)}
+                          className="p-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 transition-all cursor-pointer"
+                          title="Edit student name / phone number"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
                           onClick={() => handleDelete(rec._id, rec.leadName)}
                           className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition-all cursor-pointer"
                           title="Delete Recording"
@@ -709,6 +751,57 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
           onClose={() => setAuditRec(null)}
           onSaved={(audit) => setRecordings((prev) => prev.map((r) => (r._id === auditRec._id ? { ...r, audit } : r)))}
         />
+      )}
+      {editRec && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" onClick={() => !savingContact && setEditRec(null)}>
+          <div className="w-full max-w-md rounded-2xl bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">Edit student details</h3>
+                <p className="text-xs text-slate-500">Correct the name or number on this call recording.</p>
+              </div>
+              <button type="button" onClick={() => setEditRec(null)} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100" title="Close">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-4 px-5 py-4">
+              <label className="block">
+                <span className="mb-1 block text-xs font-bold text-slate-600">Student name</span>
+                <input
+                  type="text"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  placeholder="e.g. Priya R"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm focus:border-teal-500 focus:bg-white focus:outline-none"
+                  autoFocus
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-xs font-bold text-slate-600">Phone number</span>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  value={editPhone}
+                  onChange={(e) => setEditPhone(e.target.value.replace(/[^\d+\s-]/g, ''))}
+                  onKeyDown={(e) => { if (e.key === 'Enter') saveContact(); }}
+                  placeholder="10-digit mobile number"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 font-mono text-sm focus:border-teal-500 focus:bg-white focus:outline-none"
+                />
+                <span className="mt-1 block text-[11px] text-slate-400">If this number belongs to a lead, the recording is linked to that lead.</span>
+              </label>
+              {editError && <div className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">{editError}</div>}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-slate-100 px-5 py-3">
+              <button type="button" onClick={() => setEditRec(null)} disabled={savingContact} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-50">
+                Cancel
+              </button>
+              <button type="button" onClick={saveContact} disabled={savingContact} className="inline-flex items-center gap-1.5 rounded-xl bg-[#0e6977] px-4 py-2 text-sm font-bold text-white hover:bg-[#0b5560] disabled:opacity-60">
+                {savingContact && <Loader2 className="h-4 w-4 animate-spin" />}
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
       )}
       {aiReportId && (
         <CallAiReportModal

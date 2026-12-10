@@ -69,7 +69,8 @@ object Api {
         }
     }
 
-    fun phoneSync(base: String, token: String, f: File, storageKey: String, storageUrl: String, durationSec: Int) = call(
+    fun phoneSync(base: String, token: String, f: File, storageKey: String, storageUrl: String, durationSec: Int,
+                  name: String = "", phone: String = "") = call(
         "POST", "$base/recordings/phone-sync", token,
         JSONObject()
             .put("fileName", f.name)
@@ -77,5 +78,13 @@ object Api {
             .put("storageUrl", storageUrl)
             .put("durationSeconds", durationSec)
             .put("lastModified", f.lastModified())
+            .put("leadName", name)
+            .put("leadPhone", phone)
+    )
+
+    /** Correct the student name / number on a recording already in the dashboard. */
+    fun updateContact(base: String, token: String, recId: String, name: String, phone: String) = call(
+        "PATCH", "$base/recordings/$recId/contact", token,
+        JSONObject().put("leadName", name).put("leadPhone", phone)
     )
 }

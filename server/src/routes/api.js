@@ -1215,6 +1215,48 @@ router.patch('/recordings/:id/category', async (req, res) => {
   }
 });
 
+// HR corrects the student's name / number on a recording (wrong contact name or a
+// number read from the file name). A 10-digit number that matches a lead links it.
+router.patch('/recordings/:id/contact', async (req, res) => {
+  try {
+    if (!isStaffCaller(req)) return res.status(403).json({ error: 'Staff only' });
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Recording not found' });
+    const name = String(req.body?.leadName || '').trim().slice(0, 120);
+    const digits = String(req.body?.leadPhone || '').replace(/\D/g, '');
+    if (!name && !digits) return res.status(400).json({ error: 'Enter the student name or phone number.' });
+    if (digits && (digits.length < 10 || digits.length > 13)) return res.status(400).json({ error: 'Phone number should have 10 digits.' });
+    const phone = digits ? digits.slice(-10) : '';
+    const q = { _id: req.params.id, isDeleted: { $ne: true } };
+    const owner = await recordingOwnerCond(req);
+    if (owner) q.counselorName = owner;
+    const rec = await CallRecording.findOne(q).select('_id leadId leadName leadPhone');
+    if (!rec) return res.status(404).json({ error: 'Recording not found in your team / branch.' });
+
+    const set = { leadNameSource: 'hr' };
+    const unset = {};
+    let lead = null;
+    if (phone) {
+      const rx = digitsLooseRx(phone);
+      lead = await StudentLead.findOne(phoneLookup(StudentLead, phone, { $or: [{ phone: rx }, { whatsappNumber: rx }, { alternatePhone: rx }] }))
+        .sort({ updatedAt: -1 }).select('_id fullName name phone').lean();
+      set.leadPhone = phone;
+      if (lead) set.leadId = lead._id;
+      else if (String(rec.leadPhone || '').replace(/\D/g, '').slice(-10) !== phone) unset.leadId = 1; // old link was for another number
+    }
+    set.leadName = name || lead?.fullName || lead?.name || rec.leadName;
+    const update = { $set: set };
+    if (Object.keys(unset).length) update.$unset = unset;
+    const saved = await CallRecording.findByIdAndUpdate(rec._id, update, { new: true })
+      .select('_id leadId leadName leadPhone leadNameSource').lean();
+    if (lead && String(rec.leadId || '') !== String(lead._id)) {
+      await StudentLead.updateOne({ _id: lead._id }, { $inc: { callCount: 1 } }).catch(() => {});
+    }
+    res.json({ success: true, recording: saved, lead: lead ? { _id: lead._id, fullName: lead.fullName || lead.name, phone: lead.phone } : null });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Full analysis of one call (incl. transcript, which the lists leave out)
 router.get('/recordings/:id/ai', async (req, res) => {
   try {
@@ -1704,15 +1746,17 @@ const parsePhoneRecordingName = (fileName = '') => {
     // 2026-10-13 14-30-20 / 2026_10_13_14_30_20 / 20261013_143020 / 20261013143020
     { rx: /(20\d{2})[-_.]?(\d{2})[-_.]?(\d{2})[\s_T-]*(\d{2})[-_.:]?(\d{2})[-_.:]?(\d{2})/, y4: true },
     // 261013_143020 (Samsung: YYMMDD_HHMMSS)
-    { rx: /(?<!\d)(\d{2})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})(?!\d)/, y4: false }
+    { rx: /(?<!\d)(\d{2})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})(?!\d)/, y4: false },
+    // 261013_1430 / 261013-1430 (YYMMDD_HHMM, no seconds)
+    { rx: /(?<!\d)(\d{2})(\d{2})(\d{2})[_-](\d{2})(\d{2})()(?!\d)/, y4: false }
   ];
   for (const { rx, y4 } of datePatterns) {
     const m = base.match(rx);
     if (m) {
       const year = y4 ? Number(m[1]) : 2000 + Number(m[1]);
       // Phone file names are in India time (IST, UTC+5:30); the server may run in UTC
-      const d = new Date(Date.UTC(year, Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6])) - 330 * 60000);
-      if (!Number.isNaN(d.getTime()) && Number(m[2]) <= 12 && Number(m[3]) <= 31) {
+      const d = new Date(Date.UTC(year, Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6] || 0)) - 330 * 60000);
+      if (!Number.isNaN(d.getTime()) && Number(m[2]) >= 1 && Number(m[2]) <= 12 && Number(m[3]) >= 1 && Number(m[3]) <= 31 && Number(m[4]) <= 23 && Number(m[5]) <= 59) {
         recordedAt = d;
         base = base.replace(m[0], ' ');
         break;
@@ -1725,7 +1769,8 @@ const parsePhoneRecordingName = (fileName = '') => {
   const candidates = runs.flatMap((r) => [r, ...r.split(/[-_]/)]);
   for (const r of candidates) {
     const digits = r.replace(/\D/g, '');
-    if (digits.length >= 10 && digits.length <= 13) { phone = digits.slice(-10); break; }
+    // Must look like an Indian mobile (starts 6-9): dates such as 2612101152 are not numbers
+    if (digits.length >= 10 && digits.length <= 13 && /^[6-9]/.test(digits.slice(-10))) { phone = digits.slice(-10); break; }
   }
   // Contact name (when the phone saved the contact's name instead of a number)
   const name = base
@@ -1776,7 +1821,7 @@ router.post('/recordings/phone-sync', async (req, res) => {
   try {
     const {
       fileName, audioBase64, durationSeconds, lastModified, leadId: forcedLeadId,
-      storageKey, storageUrl: s3StorageUrl
+      storageKey, storageUrl: s3StorageUrl, leadName: typedName, leadPhone: typedPhone
     } = req.body || {};
     if (audioBase64) {
       return res.status(400).json({
@@ -1811,6 +1856,12 @@ router.post('/recordings/phone-sync', async (req, res) => {
     }
 
     const parsed = parsePhoneRecordingName(fileName);
+    // Name / number the HR typed in the Call Sync app win over what the file name says
+    const typedDigits = String(typedPhone || '').replace(/\D/g, '');
+    if (typedDigits.length >= 10 && typedDigits.length <= 13) parsed.phone = typedDigits.slice(-10);
+    const typedLeadName = String(typedName || '').trim().slice(0, 120);
+    if (typedLeadName) parsed.name = typedLeadName;
+    const hrTyped = Boolean(typedLeadName || typedDigits);
     const recordedAt = parsed.recordedAt || (lastModified ? new Date(Number(lastModified)) : null);
 
     // Match the lead: chosen lead → phone number → exact contact name
@@ -1837,7 +1888,8 @@ router.post('/recordings/phone-sync', async (req, res) => {
 
     const recording = await CallRecording.create({
       leadId: lead?._id,
-      leadName: lead?.fullName || parsed.name || 'Unknown caller',
+      leadName: (typedLeadName || lead?.fullName || parsed.name || 'Unknown caller'),
+      leadNameSource: hrTyped ? 'hr' : '',
       leadPhone: lead?.phone || parsed.phone || 'unknown',
       counselorName,
       counselorPhone: req.user?.phone || '',

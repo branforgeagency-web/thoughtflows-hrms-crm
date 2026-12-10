@@ -1,6 +1,7 @@
 package com.thoughtflows.callsync
 
 import android.content.Context
+import org.json.JSONObject
 import java.io.File
 
 /** Small key-value store for the sign-in and sync status, plus the list of files already sent. */
@@ -42,6 +43,25 @@ object Prefs {
 
     fun totalSent(c: Context) = sp(c).getInt("sent", 0)
     fun addSent(c: Context, n: Int) = sp(c).edit().putInt("sent", totalSent(c) + n).apply()
+
+    // ---- name / number the HR typed for a call (+ its dashboard id once synced) ----
+    data class Contact(val name: String, val phone: String, val recId: String)
+    private fun contactsFile(c: Context) = File(c.filesDir, "contacts.json")
+    private fun contactsJson(c: Context): JSONObject =
+        try { JSONObject(contactsFile(c).readText()) } catch (_: Exception) { JSONObject() }
+    fun contact(c: Context, f: File): Contact? = contactsJson(c).optJSONObject(keyOf(f))?.let {
+        Contact(it.optString("name"), it.optString("phone"), it.optString("recId"))
+    }
+    @Synchronized
+    fun saveContact(c: Context, f: File, name: String? = null, phone: String? = null, recId: String? = null) {
+        val all = contactsJson(c)
+        val o = all.optJSONObject(keyOf(f)) ?: JSONObject()
+        if (name != null) o.put("name", name.trim())
+        if (phone != null) o.put("phone", phone.filter { it.isDigit() })
+        if (recId != null) o.put("recId", recId)
+        all.put(keyOf(f), o)
+        contactsFile(c).writeText(all.toString())
+    }
 
     // ---- files already uploaded (one "name|size" per line) ----
     private fun doneFile(c: Context) = File(c.filesDir, "done.txt")

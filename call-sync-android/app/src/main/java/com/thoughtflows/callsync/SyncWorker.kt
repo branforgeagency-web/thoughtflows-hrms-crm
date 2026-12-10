@@ -39,7 +39,10 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                     val r = Api.uploadUrl(base, token, f)
                     if (r.optString("status") == "duplicate") { Prefs.markDone(c, Prefs.keyOf(f)); return@forEachIndexed }
                     Api.putFile(r.getString("uploadUrl"), f, mimeOf(f))
-                    Api.phoneSync(base, token, f, r.getString("storageKey"), r.optString("storageUrl"), durationOf(f))
+                    val typed = Prefs.contact(c, f)
+                    val saved = Api.phoneSync(base, token, f, r.getString("storageKey"), r.optString("storageUrl"), durationOf(f),
+                        typed?.name.orEmpty(), typed?.phone.orEmpty())
+                    saved.optJSONObject("recording")?.optString("_id")?.takeIf { it.isNotBlank() }?.let { Prefs.saveContact(c, f, recId = it) }
                     Prefs.markDone(c, Prefs.keyOf(f))
                     sent++
                 } catch (e: AuthError) {

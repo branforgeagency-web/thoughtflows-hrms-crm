@@ -1024,6 +1024,13 @@ export const setRecordingCategory = async (id, callCategory, reanalyse = true) =
   return res.data;
 };
 
+// Correct the student name / phone number on a recording (links the lead when the number matches)
+export const updateRecordingContact = async (id, { leadName, leadPhone }) => {
+  const res = await api.patch(`/recordings/${id}/contact`, { leadName, leadPhone });
+  notifyDataUpdate('recordings');
+  return res.data;
+};
+
 export const getRecordingAi = async (id) => {
   const res = await api.get(`/recordings/${id}/ai`);
   return res.data;

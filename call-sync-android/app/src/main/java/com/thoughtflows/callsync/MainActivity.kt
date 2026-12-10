@@ -18,12 +18,14 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.work.WorkManager
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -311,11 +313,22 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 rowView.addView(cb)
+                val typed = Prefs.contact(this, f)
+                val shownName = typed?.name?.takeIf { it.isNotBlank() } ?: RecordingScanner.displayName(f)
                 val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(6), 0, dp(8), 0) }
-                col.addView(label(RecordingScanner.displayName(f), 15f, if (isDone) muted else ink, bold = !isDone).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                col.addView(label(shownName, 15f, if (isDone) muted else ink, bold = !isDone).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                typed?.phone?.takeIf { it.isNotBlank() }?.let { col.addView(label("📞 $it", 13f, tealDark, bold = true)) }
                 col.addView(label("${fmt.format(Date(f.lastModified()))}  ·  ${sizeText(f.length())}", 12f, muted))
                 rowView.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                if (isDone) rowView.addView(pill("Synced", green)) else {
+                // Right side: "Synced" badge (if sent) + Edit
+                val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
+                if (isDone) side.addView(pill("Synced", green))
+                side.addView(label("✏️ Edit", 13f, tealDark, bold = true).apply {
+                    setPadding(dp(8), dp(6), dp(2), dp(6))
+                    setOnClickListener { editContact(f, isDone) }
+                })
+                rowView.addView(side)
+                if (!isDone) {
                     checks.add(f.absolutePath to cb)
                     rowView.setOnClickListener { if (cb.isEnabled) cb.isChecked = !cb.isChecked }
                 }
@@ -342,6 +355,54 @@ class MainActivity : AppCompatActivity() {
             render()
         }
         updateSyncButton(syncing)
+    }
+
+    /** Name / number for one call. Before syncing it goes up with the recording; after, it updates the dashboard. */
+    private fun editContact(f: File, isDone: Boolean) {
+        val typed = Prefs.contact(this, f)
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+        box.addView(label("Student name", 12f, muted, bold = true).apply { setPadding(0, 0, 0, dp(4)) })
+        val name = field(box, "e.g. Priya R", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS).apply {
+            setText(typed?.name?.takeIf { it.isNotBlank() } ?: RecordingScanner.displayName(f).takeUnless { n -> n.any { it.isDigit() } }.orEmpty())
+        }
+        box.addView(label("Phone number", 12f, muted, bold = true).apply { setPadding(0, dp(4), 0, dp(4)) })
+        val phone = field(box, "10-digit mobile number", InputType.TYPE_CLASS_PHONE).apply {
+            setText(typed?.phone?.takeIf { it.isNotBlank() } ?: RecordingScanner.displayName(f).filter { it.isDigit() }.takeLast(10).takeIf { it.length == 10 }.orEmpty())
+        }
+        val err = label("", 13f, red).apply { visibility = View.GONE }
+        box.addView(err)
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("Student details")
+            .setView(box)
+            .setPositiveButton("Save", null)
+            .setNegativeButton("Cancel", null)
+            .create()
+        dlg.setOnShowListener {
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(tealDark)
+            dlg.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(muted)
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val n = name.text.toString().trim()
+                val digits = phone.text.toString().filter { it.isDigit() }.let { if (it.length > 10) it.takeLast(10) else it }
+                if (n.isBlank() && digits.isBlank()) { err.text = "Enter the name or the phone number."; err.visibility = View.VISIBLE; return@setOnClickListener }
+                if (digits.isNotBlank() && digits.length != 10) { err.text = "Phone number should have 10 digits."; err.visibility = View.VISIBLE; return@setOnClickListener }
+                Prefs.saveContact(this, f, name = n, phone = digits)
+                val recId = Prefs.contact(this, f)?.recId.orEmpty()
+                dlg.dismiss()
+                render()
+                when {
+                    !isDone -> Toast.makeText(this, "Saved — it goes with the recording when you sync", Toast.LENGTH_SHORT).show()
+                    recId.isBlank() -> Toast.makeText(this, "Saved on this phone. This call was synced earlier — edit it in the dashboard too.", Toast.LENGTH_LONG).show()
+                    else -> thread {
+                        val msg = try {
+                            val r = Api.updateContact(Prefs.apiBase(this), Prefs.token(this) ?: "", recId, n, digits)
+                            r.optJSONObject("lead")?.optString("fullName")?.takeIf { it.isNotBlank() }?.let { "Updated in dashboard — linked to lead $it" } ?: "Updated in dashboard"
+                        } catch (e: Exception) { "Saved on phone, but the dashboard update failed: ${e.message}" }
+                        runOnUiThread { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+                    }
+                }
+            }
+        }
+        dlg.show()
     }
 
     private fun updateSyncButton(syncing: Boolean = Prefs.syncing(this)) {

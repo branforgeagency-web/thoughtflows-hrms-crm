@@ -62,7 +62,7 @@ export function signDeviceToken(user) {
   const { iat, exp, typ, ...claims } = user || {};
   return jwt.sign({ ...claims, typ: 'device' }, secret(), { expiresIn: DEVICE_TOKEN_TTL });
 }
-const DEVICE_ROUTES = [['POST', /^\/recordings\/phone-sync(\/upload-url)?$/], ['GET', /^\/auth\/device-check$/]];
+const DEVICE_ROUTES = [['POST', /^\/recordings\/phone-sync(\/upload-url)?$/], ['PATCH', /^\/recordings\/[^/]+\/contact$/], ['GET', /^\/auth\/device-check$/]];
 const MATERIAL_HTML5_ROUTE = /^\/training\/materials\/([^/]+)\/html5\/([^/]+)\/.+$/;
 
 const FILE_ROUTES = [/^\/recordings\/[^/]+\/audio$/, /^\/training\/materials\/[^/]+\/file$/, /^\/student-portal\/submissions\/[^/]+\/file$/, /^\/student-portal\/[^/]+\/documents\/[^/]+\/file$/];
