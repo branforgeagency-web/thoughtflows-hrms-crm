@@ -47,7 +47,7 @@ import LmsProgress from '../models/LmsProgress.js';
 import CallLog from '../models/CallLog.js';
 import SalaryStructure from '../models/SalaryStructure.js';
 import { MANDATORY_MODULES, MODULE_ITEMS, PASS_MARK, COURSE_PASS_MARK, QUESTION_BANK, courseQuestions, courseModuleFor } from '../constants/hrLms.js';
-import { requireAuth, normalizeDept, signToken, signFileToken, signMaterialViewToken, checkPassword, hashPassword, hashIfPlain } from '../middleware/auth.js';
+import { requireAuth, normalizeDept, signToken, signFileToken, signDeviceToken, signMaterialViewToken, checkPassword, hashPassword, hashIfPlain } from '../middleware/auth.js';
 import { queueHtml5Conversion, resumeHtml5Queue, isAsposeConfigured, isPresentationMaterial, contentTypeFor, html5QueueLength } from '../utils/materialHtml5.js';
 import LiveClassSession from '../models/LiveClassSession.js';
 import StudentClassNote from '../models/StudentClassNote.js';
@@ -1738,6 +1738,39 @@ const parsePhoneRecordingName = (fileName = '') => {
 };
 
 const digitsLooseRx = (digits) => new RegExp(digits.split('').join('\\D*') + '$');
+
+// ---- "ThoughtFlows Call Sync" Android app -------------------------------------
+// The app signs in with the HR's normal login once, swaps that session for a
+// recordings-only device token, then uploads new call recordings in the background:
+// upload-url → PUT the file straight to S3 → POST /recordings/phone-sync (same as the
+// dashboard's "Sync from phone", so lead matching and duplicate skipping are shared).
+router.post('/auth/device-token', async (req, res) => {
+  if (req.user?.typ) return res.status(400).json({ error: 'Sign in with your email and password first.' });
+  res.json({ token: signDeviceToken(req.user), name: req.user?.name || '', email: req.user?.email || '' });
+});
+router.get('/auth/device-check', (req, res) => {
+  res.json({ ok: true, name: req.user?.name || '', email: req.user?.email || '' });
+});
+router.post('/recordings/phone-sync/upload-url', async (req, res) => {
+  try {
+    const fileName = String(req.body?.fileName || '');
+    const fileSize = Number(req.body?.fileSize) || 0;
+    const ext = path.extname(fileName).slice(1).toLowerCase();
+    if (!AUDIO_EXTS_SYNC.includes(ext)) return res.status(400).json({ error: `Not an audio file (.${ext || '?'})` });
+    if (fileSize > 200 * 1024 * 1024) return res.status(413).json({ error: 'Recording is larger than 200 MB' });
+    if (!isS3Configured()) return res.status(503).json({ error: 'File storage is not configured on the server (AWS keys missing).' });
+    // Already synced by this HR → tell the app to skip the upload entirely
+    const dup = await CallRecording.findOne({ originalFileName: fileName, counselorName: req.user?.name || '', isDeleted: { $ne: true }, storageMissing: { $ne: true } }).select('_id').lean();
+    if (dup) return res.json({ status: 'duplicate' });
+    const safeName = fileName.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-120) || `call.${ext}`;
+    const storageKey = `recordings/phone-sync/${Date.now()}-${crypto.randomBytes(3).toString('hex')}-${safeName}`;
+    const uploadUrl = presignPutUrl({ key: storageKey, expiresIn: 1800 });
+    if (!uploadUrl) return res.status(503).json({ error: 'File storage is not configured on the server (AWS keys missing).' });
+    res.json({ status: 'upload', uploadUrl, storageKey, storageUrl: signedUrlForStoredFile({ storageKey, expiresIn: 7 * 24 * 3600 }) || storageKey });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
 
 router.post('/recordings/phone-sync', async (req, res) => {
   try {

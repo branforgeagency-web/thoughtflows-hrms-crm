@@ -54,6 +54,15 @@ export function signMaterialViewToken(user, materialId) {
   const { iat, exp, typ, ...claims } = user || {};
   return jwt.sign({ ...claims, typ: 'mview', mid: String(materialId) }, secret(), { expiresIn: MATERIAL_VIEW_TTL });
 }
+// Long-lived token for the "ThoughtFlows Call Sync" Android app. It can ONLY upload
+// call recordings (DEVICE_ROUTES) — nothing else in the dashboard accepts it — so the
+// phone stays signed in for months without holding a full session.
+const DEVICE_TOKEN_TTL = process.env.DEVICE_TOKEN_EXPIRES_IN || '180d';
+export function signDeviceToken(user) {
+  const { iat, exp, typ, ...claims } = user || {};
+  return jwt.sign({ ...claims, typ: 'device' }, secret(), { expiresIn: DEVICE_TOKEN_TTL });
+}
+const DEVICE_ROUTES = [['POST', /^\/recordings\/phone-sync(\/upload-url)?$/], ['GET', /^\/auth\/device-check$/]];
 const MATERIAL_HTML5_ROUTE = /^\/training\/materials\/([^/]+)\/html5\/([^/]+)\/.+$/;
 
 const FILE_ROUTES = [/^\/recordings\/[^/]+\/audio$/, /^\/training\/materials\/[^/]+\/file$/, /^\/student-portal\/submissions\/[^/]+\/file$/, /^\/student-portal\/[^/]+\/documents\/[^/]+\/file$/];
@@ -142,6 +151,7 @@ const STAFF_RULES = [
   ['*', /^\/calls\/(dial|log|[^/]+\/hangup)$/, ['hr', 'admin', 'leadership']],
   ['POST', /^\/recordings$/, ['hr']],
   ['POST', /^\/recordings\/phone-sync$/, ['hr']],
+  ['POST', /^\/recordings\/phone-sync\/upload-url$/, ['hr']],
   ['DELETE', /^\/recordings\/[^/]+$/, ['hr']],
   ['POST', /^\/hr\/targets$/, ['hr']],
   ['PUT', /^\/hr\/targets\/[^/]+$/, ['hr']],
@@ -351,7 +361,7 @@ export async function requireAuth(req, res, next) {
     if (header.startsWith('Bearer ')) {
       try {
         const user = jwt.verify(header.slice(7), secret());
-        if (user.typ !== 'file') req.user = user;
+        if (user.typ !== 'file' && user.typ !== 'device') req.user = user;
       } catch (_) {}
     }
     return next();
@@ -382,6 +392,9 @@ export async function requireAuth(req, res, next) {
     return res.status(401).json({ error: fromHeader ? 'Your session has expired. Please log in again.' : 'This link has expired. Open it again from the dashboard.', code: fromHeader ? 'AUTH_EXPIRED' : 'LINK_EXPIRED' });
   }
   if (fromHeader && user.typ === 'file') return res.status(401).json({ error: 'Invalid session token.', code: 'AUTH_REQUIRED' });
+  if (user.typ === 'device' && !matches(DEVICE_ROUTES, req.method, req.path)) {
+    return res.status(401).json({ error: 'This token only works in the Call Sync phone app.', code: 'AUTH_REQUIRED' });
+  }
   if (!fromHeader && (user.typ !== 'file' || req.method !== 'GET' || !FILE_ROUTES.some((rx) => rx.test(req.path)))) {
     return res.status(401).json({ error: 'This link is not valid. Open it again from the dashboard.', code: 'LINK_INVALID' });
   }
