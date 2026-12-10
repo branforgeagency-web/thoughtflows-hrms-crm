@@ -35,6 +35,27 @@ object RecordingScanner {
         return list.filter { it.isDirectory }.distinctBy { it.canonicalPath }
     }
 
+    /** Every call recording from the last [days] days, newest first — the list the HR picks from. */
+    fun recent(c: Context, days: Int): List<File> {
+        val from = System.currentTimeMillis() - days * 24L * 3600 * 1000
+        return folders(c).flatMap { dir -> dir.walkTopDown().maxDepth(3).filter { it.isFile }.toList() }
+            .filter { it.extension.lowercase() in AUDIO_EXTS && it.length() > 0 && it.lastModified() >= from }
+            .distinctBy { it.canonicalPath }
+            .sortedByDescending { it.lastModified() }
+            .take(300)
+    }
+
+    /** Readable name from the phone's file name: "Call recording Priya_251210_103000.m4a" → "Priya". */
+    fun displayName(f: File): String {
+        var n = f.nameWithoutExtension
+            .replace(Regex("(?i)^(call ?recording|call ?record|rec)[ _-]+"), "")
+            .replace(Regex("[_ -]*\\d{6,8}[_ -]?\\d{4,6}$"), "")   // trailing date_time
+            .replace(Regex("[_ -]*\\d{12,14}$"), "")                 // trailing 20251210103000
+            .replace('_', ' ').trim()
+        if (n.isBlank()) n = f.nameWithoutExtension
+        return n
+    }
+
     /** Recordings not yet uploaded, oldest first. Files changed in the last minute are skipped (call may still be on). */
     fun pending(c: Context): List<File> {
         val since = Prefs.since(c)

@@ -1,9 +1,11 @@
 # TF Call Sync — Android app
 
-HRs install this once. After they sign in with their dashboard login, every call
-their phone records is uploaded to **Call Recordings** in the dashboard every
-~15 minutes. The upload works exactly like "Sync from phone", so lead matching,
-duplicate skipping and AI analysis all happen as before. No more WhatsApp step.
+HRs install this once and sign in with their dashboard login. The app lists the
+phone's recent call recordings (newest first). The HR ticks the calls they want and
+taps **Sync selected**; those go to **Call Recordings** in the dashboard. Nothing is
+uploaded unless the HR picks it. The upload works exactly like "Sync from phone", so
+lead matching, duplicate skipping and AI analysis all happen as before. No more
+WhatsApp step.
 
 ## Build the APK (once, about 10 minutes)
 1. Install **Android Studio** (free): https://developer.android.com/studio
@@ -21,22 +23,19 @@ duplicate skipping and AI analysis all happen as before. No more WhatsApp step.
 2. Open the APK → allow "Install unknown apps" when asked → Install.
 3. Open **TF Call Sync** → sign in with the dashboard email and password.
 4. Tap **Allow file access** → turn on the switch.
-5. Tap **Allow background sync** → Allow.
-6. Xiaomi / Vivo / OPPO / Realme only: Settings → Apps → TF Call Sync → Battery →
-   **No restrictions**, and turn on **Autostart**. Otherwise these phones stop background apps.
-7. Make one test call, wait 1–2 minutes after hanging up, open the app, tap **Sync now**.
+5. Make one test call, open the app, tick it under **Recent calls**, tap **Sync selected**.
 
-On the first sign-in, recordings from the **last 3 days** are uploaded. Older ones are left alone.
+The list shows the last 7 days ("Show older calls" goes back 30). Calls already sent
+show a green **Synced** badge.
 
 ## Limits
 - **Phones using the Google "Phone" dialer** (Pixel, Motorola, Nokia, and some Realme/OPPO/OnePlus
   models where Google Phone is the default) keep recordings inside the dialer where no other app
   can read them. Those HRs keep using "Sync from phone" in the dashboard, or switch to the brand's
   own dialer if the phone has one.
-- **iPhone**: iOS does not let any app read call recordings. iOS saves them in the Notes app.
-  iPhone HRs open the recording in Notes → Share → **Save to Files**, then open the dashboard
-  in Safari on the same phone → Call Recordings → **Sync from phone** and pick them from Files.
-  No WhatsApp step needed.
+- **iPhone**: iOS does not let any app read call recordings. iPhone HRs open the dashboard
+  in Safari on the phone → Call Recordings → **Sync from phone** and pick the files directly
+  (no WhatsApp needed).
 - **WhatsApp calls** are not recorded by the phone's dialer, so they are not covered.
 
 ## Server

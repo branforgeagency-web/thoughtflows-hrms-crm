@@ -1,0 +1,7 @@
+<resources>
+    <color name="tf_navy">#2A4058</color>
+    <color name="tf_navy_dark">#1B2A3D</color>
+    <color name="tf_teal">#30B4B8</color>
+    <color name="tf_teal_dark">#20888F</color>
+    <color name="tf_white">#FFFFFF</color>
+</resources>

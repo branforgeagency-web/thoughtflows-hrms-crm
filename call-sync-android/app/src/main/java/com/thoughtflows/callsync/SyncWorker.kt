@@ -25,44 +25,44 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val c = applicationContext
         val token = Prefs.token(c) ?: return@withContext Result.success()
-        if (!hasFileAccess(c)) {
-            Prefs.setStatus(c, "Needs file access — open the app and tap \"Allow file access\"")
-            return@withContext Result.success()
-        }
+        val files = (inputData.getStringArray(KEY_PATHS) ?: emptyArray()).map { File(it) }.filter { it.isFile }
+        if (files.isEmpty()) return@withContext Result.success()
         val base = Prefs.apiBase(c)
-        val files = RecordingScanner.pending(c).take(40) // a few at a time; the rest next run
         var sent = 0
         var failed = 0
         var lastError = ""
-        for (f in files) {
-            try {
-                val r = Api.uploadUrl(base, token, f)
-                if (r.optString("status") == "duplicate") { Prefs.markDone(c, Prefs.keyOf(f)); continue }
-                Api.putFile(r.getString("uploadUrl"), f, mimeOf(f))
-                Api.phoneSync(base, token, f, r.getString("storageKey"), r.optString("storageUrl"), durationOf(f))
-                Prefs.markDone(c, Prefs.keyOf(f))
-                sent++
-            } catch (e: AuthError) {
-                Prefs.signOut(c)
-                Prefs.setStatus(c, "Signed out — open the app and sign in again")
-                notifySignedOut(c)
-                return@withContext Result.success()
-            } catch (e: HttpError) {
-                // 400 = the server will never accept this file (not audio etc.) → don't retry it
-                if (e.code == 400 || e.code == 413) Prefs.markDone(c, Prefs.keyOf(f)) else failed++
-                lastError = e.message ?: ""
-            } catch (e: Exception) {
-                failed++
-                lastError = e.message ?: e.javaClass.simpleName
+        Prefs.setSyncing(c, true)
+        try {
+            files.forEachIndexed { i, f ->
+                Prefs.setStatus(c, "Syncing ${i + 1} of ${files.size}…")
+                try {
+                    val r = Api.uploadUrl(base, token, f)
+                    if (r.optString("status") == "duplicate") { Prefs.markDone(c, Prefs.keyOf(f)); return@forEachIndexed }
+                    Api.putFile(r.getString("uploadUrl"), f, mimeOf(f))
+                    Api.phoneSync(base, token, f, r.getString("storageKey"), r.optString("storageUrl"), durationOf(f))
+                    Prefs.markDone(c, Prefs.keyOf(f))
+                    sent++
+                } catch (e: AuthError) {
+                    Prefs.signOut(c)
+                    Prefs.setStatus(c, "Signed out — sign in again")
+                    notifySignedOut(c)
+                    return@withContext Result.success()
+                } catch (e: HttpError) {
+                    failed++
+                    lastError = e.message ?: ""
+                } catch (e: Exception) {
+                    failed++
+                    lastError = e.message ?: e.javaClass.simpleName
+                }
             }
+        } finally {
+            Prefs.setSyncing(c, false)
         }
         if (sent > 0) Prefs.addSent(c, sent)
         val time = SimpleDateFormat("d MMM, h:mm a", Locale.ENGLISH).format(Date())
-        val left = RecordingScanner.pending(c).size
         Prefs.setStatus(c, buildString {
-            append("Last sync $time — sent $sent")
-            if (failed > 0) append(", $failed failed (will retry): $lastError")
-            if (left > 0) append(", $left waiting")
+            append("$time — synced $sent of ${files.size}")
+            if (failed > 0) append(". $failed failed: $lastError")
         })
         Result.success()
     }
@@ -75,18 +75,19 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             .setRequiredNetworkType(if (Prefs.wifiOnly(c)) NetworkType.UNMETERED else NetworkType.CONNECTED)
             .build()
 
-        fun schedule(c: Context) {
-            val req = PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES)
+        private const val KEY_PATHS = "paths"
+
+        /** Upload the recordings the HR ticked. Runs on even if the app is closed. */
+        fun syncFiles(c: Context, paths: List<String>) {
+            val req = OneTimeWorkRequestBuilder<SyncWorker>()
                 .setConstraints(constraints(c))
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
+                .setInputData(workDataOf(KEY_PATHS to paths.toTypedArray()))
                 .build()
-            WorkManager.getInstance(c).enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, req)
+            WorkManager.getInstance(c).enqueueUniqueWork(NOW, ExistingWorkPolicy.APPEND_OR_REPLACE, req)
         }
 
-        fun syncNow(c: Context) {
-            val req = OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(constraints(c)).build()
-            WorkManager.getInstance(c).enqueueUniqueWork(NOW, ExistingWorkPolicy.REPLACE, req)
-        }
+        /** Older builds uploaded everything every 15 min — switch that off. */
+        fun stopAuto(c: Context) = WorkManager.getInstance(c).cancelUniqueWork(PERIODIC)
 
         fun cancel(c: Context) = WorkManager.getInstance(c).cancelAllWork()
 

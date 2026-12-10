@@ -34,8 +34,11 @@ object Prefs {
     fun extraFolder(c: Context) = sp(c).getString("extraFolder", "") ?: ""
     fun setExtraFolder(c: Context, v: String) = sp(c).edit().putString("extraFolder", v.trim().trim('/')).apply()
 
-    fun status(c: Context) = sp(c).getString("status", "Not synced yet") ?: ""
+    fun status(c: Context) = sp(c).getString("status", "Nothing synced yet") ?: ""
     fun setStatus(c: Context, v: String) = sp(c).edit().putString("status", v).apply()
+
+    fun syncing(c: Context) = sp(c).getBoolean("syncing", false)
+    fun setSyncing(c: Context, v: Boolean) = sp(c).edit().putBoolean("syncing", v).apply()
 
     fun totalSent(c: Context) = sp(c).getInt("sent", 0)
     fun addSent(c: Context, n: Int) = sp(c).edit().putInt("sent", totalSent(c) + n).apply()
