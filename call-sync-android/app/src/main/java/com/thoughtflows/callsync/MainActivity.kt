@@ -207,10 +207,16 @@ class MainActivity : AppCompatActivity() {
             else -> "Ready" to green
         }
         s.addView(pill(pillText, pillColor))
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM; setPadding(0, dp(14), 0, 0) }
-        row.addView(label("${Prefs.totalSent(this)}", 40f, navy, bold = true))
-        row.addView(label("  recordings synced\n  from this phone", 13f, muted).apply { setPadding(0, 0, 0, dp(8)) })
-        s.addView(row)
+        // Big count on its own line, caption under it (side by side clipped the number)
+        s.addView(TextView(this).apply {
+            text = "${Prefs.totalSent(this@MainActivity)}"
+            textSize = 40f
+            setTextColor(navy)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            includeFontPadding = true
+            setPadding(0, dp(12), 0, 0)
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        s.addView(label("recordings synced from this phone", 13f, muted))
         s.addView(divider())
         infoLine(s, "Last activity", status)
 
