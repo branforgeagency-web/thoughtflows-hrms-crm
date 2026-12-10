@@ -3378,6 +3378,222 @@ router.delete('/branches/:id', async (req, res) => {
 // ==========================================
 const OPEN_ESCALATION = { status: { $nin: ['resolved', 'closed'] } };
 
+// ---- Founders Hub (Leadership Hub) ------------------------------------------
+// One business view built only from live data of the department dashboards:
+// HR (enquiries, demos, calls, admissions), Admin (fees collected / due),
+// Training (batches, trainers, attendance, syllabus), CCCP (placements, colleges,
+// companies), Marketing (campaign spend, lead sources) and the Student portal.
+// Founders / Admin / Leadership only.
+const isFounderViewer = (u = {}) => /\badmin\b|director|founder|\bceo\b|owner/i.test(String(u.role || ''))
+  || (['admin', 'leadership'].includes(String(u.department || '').toLowerCase()) && !/branch|business\s*lead/i.test(String(u.role || '')));
+router.get('/leadership/founders', async (req, res) => {
+  try {
+    if (!isFounderViewer(req.user)) return res.status(403).json({ error: 'Founders Hub is for Founders, Admin and Leadership only.' });
+    const cached = getHrCache('founders-hub');
+    if (cached) return res.json(cached);
+
+    // IST month keys: last 6 months, oldest first
+    const istNow = new Date(Date.now() + 330 * 60000);
+    const months = [];
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth() - i, 1));
+      months.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`);
+    }
+    const thisM = months[5];
+    const prevM = months[4];
+    const monthStartUtc = (key) => { const [y, m] = key.split('-').map(Number); return new Date(Date.UTC(y, m - 1, 1) - 330 * 60000); };
+    const sixStart = monthStartUtc(months[0]);
+    const thisStart = monthStartUtc(thisM);
+    const today = todayStr();
+    const keyOf = (v) => {
+      if (!v) return '';
+      if (typeof v === 'string' && /^\d{4}-\d{2}(-\d{2})?$/.test(v)) return v.slice(0, 7);
+      const d = new Date(v);
+      return Number.isNaN(d.getTime()) ? '' : new Date(d.getTime() + 330 * 60000).toISOString().slice(0, 7);
+    };
+    const num = (v) => { const n = Number(String(v ?? '').replace(/[^\d.-]/g, '')); return Number.isFinite(n) ? n : 0; };
+    const IST = 'Asia/Kolkata';
+
+    const [
+      branches, students, leadStages, leadMonths, leadBranchMonth, leadSources, demoMonths,
+      callsMonth, connectedMonth, campaigns, colleges, companies, placementRecs, trainersActive,
+      batches, users, presentToday, pendingApprovals, openEscalations
+    ] = await Promise.all([
+      branchList(),
+      Student.find({}).select('branch leadBranch location statusGroup placementStatus isPlacementReady syllabusCompleted certified attendancePct mode course receipts registeredAt admissionDate createdAt pendingBalance courseFee paidAmount nextDueDate breakStatus examStatus placementCompany').lean(),
+      StudentLead.aggregate([{ $group: { _id: '$stage', n: { $sum: 1 } } }]),
+      StudentLead.aggregate([
+        { $match: { createdAt: { $gte: sixStart } } },
+        { $group: { _id: { $dateToString: { format: '%Y-%m', date: '$createdAt', timezone: IST } }, n: { $sum: 1 } } }
+      ]),
+      StudentLead.aggregate([{ $match: { createdAt: { $gte: thisStart } } }, { $group: { _id: '$branch', n: { $sum: 1 } } }]),
+      StudentLead.aggregate([
+        { $match: { createdAt: { $gte: thisStart } } },
+        { $group: { _id: { $ifNull: ['$sourceName', ''] }, n: { $sum: 1 }, admitted: { $sum: { $cond: [{ $eq: ['$stage', 'admitted'] }, 1, 0] } } } },
+        { $sort: { n: -1 } }, { $limit: 8 }
+      ]),
+      Demo.aggregate([
+        { $match: { createdAt: { $gte: sixStart } } },
+        { $group: {
+          _id: { $dateToString: { format: '%Y-%m', date: '$createdAt', timezone: IST } },
+          booked: { $sum: 1 },
+          attended: { $sum: { $cond: [{ $regexMatch: { input: { $toString: { $ifNull: ['$status', ''] } }, regex: /attended|completed/i } }, 1, 0] } }
+        } }
+      ]),
+      CallLog.countDocuments({ date: { $regex: `^${thisM}` }, ...CALL_LOG_CALLS_ONLY }),
+      CallLog.countDocuments({ date: { $regex: `^${thisM}` }, connected: true, ...CALL_LOG_CALLS_ONLY }),
+      MarketingCampaign.find({}).select('name status channel budget spent spendLog').lean(),
+      CollegePartner.find({}).select('mouStatus stage status studentStrength').lean(),
+      CorporatePartner.find({}).select('hiring activeVacancies stage').lean(),
+      PlacementRecord.find({}).select('status createdAt').lean(),
+      Trainer.countDocuments({ active: { $ne: false } }),
+      Batch.find({}).select('status endDate startDate').lean(),
+      User.find().select('name role department branch status email').lean(),
+      Attendance.distinct('employeeName', { date: today }),
+      Approval.countDocuments({ status: 'pending' }),
+      Escalation.countDocuments(OPEN_ESCALATION)
+    ]);
+
+    // ---- students: admissions, fees, training, placement ----
+    const perMonth = Object.fromEntries(months.map((m) => [m, { month: m, enquiries: 0, demos: 0, demosAttended: 0, admissions: 0, revenue: 0 }]));
+    const brStats = new Map(branches.map((b) => [String(b._id), { name: b.name, city: b.city || '', active: 0, admissions: 0, revenue: 0, outstanding: 0, enquiries: 0, placed: 0 }]));
+    const courseMix = new Map();
+    let active = 0, onHold = 0, placed = 0, placedThisMonth = 0, ready = 0, certified = 0, syllabusDone = 0, online = 0, classroom = 0;
+    let attSum = 0, attCount = 0, outstanding = 0, overdue = 0, overdueCount = 0, dueCount = 0, collectedTotal = 0;
+    for (const st of students) {
+      const isActive = st.statusGroup !== 'on_hold';
+      const br = matchBranch(studentBranchText(st), branches);
+      const bs = br ? brStats.get(String(br._id)) : null;
+      if (isActive) { active += 1; if (bs) bs.active += 1; } else onHold += 1;
+      const admitKey = keyOf(st.registeredAt || st.admissionDate || st.createdAt);
+      if (perMonth[admitKey]) perMonth[admitKey].admissions += 1;
+      if (admitKey === thisM && bs) bs.admissions += 1;
+      for (const r of (st.receipts || [])) {
+        const amt = num(r.amount);
+        collectedTotal += amt;
+        const k = keyOf(r.date || r.at);
+        if (perMonth[k]) perMonth[k].revenue += amt;
+        if (k === thisM && bs) bs.revenue += amt;
+      }
+      const bal = st.pendingBalance != null && st.pendingBalance !== '' ? Math.max(0, num(st.pendingBalance)) : Math.max(0, num(st.courseFee) - num(st.paidAmount));
+      if (bal > 0) {
+        outstanding += bal; dueCount += 1;
+        if (bs) bs.outstanding += bal;
+        if (st.nextDueDate && String(st.nextDueDate) < today) { overdue += bal; overdueCount += 1; }
+      }
+      const isPlaced = st.statusGroup === 'placed' || (/\bplaced\b/i.test(st.placementStatus || '') && !/\bnot\b/i.test(st.placementStatus || ''));
+      if (isPlaced) { placed += 1; if (bs) bs.placed += 1; }
+      else if (st.isPlacementReady || /ready/i.test(st.placementStatus || '') || st.syllabusCompleted) ready += 1;
+      if (/certified/i.test(st.certified || '') && !/non/i.test(st.certified || '')) certified += 1;
+      if (st.syllabusCompleted) syllabusDone += 1;
+      if (isActive) {
+        if (st.mode === 'Classroom') classroom += 1; else online += 1;
+        const c = String(st.course || '').trim() || 'Not set';
+        courseMix.set(c, (courseMix.get(c) || 0) + 1);
+        if (typeof st.attendancePct === 'number') { attSum += st.attendancePct; attCount += 1; }
+      }
+    }
+    for (const p of placementRecs) if (/placed|joined|offer/i.test(p.status || '') && keyOf(p.createdAt) === thisM) placedThisMonth += 1;
+
+    // ---- HR: enquiries, demos, funnel ----
+    for (const g of leadMonths) if (perMonth[g._id]) perMonth[g._id].enquiries = g.n;
+    for (const g of demoMonths) if (perMonth[g._id]) { perMonth[g._id].demos = g.booked; perMonth[g._id].demosAttended = g.attended; }
+    for (const g of leadBranchMonth) {
+      const b = matchBranch(g._id, branches);
+      if (b) brStats.get(String(b._id)).enquiries += g.n;
+    }
+    const stageN = Object.fromEntries(leadStages.map((g) => [String(g._id || 'new').toLowerCase(), g.n]));
+    const totalLeads = leadStages.reduce((s, g) => s + g.n, 0);
+    const funnel = [
+      { key: 'leads', label: 'All enquiries', n: totalLeads },
+      { key: 'contacted', label: 'Contacted', n: totalLeads - (stageN.new || 0) - (stageN.not_mentioned || 0) - (stageN['not mentioned'] || 0) },
+      { key: 'demo', label: 'Demo booked', n: (stageN.demo_booked || 0) + (stageN.demo_attended || 0) + (stageN.fee_followup || 0) + (stageN.admitted || 0) },
+      { key: 'attended', label: 'Demo attended', n: (stageN.demo_attended || 0) + (stageN.fee_followup || 0) + (stageN.admitted || 0) },
+      { key: 'admitted', label: 'Admitted', n: stageN.admitted || 0 }
+    ];
+
+    // ---- Marketing ----
+    let spendThisMonth = 0, spendTotal = 0, activeCampaigns = 0, activeBudget = 0;
+    const channelSpend = new Map();
+    for (const c of campaigns) {
+      const isLive = /active|live|running|on/i.test(c.status || '') && !/off|paused|stopped|ended/i.test(c.status || '');
+      if (isLive) { activeCampaigns += 1; activeBudget += num(c.budget); }
+      spendTotal += num(c.spent);
+      for (const s of (c.spendLog || [])) {
+        if (keyOf(s.at) === thisM) {
+          spendThisMonth += num(s.amount);
+          const ch = c.channel || 'Other';
+          channelSpend.set(ch, (channelSpend.get(ch) || 0) + num(s.amount));
+        }
+      }
+    }
+    const enqThis = perMonth[thisM].enquiries;
+
+    // ---- Staff ----
+    const staff = users.filter(isStaffUser);
+    const presentSet = new Set(presentToday.map((n) => String(n || '').trim().toLowerCase()).filter(Boolean));
+
+    const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : null);
+    const m = perMonth[thisM], p = perMonth[prevM];
+    const data = {
+      generatedAt: new Date().toISOString(),
+      month: thisM,
+      prevMonth: prevM,
+      headline: {
+        revenueThisMonth: m.revenue, revenuePrevMonth: p.revenue,
+        admissionsThisMonth: m.admissions, admissionsPrevMonth: p.admissions,
+        enquiriesThisMonth: m.enquiries, enquiriesPrevMonth: p.enquiries,
+        conversionThisMonth: pct(m.admissions, m.enquiries), conversionPrevMonth: pct(p.admissions, p.enquiries),
+        activeStudents: active, outstanding, overdue
+      },
+      trend: months.map((k) => perMonth[k]),
+      hr: {
+        funnel,
+        demosThisMonth: m.demos, demosAttendedThisMonth: m.demosAttended, demoShowRate: pct(m.demosAttended, m.demos),
+        callsThisMonth: callsMonth, connectedThisMonth: connectedMonth, connectRate: pct(connectedMonth, callsMonth),
+        openLeads: totalLeads - (stageN.admitted || 0) - (stageN.closed || 0)
+      },
+      fees: {
+        collectedThisMonth: m.revenue, collectedPrevMonth: p.revenue, collectedAllTime: collectedTotal,
+        outstanding, studentsWithDues: dueCount, overdue, overdueStudents: overdueCount,
+        avgPerAdmission: m.admissions ? Math.round(m.revenue / m.admissions) : null
+      },
+      training: {
+        activeStudents: active, onHold, trainers: trainersActive,
+        activeBatches: batches.filter((b) => !/complet|closed|ended|cancel/i.test(b.status || '') && (!b.endDate || String(b.endDate) >= today)).length,
+        avgAttendance: attCount ? Math.round(attSum / attCount) : null,
+        syllabusCompleted: syllabusDone, online, classroom,
+        courseMix: [...courseMix.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([course, n]) => ({ course, n }))
+      },
+      cccp: {
+        placedTotal: placed, placedThisMonth, placementReady: ready,
+        certified, certificationRate: pct(certified, students.length),
+        colleges: colleges.length, collegesMou: colleges.filter((c) => /signed|active|done|yes/i.test(c.mouStatus || '')).length,
+        companies: companies.length, companiesHiring: companies.filter((c) => c.hiring === true || /yes|active|hiring/i.test(String(c.hiring || ''))).length,
+        openVacancies: companies.reduce((s, c) => s + num(c.activeVacancies), 0)
+      },
+      marketing: {
+        spendThisMonth, spendTotal, activeCampaigns, activeBudget, campaigns: campaigns.length,
+        costPerLead: spendThisMonth && enqThis ? Math.round(spendThisMonth / enqThis) : null,
+        costPerAdmission: spendThisMonth && m.admissions ? Math.round(spendThisMonth / m.admissions) : null,
+        sources: leadSources.map((s) => ({ source: s._id || 'Unknown', leads: s.n, admitted: s.admitted })),
+        channelSpend: [...channelSpend.entries()].sort((a, b) => b[1] - a[1]).map(([channel, amount]) => ({ channel, amount }))
+      },
+      people: {
+        staff: staff.length,
+        presentToday: staff.filter((u) => presentSet.has(String(u.name || '').trim().toLowerCase())).length,
+        pendingApprovals, openEscalations
+      },
+      branches: [...brStats.values()]
+        .map((b) => ({ ...b, conversion: pct(b.admissions, b.enquiries) }))
+        .sort((a, b) => b.revenue - a.revenue || b.admissions - a.admissions)
+    };
+    res.json(setHrCache('founders-hub', data));
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 router.get('/leadership/summary', async (req, res) => {
   try {
     const [
@@ -16493,11 +16709,32 @@ router.get('/training/materials', async (req, res) => {
     if (req.user?.department !== 'student' && !(await canSeeAllTrainingMaterials(req))) {
       list = list.filter((m) => isMaterialAllocatedToUser(m, req.user));
     }
+    // Private Canva links are for trainers only (they present them in class)
+    if (req.user?.department === 'student') {
+      list = list.map((m) => (m.linkType === 'canva' ? { ...m, linkUrl: '' } : m));
+    }
     res.json(list);
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
+
+// Canva "Share → Public view link" (or a canva.link short link) → embeddable view URL.
+// Edit links only open for people in the Canva team, so they are refused with a hint.
+async function canvaEmbedUrl(raw) {
+  let u;
+  try { u = new URL(String(raw || '').trim()); } catch (_) { return { error: 'Paste the full Canva link (it starts with https://www.canva.com/design/…).' }; }
+  if (/^(www\.)?canva\.link$/i.test(u.hostname)) {
+    try { const r = await fetch(u.href, { redirect: 'follow' }); u = new URL(r.url); } catch (_) { return { error: 'Could not open that canva.link short link. Paste the full Canva link instead.' }; }
+  }
+  if (!/(^|\.)canva\.com$/i.test(u.hostname)) return { error: 'This is not a Canva link. In Canva use Share → "Public view link".' };
+  const m = u.pathname.match(/^\/design\/([A-Za-z0-9_-]+)(?:\/([A-Za-z0-9_-]+))?\/(view|edit|watch|present)/i);
+  if (!m) return { error: 'This Canva link is not a design link. In Canva use Share → "Public view link" and paste that.' };
+  // Private team link: stays private — the trainer opens it in Canva (logged in) and
+  // shares the screen in the class meeting. It is never embedded or given to students.
+  if (m[3].toLowerCase() === 'edit') return { url: `https://www.canva.com/design/${m[1]}/${m[2] ? `${m[2]}/` : ''}edit`, private: true };
+  return { url: `https://www.canva.com/design/${m[1]}/${m[2] ? `${m[2]}/` : ''}view?embed` };
+}
 
 router.post('/training/materials', async (req, res) => {
   try {
@@ -16505,6 +16742,37 @@ router.post('/training/materials', async (req, res) => {
       return res.status(403).json({ error: 'Only Head of Department and Manager can upload PPT or teaching materials.' });
     }
     const { title, description, category, folder, fileName, mimeType, uploadedBy, uploaderId, branch, storageKey, storageUrl } = req.body || {};
+    // Canva presentation: saved as a link (animations play inside Canva), no file upload
+    if (req.body?.linkUrl) {
+      const canva = await canvaEmbedUrl(req.body.linkUrl);
+      if (canva.error) return res.status(400).json({ error: canva.error });
+      const cleanTitle = String(title || '').trim();
+      if (!cleanTitle) return res.status(400).json({ error: 'Give the Canva presentation a title.' });
+      const linkFolder = String(folder || '').trim();
+      if (linkFolder) {
+        await TrainingFolder.updateOne(
+          { name: linkFolder },
+          { $setOnInsert: { name: linkFolder, createdBy: uploadedBy || req.user?.name || '', createdById: String(req.user?.trainerId || req.user?.sub || req.user?.id || uploaderId || '') } },
+          { upsert: true }
+        );
+      }
+      const linkDoc = await TrainingMaterial.create({
+        title: cleanTitle,
+        description: description || '',
+        category: category || 'General',
+        folder: linkFolder,
+        fileName: `${cleanTitle.replace(/\.[a-z0-9]{2,5}$/i, '')}.canva`, // never picked up by the PPT converter
+        fileFormat: 'CANVA',
+        mimeType: 'text/html',
+        fileSize: 0,
+        linkType: 'canva',
+        linkUrl: canva.url,
+        uploadedBy: uploadedBy || req.user?.name || '',
+        uploaderId: String(req.user?.trainerId || req.user?.sub || req.user?.id || uploaderId || ''),
+        branch: branch || req.user?.branch || ''
+      });
+      return res.status(201).json(linkDoc.toObject());
+    }
     // S3 is the only store. A request carrying inline file bytes comes from a
     // stale client build — reject it rather than writing a multi-megabyte
     // base64 blob into MongoDB.
@@ -16749,6 +17017,12 @@ router.get('/training/materials/:id/file', async (req, res) => {
       if (!batch || !(doc.assignments || []).some((a) => a.batch === batch)) return res.status(403).json({ error: 'This material is not assigned to your batch' });
     } else if (!(await canSeeAllTrainingMaterials(req)) && !isMaterialAllocatedToUser(doc, req.user)) {
       return res.status(403).json({ error: 'This material has not been allocated to you. Please ask your Trainer Head or Manager.' });
+    }
+    if (doc.linkType === 'canva' && doc.linkUrl) {
+      if (req.user?.department === 'student') {
+        return res.status(403).json({ error: 'Your trainer presents this Canva material in the live class.' });
+      }
+      return res.redirect(String(doc.linkUrl).replace(/\?embed$/, ''));
     }
     // Training materials are view-only for everyone — downloads are disabled.
     if (req.query.download) {
@@ -18964,6 +19238,7 @@ router.get('/student-portal/me', async (req, res) => {
         fileName: m.fileName,
         fileFormat: m.fileFormat,
         fileSize: m.fileSize,
+        inClassOnly: m.linkType === 'canva', // Canva decks: the trainer presents them in class
         uploadedBy: m.uploadedBy,
         module: assignment.module || '',
         note: assignment.note || '',

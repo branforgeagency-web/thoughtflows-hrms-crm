@@ -12,7 +12,6 @@ import {
 import TrainerHoursScorecard from './TrainerHoursScorecard';
 import SchedulingCalendar from './scheduling/SchedulingCalendar';
 import AvailabilityFinder from './scheduling/AvailabilityFinder';
-import OneOnOneDesk from './scheduling/OneOnOneDesk';
 import LiveClassMonitor from './scheduling/LiveClassMonitor';
 import {
   Home,
@@ -2028,7 +2027,6 @@ export default function TrainerHeadDashboard({
             ] },
             { id: 'scheduling', title: 'Scheduling', items: [
               { id: 'sched_availability', label: 'Availability', icon: MenuAvailIcon, hidden: !isHeadRole, hint: 'Find free trainers' },
-              { id: 'sched_one_on_one', label: '1:1 Sessions', icon: MenuOneIcon, hidden: !isHeadRole },
               { id: 'shift_availability', label: 'Shifts & Week-offs', icon: MenuShiftIcon, hint: 'Shift & availability' }
             ] },
             { id: 'trainers', title: 'Trainers', items: [
@@ -4539,7 +4537,6 @@ export default function TrainerHeadDashboard({
           {isHeadRole && activeTab === 'sched_calendar' && <SchedulingCalendar />}
           {isHeadRole && activeTab === 'sched_availability' && <AvailabilityFinder />}
           {/* Consultations (booking links) removed from the menu */}
-          {isHeadRole && activeTab === 'sched_one_on_one' && <OneOnOneDesk students={students} />}
 
           {activeTab === 'shift_availability' && (
             <div className="space-y-6">

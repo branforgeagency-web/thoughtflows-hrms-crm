@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 // pptxtojson is only needed when a PowerPoint material is actually opened,
 // so it is fetched on demand instead of shipping in the main bundle.
 const parsePptx = async (...args) => {
@@ -549,7 +550,107 @@ function SlideCanvas({ slide, size, scale = 1 }) {
 
 // Materials are view-only for everyone — no download, save or print from the viewer.
 // eslint-disable-next-line no-unused-vars
-export default function LmsMaterialViewer({ material, canDownload: _downloadIgnored, onClose }) {
+// Canva presentation: Canva's own player (animations, transitions, present mode).
+// Rendered on <body> so no page header or sidebar can sit on top of it, and the
+// slide is kept at 16:9, as large as the screen allows.
+function CanvaMaterialViewer({ material, onClose }) {
+  const src = String(material?.linkUrl || '');
+  const boxRef = useRef(null);
+  const [isFull, setIsFull] = useState(false);
+  useEffect(() => {
+    const onFs = () => setIsFull(Boolean(document.fullscreenElement));
+    const onKey = (e) => { if (e.key === 'Escape' && !document.fullscreenElement) onClose?.(); };
+    document.addEventListener('fullscreenchange', onFs);
+    window.addEventListener('keydown', onKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('fullscreenchange', onFs);
+      window.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [onClose]);
+  const toggleFull = () => {
+    if (document.fullscreenElement) document.exitFullscreen?.();
+    else boxRef.current?.requestFullscreen?.();
+  };
+  // Private team link (…/edit): Canva won't show it inside other sites, and it must stay
+  // private — the trainer opens it in Canva and shares the screen in the class meeting.
+  if (src && !/\?embed$/.test(src)) {
+    return (
+      <div className="fixed inset-0 z-[9999] bg-slate-950/90 grid place-items-center p-4">
+        <div className="w-full max-w-lg rounded-2xl bg-white shadow-2xl overflow-hidden">
+          <div className="px-6 pt-6 pb-4 text-center">
+            <div className="mx-auto w-14 h-14 rounded-2xl grid place-items-center text-white text-xl font-extrabold" style={{ background: 'linear-gradient(135deg,#8B5CF6,#06B6D4)' }}>C</div>
+            <div className="text-[10px] font-bold tracking-[0.2em] uppercase text-violet-600 mt-4">Private Canva presentation</div>
+            <h3 className="text-lg font-extrabold text-slate-900 mt-1">{material?.title}</h3>
+            <ol className="text-left text-[13px] text-slate-600 mt-4 space-y-1.5 list-decimal pl-5">
+              <li>Click <b>Open in Canva</b> (log in with your team Canva account if asked).</li>
+              <li>In Canva click <b>Present</b> — animations play as designed.</li>
+              <li>In the class meeting, <b>share your screen</b> (that Canva tab).</li>
+            </ol>
+            <p className="text-[11px] text-slate-400 mt-3">Do not paste this link in the meeting chat — it is for trainers only.</p>
+            <p className="text-[11px] text-violet-600 mt-2">To play it <b>inside the dashboard</b>, ask your Head / Manager to add the design&apos;s Canva <b>view link</b> instead of the edit link.</p>
+          </div>
+          <div className="flex gap-2 px-6 pb-6">
+            <button type="button" onClick={onClose} className="flex-1 py-2.5 rounded-xl border border-slate-200 text-sm font-bold text-slate-600 hover:bg-slate-50 cursor-pointer">Close</button>
+            <a href={src} target="_blank" rel="noreferrer" onClick={onClose}
+              className="flex-1 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-sm font-bold text-center">Open in Canva</a>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  return createPortal(
+    <div className="fixed inset-0 z-[9999] bg-[#0b1220] flex flex-col">
+      <div className="flex items-center justify-between gap-3 px-4 sm:px-6 h-14 shrink-0 border-b border-white/10">
+        <div className="min-w-0 flex items-center gap-3">
+          <span className="w-8 h-8 rounded-lg grid place-items-center text-white text-sm font-extrabold shrink-0" style={{ background: 'linear-gradient(135deg,#8B5CF6,#06B6D4)' }}>C</span>
+          <div className="min-w-0">
+            <div className="text-[10px] font-bold tracking-[0.2em] uppercase text-violet-300 leading-none">Canva presentation</div>
+            <div className="text-sm font-bold text-white truncate mt-1">{material?.title}</div>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <button type="button" onClick={toggleFull} className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer">
+            {isFull ? 'Exit full screen' : 'Full screen'}
+          </button>
+          <button type="button" onClick={onClose} className="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-bold cursor-pointer">Close</button>
+        </div>
+      </div>
+      <div ref={boxRef} className="flex-1 min-h-0 flex items-center justify-center p-3 sm:p-5 bg-[#0b1220]">
+        {src ? (
+          <div
+            className="relative rounded-xl overflow-hidden shadow-2xl bg-black"
+            style={{
+              aspectRatio: '16 / 9',
+              width: isFull ? 'min(calc(100vw - 24px), calc((100vh - 24px) * 16 / 9))' : 'min(100%, calc((100vh - 56px - 40px) * 16 / 9))'
+            }}
+          >
+            <iframe
+              title={material?.title || 'Canva presentation'}
+              src={src}
+              className="absolute inset-0 w-full h-full border-0"
+              allow="fullscreen"
+              allowFullScreen
+              referrerPolicy="no-referrer"
+            />
+          </div>
+        ) : (
+          <div className="text-sm text-slate-300">This Canva link is missing. Ask your Head of Department to add it again.</div>
+        )}
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+export default function LmsMaterialViewer(props) {
+  if (props?.material?.linkType === 'canva') return <CanvaMaterialViewer material={props.material} onClose={props.onClose} />;
+  return <FileMaterialViewer {...props} />;
+}
+
+function FileMaterialViewer({ material, canDownload: _downloadIgnored, onClose }) {
   const canDownload = false;
   const [loading, setLoading] = useState(true);
   const [loadingText, setLoadingText] = useState('Loading presentation in LMS viewer…');

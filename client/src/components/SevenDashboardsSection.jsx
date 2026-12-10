@@ -81,10 +81,10 @@ const DASHBOARD_CARDS = [
   {
     id: 'leadership',
     title: 'Leadership Hub',
-    status: '4 ROLES',
+    status: '2 ROLES',
     statusColor: 'text-[#f59e0b]',
     statusDotBg: 'bg-[#f59e0b]',
-    description: 'All the heads in one place — Operational, Department, Regional & Branch. Open to pick your role.',
+    description: 'Operational Head and Founders Hub — run every branch and see the whole business from live department data.',
     tag: 'OPERATIONAL · DEPARTMENT · REGIONAL · BRANCH',
     tagStyle: 'bg-[#ffedd5]/70 text-[#ea580c] border-[#fed7aa]',
     ctaText: 'ENTER LEADERSHIP HUB',

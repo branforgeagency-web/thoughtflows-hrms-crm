@@ -1689,7 +1689,9 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                             </div>
                             <div className="flex items-center gap-2 flex-shrink-0">
                               {sub && <Pill tone={statusTone(sub.status)}>{sub.status}</Pill>}
-                              <a href={trainingMaterialFileUrl(m.id)} target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded-xl bg-[#483ec7] text-white text-xs font-bold flex items-center gap-1"><ExternalLink className="w-3 h-3" />Open</a>
+                              {m.inClassOnly
+                                ? <span className="px-3 py-1.5 rounded-xl bg-violet-50 text-violet-700 border border-violet-200 text-xs font-bold" title="Your trainer presents this in the live class">Shown in class</span>
+                                : <a href={trainingMaterialFileUrl(m.id)} target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded-xl bg-[#483ec7] text-white text-xs font-bold flex items-center gap-1"><ExternalLink className="w-3 h-3" />Open</a>}
                               <button onClick={() => openModal('submit', {}, { type: 'assignment', title: `Answers — ${m.title}`, materialId: m.id })} className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer">{sub ? 'Resubmit' : 'Submit'}</button>
                             </div>
                           </div>

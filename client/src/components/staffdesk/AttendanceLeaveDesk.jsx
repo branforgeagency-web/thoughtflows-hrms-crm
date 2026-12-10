@@ -90,7 +90,8 @@ function useFilters(rows) {
 }
 
 // ---------------------------------------------------------------- Today
-export function TodayTab() {
+// deptOnly: show just one department (e.g. 'cccp' on the CCCP dashboard)
+export function TodayTab({ deptOnly = '' } = {}) {
   const [date, setDate] = useState(todayKey());
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -103,7 +104,7 @@ export function TodayTab() {
   useEffect(() => { load(); }, [load]);
   useEffect(() => { if (date !== todayKey()) return undefined; const t = setInterval(load, 60000); return () => clearInterval(t); }, [load, date]);
 
-  const rows = data?.rows || [];
+  const rows = (data?.rows || []).filter((r) => !deptOnly || r.dept === deptOnly);
   const { filtered, bar } = useFilters(rows);
   const count = (fn) => filtered.filter(fn).length;
   const kpis = [
@@ -178,7 +179,7 @@ export function TodayTab() {
 }
 
 // ---------------------------------------------------------------- Login / Logout log
-export function LogTab() {
+export function LogTab({ deptOnly = '' } = {}) {
   const [from, setFrom] = useState(addDays(todayKey(), -6));
   const [to, setTo] = useState(todayKey());
   const [data, setData] = useState(null);
@@ -189,7 +190,7 @@ export function LogTab() {
     try { setData(await getStaffLog({ from, to })); setError(''); } catch (e) { setError(errMsg(e)); } finally { setLoading(false); }
   }, [from, to]);
   useEffect(() => { load(); }, [load]);
-  const { filtered, bar } = useFilters(data?.rows || []);
+  const { filtered, bar } = useFilters((data?.rows || []).filter((r) => !deptOnly || r.dept === deptOnly));
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">

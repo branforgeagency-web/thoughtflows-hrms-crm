@@ -1671,6 +1671,12 @@ export const getDepartments = async () => {
   return res.data;
 };
 
+// Founders Hub: business view from HR, Admin, Training, CCCP, Marketing & Student data
+export const getFoundersHub = async () => {
+  const res = await api.get('/leadership/founders', { timeout: 120000 });
+  return res.data;
+};
+
 export const getLeadershipSummary = async () => {
   const res = await api.get('/leadership/summary');
   return res.data;

@@ -59,7 +59,7 @@ export default function App() {
     { id: 'training', title: 'Trainers Department', status: '5 ROLES', description: 'Trainers across 12 branches · Department Head of Training, Manager, Team Lead, Part-Time & Full-Time Trainers' },
     { id: 'cccp', title: 'CCCP Dashboard', status: '8 TODAY', description: 'Placement Cell · Examination Cell · College & Company Cell — three cells, one career path' },
     { id: 'marketing', title: 'Marketing Department', status: 'ACTIVE', description: 'Digital, outdoor & campaigns driving 100+ lead sources every month across all branches' },
-    { id: 'leadership', title: 'Leadership Hub', status: '4 ROLES', description: 'All the heads in one place — Operational, Department, Regional & Branch. Open to pick your role.' },
+    { id: 'leadership', title: 'Leadership Hub', status: '2 ROLES', description: 'Operational Head and Founders Hub — run every branch and see the whole business from live department data.' },
     { id: 'student', title: 'Student Dashboard', status: '247 ONLINE', description: 'Students log in here to track attendance, syllabus, exam slot bookings, assignments & placement opportunities' },
     { id: 'admin', title: 'Admin & Management', status: '3 ALERTS', description: "Founders' command bridge · back-office operations · strategy, red-line alerts & administration" },
     { id: 'wiseapp', title: 'WiseApp Academy Hub', status: 'LMS LIVE', description: 'WiseApp-style LMS · tests, question bank, class schedules, allocations, videos, feedback & reports' }

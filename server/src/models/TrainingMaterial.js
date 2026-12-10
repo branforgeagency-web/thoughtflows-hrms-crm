@@ -18,6 +18,9 @@ const trainingMaterialSchema = new mongoose.Schema(
     storageKey: { type: String, default: '' },
     storageUrl: { type: String, default: '' },
     storageProvider: { type: String, enum: ['amplify', 'inline'], default: 'amplify' },
+    // Canva presentation instead of a file: linkUrl is the embeddable view link
+    linkType: { type: String, default: '' }, // '' | 'canva'
+    linkUrl: { type: String, default: '' },
     // DEPRECATED — legacy inline base64 bytes from before the S3-only move.
     // Nothing writes this field any more; it is kept (select:false) purely so
     // materials uploaded under the old scheme still open. 'inline' stays in the

@@ -2741,12 +2741,12 @@ export default function CccpDashboard({
                 />
               )}
               <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5">
-                <div className="text-sm font-extrabold text-slate-900 mb-3">{isCccpHead ? 'CCCP team today' : 'Today'}</div>
-                <StaffTodayAttendance />
+                <div className="text-sm font-extrabold text-slate-900 mb-3">CCCP team today</div>
+                <StaffTodayAttendance deptOnly="cccp" />
               </div>
               <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5">
                 <div className="text-sm font-extrabold text-slate-900 mb-3">Login / logout log</div>
-                <StaffLoginLog />
+                <StaffLoginLog deptOnly="cccp" />
               </div>
             </div>
           )}

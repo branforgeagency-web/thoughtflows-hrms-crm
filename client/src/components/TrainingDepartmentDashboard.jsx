@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { localDateKey } from '../utils/dateUtils';
 import LiveClassroom from './LiveClassroom';
-import OneOnOneTrainerPanel from './scheduling/OneOnOneTrainerPanel';
 import { handedOverOnly } from '../utils/handover';
 import SchedulingCalendar from './scheduling/SchedulingCalendar';
 import { CalendarRange as MyCalendarIcon } from 'lucide-react';
@@ -2349,7 +2348,7 @@ export default function TrainingDepartmentDashboard({
           )}
 
           <div className={activeNav === 'session_room' ? '' : 'fixed top-0 -left-[4000px] w-[1100px] pointer-events-none'} aria-hidden={activeNav !== 'session_room'}>
-            <div className="mb-5"><OneOnOneTrainerPanel trainerId={trainerId} /></div>
+            {/* 1:1 Sessions panel removed from the trainer dashboard (2026-12-10) */}
             <ClassSessionRoom
               trainerId={trainerId}
               trainerName={trainerName}

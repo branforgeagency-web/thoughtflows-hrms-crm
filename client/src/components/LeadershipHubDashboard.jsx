@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import FoundersHubView from './FoundersHubView';
 import {
   ArrowLeft,
   MapPin,
@@ -108,10 +109,11 @@ const ACCENTS = {
   operational: { grad: 'linear-gradient(135deg,#A78BFA,#6D28D9)', text: 'text-violet-700', soft: 'bg-violet-50', border: 'border-violet-200', ring: 'hover:border-violet-300' },
   department: { grad: 'linear-gradient(135deg,#34D399,#059669)', text: 'text-emerald-700', soft: 'bg-emerald-50', border: 'border-emerald-200', ring: 'hover:border-emerald-300' },
   regional: { grad: 'linear-gradient(135deg,#60A5FA,#2563EB)', text: 'text-blue-700', soft: 'bg-blue-50', border: 'border-blue-200', ring: 'hover:border-blue-300' },
-  branch: { grad: 'linear-gradient(135deg,#FBBF24,#D97706)', text: 'text-orange-700', soft: 'bg-orange-50', border: 'border-orange-200', ring: 'hover:border-orange-300' }
+  branch: { grad: 'linear-gradient(135deg,#FBBF24,#D97706)', text: 'text-orange-700', soft: 'bg-orange-50', border: 'border-orange-200', ring: 'hover:border-orange-300' },
+  founders: { grad: 'linear-gradient(135deg,#1F2937,#0B1220)', text: 'text-amber-700', soft: 'bg-amber-50', border: 'border-amber-200', ring: 'hover:border-amber-400' }
 };
 
-const TIERS = [
+const ALL_TIERS = [
   {
     key: 'operational',
     tier: 'TIER 1',
@@ -145,6 +147,22 @@ const TIERS = [
     icon: Building2
   }
 ];
+
+// The Leadership Hub landing shows only these two (2026-12-10). Department, Regional and
+// Branch desks still open for Branch Managers / Head of Trainer logins (auto-open below).
+const FOUNDERS_TIER = {
+  key: 'founders',
+  tier: 'FOUNDERS',
+  name: 'Founders Hub',
+  desc: 'The business at a glance — revenue, admissions, conversion, placements and branch ranking from every department.',
+  scope: 'FOUNDERS · ADMIN · LEADERSHIP',
+  icon: Crown
+};
+const TIERS = [ALL_TIERS[0], FOUNDERS_TIER];
+const TIER_NAMES = [...ALL_TIERS, FOUNDERS_TIER];
+// Same rule as the server (GET /leadership/founders)
+const canSeeFounders = (u) => Boolean(u) && (/\badmin\b|director|founder|\bceo\b|owner/i.test(String(u.role || ''))
+  || (['admin', 'leadership'].includes(String(u.department || '').toLowerCase()) && !/branch|business\s*lead/i.test(String(u.role || ''))));
 
 const OP_TABS = [
   { key: 'command', label: 'Command Desk', icon: Flame, iconColor: 'text-rose-500' },
@@ -434,7 +452,7 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
               <div className="text-[9px] font-bold tracking-[0.15em] text-indigo-200/70 uppercase">
                 {isBranchManager
                   ? `Branch Manager · ${selectedBranch?.name || currentUser?.branch || 'My Branch'}`
-                  : (view === 'landing' ? 'Select a role' : TIERS.find((t) => t.key === view)?.name || 'Browsing')}
+                  : (view === 'landing' ? 'Select a role' : TIER_NAMES.find((t) => t.key === view)?.name || 'Browsing')}
               </div>
             </div>
           </div>
@@ -494,8 +512,8 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
             {/* Role picker */}
             <div>
               <div className="text-[11px] font-bold tracking-[0.2em] text-slate-400 uppercase mb-3">Select Your Role</div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                {TIERS.map((t) => {
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {TIERS.filter((t) => t.key !== 'founders' || canSeeFounders(currentUser)).map((t) => {
                   const Icon = t.icon;
                   const accent = ACCENTS[t.key];
                   return (
@@ -567,6 +585,10 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
             onSwitchDepartment={onSwitchDepartment}
           />
         )}
+
+        {view === 'founders' && (canSeeFounders(currentUser)
+          ? <FoundersHubView />
+          : <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">Founders Hub is for Founders, Admin and Leadership only.</div>)}
 
         {view === 'department' && !selectedDept && (
           <DepartmentHeadsView
@@ -2075,7 +2097,7 @@ function OperationalView({ totals, departments, branches, regions, summary, curr
               Operations Command Desk
             </div>
             <div className="text-xs text-slate-500 mt-0.5 truncate">
-              {[currentUser?.name || 'Logeshwaran', 'Operational Head', `${totals.branches || 11} branches`, `${totals.departments || 5} departments`].join(' · ')}
+              {[currentUser?.name, 'Operational Head', `${totals.branches ?? 0} branches`, `${totals.departments ?? 0} departments`].filter(Boolean).join(' · ')}
             </div>
           </div>
         </div>
