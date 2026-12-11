@@ -2649,6 +2649,11 @@ export const getLiveClassHistory = async (params) => {
   const res = await api.get('/trainer/live-class/history', { params });
   return res.data;
 };
+export const saveLiveClassRemarks = async (id, data) => {
+  const res = await api.put(`/trainer/live-class/${id}/remarks`, data);
+  notifyDataUpdate('live_class');
+  return res.data;
+};
 export const saveLiveClassRecording = async (id, url) => {
   const res = await api.post(`/trainer/live-class/${id}/recording`, { url });
   notifyDataUpdate('live_class');

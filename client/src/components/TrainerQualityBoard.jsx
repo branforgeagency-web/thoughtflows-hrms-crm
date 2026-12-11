@@ -52,7 +52,7 @@ export default function TrainerQualityBoard({ trainerId, days = 90, title = 'Tra
                       <tr><td colSpan={6} className="pb-3">
                         <div className="bg-slate-50 rounded-xl p-3 space-y-1.5">
                           {(r.recent || []).map((c, i) => (
-                            <div key={i} className="text-[11px] text-slate-700"><b className={tone(c.rating)}>{c.rating}★</b> {c.kind === 'class' ? `“${c.topic || 'class'}”` : 'trainer'}{c.comment ? ` — ${c.comment}` : ''} <span className="text-slate-400">· {c.studentName}</span></div>
+                            <div key={i} className="text-[11px] text-slate-700"><b className={tone(c.rating)}>{c.rating}★</b> {c.kind === 'class' ? `“${c.topic || 'class'}”` : 'trainer'}{(c.tags || []).length ? ` [${c.tags.join(', ')}]` : ''}{c.comment ? ` — ${c.comment}` : ''} <span className="text-slate-400">· {c.studentName}</span></div>
                           ))}
                         </div>
                       </td></tr>

@@ -318,6 +318,7 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
   };
 
   const OUTCOME_BADGES = {
+    'whatsapp': 'bg-green-100 text-green-800 border-green-300',
     'inbound': 'bg-cyan-100 text-cyan-800 border-cyan-300',
     'will join': 'bg-emerald-100 text-emerald-800 border-emerald-300',
     'demo booked': 'bg-purple-100 text-purple-800 border-purple-300',
@@ -596,7 +597,7 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
                           : rec.source === 'exotel'
                           ? '📞 Exotel Bridge (legacy)'
                           : rec.source === 'phone_sync'
-                            ? '📱 Phone Call (synced)'
+                            ? (/whatsapp/i.test(rec.outcome || '') ? '🟢 WhatsApp Call (synced)' : '📱 Phone Call (synced)')
                           : rec.source === 'manual_upload'
                             ? '📤 Uploaded Call'
                           : (rec.source === 'phone_upload' || rec.source === 'uploaded')

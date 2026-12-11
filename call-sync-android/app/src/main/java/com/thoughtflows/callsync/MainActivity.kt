@@ -17,6 +17,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
+import android.provider.OpenableColumns
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
@@ -56,6 +58,9 @@ class MainActivity : AppCompatActivity() {
     private var days = 7
     private var wasSyncing = false
     private var syncButton: TextView? = null
+    // "Add recordings": pick audio files (WhatsApp call recordings, shared files…) from anywhere
+    private val pickAudio = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> importPicked(uris) }
+
     private val refresher = object : Runnable {
         override fun run() {
             val now = Prefs.syncing(this@MainActivity)
@@ -277,6 +282,7 @@ class MainActivity : AppCompatActivity() {
         head.addView(label("Recent calls", 17f, ink, bold = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         head.addView(label("Last $days days", 13f, muted))
         c.addView(head)
+        outlineButton(c, "＋ Add recordings (WhatsApp calls / other files)", tealDark) { pickAudio.launch(arrayOf("audio/*", "video/mp4")) }
 
         if (noFolder) {
             c.addView(label("No call-recording folder found on this phone. Turn on call recording in your Phone app and make one call — or add your folder under Preferences.", 14f, muted).apply { setPadding(0, dp(10), 0, 0) })
@@ -319,7 +325,8 @@ class MainActivity : AppCompatActivity() {
                 }
                 rowView.addView(cb)
                 val typed = Prefs.contact(this, f)
-                val found = CallLogMatcher.match(f, calls)
+                val isWhatsApp = typed?.whatsapp ?: RecordingScanner.looksWhatsApp(f)
+                val found = if (isWhatsApp) null else CallLogMatcher.match(f, calls) // WhatsApp calls are not in the call log
                 val shownName = typed?.name?.takeIf { it.isNotBlank() } ?: found?.name?.takeIf { it.isNotBlank() } ?: RecordingScanner.displayName(f)
                 val shownPhone = typed?.phone?.takeIf { it.isNotBlank() } ?: found?.number.orEmpty()
                 val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(6), 0, dp(8), 0) }
@@ -332,6 +339,7 @@ class MainActivity : AppCompatActivity() {
                 rowView.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 // Right side: "Synced" badge (if sent) + Edit
                 val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
+                if (isWhatsApp) side.addView(pill("WhatsApp", Color.parseColor("#15803D")))
                 if (isDone) side.addView(pill("Synced", green))
                 side.addView(label("✏️ Edit", 13f, tealDark, bold = true).apply {
                     setPadding(dp(8), dp(6), dp(2), dp(6))
@@ -381,6 +389,16 @@ class MainActivity : AppCompatActivity() {
             setText(typed?.phone?.takeIf { it.isNotBlank() } ?: found?.number
                 ?: RecordingScanner.displayName(f).filter { it.isDigit() }.takeLast(10).takeIf { it.length == 10 }.orEmpty())
         }
+        val waSwitch = SwitchCompat(this).apply {
+            text = "WhatsApp call"
+            textSize = 15f
+            setTextColor(ink)
+            isChecked = typed?.whatsapp ?: RecordingScanner.looksWhatsApp(f)
+            thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(teal, Color.WHITE))
+            trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(tealSoft, line))
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        box.addView(waSwitch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val err = label("", 13f, red).apply { visibility = View.GONE }
         box.addView(err)
         val dlg = AlertDialog.Builder(this)
@@ -397,7 +415,7 @@ class MainActivity : AppCompatActivity() {
                 val digits = phone.text.toString().filter { it.isDigit() }.let { if (it.length > 10) it.takeLast(10) else it }
                 if (n.isBlank() && digits.isBlank()) { err.text = "Enter the name or the phone number."; err.visibility = View.VISIBLE; return@setOnClickListener }
                 if (digits.isNotBlank() && digits.length != 10) { err.text = "Phone number should have 10 digits."; err.visibility = View.VISIBLE; return@setOnClickListener }
-                Prefs.saveContact(this, f, name = n, phone = digits)
+                Prefs.saveContact(this, f, name = n, phone = digits, whatsapp = waSwitch.isChecked)
                 val recId = Prefs.contact(this, f)?.recId.orEmpty()
                 dlg.dismiss()
                 render()
@@ -406,7 +424,7 @@ class MainActivity : AppCompatActivity() {
                     recId.isBlank() -> Toast.makeText(this, "Saved on this phone. This call was synced earlier — edit it in the dashboard too.", Toast.LENGTH_LONG).show()
                     else -> thread {
                         val msg = try {
-                            val r = Api.updateContact(Prefs.apiBase(this), Prefs.token(this) ?: "", recId, n, digits)
+                            val r = Api.updateContact(Prefs.apiBase(this), Prefs.token(this) ?: "", recId, n, digits, if (waSwitch.isChecked) "whatsapp" else "phone")
                             r.optJSONObject("lead")?.optString("fullName")?.takeIf { it.isNotBlank() }?.let { "Updated in dashboard — linked to lead $it" } ?: "Updated in dashboard"
                         } catch (e: Exception) { "Saved on phone, but the dashboard update failed: ${e.message}" }
                         runOnUiThread { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
@@ -415,6 +433,35 @@ class MainActivity : AppCompatActivity() {
             }
         }
         dlg.show()
+    }
+
+    /** Copy picked recordings into the app's folder so they show in the list (marked as WhatsApp calls). */
+    private fun importPicked(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        Toast.makeText(this, "Adding ${uris.size} recording(s)…", Toast.LENGTH_SHORT).show()
+        thread {
+            val dir = RecordingScanner.pickedDir(this) ?: filesDir
+            var added = 0
+            for (uri in uris) {
+                try {
+                    var name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cur ->
+                        if (cur.moveToFirst()) cur.getString(0) else null
+                    } ?: "recording-${System.currentTimeMillis()}.m4a"
+                    name = name.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                    if (!name.contains('.')) name += ".m4a"
+                    var dest = File(dir, name)
+                    var i = 1
+                    while (dest.exists()) dest = File(dir, name.substringBeforeLast('.') + " ($i)." + name.substringAfterLast('.')).also { i++ }
+                    contentResolver.openInputStream(uri)?.use { input -> dest.outputStream().use { input.copyTo(it) } } ?: continue
+                    Prefs.saveContact(this, dest, whatsapp = true)
+                    added++
+                } catch (_: Exception) { }
+            }
+            runOnUiThread {
+                Toast.makeText(this, if (added > 0) "Added $added — tick and sync. Tap ✏️ Edit to set the student's name / number." else "Could not add those files", Toast.LENGTH_LONG).show()
+                render()
+            }
+        }
     }
 
     private fun updateSyncButton(syncing: Boolean = Prefs.syncing(this)) {

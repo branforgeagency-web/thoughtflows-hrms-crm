@@ -1234,6 +1234,9 @@ router.patch('/recordings/:id/contact', async (req, res) => {
 
     const set = { leadNameSource: 'hr' };
     const unset = {};
+    // The HR can also mark the call as a WhatsApp call (or back to a phone call)
+    if (req.body?.callType === 'whatsapp') set.outcome = 'WhatsApp Call';
+    else if (req.body?.callType === 'phone') set.outcome = 'Phone Call';
     let lead = null;
     if (phone) {
       const rx = digitsLooseRx(phone);
@@ -1247,7 +1250,7 @@ router.patch('/recordings/:id/contact', async (req, res) => {
     const update = { $set: set };
     if (Object.keys(unset).length) update.$unset = unset;
     const saved = await CallRecording.findByIdAndUpdate(rec._id, update, { new: true })
-      .select('_id leadId leadName leadPhone leadNameSource').lean();
+      .select('_id leadId leadName leadPhone leadNameSource outcome').lean();
     if (lead && String(rec.leadId || '') !== String(lead._id)) {
       await StudentLead.updateOne({ _id: lead._id }, { $inc: { callCount: 1 } }).catch(() => {});
     }
@@ -1821,7 +1824,7 @@ router.post('/recordings/phone-sync', async (req, res) => {
   try {
     const {
       fileName, audioBase64, durationSeconds, lastModified, leadId: forcedLeadId,
-      storageKey, storageUrl: s3StorageUrl, leadName: typedName, leadPhone: typedPhone, contactSource
+      storageKey, storageUrl: s3StorageUrl, leadName: typedName, leadPhone: typedPhone, contactSource, callType
     } = req.body || {};
     if (audioBase64) {
       return res.status(400).json({
@@ -1896,7 +1899,7 @@ router.post('/recordings/phone-sync', async (req, res) => {
       counselorName,
       counselorPhone: req.user?.phone || '',
       durationSeconds: Number(durationSeconds) || 0,
-      outcome: 'Phone Call',
+      outcome: (callType === 'whatsapp' || (!callType && /whatsapp/i.test(String(fileName || '')))) ? 'WhatsApp Call' : 'Phone Call',
       notes: '',
       audioUrl,
       storageKey: resolvedKey,
@@ -19259,12 +19262,33 @@ router.get('/student-portal/me', async (req, res) => {
 
     // Recent ended classes the student can rate + feedback already given
     const [recentClasses, myFeedback] = await Promise.all([
-      batch ? LiveClassSession.find({ batch, isLive: false }).sort({ startedAt: -1 }).limit(10).select('topic trainerId trainerName startedAt') : [],
+      // Batch sessions plus any session the student actually joined (e.g. a class taken with another batch)
+      (batch || st.studentId)
+        ? LiveClassSession.find({
+            isLive: false,
+            startedAt: { $ne: null },
+            $or: [...(batch ? [{ batch }] : []), { 'joins.studentId': st.studentId }]
+          }).sort({ startedAt: -1 }).limit(15).select('topic trainerId trainerName startedAt endedAt joins.studentId trainerRemarks')
+        : [],
       ClassFeedback.find({ studentId: st.studentId }).sort({ createdAt: -1 }).limit(50)
     ]);
     const rateableClasses = recentClasses.map((sess) => {
       const fb = myFeedback.find((f) => f.sessionId === sess._id.toString());
-      return { id: sess._id.toString(), topic: sess.topic || '', trainerName: sess.trainerName || '', date: sess.startedAt, myRating: fb?.rating || null };
+      return {
+        id: sess._id.toString(),
+        topic: sess.topic || '',
+        trainerName: sess.trainerName || '',
+        date: sess.startedAt,
+        attended: (sess.joins || []).some((j) => j.studentId === st.studentId),
+        myRating: fb?.rating || null,
+        myComment: fb?.comment || '',
+        myTags: fb?.tags || [],
+        feedbackAt: fb?.updatedAt || null,
+        // Only the remarks the trainer chose to share with the batch
+        trainerRemarks: sess.trainerRemarks?.shareWithStudents && (sess.trainerRemarks.remarks || sess.trainerRemarks.nextPlan)
+          ? { remarks: sess.trainerRemarks.remarks || '', nextPlan: sess.trainerRemarks.nextPlan || '', coverage: sess.trainerRemarks.coverage || '' }
+          : null
+      };
     });
     const trainerFeedback = myFeedback.find((f) => f.kind === 'trainer' && f.trainerId === st.trainerId) || null;
 
@@ -19428,7 +19452,12 @@ router.post('/student-portal/:id/feedback', async (req, res) => {
   try {
     const st = await findStudentByAnyId(req.params.id);
     if (!st) return res.status(404).json({ error: 'Student not found' });
-    const { kind = 'class', sessionId = '', rating, comment = '' } = req.body || {};
+    const { kind = 'class', sessionId = '', rating, comment = '', tags = [] } = req.body || {};
+    const cleanTags = (Array.isArray(tags) ? tags : [])
+      .map((t) => String(t || '').trim().slice(0, 40))
+      .filter(Boolean)
+      .filter((t, i, arr) => arr.indexOf(t) === i)
+      .slice(0, 8);
     const r = Math.round(Number(rating));
     if (!(r >= 1 && r <= 5)) return res.status(400).json({ error: 'Rating must be 1–5' });
     let trainerId = st.trainerId || '';
@@ -19450,14 +19479,14 @@ router.post('/student-portal/:id/feedback', async (req, res) => {
     const key = kind === 'class' ? { studentId: st.studentId, sessionId } : { studentId: st.studentId, kind: 'trainer', trainerId };
     const doc = await ClassFeedback.findOneAndUpdate(
       key,
-      { $set: { ...key, kind, studentName: st.name, trainerId, trainerName, batch: studentBatchOf(st), topic, rating: r, comment: String(comment).slice(0, 500) } },
+      { $set: { ...key, kind, studentName: st.name, trainerId, trainerName, batch: studentBatchOf(st), topic, rating: r, comment: String(comment).trim().slice(0, 1000), ...(kind === 'class' ? { tags: cleanTags } : {}) } },
       { new: true, upsert: true, setDefaultsOnInsert: true }
     );
     if (r <= 2) {
       await pushNotification({
         audience: 'hr', recipientName: st.hrName || '', type: 'feedback',
         title: `Low rating (${r}★) from ${st.name}`,
-        message: `${kind === 'class' ? `Class "${topic || 'session'}"` : 'Trainer'} · ${trainerName}${comment ? ` — ${String(comment).slice(0, 160)}` : ''}`,
+        message: `${kind === 'class' ? `Class "${topic || 'session'}"` : 'Trainer'} · ${trainerName}${cleanTags.length && kind === 'class' ? ` [${cleanTags.join(', ')}]` : ''}${comment ? ` — ${String(comment).slice(0, 160)}` : ''}`,
         studentId: st.studentId, createdBy: st.name
       });
     }
@@ -19485,7 +19514,7 @@ router.get('/feedback/summary', async (req, res) => {
           classAvg: { $avg: { $cond: [{ $eq: ['$kind', 'class'] }, '$rating', null] } },
           trainerAvg: { $avg: { $cond: [{ $eq: ['$kind', 'trainer'] }, '$rating', null] } },
           low: { $sum: { $cond: [{ $lte: ['$rating', 2] }, 1, 0] } },
-          recent: { $push: { rating: '$rating', comment: '$comment', studentName: '$studentName', topic: '$topic', kind: '$kind', at: '$createdAt' } }
+          recent: { $push: { rating: '$rating', comment: '$comment', tags: '$tags', studentName: '$studentName', topic: '$topic', kind: '$kind', at: '$createdAt' } }
         }
       },
       { $project: { _id: 0, trainerId: '$_id', trainerName: 1, count: 1, low: 1, avg: { $round: ['$avg', 2] }, classAvg: { $round: ['$classAvg', 2] }, trainerAvg: { $round: ['$trainerAvg', 2] }, recent: { $slice: ['$recent', 5] } } },
@@ -22940,13 +22969,69 @@ router.get('/trainer/live-class/history', async (req, res) => {
     else if (req.query.trainerId) query.trainerId = String(req.query.trainerId);
     if (req.query.batch) query.batch = String(req.query.batch);
     const list = await LiveClassSession.find(query).sort({ startedAt: -1 }).limit(30)
-      .select('trainerId trainerName batch topic startedAt endedAt recordingUrl recordingAddedAt joins notes attendanceSaved');
-    res.json(list.map((s) => ({
-      sessionId: s._id.toString(), batch: s.batch, topic: s.topic, startedAt: s.startedAt, endedAt: s.endedAt,
-      recordingUrl: s.recordingUrl || '', joins: (s.joins || []).length, notes: (s.notes || []).length, attendanceSaved: s.attendanceSaved
-    })));
+      .select('trainerId trainerName batch topic startedAt endedAt recordingUrl recordingAddedAt joins notes attendanceSaved trainerRemarks');
+    // Students' session feedback (avg rating + count) next to the trainer's own remarks
+    const ids = list.map((s) => s._id.toString());
+    const fbRows = ids.length
+      ? await ClassFeedback.aggregate([
+          { $match: { kind: 'class', sessionId: { $in: ids } } },
+          { $group: { _id: '$sessionId', avg: { $avg: '$rating' }, count: { $sum: 1 } } }
+        ])
+      : [];
+    const fbBy = new Map(fbRows.map((r) => [r._id, r]));
+    res.json(list.map((s) => {
+      const fb = fbBy.get(s._id.toString());
+      return {
+        sessionId: s._id.toString(), trainerName: s.trainerName, batch: s.batch, topic: s.topic, startedAt: s.startedAt, endedAt: s.endedAt,
+        recordingUrl: s.recordingUrl || '', joins: (s.joins || []).length, notes: (s.notes || []).length, attendanceSaved: s.attendanceSaved,
+        trainerRemarks: s.trainerRemarks?.addedAt ? s.trainerRemarks : null,
+        studentFeedback: fb ? { avg: Math.round(fb.avg * 10) / 10, count: fb.count } : { avg: null, count: 0 }
+      };
+    }));
   } catch (e) {
     res.status(500).json({ error: e.message });
+  }
+});
+
+// Trainer's remarks on a session — written after the class ends, editable later
+const REMARK_COVERAGE = ['completed', 'partial', 'not_covered'];
+router.put('/trainer/live-class/:id/remarks', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid session' });
+    const sess = await LiveClassSession.findById(req.params.id);
+    if (!sess) return res.status(404).json({ error: 'Session not found' });
+    if (!trainerOwnsRecord(req, sess)) return res.status(403).json(NOT_YOUR_RECORD);
+    if (isSessionLive(sess)) return res.status(400).json({ error: 'Remarks can be added once the class has ended' });
+    const b = req.body || {};
+    const coverage = REMARK_COVERAGE.includes(b.coverage) ? b.coverage : '';
+    const tags = (Array.isArray(b.tags) ? b.tags : [])
+      .map((t) => String(t || '').trim().slice(0, 40)).filter(Boolean)
+      .filter((t, i, a) => a.indexOf(t) === i).slice(0, 10);
+    const remarks = String(b.remarks || '').trim().slice(0, 2000);
+    const nextPlan = String(b.nextPlan || '').trim().slice(0, 500);
+    if (!coverage && !tags.length && !remarks && !nextPlan) return res.status(400).json({ error: 'Add at least a remark or pick how the class went' });
+    const now = new Date();
+    const prev = sess.trainerRemarks || {};
+    const wasShared = Boolean(prev.shareWithStudents && prev.addedAt);
+    sess.trainerRemarks = {
+      coverage, tags, remarks, nextPlan,
+      shareWithStudents: Boolean(b.shareWithStudents),
+      by: req.user?.name || req.user?.userName || sess.trainerName || '',
+      addedAt: prev.addedAt || now,
+      updatedAt: now
+    };
+    sess.markModified('trainerRemarks');
+    await sess.save();
+    if (sess.trainerRemarks.shareWithStudents && !wasShared && (remarks || nextPlan)) {
+      await notifyBatch(sess.batch, {
+        type: 'live', title: `Trainer's remarks: ${sess.topic || 'class'}`,
+        message: (remarks || `Next class: ${nextPlan}`).slice(0, 180),
+        createdBy: sess.trainerName || ''
+      }).catch(() => {});
+    }
+    res.json({ success: true, trainerRemarks: sess.trainerRemarks });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
   }
 });
 

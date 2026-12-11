@@ -24,16 +24,29 @@ object RecordingScanner {
         "PhoneRecord",                          // Huawei / Honor
         "Sounds/Call",
         "Recorder/call",
-        "Music/Call Recordings"
+        "Music/Call Recordings",
+        // Apps that also record WhatsApp calls (e.g. Cube ACR)
+        "CubeCallRecorder/All",
+        "Recordings/CubeCallRecorder/All",
+        "Music/CubeCallRecorder/All",
+        "Download/CubeCallRecorder/All"
     )
     val AUDIO_EXTS = setOf("m4a", "mp3", "amr", "aac", "wav", "ogg", "opus", "3gp", "mp4", "flac")
 
     fun folders(c: Context): List<File> {
         val root = Environment.getExternalStorageDirectory()
         val extra = Prefs.extraFolder(c)
-        val list = CANDIDATES.map { File(root, it) } + (if (extra.isNotBlank()) listOf(File(root, extra)) else emptyList())
+        val list = CANDIDATES.map { File(root, it) } +
+            (if (extra.isNotBlank()) listOf(File(root, extra)) else emptyList()) +
+            listOfNotNull(pickedDir(c)) // recordings the HR added with "Add recordings"
         return list.filter { it.isDirectory }.distinctBy { it.canonicalPath }
     }
+
+    /** App folder holding copies of recordings the HR picked (WhatsApp calls, shared files…). */
+    fun pickedDir(c: Context): File? = c.getExternalFilesDir("picked")?.apply { mkdirs() }
+
+    /** WhatsApp call: picked/recorded by a WhatsApp recorder, or "whatsapp" in the file / folder name. */
+    fun looksWhatsApp(f: File) = f.absolutePath.contains("whatsapp", ignoreCase = true)
 
     /** Every call recording from the last [days] days, newest first — the list the HR picks from. */
     fun recent(c: Context, days: Int): List<File> {

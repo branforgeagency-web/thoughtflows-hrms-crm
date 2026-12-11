@@ -230,6 +230,12 @@ const Stars = ({ value = 0, onRate, disabled, size = 'text-xl' }) => (
     ))}
   </div>
 );
+// Quick tags on the session feedback form
+const SESSION_FEEDBACK_TAGS = {
+  good: ['Clear explanation', 'Good examples', 'Doubts cleared', 'Right pace', 'Useful notes'],
+  improve: ['Too fast', 'Too slow', 'Audio / screen issue', 'Need more practice', 'Doubts not cleared']
+};
+const RATING_WORDS = ['', 'Poor', 'Below average', 'Okay', 'Good', 'Excellent'];
 // Notification type → portal section
 const NOTIF_NAV = { module: 'dashboard', announcement: 'dashboard', recording: 'classes', exam: 'certification', payment: 'payments', doubt: 'trainers', handover: 'trainers', assessment: 'lms', score: 'lms', material: 'lms', submission: 'lms', live: 'classes', attendance: 'classes', ticket: 'help', syllabus: 'placement-prep', recommendation: 'placement-prep', referral: 'membership', request: 'dashboard' };
 
@@ -418,6 +424,33 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
     } catch (e) {
       showToast(errMsg(e, 'Could not save your rating'));
     }
+  };
+
+  // Session feedback form (rating + quick tags + written comment)
+  const feedbackPromptedRef = React.useRef(new Set());
+  const openSessionFeedback = (sess, presetRating) => {
+    if (!sess?.id) return;
+    setModal({ type: 'sessionFeedback', session: sess });
+    setForm({
+      rating: presetRating || sess.myRating || 0,
+      tags: Array.isArray(sess.myTags) ? [...sess.myTags] : [],
+      comment: sess.myComment || ''
+    });
+  };
+  // Ask once for feedback right after the student leaves a live class
+  const promptFeedbackAfterClass = (liveSess) => {
+    const id = liveSess?.sessionId;
+    if (!id || feedbackPromptedRef.current.has(id)) return;
+    feedbackPromptedRef.current.add(id);
+    const known = rateableClasses.find((c) => c.id === id);
+    if (known?.myRating) return; // already gave feedback for this session
+    setTimeout(() => openSessionFeedback({
+      id,
+      topic: live?.topic || known?.topic || liveSess.topic || '',
+      trainerName: liveSess.trainerName || known?.trainerName || trainer?.trainerName || '',
+      date: liveSess.startedAt || known?.date || new Date(),
+      justLeft: true
+    }), 400);
   };
 
   const d = useMemo(() => {
@@ -1603,12 +1636,43 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
       </Card>
       {rateableClasses.length > 0 && (
         <Card>
-          <CardTitle icon="⭐" title="Rate Recent Classes" sub="Anonymous to classmates — helps your trainer and the academy improve" />
+          <CardTitle
+            icon="⭐"
+            title="Session Feedback"
+            sub="Rate each class and tell your trainer what worked — not shown to classmates"
+            right={<HeaderStatMini value={`${rateableClasses.filter((c) => c.myRating).length}/${rateableClasses.length}`} />}
+          />
           <div className="divide-y divide-slate-100">
             {rateableClasses.map((c) => (
-              <div key={c.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="min-w-0"><div className="text-sm font-bold text-slate-900 truncate">{c.topic || 'Class session'}</div><div className="text-[11px] text-slate-400">{fmtDate(c.date)}{c.trainerName ? ` · ${c.trainerName}` : ''}</div></div>
-                <Stars value={c.myRating || 0} onRate={(n) => rate({ kind: 'class', sessionId: c.id, rating: n })} />
+              <div key={c.id} className="py-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-slate-900 truncate flex items-center gap-2">
+                      {c.topic || 'Class session'}
+                      {c.myRating ? <Pill tone="green">Feedback given</Pill> : <Pill tone="amber">Pending</Pill>}
+                    </div>
+                    <div className="text-[11px] text-slate-400">{fmtDate(c.date)}{c.trainerName ? ` · ${c.trainerName}` : ''}{c.attended ? ' · You attended' : ''}</div>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <Stars value={c.myRating || 0} onRate={(n) => openSessionFeedback(c, n)} />
+                    <Btn tone={c.myRating ? 'light' : 'indigo'} className="!px-3 !py-1.5" onClick={() => openSessionFeedback(c)}>
+                      {c.myRating ? 'Edit' : 'Add feedback'}
+                    </Btn>
+                  </div>
+                </div>
+                {c.trainerRemarks && (
+                  <div className="mt-2 text-[11px] text-slate-700 bg-indigo-50/60 border border-indigo-100 rounded-lg px-2.5 py-1.5">
+                    <div className="font-bold text-[#483ec7] mb-0.5">👨‍🏫 Trainer's remarks</div>
+                    {c.trainerRemarks.remarks && <div>{c.trainerRemarks.remarks}</div>}
+                    {c.trainerRemarks.nextPlan && <div className="text-slate-500 mt-0.5">➡ Next class: {c.trainerRemarks.nextPlan}</div>}
+                  </div>
+                )}
+                {(c.myComment || (c.myTags || []).length > 0) && (
+                  <div className="mt-2 text-[11px] text-slate-700 bg-slate-50 rounded-lg px-2.5 py-1.5">
+                    {(c.myTags || []).length > 0 && <div className="flex flex-wrap gap-1 mb-1">{c.myTags.map((t) => <span key={t} className="px-1.5 py-0.5 rounded-md bg-white border border-slate-200 text-slate-600">{t}</span>)}</div>}
+                    {c.myComment && <div>💬 {c.myComment}</div>}
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -2723,6 +2787,59 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
     );
 
     switch (modal.type) {
+      case 'sessionFeedback': {
+        const sess = modal.session || {};
+        const rating = Number(form.rating) || 0;
+        const tags = Array.isArray(form.tags) ? form.tags : [];
+        const toggleTag = (t) => setForm((f) => {
+          const cur = Array.isArray(f.tags) ? f.tags : [];
+          return { ...f, tags: cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t] };
+        });
+        const tagBtn = (t, tone) => {
+          const on = tags.includes(t);
+          const onCls = tone === 'good' ? 'bg-emerald-50 border-emerald-400 text-emerald-700' : 'bg-amber-50 border-amber-400 text-amber-700';
+          return (
+            <button key={t} type="button" onClick={() => toggleTag(t)}
+              className={`px-2.5 py-1 rounded-full border text-[11px] font-semibold cursor-pointer transition ${on ? onCls : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'}`}>
+              {on ? '✓ ' : ''}{t}
+            </button>
+          );
+        };
+        return (
+          <Modal
+            title={sess.justLeft ? 'How was today\'s class?' : 'Session feedback'}
+            sub={[sess.topic || 'Class session', sess.trainerName, sess.date && fmtDate(sess.date)].filter(Boolean).join(' · ')}
+            onClose={closeModal}
+          >
+            <div className="space-y-4">
+              <div className="text-center">
+                <div className="flex justify-center"><Stars value={rating} size="text-4xl" onRate={(n) => setForm((f) => ({ ...f, rating: n }))} /></div>
+                <div className={`text-xs font-bold mt-1 ${rating ? (rating <= 2 ? 'text-rose-600' : rating === 3 ? 'text-amber-600' : 'text-emerald-600') : 'text-slate-400'}`}>
+                  {rating ? RATING_WORDS[rating] : 'Tap a star to rate this session'}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wide mb-1.5">What went well</div>
+                <div className="flex flex-wrap gap-1.5">{SESSION_FEEDBACK_TAGS.good.map((t) => tagBtn(t, 'good'))}</div>
+              </div>
+              <div>
+                <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wide mb-1.5">What could be better</div>
+                <div className="flex flex-wrap gap-1.5">{SESSION_FEEDBACK_TAGS.improve.map((t) => tagBtn(t, 'improve'))}</div>
+              </div>
+              <Field label="Your feedback (optional)">
+                <textarea rows={4} maxLength={1000} value={form.comment || ''} onChange={setF('comment')}
+                  placeholder="What did you like? Anything you didn't understand or want covered again?" className={inputCls} />
+                <div className="text-[10px] text-slate-400 text-right mt-0.5">{(form.comment || '').length}/1000</div>
+              </Field>
+              <p className="text-[11px] text-slate-500">Your trainer and the training team see this. Classmates don't.</p>
+            </div>
+            {footer(sess.myRating ? 'Update feedback' : 'Submit feedback', () => run(() => submitStudentFeedback(st.studentId, {
+              kind: 'class', sessionId: sess.id, rating, tags, comment: (form.comment || '').trim()
+            }), '✓ Thanks — your feedback was sent to your trainer'), !rating)}
+          </Modal>
+        );
+      }
+
       case 'doubt':
         return (
           <Modal title={trainer ? `Ask ${trainer.trainerName}` : 'Ask a doubt'} sub={trainer ? 'Replies appear under My Trainer' : 'Will be routed once a trainer is allocated'} onClose={closeModal}>
@@ -3448,6 +3565,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                     onClick={() => {
                       setInLiveClass(false);
                       showToast(`Left live class · ${liveAttendedMins} min attendance recorded`);
+                      promptFeedbackAfterClass(live);
                     }}
                     className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all shadow-md"
                     title="Leave live class"
@@ -3469,6 +3587,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                     onLeft={() => {
                       setInLiveClass(false);
                       showToast(`Left live class · ${liveAttendedMins} min attendance recorded`);
+                      promptFeedbackAfterClass(live || lastLiveRef.current);
                     }}
                   />
                 </div>

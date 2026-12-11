@@ -13,7 +13,9 @@ const classFeedbackSchema = new mongoose.Schema(
     topic: { type: String, default: '' },
     kind: { type: String, enum: ['class', 'trainer'], default: 'class' },
     rating: { type: Number, min: 1, max: 5, required: true },
-    comment: { type: String, default: '' }
+    comment: { type: String, default: '' },
+    // Quick tags the student ticks on the session feedback form (e.g. "Clear explanation", "Audio issue")
+    tags: { type: [String], default: [] }
   },
   { timestamps: true }
 );

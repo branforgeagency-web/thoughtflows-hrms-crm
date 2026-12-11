@@ -42,13 +42,15 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                     Api.putFile(r.getString("uploadUrl"), f, mimeOf(f))
                     // Typed by the HR wins; otherwise the number / contact name from the call log
                     val typed = Prefs.contact(c, f)
-                    val found = CallLogMatcher.match(f, calls)
+                    val isWhatsApp = typed?.whatsapp ?: RecordingScanner.looksWhatsApp(f)
+                    val found = if (isWhatsApp) null else CallLogMatcher.match(f, calls) // WhatsApp calls are not in the call log
                     val typedAny = !typed?.name.isNullOrBlank() || !typed?.phone.isNullOrBlank()
                     val phone = typed?.phone?.takeIf { it.isNotBlank() } ?: found?.number.orEmpty()
                     val name = typed?.name?.takeIf { it.isNotBlank() } ?: found?.name.orEmpty()
                     val source = if (typedAny) "hr" else if (found != null) "calllog" else ""
                     val saved = Api.phoneSync(base, token, f, r.getString("storageKey"), r.optString("storageUrl"),
-                        found?.durationSec?.toInt()?.takeIf { it > 0 } ?: durationOf(f), name, phone, source)
+                        found?.durationSec?.toInt()?.takeIf { it > 0 } ?: durationOf(f), name, phone, source,
+                        if (isWhatsApp) "whatsapp" else "phone")
                     saved.optJSONObject("recording")?.optString("_id")?.takeIf { it.isNotBlank() }?.let { Prefs.saveContact(c, f, recId = it) }
                     Prefs.markDone(c, Prefs.keyOf(f))
                     sent++

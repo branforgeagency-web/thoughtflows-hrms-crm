@@ -37,6 +37,17 @@ const liveClassSessionSchema = new mongoose.Schema(
     // Notes the trainer adds during class — shown to the batch afterwards
     notes: { type: [{ text: String, at: Date }], default: [] },
     attendanceSaved: { type: Boolean, default: false },
+    // Trainer's remarks on the session, written after the class ends
+    trainerRemarks: {
+      coverage: { type: String, enum: ['', 'completed', 'partial', 'not_covered'], default: '' },
+      tags: { type: [String], default: [] },
+      remarks: { type: String, default: '' },
+      nextPlan: { type: String, default: '' },
+      shareWithStudents: { type: Boolean, default: false },
+      by: { type: String, default: '' },
+      addedAt: { type: Date, default: null },
+      updatedAt: { type: Date, default: null }
+    },
     // Zoom cloud / Drive recording link the trainer adds after class
     recordingUrl: { type: String, default: '' },
     recordingAddedAt: { type: Date, default: null },

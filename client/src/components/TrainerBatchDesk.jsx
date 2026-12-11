@@ -9,9 +9,11 @@ import {
   createBatchAnnouncement,
   deleteBatchAnnouncement,
   getLiveClassHistory,
-  saveLiveClassRecording
+  saveLiveClassRecording,
+  saveLiveClassRemarks
 } from '../services/api';
 import CourseSyllabusBoard from './CourseSyllabusBoard';
+import SessionRemarksForm, { emptyRemarks, hasRemarks, REMARK_COVERAGE_LABEL } from './SessionRemarksForm';
 
 // Trainer's per-batch desk:
 //   • Syllabus tracker — tick modules as they are covered; students see the progress
@@ -144,6 +146,24 @@ export default function TrainerBatchDesk({ batches = [] }) {
       setPosts((prev) => prev.filter((x) => x._id !== p._id));
     } catch (e) {
       flash(`⚠ ${errOf(e, 'Could not delete')}`);
+    }
+  };
+
+  // Post-class remarks editor (one session open at a time)
+  const [remarkEdit, setRemarkEdit] = useState(null); // { sessionId, value }
+  const [savingRemark, setSavingRemark] = useState(false);
+  const saveRemarks = async () => {
+    if (!remarkEdit || !hasRemarks(remarkEdit.value)) return;
+    setSavingRemark(true);
+    try {
+      const res = await saveLiveClassRemarks(remarkEdit.sessionId, remarkEdit.value);
+      setSessions((prev) => prev.map((x) => (x.sessionId === remarkEdit.sessionId ? { ...x, trainerRemarks: res.trainerRemarks } : x)));
+      setRemarkEdit(null);
+      flash('✓ Session remarks saved');
+    } catch (e) {
+      flash(`⚠ ${errOf(e, 'Could not save remarks')}`, 5000);
+    } finally {
+      setSavingRemark(false);
     }
   };
 
@@ -374,8 +394,8 @@ export default function TrainerBatchDesk({ batches = [] }) {
       <div className={`${card} space-y-4`}>
         <div className="flex items-center gap-2">
           <Video className="w-4 h-4 text-[#00897b]" />
-          <h3 className="text-sm font-bold text-slate-900">Class recordings</h3>
-          <span className="text-[11px] text-slate-400">Paste the Zoom cloud or Google Drive link after each class — students can replay it from Classes.</span>
+          <h3 className="text-sm font-bold text-slate-900">Past classes — recordings &amp; remarks</h3>
+          <span className="text-[11px] text-slate-400">Add your remarks for each session and paste the Zoom / Drive link — students can replay it from Classes.</span>
         </div>
         {sessions.length === 0 ? (
           <p className="text-xs text-slate-400 text-center py-4">No finished classes for this batch yet. Run one from the Class Session Room.</p>
@@ -385,16 +405,48 @@ export default function TrainerBatchDesk({ batches = [] }) {
               const draft = recDrafts[s.sessionId] ?? s.recordingUrl ?? '';
               const changed = draft.trim() !== (s.recordingUrl || '');
               return (
-                <div key={s.sessionId} className="py-3 flex flex-col md:flex-row md:items-center gap-3 text-xs">
+                <div key={s.sessionId} className="py-3 text-xs space-y-2">
+                <div className="flex flex-col md:flex-row md:items-center gap-3">
                   <div className="md:w-64 min-w-0">
                     <div className="font-bold text-slate-900 truncate">{s.topic || 'Class'}</div>
-                    <div className="text-[10px] text-slate-400">{fmtDateTime(s.startedAt)} · {s.joins} joined</div>
+                    <div className="text-[10px] text-slate-400">
+                      {fmtDateTime(s.startedAt)} · {s.joins} joined
+                      {s.studentFeedback?.count > 0 && <span className="text-amber-600 font-bold"> · ★ {s.studentFeedback.avg} ({s.studentFeedback.count} feedback)</span>}
+                    </div>
                   </div>
                   <input value={draft} onChange={(e) => setRecDrafts((d) => ({ ...d, [s.sessionId]: e.target.value }))} placeholder="https://… recording link" className={inputCls} />
                   <div className="flex items-center gap-2 shrink-0">
                     {s.recordingUrl && <a href={s.recordingUrl} target="_blank" rel="noreferrer" className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50" title="Open"><ExternalLink className="w-3.5 h-3.5" /></a>}
                     <button onClick={() => saveRecording(s)} disabled={!changed} className="px-3 py-2 rounded-xl bg-[#009688] hover:bg-[#00897b] text-white font-bold disabled:opacity-40">Save</button>
+                    <button
+                      onClick={() => setRemarkEdit(remarkEdit?.sessionId === s.sessionId ? null : { sessionId: s.sessionId, value: emptyRemarks(s.trainerRemarks) })}
+                      className={`px-3 py-2 rounded-xl font-bold border whitespace-nowrap ${s.trainerRemarks ? 'bg-white text-teal-700 border-teal-300 hover:bg-teal-50' : 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'}`}
+                    >
+                      {s.trainerRemarks ? '📝 Edit remarks' : '📝 Add remarks'}
+                    </button>
                   </div>
+                </div>
+                {s.trainerRemarks && remarkEdit?.sessionId !== s.sessionId && (
+                  <div className="bg-teal-50/60 border border-teal-100 rounded-xl px-3 py-2 text-[11px] text-slate-700 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {s.trainerRemarks.coverage && <span className="font-bold text-teal-800">{REMARK_COVERAGE_LABEL[s.trainerRemarks.coverage]}</span>}
+                      {(s.trainerRemarks.tags || []).map((t) => <span key={t} className="px-1.5 py-0.5 rounded-md bg-white border border-slate-200 text-slate-600">{t}</span>)}
+                      {s.trainerRemarks.shareWithStudents && <span className="px-1.5 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-700 font-semibold">Shared with batch</span>}
+                    </div>
+                    {s.trainerRemarks.remarks && <div>💬 {s.trainerRemarks.remarks}</div>}
+                    {s.trainerRemarks.nextPlan && <div className="text-slate-500">➡ Next class: {s.trainerRemarks.nextPlan}</div>}
+                    <div className="text-[10px] text-slate-400">{s.trainerRemarks.by ? `${s.trainerRemarks.by} · ` : ''}{fmtDateTime(s.trainerRemarks.updatedAt || s.trainerRemarks.addedAt)}</div>
+                  </div>
+                )}
+                {remarkEdit?.sessionId === s.sessionId && (
+                  <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/60">
+                    <SessionRemarksForm compact value={remarkEdit.value} onChange={(value) => setRemarkEdit((r) => ({ ...r, value }))} />
+                    <div className="flex justify-end gap-2 mt-3">
+                      <button onClick={() => setRemarkEdit(null)} className="px-3 py-2 rounded-xl text-slate-600 font-semibold hover:bg-slate-100">Cancel</button>
+                      <button onClick={saveRemarks} disabled={savingRemark || !hasRemarks(remarkEdit.value)} className="px-4 py-2 rounded-xl bg-[#009688] hover:bg-[#00897b] text-white font-bold disabled:opacity-40">{savingRemark ? 'Saving…' : 'Save remarks'}</button>
+                    </div>
+                  </div>
+                )}
                 </div>
               );
             })}

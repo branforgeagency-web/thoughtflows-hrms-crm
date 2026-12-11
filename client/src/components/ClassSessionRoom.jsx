@@ -5,6 +5,7 @@ import { Play, Clock, CheckSquare, Users, MessageSquare, Send, Copy, X, RefreshC
 import LiveClassroom from './LiveClassroom';
 import LmsMaterialViewer from './LmsMaterialViewer';
 import ClassroomProjectorMode, { isClassroomBatch } from './ClassroomProjectorMode';
+import SessionRemarksForm, { emptyRemarks, hasRemarks } from './SessionRemarksForm';
 import {
   getLiveClasses,
   startLiveClass,
@@ -13,6 +14,7 @@ import {
   addLiveClassNote,
   endLiveClass,
   markLiveClassAttendanceSaved,
+  saveLiveClassRemarks,
   recordTrainerAttendance,
   onDataUpdate
 } from '../services/api';
@@ -176,10 +178,34 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
         }
       });
       setLive(null);
-      setEndReview({ session: ended, batch: b, marks });
+      setEndReview({ session: ended, batch: b, marks, remarks: emptyRemarks() });
     } catch (e) {
       flash(`⚠ ${e?.response?.data?.error || e.message}`, 5000);
     }
+  };
+
+  // Trainer's post-class remarks (saved with attendance, or on their own when attendance is skipped)
+  const saveEndRemarks = async (review) => {
+    const sid = review?.session?.sessionId || review?.session?._id;
+    if (!sid || !hasRemarks(review?.remarks)) return false;
+    await saveLiveClassRemarks(sid, review.remarks);
+    return true;
+  };
+  const skipEndReview = async () => {
+    const review = endReview;
+    if (hasRemarks(review?.remarks)) {
+      setSavingAtt(true);
+      try {
+        await saveEndRemarks(review);
+        flash('✓ Session remarks saved · attendance can be confirmed later from the batch');
+      } catch (e) {
+        flash(`⚠ Could not save remarks: ${e?.response?.data?.error || e.message}`, 5000);
+        setSavingAtt(false);
+        return;
+      }
+      setSavingAtt(false);
+    }
+    setEndReview(null);
   };
 
   const saveReviewedAttendance = async () => {
@@ -198,9 +224,15 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
         sessionId: endReview.session.sessionId || endReview.session._id
       });
       await markLiveClassAttendanceSaved(endReview.session.sessionId).catch(() => {});
+      let remarkMsg = '';
+      try {
+        if (await saveEndRemarks(endReview)) remarkMsg = ' · Session remarks saved';
+      } catch (re) {
+        remarkMsg = ` · ⚠ Remarks not saved (${re?.response?.data?.error || re.message}) — add them from Batch Desk`;
+      }
       setEndReview(null);
       const sylMsg = topic ? ` · Syllabus tracker marked & updated for "${topic}"` : '';
-      flash(`✓ Attendance saved${sylMsg} — student, HR and Leadership dashboards updated`);
+      flash(`✓ Attendance saved${sylMsg}${remarkMsg} — student, HR and Leadership dashboards updated`, remarkMsg.includes('⚠') ? 7000 : 3500);
       onAttendanceSaved?.();
     } catch (e) {
       flash(`⚠ Could not save attendance: ${e?.response?.data?.error || e.message}`, 5000);
@@ -638,8 +670,8 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
       {endReview && (
         <div className="fixed inset-0 z-[90] bg-slate-900/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl w-full max-w-lg p-6 relative max-h-[90vh] overflow-y-auto">
-            <button onClick={() => setEndReview(null)} className="absolute top-4 right-4 p-1 rounded-lg text-slate-400 hover:bg-slate-100"><X className="w-5 h-5" /></button>
-            <h3 className="text-base font-bold text-slate-900">Class ended — confirm attendance</h3>
+            <button onClick={skipEndReview} className="absolute top-4 right-4 p-1 rounded-lg text-slate-400 hover:bg-slate-100"><X className="w-5 h-5" /></button>
+            <h3 className="text-base font-bold text-slate-900">Class ended — attendance &amp; session remarks</h3>
             <p className="text-xs text-slate-500 mt-0.5">{endReview.batch?.name} · {endReview.session.topic || 'Class'} · pre-filled from who joined</p>
 
             <div className="bg-teal-50/80 border border-teal-200 rounded-xl p-3 my-3 text-xs text-teal-950 space-y-1">
@@ -709,9 +741,17 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
                 );
               })}
             </div>
+            <div className="mt-5 pt-4 border-t border-slate-200">
+              <h4 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">📝 Your remarks for this session</h4>
+              <p className="text-[11px] text-slate-500 mb-3">Seen by you, the Trainer Manager and Trainer Head. You can edit them later from Batch Desk → Past classes.</p>
+              <SessionRemarksForm
+                value={endReview.remarks}
+                onChange={(remarks) => setEndReview((r) => ({ ...r, remarks }))}
+              />
+            </div>
             <div className="flex justify-end gap-2 mt-5">
-              <button onClick={() => setEndReview(null)} className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100">Skip for now</button>
-              <button onClick={saveReviewedAttendance} disabled={savingAtt} className="px-5 py-2.5 rounded-xl text-xs font-bold bg-[#009688] hover:bg-[#00897b] text-white disabled:opacity-50">{savingAtt ? 'Saving…' : 'Save attendance & update syllabus'}</button>
+              <button onClick={skipEndReview} disabled={savingAtt} className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50">{hasRemarks(endReview.remarks) ? 'Save remarks only' : 'Skip for now'}</button>
+              <button onClick={saveReviewedAttendance} disabled={savingAtt} className="px-5 py-2.5 rounded-xl text-xs font-bold bg-[#009688] hover:bg-[#00897b] text-white disabled:opacity-50">{savingAtt ? 'Saving…' : hasRemarks(endReview.remarks) ? 'Save attendance & remarks' : 'Save attendance & update syllabus'}</button>
             </div>
           </div>
         </div>
