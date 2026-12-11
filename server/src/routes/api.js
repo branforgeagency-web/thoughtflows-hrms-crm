@@ -61,7 +61,7 @@ import BatchAnnouncement from '../models/BatchAnnouncement.js';
 import TestAttempt from '../models/TestAttempt.js';
 import TestSeries from '../models/TestSeries.js';
 import BankQuestion from '../models/BankQuestion.js';
-import { contactFilter, startContactKeyBackfill } from '../utils/contactKeys.js';
+import { contactFilter, startContactKeyBackfill, phoneKey, emailKeyOf } from '../utils/contactKeys.js';
 import { daysInclude } from '../utils/trainerAvailability.js';
 import { rosterDay, loadRosterSchedules, setRosterDays, rosterKindForLeave } from '../utils/rosterDays.js';
 import AppSetting from '../models/AppSetting.js';
@@ -11068,15 +11068,25 @@ router.post('/demos', async (req, res) => {
 
 // When a demo is marked Attended, move the matching lead to the "Demo Attended" pipeline stage
 async function advanceLeadAfterDemo(demo) {
-  const email = String(demo.email || '').trim().toLowerCase();
-  const digits = (p) => String(p || '').replace(/\D/g, '').slice(-10);
+  // Indexed contact lookup (phoneKeys / emailKey) — used to load every early-stage
+  // lead and compare phones in memory, which made "Save attendance" very slow.
   const early = { $in: ['new', 'contacted', 'demo_booked'] };
-  let lead = email ? await StudentLead.findOne({ email: new RegExp(`^${email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'), stage: early }) : null;
-  if (!lead && digits(demo.phone).length === 10) {
-    const candidates = await StudentLead.find({ stage: early });
-    lead = candidates.find(l => digits(l.phone) === digits(demo.phone)) || null;
-  }
-  if (lead) {
+  const key = phoneKey(demo.phone);
+  const mail = emailKeyOf(demo.email);
+  if (!key && !mail) return null;
+  const found = await StudentLead.find({ stage: early, ...contactFilter(StudentLead, { phones: key ? [key] : [], email: mail }) })
+    .select('_id email phone whatsappNumber alternatePhone additionalNumber createdAt')
+    .sort({ createdAt: -1 })
+    .limit(20)
+    .lean();
+  // Same priority as before: email match first, then the phone number
+  const match = (mail && found.find((l) => emailKeyOf(l.email) === mail))
+    || (key && found.find((l) => phoneKey(l.phone) === key))
+    || (key && found.find((l) => [l.whatsappNumber, l.alternatePhone, l.additionalNumber].some((p) => phoneKey(p) === key)))
+    || null;
+  if (!match) return null;
+  const lead = await StudentLead.findById(match._id);
+  if (lead && ['new', 'contacted', 'demo_booked'].includes(lead.stage)) {
     lead.stage = 'demo_attended';
     await lead.save();
   }
