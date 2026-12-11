@@ -468,6 +468,8 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
   const [customMetrics, setCustomMetrics] = useState(null);
   const [editingMetric, setEditingMetric] = useState(null);
   const [callRecordings, setCallRecordings] = useState([]);
+  // Server total of every recording in scope (the list above is only the first page)
+  const [callRecordingsTotal, setCallRecordingsTotal] = useState(null);
   // Every call recording uploaded TODAY in this desk's scope — the only source of the daily call count
   const [todayRecordings, setTodayRecordings] = useState([]);
   const [leadsPage, setLeadsPage] = useState(1);
@@ -773,6 +775,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
         .then((recRes) => {
           const recList = Array.isArray(recRes) ? recRes : (Array.isArray(recRes?.recordings) ? recRes.recordings : []);
           setCallRecordings(recList);
+          setCallRecordingsTotal(typeof recRes?.totalCount === 'number' ? recRes.totalCount : null);
         })
         .catch(() => {});
       // Today's uploaded call recordings (all of them, not just the newest page)
@@ -1210,6 +1213,11 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
       : callRecordings
     // eslint-disable-next-line react-hooks/exhaustive-deps
   ), [callRecordings, recordingScopeNames]);
+  // Badge = full count from the server (already scoped to this HR / team / branch),
+  // not just the rows of the first page that were loaded
+  const recordingsBadgeCount = typeof callRecordingsTotal === 'number'
+    ? Math.max(callRecordingsTotal, scopedRecordings.length)
+    : scopedRecordings.length;
 
   // Monthly admissions target: the Head of HR's target for this counsellor (or
   // "All HR"), otherwise Admin's default target from the incentive policy
@@ -1596,7 +1604,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
       { name: 'Pipeline & Follow-ups', badge: pipelineCount, icon: Filter, iconBg: 'bg-[#7c3aed]', badgeBg: 'bg-rose-500', color: 'purple' },
       { name: 'Demo Desk', badge: scopedDemos.length > 0 ? scopedDemos.length.toString() : null, icon: Monitor, iconBg: 'bg-cyan-600', color: 'cyan' },
       { name: 'Admitted Students', badge: admittedCount, icon: GraduationCap, iconBg: 'bg-emerald-600', badgeBg: 'bg-emerald-500', color: 'emerald' },
-      { name: 'Call Recordings', badge: scopedRecordings.length > 0 ? String(scopedRecordings.length) : null, icon: PhoneCall, iconBg: 'bg-sky-600', badgeBg: 'bg-sky-500', color: 'sky' },
+      { name: 'Call Recordings', badge: recordingsBadgeCount > 0 ? String(recordingsBadgeCount) : null, icon: PhoneCall, iconBg: 'bg-sky-600', badgeBg: 'bg-sky-500', color: 'sky' },
       { name: 'My Targets', badge: null, icon: Target, iconBg: 'bg-rose-500', color: 'pink' },
       { name: 'My Schedule', badge: null, icon: Calendar, iconBg: 'bg-blue-500', color: 'blue' },
       { name: 'EOD Report', badge: closureSubmitted ? 'Done ✓' : 'Due', icon: FileText, iconBg: 'bg-[#0e6977]', badgeBg: closureSubmitted ? 'bg-emerald-500' : 'bg-amber-500', color: 'teal' },
@@ -1609,7 +1617,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
       { name: 'IJP / Increments', badge: null, icon: Briefcase, iconBg: 'bg-indigo-700', color: 'indigo' },
       { name: 'Grievance', badge: null, icon: MessageSquareWarning, iconBg: 'bg-rose-600', color: 'pink' },
     ];
-  }, [scopedLeads, scopedStudents, scopedDemos, studentInboxCount, pendingFeesStats.count, scopedRecordings.length, scopeKind]);
+  }, [scopedLeads, scopedStudents, scopedDemos, studentInboxCount, pendingFeesStats.count, recordingsBadgeCount, scopeKind]);
 
   // Today's Priority Queue: overdue follow-ups first, then today's, then
   // fee-due admitted students, then fee-stage leads, then brand-new leads.

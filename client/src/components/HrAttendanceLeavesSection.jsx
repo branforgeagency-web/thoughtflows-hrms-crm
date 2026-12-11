@@ -67,7 +67,50 @@ export const leaveKind = (leaveType = '') => {
   return { label: 'Leave', cls: 'bg-red-100 text-red-700' };
 };
 
-const statusBadge = (sessionStatus, leaveType = '') => {
+// On a break right now? (break started, not yet resumed, day not closed)
+const isOnBreakNow = (row) => Boolean(
+  row && row.status === 'break' && row.breakStartedAt && !row.workEndTime
+  && (row.sessionStatus === 'In Progress' || !row.sessionStatus)
+);
+const fmtClock = (d) => {
+  try { return new Date(d).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true }); } catch (_) { return ''; }
+};
+const breakCell = (row) => {
+  const total = row.breakMinutesTotal ? `${row.breakMinutesTotal} min` : '0 min';
+  const log = Array.isArray(row.breakLog) ? row.breakLog : [];
+  const logTitle = log.length
+    ? log.map((b) => `${b.type || 'Break'}: ${fmtClock(b.start)} – ${fmtClock(b.end)} (${b.minutes || 0} min)`).join('\n')
+    : '';
+  if (!isOnBreakNow(row)) {
+    return (
+      <div title={logTitle || undefined}>
+        <div>{total}</div>
+        {log.length > 0 && <div className="text-[10px] text-slate-400">{log.length} break{log.length === 1 ? '' : 's'}</div>}
+      </div>
+    );
+  }
+  const runningMins = Math.max(0, Math.round((Date.now() - new Date(row.breakStartedAt).getTime()) / 60000));
+  const planned = Number(row.breakPlannedMins) || 0;
+  const over = planned > 0 && runningMins > planned;
+  const kind = String(row.breakType || '').replace(/\s*break$/i, '').trim();
+  return (
+    <div title={[`On ${row.breakType || 'break'} since ${fmtClock(row.breakStartedAt)}${planned ? ` (planned ${planned} min)` : ''}`, logTitle].filter(Boolean).join('\n')}>
+      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold ${over ? 'bg-rose-100 text-rose-700 ring-1 ring-rose-300' : 'bg-amber-100 text-amber-800 ring-1 ring-amber-300'}`}>
+        <span className={`w-1.5 h-1.5 rounded-full ${over ? 'bg-rose-500' : 'bg-amber-500'} animate-pulse`} />
+        On Break{kind ? ` · ${kind}` : ''}
+      </span>
+      <div className={`text-[10.5px] font-semibold mt-0.5 ${over ? 'text-rose-600' : 'text-amber-700'}`}>
+        since {fmtClock(row.breakStartedAt)} · {runningMins} min{planned ? ` / ${planned}` : ''}{over ? ` · ${runningMins - planned} min over` : ''}
+      </div>
+      <div className="text-[10px] text-slate-400">Total today: {total}</div>
+    </div>
+  );
+};
+
+const statusBadge = (sessionStatus, leaveType = '', row = null) => {
+  if (sessionStatus === 'In Progress' && isOnBreakNow(row)) {
+    return <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800">On Break</span>;
+  }
   if (sessionStatus === 'On Leave') {
     const k = leaveKind(leaveType);
     return <span title={leaveType || 'On Leave'} className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${k.cls}`}>{k.label}</span>;
@@ -363,6 +406,11 @@ export default function HrAttendanceLeavesSection({
               <LogIn size={13} />
             </div>
             <div className="text-xl font-black text-emerald-800 mt-1">{summary.loggedInNow ?? 0}</div>
+            {(summary.onBreakNow ?? 0) > 0 && (
+              <div className="text-[10px] font-semibold text-amber-700 mt-0.5 leading-tight">
+                {summary.onBreakNow} on break now
+              </div>
+            )}
           </div>
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
             <div className="flex items-center justify-between text-[11px] font-bold text-slate-600">
@@ -535,14 +583,14 @@ export default function HrAttendanceLeavesSection({
                       )}
                     </td>
                     <td className="py-3 px-3 text-slate-600 whitespace-nowrap">
-                      {row.breakMinutesTotal ? `${row.breakMinutesTotal} min` : '0 min'}
+                      {breakCell(row)}
                     </td>
                     <td className="py-3 px-3 font-semibold text-slate-800 whitespace-nowrap">
                       {row.durationText || '—'}
                     </td>
                     <td className="py-3 pl-3">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {statusBadge(row.sessionStatus, row.leaveInfo?.leaveType)}
+                        {statusBadge(row.sessionStatus, row.leaveInfo?.leaveType, row)}
                         {row.leaveInfo && row.sessionStatus !== 'On Leave' && (
                           <span
                             title={row.leaveInfo.description || row.leaveInfo.leaveType}
