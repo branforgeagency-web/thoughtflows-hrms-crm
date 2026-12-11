@@ -37,6 +37,8 @@ import {
 } from 'lucide-react';
 import { CalendarClock as ScheduleIcon } from 'lucide-react';
 import StudentSchedule from './scheduling/StudentSchedule';
+import CourseCalendar from './CourseCalendar';
+import StudentMockInterviews from './StudentMockInterviews';
 import StudentOnlineTest from './StudentOnlineTest';
 import StudentDocuments from './StudentDocuments';
 import StudentTestSeries from './StudentTestSeries';
@@ -236,8 +238,15 @@ const SESSION_FEEDBACK_TAGS = {
   improve: ['Too fast', 'Too slow', 'Audio / screen issue', 'Need more practice', 'Doubts not cleared']
 };
 const RATING_WORDS = ['', 'Poor', 'Below average', 'Okay', 'Good', 'Excellent'];
+// What students rate the trainer on, per session (1–5 each)
+const TRAINER_CRITERIA = [
+  { k: 'clarity', label: 'Explained clearly' },
+  { k: 'doubtClearing', label: 'Cleared doubts' },
+  { k: 'punctuality', label: 'On time & used class time well' },
+  { k: 'engagement', label: 'Kept the class engaging' }
+];
 // Notification type → portal section
-const NOTIF_NAV = { module: 'dashboard', announcement: 'dashboard', recording: 'classes', exam: 'certification', payment: 'payments', doubt: 'trainers', handover: 'trainers', assessment: 'lms', score: 'lms', material: 'lms', submission: 'lms', live: 'classes', attendance: 'classes', ticket: 'help', syllabus: 'placement-prep', recommendation: 'placement-prep', referral: 'membership', request: 'dashboard' };
+const NOTIF_NAV = { module: 'dashboard', announcement: 'dashboard', recording: 'classes', exam: 'certification', payment: 'payments', doubt: 'trainers', handover: 'trainers', assessment: 'lms', score: 'lms', material: 'lms', submission: 'lms', live: 'classes', attendance: 'classes', class_request: 'course-calendar', feedback_request: 'classes', mock_interview: 'mock-interviews', mock_interview_result: 'mock-interviews', ticket: 'help', syllabus: 'placement-prep', recommendation: 'placement-prep', referral: 'membership', request: 'dashboard' };
 
 // ============================================================================
 export default function StudentPortalDashboard({ onClose, currentUser, onLogout }) {
@@ -434,7 +443,8 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
     setForm({
       rating: presetRating || sess.myRating || 0,
       tags: Array.isArray(sess.myTags) ? [...sess.myTags] : [],
-      comment: sess.myComment || ''
+      comment: sess.myComment || '',
+      criteria: { ...(sess.myCriteria || {}) }
     });
   };
   // Ask once for feedback right after the student leaves a live class
@@ -664,6 +674,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
     ] },
     { category: 'LEARNING', items: [
       { id: 'schedule', label: 'My Schedule', icon: ScheduleIcon },
+      { id: 'course-calendar', label: 'Course Calendar', icon: Calendar },
       { id: 'classes', label: 'Classes', icon: Calendar },
       { id: 'lms', label: 'Materials & Tests', icon: BookOpen },
       { id: 'test-series', label: 'Test Series', icon: Award },
@@ -671,6 +682,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
     ] },
     { category: 'CAREER', items: [
       { id: 'placement-prep', label: 'Placement Prep', icon: Briefcase },
+      { id: 'mock-interviews', label: 'Mock Interviews', icon: Users },
       { id: 'certification', label: 'Certificate & Placement', icon: Award }
     ] },
     { category: 'ACCOUNT', items: [
@@ -703,6 +715,8 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
     if (revision) actions.push({ icon: Upload, tone: 'amber', title: `Resubmit: ${revision.title}`, sub: revision.feedback || 'Trainer asked for a revision', go: () => setActiveNav('lms') });
     const openTest = assessments.find((t) => t.mode === 'online' && t.myScore === null && t.attempt?.status !== 'submitted' && (!t.date || t.date <= new Date().toISOString().slice(0, 10)));
     if (openTest) actions.unshift({ icon: BookOpen, tone: 'indigo', title: `${openTest.attempt?.status === 'in_progress' ? 'Finish' : 'Take'} online test: ${openTest.name}`, sub: `${openTest.questionCount} questions · ${openTest.durationMin || ''} min`, go: () => setTestId(openTest.id) });
+    const unrated = rateableClasses.find((c) => c.attended && !c.myRating && c.date && Date.now() - new Date(c.date).getTime() < 2 * 864e5);
+    if (unrated) actions.unshift({ icon: Star, tone: 'amber', title: `Rate ${unrated.trainerName || 'your trainer'} for ${unrated.topic ? `“${unrated.topic}”` : 'your last class'}`, sub: 'Takes 10 seconds · helps your trainer improve', go: () => openSessionFeedback(unrated) });
     if (!d.resume) actions.push({ icon: Upload, tone: 'indigo', title: 'Upload your resume', sub: 'Needed before placement drives', go: () => openModal('submit', {}, { type: 'resume', title: 'Resume' }) });
     if (newReplies.length) actions.push({ icon: MessageSquare, tone: 'green', title: `${newReplies.length} doubt${newReplies.length > 1 ? 's' : ''} answered`, sub: newReplies[0].topic, go: () => setActiveNav('trainers') });
     if (materials[0]) actions.push({ icon: BookOpen, tone: 'indigo', title: `New material: ${materials[0].title}`, sub: materials[0].module || materials[0].category, go: () => setActiveNav('lms') });
@@ -1638,8 +1652,8 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
         <Card>
           <CardTitle
             icon="⭐"
-            title="Session Feedback"
-            sub="Rate each class and tell your trainer what worked — not shown to classmates"
+            title="Rate your trainer · Session Feedback"
+            sub="After each class ends, rate your trainer for that session — not shown to classmates"
             right={<HeaderStatMini value={`${rateableClasses.filter((c) => c.myRating).length}/${rateableClasses.length}`} />}
           />
           <div className="divide-y divide-slate-100">
@@ -2807,7 +2821,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
         };
         return (
           <Modal
-            title={sess.justLeft ? 'How was today\'s class?' : 'Session feedback'}
+            title={`Rate ${sess.trainerName || 'your trainer'}${sess.justLeft ? ' for today\'s class' : ' for this session'}`}
             sub={[sess.topic || 'Class session', sess.trainerName, sess.date && fmtDate(sess.date)].filter(Boolean).join(' · ')}
             onClose={closeModal}
           >
@@ -2815,8 +2829,17 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
               <div className="text-center">
                 <div className="flex justify-center"><Stars value={rating} size="text-4xl" onRate={(n) => setForm((f) => ({ ...f, rating: n }))} /></div>
                 <div className={`text-xs font-bold mt-1 ${rating ? (rating <= 2 ? 'text-rose-600' : rating === 3 ? 'text-amber-600' : 'text-emerald-600') : 'text-slate-400'}`}>
-                  {rating ? RATING_WORDS[rating] : 'Tap a star to rate this session'}
+                  {rating ? RATING_WORDS[rating] : `Tap a star — overall, how was ${sess.trainerName || 'your trainer'} in this session?`}
                 </div>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-1.5">
+                <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">About {sess.trainerName || 'the trainer'} (optional)</div>
+                {TRAINER_CRITERIA.map(({ k, label }) => (
+                  <div key={k} className="flex items-center justify-between gap-3">
+                    <span className="text-xs text-slate-700">{label}</span>
+                    <Stars value={Number(form.criteria?.[k]) || 0} size="text-lg" onRate={(n) => setForm((f) => ({ ...f, criteria: { ...(f.criteria || {}), [k]: n } }))} />
+                  </div>
+                ))}
               </div>
               <div>
                 <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wide mb-1.5">What went well</div>
@@ -2834,8 +2857,8 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
               <p className="text-[11px] text-slate-500">Your trainer and the training team see this. Classmates don't.</p>
             </div>
             {footer(sess.myRating ? 'Update feedback' : 'Submit feedback', () => run(() => submitStudentFeedback(st.studentId, {
-              kind: 'class', sessionId: sess.id, rating, tags, comment: (form.comment || '').trim()
-            }), '✓ Thanks — your feedback was sent to your trainer'), !rating)}
+              kind: 'class', sessionId: sess.id, rating, tags, comment: (form.comment || '').trim(), trainerCriteria: form.criteria || {}
+            }), `✓ Thanks — your rating for ${sess.trainerName || 'your trainer'} was saved`), !rating)}
           </Modal>
         );
       }
@@ -3432,6 +3455,8 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
           {activeNav === 'membership' && renderMembership()}
           {activeNav === 'progress' && renderProgress()}
           {activeNav === 'schedule' && <StudentSchedule onJoinBatchClass={handleOpenLiveClass} />}
+          {activeNav === 'mock-interviews' && <StudentMockInterviews showToast={showToast} />}
+          {activeNav === 'course-calendar' && <CourseCalendar student={st} onJoinOwnClass={handleOpenLiveClass} showToast={showToast} />}
           {activeNav === 'classes' && renderClasses()}
           {activeNav === 'lms' && renderLms()}
           {activeNav === 'test-series' && (
@@ -3564,8 +3589,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                   <button
                     onClick={() => {
                       setInLiveClass(false);
-                      showToast(`Left live class · ${liveAttendedMins} min attendance recorded`);
-                      promptFeedbackAfterClass(live);
+                      showToast(`Left live class · ${liveAttendedMins} min attendance recorded · you can rate the trainer once the class ends`);
                     }}
                     className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all shadow-md"
                     title="Leave live class"
@@ -3584,10 +3608,11 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                     getJoinDetails={() => joinStudentLiveClass({ studentId: st.studentId, email: st.email, batch: d.batch })}
                     isHost={false}
                     height="100%"
-                    onLeft={() => {
+                    onLeft={(reason) => {
                       setInLiveClass(false);
                       showToast(`Left live class · ${liveAttendedMins} min attendance recorded`);
-                      promptFeedbackAfterClass(live || lastLiveRef.current);
+                      // 5 = room closed: the trainer ended the class → ask for the trainer rating
+                      if (reason === 5) promptFeedbackAfterClass(live || lastLiveRef.current);
                     }}
                   />
                 </div>

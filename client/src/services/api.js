@@ -1141,6 +1141,9 @@ export const getDailyClosures = async (params) => {
 };
 
 // HR Targets API
+// Trainer Performance Score & Ranking (demos, certified, mock interviews, assessments, placed)
+export const getTrainerPerformanceRanking = async (params = {}) => (await api.get('/trainer/performance-ranking', { params, skipCache: true })).data;
+export const saveTrainerPerformancePolicy = async (data) => (await api.put('/trainer/performance-ranking/policy', data)).data;
 export const getTrainerHoursScorecard = async (params) => (await api.get('/trainer/hours-scorecard', { params, skipCache: true })).data;
 export const saveTrainerHoursPolicy = async (body) => (await api.put('/trainer/hours-scorecard/policy', body)).data;
 export const getHrLeaderboard = async (params) => (await api.get('/hr/leaderboard', { params, skipCache: true })).data;
@@ -1278,6 +1281,15 @@ export const endOneOnOneSession = async (id, outcome) => (await api.post(`/train
 export const getPublicBooking = async (slug) => (await api.get(`/public/booking/${encodeURIComponent(slug)}`, { skipCache: true })).data;
 export const getPublicBookingSlots = async (slug, params) => (await api.get(`/public/booking/${encodeURIComponent(slug)}/slots`, { params, skipCache: true })).data;
 export const createPublicBooking = async (slug, body) => (await api.post(`/public/booking/${encodeURIComponent(slug)}`, body)).data;
+// Staff meetings (personal / team / 1:1) in the ThoughtFlows Live Classroom
+export const getMyMeetings = async () => (await api.get('/meetings', { skipCache: true })).data;
+export const createMeeting = async (data) => { const r = await api.post('/meetings', data); notifyDataUpdate('meetings'); return r.data; };
+export const updateMeeting = async (id, data) => { const r = await api.put(`/meetings/${encodeURIComponent(id)}`, data); notifyDataUpdate('meetings'); return r.data; };
+export const startMeeting = async (id) => { const r = await api.post(`/meetings/${encodeURIComponent(id)}/start`); notifyDataUpdate('meetings'); return r.data; };
+export const joinMeeting = async (id) => (await api.get(`/meetings/${encodeURIComponent(id)}/join`, { skipCache: true })).data;
+export const endMeeting = async (id) => { const r = await api.post(`/meetings/${encodeURIComponent(id)}/end`); notifyDataUpdate('meetings'); return r.data; };
+export const getPublicMeeting = async (code) => (await api.get(`/public/meeting/${encodeURIComponent(code)}`, { skipCache: true })).data;
+export const joinPublicMeeting = async (code, data) => (await api.post(`/public/meeting/${encodeURIComponent(code)}/join`, data)).data;
 export const getPublicSession = async (code) => (await api.get(`/public/session/${encodeURIComponent(code)}`, { skipCache: true })).data;
 export const joinPublicSession = async (code) => (await api.post(`/public/session/${encodeURIComponent(code)}/join`)).data;
 
@@ -2371,6 +2383,21 @@ export const markLiveClassAttendanceSaved = async (sessionId) => {
 };
 
 // Student joins the live class of their batch (logged for attendance)
+// Course Calendar: every batch of the student's course + requests to join another batch's class
+export const getCourseCalendar = async (params = {}) => (await api.get('/student-portal/course-calendar', { params, skipCache: true })).data;
+export const requestToJoinClass = async (data) => { const r = await api.post('/student-portal/class-requests', data); notifyDataUpdate('class_requests'); return r.data; };
+export const cancelClassRequest = async (id) => { const r = await api.delete(`/student-portal/class-requests/${encodeURIComponent(id)}`); notifyDataUpdate('class_requests'); return r.data; };
+export const getTrainerClassRequests = async (params = {}) => (await api.get('/trainer/class-requests', { params, skipCache: true })).data;
+export const decideClassRequest = async (id, data) => { const r = await api.put(`/trainer/class-requests/${encodeURIComponent(id)}`, data); notifyDataUpdate('class_requests'); return r.data; };
+// Cross-trainer mock interviews (simulation interviews)
+export const getMockInterviews = async (params = {}) => (await api.get('/mock-interviews', { params, skipCache: true })).data;
+export const allocateMockInterview = async (data) => { const r = await api.post('/mock-interviews', data); notifyDataUpdate('mock_interviews'); return r.data; };
+export const updateMockInterview = async (id, data) => { const r = await api.put(`/mock-interviews/${encodeURIComponent(id)}`, data); notifyDataUpdate('mock_interviews'); return r.data; };
+export const startMockInterview = async (id) => { const r = await api.post(`/mock-interviews/${encodeURIComponent(id)}/start`); notifyDataUpdate('mock_interviews'); return r.data; };
+export const joinMockInterviewStaff = async (id) => (await api.get(`/mock-interviews/${encodeURIComponent(id)}/join`, { skipCache: true })).data;
+export const evaluateMockInterview = async (id, data) => { const r = await api.post(`/mock-interviews/${encodeURIComponent(id)}/evaluate`, data); notifyDataUpdate('mock_interviews'); notifyDataUpdate('students'); return r.data; };
+export const getMyMockInterviews = async () => (await api.get('/student-portal/mock-interviews', { skipCache: true })).data;
+export const joinMyMockInterview = async (id) => (await api.post(`/student-portal/mock-interviews/${encodeURIComponent(id)}/join`)).data;
 export const joinStudentLiveClass = async (data = {}) => {
   const payload = typeof data === 'object' && data !== null ? data : {};
   const res = await api.post('/student-portal/live-class/join', payload);
@@ -2604,6 +2631,14 @@ export const getBatchSyllabus = async (batch, course) => {
   const res = await api.get('/training/syllabus', { params: { batch, course } });
   return res.data;
 };
+// Module handover: hand remaining modules of a batch to another trainer (any branch)
+export const assignSyllabusModules = async (data) => {
+  const res = await api.post('/training/syllabus/assign', data);
+  notifyDataUpdate('syllabus');
+  return res.data;
+};
+export const getSyllabusHandoverOverview = async () => (await api.get('/training/syllabus/handover-overview')).data;
+export const getMyModuleAssignments = async () => (await api.get('/training/module-assignments/mine')).data;
 export const saveBatchSyllabus = async (data) => {
   const res = await api.put('/training/syllabus', data);
   notifyDataUpdate('syllabus');

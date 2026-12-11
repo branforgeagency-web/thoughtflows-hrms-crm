@@ -1,0 +1,44 @@
+import mongoose from 'mongoose';
+
+// A staff meeting in the ThoughtFlows Live Classroom (self-hosted LiveKit):
+// a trainer's personal meeting, a team meeting, a 1:1 with a colleague, or a
+// meeting with someone outside the app (guest link). Not tied to a batch.
+const staffMeetingSchema = new mongoose.Schema(
+  {
+    title: { type: String, required: true, trim: true },
+    kind: { type: String, enum: ['personal', 'team', 'one_on_one', 'other'], default: 'team' },
+    agenda: { type: String, default: '' },
+    // Host = the staff member who created it
+    hostKey: { type: String, required: true }, // trainerId, or user id for non-trainers
+    hostName: { type: String, default: '' },
+    hostDepartment: { type: String, default: '' },
+    hostBranch: { type: String, default: '' },
+    scheduledAt: { type: Date, default: null }, // null = instant meeting
+    durationMin: { type: Number, default: 60 },
+    // Invited colleagues (trainers by trainerId; anyone else by name)
+    invitees: {
+      type: [{ key: { type: String, default: '' }, name: { type: String, default: '' }, branch: { type: String, default: '' } }],
+      default: []
+    },
+    // Anyone with the link can join without logging in (enter their name)
+    allowGuests: { type: Boolean, default: true },
+    joinCode: { type: String, required: true },
+    roomName: { type: String, default: '' },
+    status: { type: String, enum: ['scheduled', 'live', 'ended', 'cancelled'], default: 'scheduled' },
+    startedAt: { type: Date, default: null },
+    endedAt: { type: Date, default: null },
+    participants: {
+      type: [{ key: String, name: String, guest: { type: Boolean, default: false }, joinedAt: Date, lastJoinAt: Date, count: { type: Number, default: 1 } }],
+      default: []
+    },
+    notes: { type: String, default: '' } // host's minutes / notes after the meeting
+  },
+  { timestamps: true }
+);
+
+staffMeetingSchema.index({ joinCode: 1 }, { unique: true });
+staffMeetingSchema.index({ hostKey: 1, scheduledAt: -1 });
+staffMeetingSchema.index({ 'invitees.key': 1, scheduledAt: -1 });
+staffMeetingSchema.index({ status: 1, startedAt: -1 });
+
+export default mongoose.models.StaffMeeting || mongoose.model('StaffMeeting', staffMeetingSchema);

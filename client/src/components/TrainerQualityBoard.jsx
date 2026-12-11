@@ -51,6 +51,17 @@ export default function TrainerQualityBoard({ trainerId, days = 90, title = 'Tra
                     {open === r.trainerId && (
                       <tr><td colSpan={6} className="pb-3">
                         <div className="bg-slate-50 rounded-xl p-3 space-y-1.5">
+                          {r.criteria && Object.values(r.criteria).some((v) => v != null) && (
+                            <div className="flex flex-wrap gap-1.5 pb-1.5 mb-1 border-b border-slate-200/70">
+                              {[['clarity', 'Explained clearly'], ['doubtClearing', 'Cleared doubts'], ['punctuality', 'On time'], ['engagement', 'Engaging']].map(([k, label]) => (
+                                r.criteria[k] != null && (
+                                  <span key={k} className="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-[10px] font-semibold text-slate-600">
+                                    {label} <b className={tone(r.criteria[k])}>{Number(r.criteria[k]).toFixed(1)}★</b>
+                                  </span>
+                                )
+                              ))}
+                            </div>
+                          )}
                           {(r.recent || []).map((c, i) => (
                             <div key={i} className="text-[11px] text-slate-700"><b className={tone(c.rating)}>{c.rating}★</b> {c.kind === 'class' ? `“${c.topic || 'class'}”` : 'trainer'}{(c.tags || []).length ? ` [${c.tags.join(', ')}]` : ''}{c.comment ? ` — ${c.comment}` : ''} <span className="text-slate-400">· {c.studentName}</span></div>
                           ))}

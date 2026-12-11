@@ -61,6 +61,7 @@ import {
 } from '../services/api';
 import { localDateKey } from '../utils/dateUtils';
 import { redirectToWhatsAppWeb } from '../utils/whatsapp';
+import { weakStatusOf } from '../utils/weakStudents';
 
 export default function TrainerRoleDashboard({
   roleType = 'head', // 'head' | 'manager' | 'tl'
@@ -320,14 +321,8 @@ export default function TrainerRoleDashboard({
     });
   }, [studentsList, roleType, activeLeaderId]);
 
-  // Weak Students (<75% attendance or low score)
-  const weakStudents = useMemo(() => {
-    return scopedStudents.filter((st) => {
-      const att = Number(st.attendancePercentage ?? st.attendance ?? 85);
-      const score = Number(st.averageScore ?? st.score ?? 80);
-      return att < 75 || score < 60 || st.isWeak === true;
-    });
-  }, [scopedStudents]);
+  // Weak Students — assessment average or mock interview score below the pass mark (utils/weakStudents.js)
+  const weakStudents = useMemo(() => scopedStudents.filter((st) => weakStatusOf(st).isWeak), [scopedStudents]);
 
   // Auto-select attendance batch
   useEffect(() => {
@@ -1709,7 +1704,7 @@ export default function TrainerRoleDashboard({
                       <tr>
                         <th className="py-3 px-3">Student</th>
                         <th className="py-3 px-3">Course</th>
-                        <th className="py-3 px-3">Attendance</th>
+                        <th className="py-3 px-3">Assessment / Mock</th>
                         <th className="py-3 px-3">Faculty</th>
                         <th className="py-3 px-3">Issue</th>
                         <th className="py-3 px-3 text-right">Action</th>
@@ -1723,9 +1718,9 @@ export default function TrainerRoleDashboard({
                             <div className="text-[10px] text-slate-400">{st.phone}</div>
                           </td>
                           <td className="py-3 px-3 font-semibold text-teal-700">{st.course || 'CPC'}</td>
-                          <td className="py-3 px-3 font-black text-rose-600">{st.attendancePercentage ?? st.attendance ?? 65}%</td>
+                          <td className="py-3 px-3 font-black text-rose-600">{(() => { const w = weakStatusOf(st); return `${w.assessment == null ? '—' : `${w.assessment}%`} / ${w.mock == null ? 'no mock' : `${w.mock}%`}`; })()}</td>
                           <td className="py-3 px-3 font-medium text-slate-800">{st.trainer || st.faculty || 'Faculty'}</td>
-                          <td className="py-3 px-3 text-rose-600 font-bold text-[11px]">Low Attendance / Dropout Risk</td>
+                          <td className="py-3 px-3 text-rose-600 font-bold text-[11px]">{weakStatusOf(st).levelLabel} · {weakStatusOf(st).reason}</td>
                           <td className="py-3 px-3 text-right">
                             <button
                               onClick={() => redirectToWhatsAppWeb(st.phone)}
@@ -1739,7 +1734,7 @@ export default function TrainerRoleDashboard({
                       {weakStudents.length === 0 && (
                         <tr>
                           <td colSpan={6} className="py-8 text-center text-xs text-slate-400">
-                            No students flagged with low attendance!
+                            No weak students — assessments and mock interviews are at or above 60%.
                           </td>
                         </tr>
                       )}

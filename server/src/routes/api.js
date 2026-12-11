@@ -50,6 +50,10 @@ import { MANDATORY_MODULES, MODULE_ITEMS, PASS_MARK, COURSE_PASS_MARK, QUESTION_
 import { requireAuth, normalizeDept, signToken, signFileToken, signDeviceToken, signMaterialViewToken, checkPassword, hashPassword, hashIfPlain } from '../middleware/auth.js';
 import { queueHtml5Conversion, resumeHtml5Queue, isAsposeConfigured, isPresentationMaterial, contentTypeFor, html5QueueLength } from '../utils/materialHtml5.js';
 import LiveClassSession from '../models/LiveClassSession.js';
+import StaffMeeting from '../models/StaffMeeting.js';
+import ClassJoinRequest from '../models/ClassJoinRequest.js';
+import MockInterviewSession from '../models/MockInterviewSession.js';
+import { scoreTrainers, DEFAULT_PERFORMANCE_POLICY, METRICS as PERF_METRICS, isCertified as perfIsCertified, examWritten as perfExamWritten, isPlaced as perfIsPlaced, demoConducted as perfDemoConducted, round1 as perfRound1 } from '../utils/trainerPerformance.js';
 import StudentClassNote from '../models/StudentClassNote.js';
 import StudentSubmission from '../models/StudentSubmission.js';
 import { PLACEMENT_EDITORS, autoStage, effectiveStage, blockReason, stageChecks } from '../constants/placement.js';
@@ -13464,9 +13468,16 @@ router.post('/trainer/attendance', async (req, res) => {
     if (!batch) return res.status(400).json({ error: 'batch is required' });
     const trainerId = isTrainerReq(req) ? myTrainerId(req) : bodyTrainerId;
     const records = {};
+    let guestOk = null; // module-handover trainer marking this batch's attendance
     for (const [k, v] of Object.entries(rawRecords || {})) {
       if (!['Present', 'Late', 'Absent'].includes(v)) continue;
-      if (isTrainerReq(req) && !trainerOwnsStudent(req, await findStudentByAnyId(k))) continue;
+      if (isTrainerReq(req)) {
+        const stRec = await findStudentByAnyId(k);
+        if (!trainerOwnsStudent(req, stRec)) {
+          if (guestOk === null) guestOk = await isGuestTrainerFor(req, batch);
+          if (!(guestOk && stRec && sameBatch(studentBatchOf(stRec), batch))) continue;
+        }
+      }
       records[k] = v;
     }
     if (Object.keys(rawRecords || {}).length && !Object.keys(records).length) return res.status(403).json(NOT_YOUR_STUDENT);
@@ -13530,15 +13541,29 @@ router.post('/trainer/attendance', async (req, res) => {
       const by = trainerName || req.user?.name || 'Trainer';
       let matchedModuleName = cleanTopic;
       if (sylDoc && existingIndex >= 0) {
-        matchedModuleName = sylDoc.modules[existingIndex].name;
-        sylDoc.modules[existingIndex].done = true;
-        sylDoc.modules[existingIndex].doneAt = new Date();
-        sylDoc.modules[existingIndex].doneBy = by;
-        sylDoc.updatedBy = by;
-        if (trainerId) sylDoc.trainerId = trainerId;
-        if (trainerName) sylDoc.trainerName = trainerName;
-        await sylDoc.save();
-        updatedSyllabus = sylDoc;
+        const mod = sylDoc.modules[existingIndex];
+        matchedModuleName = mod.name;
+        // A module handed over to another trainer is only ticked by that trainer (or a leader)
+        const assignedToOther = Boolean(mod.assignedTrainerId && trainerId && mod.assignedTrainerId !== trainerId);
+        if (!assignedToOther || !isTrainerReq(req) || isTrainerLeader(req)) {
+          const isGuest = Boolean(trainerId && mod.assignedTrainerId === trainerId && sylDoc.trainerId && sylDoc.trainerId !== trainerId);
+          const branch = (mod.assignedTrainerId === trainerId && mod.assignedBranch) || await trainerBranchOf(trainerId);
+          if (!mod.done || !mod.doneAt) mod.doneAt = new Date();
+          mod.done = true;
+          mod.doneBy = by;
+          mod.doneByTrainerId = trainerId || '';
+          mod.doneBranch = branch || '';
+          if (!(mod.sessions || []).some((x) => x.date === day && x.trainerId === trainerId)) {
+            mod.sessions.push({ date: day, trainerId: trainerId || '', trainerName: by, branch: branch || '', sessionId: liveSession?._id?.toString() || String(sessionId || ''), source: 'attendance' });
+          }
+          sylDoc.updatedBy = by;
+          if (!isGuest) {
+            if (trainerId) sylDoc.trainerId = trainerId;
+            if (trainerName) sylDoc.trainerName = trainerName;
+          }
+          await sylDoc.save();
+          updatedSyllabus = sylDoc;
+        }
       }
 
       // Track individual progress per student: Present/Late students get this module credited;
@@ -13871,6 +13896,154 @@ router.get('/trainer/hours-scorecard', async (req, res) => {
     });
   } catch (e) {
     res.status(500).json({ error: e.message });
+  }
+});
+
+
+// ---- Trainer Performance Score & Ranking ----
+// Demos conducted, students certified, mock interviews attended, assessment scores
+// and students placed → one 0–100 performance score per trainer (see
+// utils/trainerPerformance.js) and a ranking. Demos, mock interviews and
+// assessments follow the chosen period; certification and placement are each
+// trainer's students to date (those records carry no reliable date).
+const TRAINER_PERF_KEY = 'trainer_performance_policy';
+async function loadTrainerPerfPolicy() {
+  const doc = await AppSetting.findOne({ key: TRAINER_PERF_KEY }).lean();
+  const v = doc?.value || {};
+  return { ...DEFAULT_PERFORMANCE_POLICY, ...v, weights: { ...DEFAULT_PERFORMANCE_POLICY.weights, ...(v.weights || {}) } };
+}
+function perfPeriodRange(period) {
+  const nowIst = new Date(Date.now() + 330 * 60000);
+  const ymdIst = (d) => d.toISOString().slice(0, 10);
+  if (/^\d{4}-(0[1-9]|1[0-2])$/.test(period || '')) {
+    const [y, m] = period.split('-').map(Number);
+    return { key: period, from: `${period}-01`, to: ymdIst(new Date(Date.UTC(y, m, 0))), label: new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' }) };
+  }
+  if (period === '90d' || period === '30d') {
+    const days = period === '90d' ? 90 : 30;
+    return { key: period, from: ymdIst(new Date(nowIst.getTime() - (days - 1) * 864e5)), to: ymdIst(nowIst), label: `Last ${days} days` };
+  }
+  return { key: 'all', from: '', to: '', label: 'All time' };
+}
+
+router.get('/trainer/performance-ranking', async (req, res) => {
+  try {
+    const period = perfPeriodRange(String(req.query.period || 'all'));
+    const branchFilter = String(req.query.branch || '').trim().toLowerCase();
+    const policy = await loadTrainerPerfPolicy();
+    const inRange = (ymd) => !period.from || (ymd && ymd >= period.from && ymd <= period.to);
+    const dateIst = (d) => (d ? new Date(new Date(d).getTime() + 330 * 60000).toISOString().slice(0, 10) : '');
+
+    const [trainers, students] = await Promise.all([
+      Trainer.find({ active: { $ne: false } }).select('trainerId trainerName name branchName branch leaderAccount').lean(),
+      Student.find({ trainerId: { $nin: ['', null] } })
+        .select('studentId trainerId trainerName certified examStatus placementStatus placementStage statusGroup mockInterview mockScore mockInterviewAttempts assessmentScore')
+        .lean()
+    ]);
+    const tKey = (v) => String(v || '').trim();
+    const byId = new Map(trainers.map((t) => [tKey(t.trainerId), t]));
+    const per = new Map();
+    const row = (id) => {
+      const k = tKey(id);
+      if (!k) return null;
+      if (!per.has(k)) {
+        const t = byId.get(k);
+        per.set(k, {
+          trainerId: k, name: t?.trainerName || t?.name || k, branch: t?.branchName || t?.branch || '', leader: Boolean(t?.leaderAccount),
+          students: 0, demos: 0, demoCandidates: 0, certified: 0, examWritten: 0, mockAttended: 0, assessed: 0, assessmentSum: 0, placed: 0,
+          _slots: new Set()
+        });
+      }
+      return per.get(k);
+    };
+    trainers.forEach((t) => { if (!t.leaderAccount) row(t.trainerId); });
+
+    // Assessment: submitted online tests in the period (per student average %)
+    const studentIds = students.map((st) => st.studentId).filter(Boolean);
+    const attemptQ = { status: 'submitted', studentId: { $in: studentIds } };
+    if (period.from) attemptQ.submittedAt = { $gte: new Date(`${period.from}T00:00:00+05:30`), $lte: new Date(`${period.to}T23:59:59+05:30`) };
+    const attempts = studentIds.length ? await TestAttempt.find(attemptQ).select('studentId score totalMarks').lean() : [];
+    const testPct = new Map();
+    attempts.forEach((a) => {
+      if (!(Number(a.totalMarks) > 0) || typeof a.score !== 'number') return;
+      const cur = testPct.get(a.studentId) || { sum: 0, n: 0 };
+      cur.sum += Math.max(0, Math.min(100, (a.score / a.totalMarks) * 100));
+      cur.n += 1;
+      testPct.set(a.studentId, cur);
+    });
+
+    for (const st of students) {
+      const r = row(st.trainerId);
+      if (!r) continue;
+      r.students += 1;
+      if (perfIsCertified(st)) r.certified += 1;
+      if (perfExamWritten(st)) r.examWritten += 1;
+      if (perfIsPlaced(st)) r.placed += 1;
+      // Mock interview attended (in the period when dated attempts exist)
+      const atts = Array.isArray(st.mockInterviewAttempts) ? st.mockInterviewAttempts : [];
+      const mockDone = atts.length
+        ? atts.some((a) => inRange(dateIst(a.date)))
+        : (!period.from && (typeof st.mockScore === 'number' || /done|complete|cleared|attended|pass/i.test(st.mockInterview || '')));
+      if (mockDone) r.mockAttended += 1;
+      // Assessment %: online tests, else (all-time) the trainer-entered assessment score
+      const tp = testPct.get(st.studentId);
+      const pct = tp ? tp.sum / tp.n : (!period.from && typeof st.assessmentScore === 'number' && st.assessmentScore > 0 ? Math.min(100, st.assessmentScore) : null);
+      if (pct !== null) { r.assessed += 1; r.assessmentSum += pct; }
+    }
+
+    // Demo sessions conducted (a group demo slot counts once; candidates counted separately)
+    const demoQ = { trainerId: { $nin: ['', null] } };
+    if (period.from) demoQ.preferredDate = { $gte: period.from, $lte: period.to };
+    const demos = await Demo.find(demoQ).select('trainerId preferredDate timeSlot time status classroomLiveAt').lean();
+    for (const d of demos) {
+      if (!perfDemoConducted(d)) continue;
+      const r = row(d.trainerId);
+      if (!r) continue;
+      r.demoCandidates += 1;
+      r._slots.add(`${d.preferredDate}|${d.timeSlot || d.time || ''}`);
+    }
+
+    let rows = [...per.values()].map((r) => {
+      const { _slots, assessmentSum, ...rest } = r;
+      return { ...rest, demos: _slots.size, assessmentAvg: r.assessed ? perfRound1(assessmentSum / r.assessed) : null };
+    }).filter((r) => !r.leader || r.students > 0 || r.demos > 0);
+    if (branchFilter) rows = rows.filter((r) => String(r.branch || '').toLowerCase().includes(branchFilter));
+
+    const scored = scoreTrainers(rows, policy);
+    const myId = tKey(req.user?.trainerId);
+    scored.rows.forEach((r) => { r.isMe = Boolean(myId && r.trainerId.toLowerCase() === myId.toLowerCase()); });
+    const branches = [...new Set([...per.values()].map((r) => r.branch).filter(Boolean))].sort();
+    res.json({
+      period, branches, policy: scored.policy, academyAverages: scored.priors,
+      rows: scored.rows, me: scored.rows.find((r) => r.isMe) || null,
+      canEditPolicy: canManageTrainerHours(req),
+      totals: {
+        trainers: scored.rows.length,
+        demos: scored.rows.reduce((t, r) => t + r.demos, 0),
+        certified: scored.rows.reduce((t, r) => t + r.certified, 0),
+        mockAttended: scored.rows.reduce((t, r) => t + r.mockAttended, 0),
+        placed: scored.rows.reduce((t, r) => t + r.placed, 0),
+        students: scored.rows.reduce((t, r) => t + r.students, 0)
+      }
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Head of Trainer / Admin: metric weights
+router.put('/trainer/performance-ranking/policy', async (req, res) => {
+  try {
+    if (!canManageTrainerHours(req)) return res.status(403).json({ error: 'Only the Head of Trainer or Admin can change the scoring.' });
+    const cur = await loadTrainerPerfPolicy();
+    const w = req.body?.weights || {};
+    const weights = Object.fromEntries(PERF_METRICS.map((m) => [m, Math.min(100, Math.max(0, Math.round(Number(w[m] ?? cur.weights[m]) || 0)))]));
+    if (!PERF_METRICS.some((m) => weights[m] > 0)) return res.status(400).json({ error: 'At least one metric needs a weight above 0' });
+    const value = { weights, contributionShare: cur.contributionShare, smoothing: cur.smoothing };
+    await AppSetting.findOneAndUpdate({ key: TRAINER_PERF_KEY }, { $set: { key: TRAINER_PERF_KEY, value } }, { upsert: true, new: true });
+    res.json({ policy: value });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
   }
 });
 
@@ -15224,13 +15397,16 @@ async function rosterTrainerFor(id) {
 router.post('/batches', async (req, res) => {
   try {
     const authorized = await isHeadOfTrainerUser(req);
-    if (!authorized) {
-      return res.status(403).json({ error: 'Access denied: Only Head of Trainer / Training Managers / Team Leads can create batches.' });
+    // A trainer may create their OWN batch (always assigned to themselves) and
+    // group only the students already allocated to them.
+    const selfTrainer = !authorized && isTrainerReq(req) && Boolean(myTrainerId(req));
+    if (!authorized && !selfTrainer) {
+      return res.status(403).json({ error: 'Access denied: Only trainers, Head of Trainer / Training Managers / Team Leads can create batches.' });
     }
     const {
       batchName: rawName = '',
       course = '',
-      trainerId = '',
+      trainerId: bodyTrainerId = '',
       scheduledTime = '',
       mode = 'Online',
       branch = '',
@@ -15244,6 +15420,7 @@ router.post('/batches', async (req, res) => {
       allowOverflow = false
     } = req.body || {};
 
+    const trainerId = selfTrainer ? myTrainerId(req) : bodyTrainerId;
     if (!course.trim()) return res.status(400).json({ error: 'Course is required to create a batch' });
     if (!trainerId) return res.status(400).json({ error: 'Assigned trainer is required to create a batch' });
     if (!scheduledTime.trim()) return res.status(400).json({ error: 'Scheduled time (e.g. 11:00 AM – 1:00 PM) is required' });
@@ -15277,7 +15454,7 @@ router.post('/batches', async (req, res) => {
       });
     }
 
-    const actor = req.user?.name || 'Head of Trainer';
+    const actor = req.user?.name || (selfTrainer ? 'Trainer' : 'Head of Trainer');
     const batchCode = await generateBatchCode(cleanCourse);
     const batchDoc = await Batch.create({
       batchCode,
@@ -15307,6 +15484,7 @@ router.post('/batches', async (req, res) => {
     for (const sid of uniqueStudentIds) {
       const st = await findStudentByAnyId(sid);
       if (!st) continue;
+      if (selfTrainer && !trainerOwnsStudent(req, st)) continue; // only my own students
       const prevBatch = st.batchName || '';
       const prevTrainerId = st.trainerId || '';
       const prevTrainerName = st.trainerName || '';
@@ -15350,7 +15528,7 @@ router.post('/batches', async (req, res) => {
       }).catch(() => {});
     }
 
-    if (assignedStudents.length) {
+    if (assignedStudents.length && !selfTrainer) {
       await pushNotification({
         audience: 'trainer',
         recipientId: trainer.trainerId,
@@ -15376,11 +15554,14 @@ router.post('/batches', async (req, res) => {
 router.put('/batches/:id', async (req, res) => {
   try {
     const authorized = await isHeadOfTrainerUser(req);
-    if (!authorized) {
-      return res.status(403).json({ error: 'Access denied: Only Head of Trainer / Training Managers / Team Leads can update batches.' });
-    }
     const batchDoc = await findBatchByAnyId(decodeURIComponent(req.params.id || ''));
+    // A trainer may edit their own batch (timing, days, mode, dates, status, notes, name)
+    const selfTrainer = !authorized && isTrainerReq(req) && Boolean(myTrainerId(req)) && batchDoc?.trainerId === myTrainerId(req);
+    if (!authorized && !selfTrainer) {
+      return res.status(403).json({ error: 'Access denied: You can edit only your own batches.' });
+    }
     if (!batchDoc) return res.status(404).json({ error: 'Batch not found' });
+    if (selfTrainer && req.body) delete req.body.trainerId; // trainers can't hand their batch to someone else
 
     const oldName = batchDoc.batchName;
     const oldKey = batchDoc.batchKey;
@@ -15482,10 +15663,12 @@ router.put('/batches/:id', async (req, res) => {
 router.post('/batches/:id/assign-students', async (req, res) => {
   try {
     const authorized = await isHeadOfTrainerUser(req);
-    if (!authorized) {
-      return res.status(403).json({ error: 'Access denied: Only Head of Trainer can assign students to batches.' });
-    }
     const batchDoc = await findBatchByAnyId(decodeURIComponent(req.params.id || ''));
+    // A trainer may move students already allocated to them into their own batch
+    const selfTrainer = !authorized && isTrainerReq(req) && Boolean(myTrainerId(req)) && batchDoc?.trainerId === myTrainerId(req);
+    if (!authorized && !selfTrainer) {
+      return res.status(403).json({ error: 'Access denied: You can add students only to your own batches.' });
+    }
     if (!batchDoc) return res.status(404).json({ error: 'Batch not found' });
 
     const { studentIds = [], allowOverflow = false, note = '' } = req.body || {};
@@ -15514,6 +15697,7 @@ router.post('/batches/:id/assign-students', async (req, res) => {
     for (const sid of ids) {
       const st = await findStudentByAnyId(sid);
       if (!st) continue;
+      if (selfTrainer && !trainerOwnsStudent(req, st)) continue; // only my own students
       const prevBatch = st.batchName || '';
       const prevTrainerId = st.trainerId || '';
       const prevTrainerName = st.trainerName || '';
@@ -19293,6 +19477,7 @@ router.get('/student-portal/me', async (req, res) => {
         myRating: fb?.rating || null,
         myComment: fb?.comment || '',
         myTags: fb?.tags || [],
+        myCriteria: fb?.trainerCriteria || null,
         feedbackAt: fb?.updatedAt || null,
         // Only the remarks the trainer chose to share with the batch
         trainerRemarks: sess.trainerRemarks?.shareWithStudents && (sess.trainerRemarks.remarks || sess.trainerRemarks.nextPlan)
@@ -19462,7 +19647,12 @@ router.post('/student-portal/:id/feedback', async (req, res) => {
   try {
     const st = await findStudentByAnyId(req.params.id);
     if (!st) return res.status(404).json({ error: 'Student not found' });
-    const { kind = 'class', sessionId = '', rating, comment = '', tags = [] } = req.body || {};
+    const { kind = 'class', sessionId = '', rating, comment = '', tags = [], trainerCriteria = {} } = req.body || {};
+    const criteria = {};
+    ['clarity', 'doubtClearing', 'punctuality', 'engagement'].forEach((k) => {
+      const v = Math.round(Number(trainerCriteria?.[k]));
+      criteria[k] = v >= 1 && v <= 5 ? v : null;
+    });
     const cleanTags = (Array.isArray(tags) ? tags : [])
       .map((t) => String(t || '').trim().slice(0, 40))
       .filter(Boolean)
@@ -19474,8 +19664,10 @@ router.post('/student-portal/:id/feedback', async (req, res) => {
     let trainerName = st.trainerName || '';
     let topic = '';
     if (kind === 'class') {
-      const sess = await LiveClassSession.findById(sessionId).select('batch trainerId trainerName topic joins');
+      const sess = await LiveClassSession.findById(sessionId).select('batch trainerId trainerName topic joins isLive endedAt startedAt');
       if (!sess) return res.status(404).json({ error: 'Class not found' });
+      // Trainers are rated once the session is completed
+      if (isSessionLive(sess)) return res.status(400).json({ error: 'You can rate the trainer once the class has ended.' });
       const myBatch = (studentBatchOf(st) || '').trim().toLowerCase();
       const sessBatch = (sess.batch || '').trim().toLowerCase();
       const batchMatches = Boolean(myBatch && sessBatch && (myBatch === sessBatch || myBatch.includes(sessBatch) || sessBatch.includes(myBatch)));
@@ -19489,7 +19681,7 @@ router.post('/student-portal/:id/feedback', async (req, res) => {
     const key = kind === 'class' ? { studentId: st.studentId, sessionId } : { studentId: st.studentId, kind: 'trainer', trainerId };
     const doc = await ClassFeedback.findOneAndUpdate(
       key,
-      { $set: { ...key, kind, studentName: st.name, trainerId, trainerName, batch: studentBatchOf(st), topic, rating: r, comment: String(comment).trim().slice(0, 1000), ...(kind === 'class' ? { tags: cleanTags } : {}) } },
+      { $set: { ...key, kind, studentName: st.name, trainerId, trainerName, batch: studentBatchOf(st), topic, rating: r, comment: String(comment).trim().slice(0, 1000), ...(kind === 'class' ? { tags: cleanTags, trainerCriteria: criteria } : {}) } },
       { new: true, upsert: true, setDefaultsOnInsert: true }
     );
     if (r <= 2) {
@@ -19524,10 +19716,15 @@ router.get('/feedback/summary', async (req, res) => {
           classAvg: { $avg: { $cond: [{ $eq: ['$kind', 'class'] }, '$rating', null] } },
           trainerAvg: { $avg: { $cond: [{ $eq: ['$kind', 'trainer'] }, '$rating', null] } },
           low: { $sum: { $cond: [{ $lte: ['$rating', 2] }, 1, 0] } },
+          clarity: { $avg: '$trainerCriteria.clarity' },
+          doubtClearing: { $avg: '$trainerCriteria.doubtClearing' },
+          punctuality: { $avg: '$trainerCriteria.punctuality' },
+          engagement: { $avg: '$trainerCriteria.engagement' },
           recent: { $push: { rating: '$rating', comment: '$comment', tags: '$tags', studentName: '$studentName', topic: '$topic', kind: '$kind', at: '$createdAt' } }
         }
       },
-      { $project: { _id: 0, trainerId: '$_id', trainerName: 1, count: 1, low: 1, avg: { $round: ['$avg', 2] }, classAvg: { $round: ['$classAvg', 2] }, trainerAvg: { $round: ['$trainerAvg', 2] }, recent: { $slice: ['$recent', 5] } } },
+      { $project: { _id: 0, trainerId: '$_id', trainerName: 1, count: 1, low: 1, avg: { $round: ['$avg', 2] },
+        criteria: { clarity: { $round: ['$clarity', 1] }, doubtClearing: { $round: ['$doubtClearing', 1] }, punctuality: { $round: ['$punctuality', 1] }, engagement: { $round: ['$engagement', 1] } }, classAvg: { $round: ['$classAvg', 2] }, trainerAvg: { $round: ['$trainerAvg', 2] }, recent: { $slice: ['$recent', 5] } } },
       { $sort: { avg: -1 } }
     ]);
     res.json(rows);
@@ -20752,7 +20949,7 @@ router.post('/trainer/live-class/start', async (req, res) => {
     // A batch is run by its own trainer. Leaders watch other trainers' classes
     // from Today's Classes (join as observer) instead of starting them.
     const owner = await Batch.findOne({ batchName: batch }).select('trainerId trainerName').lean();
-    if (owner?.trainerId && owner.trainerId !== trainerId) {
+    if (owner?.trainerId && owner.trainerId !== trainerId && !(await guestModulesFor(trainerId, batch)).length) {
       return res.status(403).json({ error: `${batch} belongs to ${owner.trainerName || 'another trainer'}. Only they can start it — you can join it as an observer from Today's Classes once it is live.` });
     }
 
@@ -20782,7 +20979,7 @@ router.post('/trainer/live-class/start', async (req, res) => {
       trainerId,
       trainerName,
       batch,
-      course: sample?.course || '',
+      course: sample?.course || (await BatchSyllabus.findOne({ batchKey: batchMatchKey(batch) }).select('course').lean())?.course || '',
       topic: String(topic).trim(),
       isLive: true,
       startedAt: new Date()
@@ -20796,6 +20993,18 @@ router.post('/trainer/live-class/start', async (req, res) => {
       type: 'live', title: `${trainerName || 'Your trainer'} is live now`,
       message: `${sess.topic || 'Class'} has started — open Live Classes to join.`, createdBy: trainerName
     });
+    // Students from other batches whose join request for today was approved
+    try {
+      const todayIst = new Date(Date.now() + IST_OFFSET_MIN * 60000).toISOString().slice(0, 10);
+      const approved = await ClassJoinRequest.find({ batchKey: batchMatchKey(batch), date: todayIst, status: 'accepted' }).select('studentId').lean();
+      for (const r of approved) {
+        await notifyStudent(r.studentId, {
+          type: 'class_request', title: `${batch} is live now`,
+          message: `${trainerName || 'The trainer'} started the class you were approved to join${sess.topic ? ` (${sess.topic})` : ''}. Open Course Calendar and click Join.`,
+          createdBy: trainerName
+        });
+      }
+    } catch (e) { console.warn('[class-requests] live notify failed', e.message); }
     res.json(trainerSessionView(sess));
   } catch (e) {
     res.status(e.status || 400).json({ error: e.message });
@@ -20930,6 +21139,16 @@ router.post('/trainer/live-class/end', async (req, res) => {
         });
       }
       await s.save();
+      // Ask every student who attended to rate the trainer for this session
+      const joined = [...new Set((s.joins || []).map((j) => j.studentId).filter(Boolean))];
+      for (const sid of joined) {
+        notifyStudent(sid, {
+          type: 'feedback_request',
+          title: `Rate ${s.trainerName || 'your trainer'} for today's class`,
+          message: `${s.topic ? `"${s.topic}" has ended. ` : 'Your class has ended. '}How was ${s.trainerName || 'your trainer'}? Open Classes → Session Feedback to rate the session (1–5★).`,
+          createdBy: s.trainerName || ''
+        }).catch(() => {});
+      }
     }
     res.json({ success: true, sessions: list.map(trainerSessionView) });
   } catch (e) {
@@ -21009,10 +21228,24 @@ router.post('/student-portal/live-class/join', async (req, res) => {
       email: req.user?.email || req.body?.email
     });
     if (!st) return res.status(404).json({ error: 'Student record not found' });
-    const batch = studentBatchOf(st);
+    const ownBatch = studentBatchOf(st);
+    // Another batch's class (Course Calendar) → only with an approved join request for today
+    const wanted = String(req.body?.targetBatch || '').trim();
+    let guestRequest = null;
+    if (wanted && !sameBatch(wanted, ownBatch)) {
+      const todayIst = new Date(Date.now() + IST_OFFSET_MIN * 60000).toISOString().slice(0, 10);
+      guestRequest = await ClassJoinRequest.findOne({ studentId: st.studentId, batchKey: batchMatchKey(wanted), date: todayIst, status: 'accepted' });
+      if (!guestRequest) return res.status(403).json({ error: 'You need the trainer\'s approval to join this class. Send a request from Course Calendar.' });
+    }
+    const batch = guestRequest ? guestRequest.batch : ownBatch;
     const sessions = batch ? await LiveClassSession.find({ batch, isLive: true }).sort({ startedAt: -1 }) : [];
-    const sess = sessions.find((s) => s.trainerId === st.trainerId && isSessionLive(s)) || sessions.find(isSessionLive);
-    if (!sess) return res.status(409).json({ error: 'Your trainer has not started the class yet.' });
+    const sess = guestRequest
+      ? sessions.find(isSessionLive)
+      : (sessions.find((s) => s.trainerId === st.trainerId && isSessionLive(s)) || sessions.find(isSessionLive));
+    if (!sess) return res.status(409).json({ error: guestRequest ? `${guestRequest.trainerName || 'The trainer'} has not started this class yet.` : 'Your trainer has not started the class yet.' });
+    if (guestRequest && !guestRequest.joinedAt) {
+      await ClassJoinRequest.updateOne({ _id: guestRequest._id }, { $set: { joinedAt: new Date(), sessionId: sess._id.toString() } });
+    }
     if (sess.meetingSource !== 'livekit' || !sess.roomName) return res.status(409).json({ error: 'Your trainer needs to restart the class in the new classroom. Please tell your trainer.' });
     if (!livekitConfigured()) return res.status(503).json({ error: 'The live classroom is temporarily unavailable. Please tell your trainer.' });
 
@@ -21234,13 +21467,36 @@ const minutesOf = (v) => { const n = parseInt(String(v || ''), 10); return Numbe
 const sameBatch = (a, b) => Boolean(batchMatchKey(a)) && batchMatchKey(a) === batchMatchKey(b);
 
 // Does the signed-in trainer teach this batch? (other departments: yes)
+// ---------- Module handover: a trainer (usually from another branch) takes some modules of a batch ----------
+// While they have modules of a batch assigned to them (pending, or completed in
+// the last 7 days so attendance / remarks can still be saved), that trainer may
+// run classes, mark attendance and tick those modules for the batch.
+const GUEST_GRACE_MS = 7 * 864e5;
+async function guestModulesFor(trainerId, batch) {
+  if (!trainerId || !batch) return [];
+  const doc = await BatchSyllabus.findOne({ batchKey: batchMatchKey(batch), 'modules.assignedTrainerId': trainerId }).select('modules').lean();
+  if (!doc) return [];
+  const cutoff = Date.now() - GUEST_GRACE_MS;
+  return (doc.modules || []).filter((m) => m.assignedTrainerId === trainerId && (!m.done || !m.doneAt || new Date(m.doneAt).getTime() >= cutoff));
+}
+async function isGuestTrainerFor(req, batch, trainerId = myTrainerId(req)) {
+  return (await guestModulesFor(trainerId, batch)).length > 0;
+}
+async function trainerBranchOf(trainerId) {
+  if (!trainerId) return '';
+  const t = await Trainer.findOne({ trainerId }).select('branchName').lean();
+  return t?.branchName || '';
+}
+const canHandOverModules = (req) => !isTrainerReq(req) || isTrainerLeader(req);
+
 async function trainerTeachesBatch(req, batch) {
   if (!isTrainerReq(req)) return true;
   if (/department head of training|head of trainer|chief trainer|faculty lead|trainer manager|training manager|trainer tl|training tl|training team lead|trainer team lead|team lead|admin|leadership/i.test(req.user?.role || '')) return true;
   const me = myTrainerId(req);
   if (!me || !batch) return false;
   const rows = await Student.find({ trainerId: me }).select('batchName course');
-  return rows.some((s) => sameBatch(studentBatchOf(s), batch));
+  if (rows.some((s) => sameBatch(studentBatchOf(s), batch))) return true;
+  return isGuestTrainerFor(req, batch, me);
 }
 const NOT_YOUR_BATCH = { error: 'This batch is not allocated to you.' };
 
@@ -21297,28 +21553,238 @@ router.put('/training/course-syllabus', async (req, res) => {
 });
 
 // ---------- Syllabus tracker (per-batch progress against the course's master list) ----------
+// Who owns the batch (primary trainer) + their branch
+async function batchOwnerOf(batch, doc) {
+  const bKey = batchMatchKey(batch);
+  const b = await Batch.findOne({ batchKey: bKey }).select('trainerId trainerName branch').lean().catch(() => null);
+  const ownerId = b?.trainerId || doc?.trainerId || '';
+  const ownerName = b?.trainerName || doc?.trainerName || '';
+  const ownerBranch = doc?.trainerBranch || b?.branch || (await trainerBranchOf(ownerId));
+  return { ownerId, ownerName, ownerBranch };
+}
+
+// Per-module view: master list names + this batch's progress, handover and completion records
+async function batchSyllabusView(req, batch, doc, course) {
+  const courseDoc = course ? await CourseSyllabus.findOne({ courseKey: courseMatchKey(course) }) : null;
+  const masterModules = courseDoc?.modules || [];
+  const byName = new Map((doc?.modules || []).map((m) => [String(m.name || '').trim().toLowerCase(), m]));
+  const me = isTrainerReq(req) ? myTrainerId(req) : '';
+  const leader = canHandOverModules(req);
+  const { ownerId, ownerName, ownerBranch } = await batchOwnerOf(batch, doc);
+  const names = masterModules.length ? masterModules.map((m) => m.name) : (doc?.modules || []).map((m) => m.name);
+  const guestHere = Boolean(me && ownerId && ownerId !== me);
+  const modules = names.map((name) => {
+    const prev = byName.get(String(name || '').trim().toLowerCase());
+    const assignedTo = prev?.assignedTrainerId || '';
+    const lockedForMe = !leader && Boolean(me) && ((assignedTo && assignedTo !== me) || (guestHere && assignedTo !== me));
+    return {
+      _id: prev?._id,
+      name,
+      done: Boolean(prev?.done),
+      doneAt: prev?.doneAt || null,
+      doneBy: prev?.doneBy || '',
+      doneByTrainerId: prev?.doneByTrainerId || '',
+      doneBranch: prev?.doneBranch || '',
+      assignedTrainerId: assignedTo,
+      assignedTrainerName: prev?.assignedTrainerName || '',
+      assignedBranch: prev?.assignedBranch || '',
+      assignedAt: prev?.assignedAt || null,
+      assignedBy: prev?.assignedBy || '',
+      assignmentNote: prev?.assignmentNote || '',
+      sessionCount: (prev?.sessions || []).length,
+      sessions: (prev?.sessions || []).slice(-10),
+      lockedForMe
+    };
+  });
+  // Trainer contribution: completed + pending-assigned modules per trainer/branch
+  const contrib = new Map();
+  const bump = (id, name, branch) => {
+    const k = `${id || name}|${String(branch || '').toLowerCase()}`;
+    if (!contrib.has(k)) contrib.set(k, { trainerId: id || '', trainerName: name || 'Trainer', branch: branch || '', completed: [], pending: [], sessions: 0, isPrimary: Boolean(id && id === ownerId) });
+    return contrib.get(k);
+  };
+  modules.forEach((m) => {
+    if (m.done) {
+      const row = bump(m.doneByTrainerId, m.doneBy, m.doneBranch);
+      row.completed.push(m.name);
+      row.sessions += m.sessionCount;
+    } else if (m.assignedTrainerId) {
+      bump(m.assignedTrainerId, m.assignedTrainerName, m.assignedBranch).pending.push(m.name);
+    }
+  });
+  return {
+    batch,
+    course,
+    modules,
+    hasCourseSyllabus: masterModules.length > 0,
+    owner: { trainerId: ownerId, trainerName: ownerName, branch: ownerBranch },
+    viewer: { trainerId: me, canHandOver: leader, isGuest: guestHere && modules.some((m) => m.assignedTrainerId === me) },
+    contributions: [...contrib.values()].sort((a, b) => (b.isPrimary - a.isPrimary) || (b.completed.length - a.completed.length)),
+    assignmentLog: (doc?.assignmentLog || []).slice(-30).reverse()
+  };
+}
+
 router.get('/training/syllabus', async (req, res) => {
   try {
     const batch = tidyBatchName(req.query.batch || '');
     if (!batch) return res.status(400).json({ error: 'batch is required' });
     const doc = await BatchSyllabus.findOne({ batchKey: batchMatchKey(batch) });
     const course = tidyBatchName(req.query.course || doc?.course || '');
-    const courseDoc = course ? await CourseSyllabus.findOne({ courseKey: courseMatchKey(course) }) : null;
-    const masterModules = courseDoc?.modules || [];
-    // Module NAMES always come from the course's Head-of-Trainer-managed master
-    // list; only done/doneAt/doneBy are overlaid from this batch's own progress.
-    const doneByName = new Map((doc?.modules || []).map((m) => [String(m.name || '').trim().toLowerCase(), m]));
-    const modules = masterModules.map((mm) => {
-      const prev = doneByName.get(String(mm.name || '').trim().toLowerCase());
+    res.json(await batchSyllabusView(req, batch, doc, course));
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Hand modules of a batch to another trainer (any branch), or return them to the batch trainer.
+// Head of Trainer / Trainer Manager / admins only. Completed modules can't be reassigned.
+router.post('/training/syllabus/assign', async (req, res) => {
+  try {
+    if (!canHandOverModules(req)) return res.status(403).json({ error: 'Only the Head of Trainer or a Trainer Manager can hand over modules.' });
+    const batch = tidyBatchName(req.body?.batch || '');
+    if (!batch) return res.status(400).json({ error: 'batch is required' });
+    const wanted = [...new Set((Array.isArray(req.body?.modules) ? req.body.modules : []).map((n) => String(n || '').trim()).filter(Boolean))];
+    if (!wanted.length) return res.status(400).json({ error: 'Pick at least one module' });
+    const toTrainerIdRaw = String(req.body?.toTrainerId || '').trim();
+    const note = String(req.body?.note || '').trim().slice(0, 500);
+    const by = req.user?.name || req.user?.userName || 'Trainer Head';
+
+    let doc = await BatchSyllabus.findOne({ batchKey: batchMatchKey(batch) });
+    const course = tidyBatchName(req.body?.course || doc?.course || '');
+    if (!doc) doc = await ensureBatchSyllabusDoc(batch, course);
+    if (!doc) return res.status(400).json({ error: 'Batch not found' });
+    if (course && !doc.course) doc.course = course;
+    // Make sure every master module exists on the batch record
+    const courseDoc = doc.course ? await CourseSyllabus.findOne({ courseKey: courseMatchKey(doc.course) }) : null;
+    const have = new Set((doc.modules || []).map((m) => String(m.name || '').trim().toLowerCase()));
+    (courseDoc?.modules || []).forEach((m) => {
+      if (!have.has(String(m.name || '').trim().toLowerCase())) { doc.modules.push({ name: m.name, done: false }); have.add(String(m.name || '').trim().toLowerCase()); }
+    });
+
+    const { ownerId, ownerName, ownerBranch } = await batchOwnerOf(batch, doc);
+    if (!doc.trainerBranch && ownerBranch) doc.trainerBranch = ownerBranch;
+    // Assigning to the batch's own trainer = returning the modules
+    const returning = !toTrainerIdRaw || toTrainerIdRaw === ownerId;
+    let toTrainer = null;
+    if (!returning) {
+      toTrainer = await Trainer.findOne({ trainerId: toTrainerIdRaw }).select('trainerId trainerName branchName').lean();
+      if (!toTrainer) return res.status(404).json({ error: 'Trainer not found' });
+    }
+    const toBranch = returning ? '' : (String(req.body?.branch || '').trim() || toTrainer.branchName || '');
+
+    const changed = [];
+    const skipped = [];
+    const previousGuests = new Map();
+    wanted.forEach((name) => {
+      const mod = doc.modules.find((m) => String(m.name || '').trim().toLowerCase() === name.toLowerCase());
+      if (!mod) { skipped.push(`${name} (not in syllabus)`); return; }
+      if (mod.done) { skipped.push(`${mod.name} (already completed)`); return; }
+      if (mod.assignedTrainerId && mod.assignedTrainerId !== (toTrainer?.trainerId || '')) {
+        previousGuests.set(mod.assignedTrainerId, { name: mod.assignedTrainerName, branch: mod.assignedBranch });
+      }
+      if (returning) {
+        Object.assign(mod, { assignedTrainerId: '', assignedTrainerName: '', assignedBranch: '', assignedAt: null, assignedBy: '', assignmentNote: '' });
+      } else {
+        Object.assign(mod, { assignedTrainerId: toTrainer.trainerId, assignedTrainerName: toTrainer.trainerName, assignedBranch: toBranch, assignedAt: new Date(), assignedBy: by, assignmentNote: note });
+      }
+      changed.push(mod.name);
+    });
+    if (!changed.length) return res.status(400).json({ error: `Nothing to hand over — ${skipped.join(', ') || 'no matching modules'}` });
+
+    const [firstPrevId, firstPrev] = [...previousGuests.entries()][0] || [];
+    doc.assignmentLog.push({
+      at: new Date(), by, action: returning ? 'returned' : 'assigned', modules: changed,
+      fromTrainerId: firstPrevId || ownerId, fromTrainerName: firstPrev?.name || ownerName, fromBranch: firstPrev?.branch || ownerBranch,
+      toTrainerId: returning ? ownerId : toTrainer.trainerId, toTrainerName: returning ? ownerName : toTrainer.trainerName,
+      toBranch: returning ? ownerBranch : toBranch, note
+    });
+    doc.updatedBy = by;
+    await doc.save();
+
+    const list = changed.join(', ');
+    if (!returning) {
+      await pushNotification({
+        audience: 'trainer', recipientId: toTrainer.trainerId, recipientName: toTrainer.trainerName, type: 'syllabus',
+        title: `New modules assigned: ${batch}`.slice(0, 180),
+        message: `${by} assigned you ${changed.length} module${changed.length > 1 ? 's' : ''} of ${batch}${toBranch ? ` (conducting from ${toBranch})` : ''}: ${list}.${note ? ` Note: ${note}` : ''}`.slice(0, 500),
+        createdBy: by
+      });
+    }
+    for (const [gid, g] of previousGuests) {
+      await pushNotification({
+        audience: 'trainer', recipientId: gid, recipientName: g.name || '', type: 'syllabus',
+        title: `Modules moved: ${batch}`.slice(0, 180),
+        message: `${by} moved ${list} of ${batch} ${returning ? `back to ${ownerName || 'the batch trainer'}` : `to ${toTrainer.trainerName}`}.`.slice(0, 500),
+        createdBy: by
+      });
+    }
+    if (ownerId) {
+      await pushNotification({
+        audience: 'trainer', recipientId: ownerId, recipientName: ownerName, type: 'syllabus',
+        title: returning ? `Modules returned to you: ${batch}` : `Modules handed over: ${batch}`,
+        message: (returning
+          ? `${by} returned ${list} of ${batch} to you.`
+          : `${by} assigned ${list} of ${batch} to ${toTrainer.trainerName}${toBranch ? ` (${toBranch})` : ''}. You keep the rest of the batch.`).slice(0, 500),
+        createdBy: by
+      });
+    }
+    const view = await batchSyllabusView(req, batch, doc, doc.course || course);
+    res.json({ ...view, changed, skipped });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+// Leaders: every batch's completion + which trainers / branches handled its modules
+router.get('/training/syllabus/handover-overview', async (req, res) => {
+  try {
+    if (!canHandOverModules(req)) return res.status(403).json({ error: 'Not allowed' });
+    const docs = await BatchSyllabus.find().select('batch course trainerId trainerName trainerBranch modules.name modules.done modules.doneBy modules.doneByTrainerId modules.doneBranch modules.assignedTrainerId modules.assignedTrainerName modules.assignedBranch modules.sessions.date assignmentLog.at updatedAt').lean();
+    const rows = docs.map((d) => {
+      const mods = d.modules || [];
+      const trainers = new Map();
+      mods.forEach((m) => {
+        const id = m.done ? (m.doneByTrainerId || m.doneBy) : m.assignedTrainerId;
+        if (!id) return;
+        const name = m.done ? m.doneBy : m.assignedTrainerName;
+        const branch = m.done ? m.doneBranch : m.assignedBranch;
+        const k = `${id}|${String(branch || '').toLowerCase()}`;
+        if (!trainers.has(k)) trainers.set(k, { trainerId: m.done ? (m.doneByTrainerId || '') : m.assignedTrainerId, trainerName: name || '', branch: branch || '', completed: 0, pending: 0, sessions: 0 });
+        const t = trainers.get(k);
+        if (m.done) { t.completed += 1; t.sessions += (m.sessions || []).length; } else t.pending += 1;
+      });
+      const guestCount = mods.filter((m) => m.assignedTrainerId && m.assignedTrainerId !== d.trainerId).length;
+      const lastLog = (d.assignmentLog || []).slice(-1)[0];
       return {
-        _id: prev?._id,
-        name: mm.name,
-        done: Boolean(prev?.done),
-        doneAt: prev?.doneAt || null,
-        doneBy: prev?.doneBy || ''
+        batch: d.batch, course: d.course, trainerId: d.trainerId, trainerName: d.trainerName, trainerBranch: d.trainerBranch || '',
+        total: mods.length, done: mods.filter((m) => m.done).length,
+        handedOver: guestCount, lastHandoverAt: lastLog?.at || null,
+        trainers: [...trainers.values()].sort((a, b) => b.completed - a.completed), updatedAt: d.updatedAt
       };
     });
-    res.json({ batch, course, modules, hasCourseSyllabus: masterModules.length > 0 });
+    rows.sort((a, b) => (b.handedOver - a.handedOver) || (new Date(b.lastHandoverAt || 0) - new Date(a.lastHandoverAt || 0)) || String(a.batch).localeCompare(String(b.batch)));
+    res.json(rows);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Trainer: batches where modules were handed over to me (guest batches)
+router.get('/training/module-assignments/mine', async (req, res) => {
+  try {
+    const me = isTrainerReq(req) ? myTrainerId(req) : String(req.query.trainerId || '');
+    if (!me) return res.json([]);
+    const docs = await BatchSyllabus.find({ 'modules.assignedTrainerId': me }).select('batch course trainerId trainerName trainerBranch modules').lean();
+    const cutoff = Date.now() - GUEST_GRACE_MS;
+    res.json(docs.map((d) => {
+      const mine = (d.modules || []).filter((m) => m.assignedTrainerId === me);
+      return {
+        batch: d.batch, course: d.course, ownerTrainerId: d.trainerId, ownerTrainerName: d.trainerName, ownerBranch: d.trainerBranch || '',
+        isOwner: d.trainerId === me,
+        active: mine.some((m) => !m.done || !m.doneAt || new Date(m.doneAt).getTime() >= cutoff),
+        modules: mine.map((m) => ({ name: m.name, done: Boolean(m.done), doneAt: m.doneAt || null, branch: m.assignedBranch || '', assignedBy: m.assignedBy || '', note: m.assignmentNote || '', sessions: (m.sessions || []).length }))
+      };
+    }).filter((x) => !x.isOwner));
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -21345,25 +21811,51 @@ router.put('/training/syllabus', async (req, res) => {
     const doc = (await BatchSyllabus.findOne({ batchKey: key })) || new BatchSyllabus({ batch, batchKey: key });
     const before = new Map((doc.modules || []).map((m) => [String(m.name || '').trim().toLowerCase(), m]));
     const by = req.user?.name || '';
+    const me = isTrainerReq(req) ? myTrainerId(req) : '';
+    const leader = canHandOverModules(req);
+    const { ownerId } = await batchOwnerOf(batch, doc);
+    const guestHere = Boolean(me && ownerId && ownerId !== me);
+    const myBranch = me ? await trainerBranchOf(me) : '';
+    const today = new Date(Date.now() + IST_OFFSET_MIN * 60000).toISOString().slice(0, 10);
     const newlyDone = [];
+    const blocked = [];
+    const incomingNames = new Set();
     doc.modules = incoming.map((m) => {
       const name = String(m.name).trim().slice(0, 160);
+      incomingNames.add(name.toLowerCase());
       const prev = before.get(name.toLowerCase());
-      const done = Boolean(m.done);
+      const base = prev ? (prev.toObject ? prev.toObject() : { ...prev }) : { name, done: false, sessions: [] };
       const wasDone = Boolean(prev?.done);
-      if (done && !wasDone) newlyDone.push(name);
-      return {
-        ...(prev ? { _id: prev._id } : {}),
-        name,
-        done,
-        doneAt: done ? (wasDone ? prev.doneAt : new Date()) : null,
-        doneBy: done ? (wasDone ? prev.doneBy : by) : ''
-      };
+      let done = Boolean(m.done);
+      // Modules handed over to another trainer are ticked only by that trainer (or a leader);
+      // a guest trainer may tick only the modules assigned to them.
+      const assignedTo = prev?.assignedTrainerId || '';
+      const locked = !leader && Boolean(me) && ((assignedTo && assignedTo !== me) || (guestHere && assignedTo !== me));
+      if (locked && done !== wasDone) { blocked.push(name); done = wasDone; }
+      if (done && !wasDone) {
+        newlyDone.push(name);
+        base.doneAt = new Date();
+        base.doneBy = by;
+        base.doneByTrainerId = me || '';
+        base.doneBranch = (assignedTo && assignedTo === me && prev?.assignedBranch) || myBranch || '';
+        base.sessions = [...(base.sessions || [])];
+        if (me && !base.sessions.some((x) => x.date === today && x.trainerId === me)) {
+          base.sessions.push({ date: today, trainerId: me, trainerName: by, branch: base.doneBranch, sessionId: '', source: 'manual' });
+        }
+      } else if (!done) {
+        Object.assign(base, { doneAt: null, doneBy: '', doneByTrainerId: '', doneBranch: '' });
+      }
+      return { ...base, name, done };
     });
+    // Keep modules the client didn't send (e.g. older list) so handover records are never lost
+    before.forEach((m, k) => { if (!incomingNames.has(k)) doc.modules.push(m.toObject ? m.toObject() : m); });
     doc.batch = batch;
     if (course) doc.course = course;
-    if (isTrainerReq(req)) doc.trainerId = myTrainerId(req);
-    doc.trainerName = by || doc.trainerName;
+    if (isTrainerReq(req) && !guestHere && !isTrainerLeader(req)) {
+      doc.trainerId = me;
+      doc.trainerName = by || doc.trainerName;
+      if (myBranch && !doc.trainerBranch) doc.trainerBranch = myBranch;
+    }
     doc.updatedBy = by;
     await doc.save();
     if (newlyDone.length) {
@@ -21374,7 +21866,8 @@ router.put('/training/syllabus', async (req, res) => {
         message: `${doneCount} of ${doc.modules.length} modules covered (${pct}%).`, createdBy: by
       });
     }
-    res.json(doc);
+    const view = await batchSyllabusView(req, batch, doc, doc.course || course);
+    res.json({ ...view, blocked });
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
@@ -23276,6 +23769,640 @@ registerStaffDeskRoutes(router, { pushNotification, hrPerformanceFor });
 registerDailyTargetRoutes(router, {
   canAssignHrTargets, isScopedBranchManager, getBranchManagerBranch, branchHrNames,
   counselorNameRx, exactNameRx, escapeRegex, HR_STAFF, ACTIVE_USER, dayKeyIst, todayStr
+});
+
+
+// =====================================================================
+// Staff meetings — personal / team / 1:1 meetings in the ThoughtFlows
+// Live Classroom (self-hosted LiveKit). Any staff member can host; invited
+// colleagues join from their dashboard, outsiders from /join/meet/<code>.
+// =====================================================================
+const MEETING_MAX_LIVE_MS = 12 * 3600 * 1000;
+const meetingKeyOf = (req) => String((isTrainerReq(req) && myTrainerId(req)) || req.user?.trainerId || req.user?._id || req.user?.id || '').trim();
+const meetingNameOf = (req) => String(req.user?.name || req.user?.userName || 'Staff').trim();
+const meetingIsLive = (m) => m?.status === 'live' && m.startedAt && (Date.now() - new Date(m.startedAt).getTime()) < MEETING_MAX_LIVE_MS;
+const isMeetingInvitee = (req, m) => {
+  const key = meetingKeyOf(req);
+  const name = meetingNameOf(req).toLowerCase();
+  return (m?.invitees || []).some((i) => (key && i.key === key) || (name && String(i.name || '').trim().toLowerCase() === name));
+};
+async function uniqueMeetingCode() {
+  for (let i = 0; i < 8; i++) {
+    let code = '';
+    for (let k = 0; k < 10; k++) code += JOIN_CODE_CHARS[cryptoRandomInt(JOIN_CODE_CHARS.length)];
+    if (!(await StaffMeeting.exists({ joinCode: code }))) return code;
+  }
+  throw new Error('Could not create a meeting link, please try again');
+}
+const meetingView = (m, req, base = '') => {
+  const live = meetingIsLive(m);
+  return {
+    _id: m._id.toString(),
+    title: m.title,
+    kind: m.kind,
+    agenda: m.agenda || '',
+    hostKey: m.hostKey,
+    hostName: m.hostName,
+    hostBranch: m.hostBranch || '',
+    scheduledAt: m.scheduledAt,
+    durationMin: m.durationMin,
+    invitees: m.invitees || [],
+    allowGuests: m.allowGuests,
+    status: m.status === 'live' && !live ? 'ended' : m.status,
+    isLive: live,
+    startedAt: m.startedAt,
+    endedAt: m.endedAt,
+    participants: (m.participants || []).map((p) => ({ name: p.name, guest: p.guest, joinedAt: p.joinedAt })),
+    notes: m.notes || '',
+    isHost: req ? m.hostKey === meetingKeyOf(req) : false,
+    joinLink: base ? `${base}/join/meet/${m.joinCode}` : '',
+    createdAt: m.createdAt
+  };
+};
+const cleanInvitees = (list) => (Array.isArray(list) ? list : [])
+  .map((i) => ({ key: String(i?.key || i?.trainerId || '').trim().slice(0, 80), name: String(i?.name || i?.trainerName || '').trim().slice(0, 120), branch: String(i?.branch || i?.branchName || '').trim().slice(0, 80) }))
+  .filter((i) => i.key || i.name)
+  .filter((i, idx, arr) => arr.findIndex((x) => (x.key && x.key === i.key) || (!x.key && x.name.toLowerCase() === i.name.toLowerCase())) === idx)
+  .slice(0, 100);
+async function notifyMeetingInvitees(m, { title, message, skipKey = '' }) {
+  for (const i of m.invitees || []) {
+    if (!i.key || i.key === skipKey) continue;
+    await pushNotification({ audience: 'trainer', recipientId: i.key, recipientName: i.name, type: 'meeting', title: title.slice(0, 180), message: message.slice(0, 500), createdBy: m.hostName || '' });
+  }
+}
+const fmtMeetingWhen = (d) => (d ? new Date(d).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'now');
+async function recordMeetingJoin(m, { key, name, guest }) {
+  const now = new Date();
+  const existing = (m.participants || []).find((p) => p.key === key);
+  if (existing) {
+    await StaffMeeting.updateOne({ _id: m._id, 'participants.key': key }, { $set: { 'participants.$.lastJoinAt': now }, $inc: { 'participants.$.count': 1 } });
+  } else {
+    await StaffMeeting.updateOne({ _id: m._id }, { $push: { participants: { key, name, guest: Boolean(guest), joinedAt: now, lastJoinAt: now, count: 1 } } });
+  }
+}
+
+// My meetings: hosting or invited (upcoming, live and the last 30 days)
+router.get('/meetings', async (req, res) => {
+  try {
+    const key = meetingKeyOf(req);
+    const name = meetingNameOf(req);
+    if (!key) return res.json([]);
+    const since = new Date(Date.now() - 30 * 864e5);
+    const list = await StaffMeeting.find({
+      $and: [
+        { $or: [{ hostKey: key }, { 'invitees.key': key }, ...(name ? [{ 'invitees.name': new RegExp(`^\\s*${escapeRegex(name)}\\s*$`, 'i') }] : [])] },
+        { $or: [{ scheduledAt: { $gte: since } }, { scheduledAt: null, createdAt: { $gte: since } }, { status: 'live' }] }
+      ]
+    }).sort({ scheduledAt: -1, createdAt: -1 }).limit(150);
+    const base = publicAppBase(req);
+    res.json(list.map((m) => meetingView(m, req, base)));
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.post('/meetings', async (req, res) => {
+  try {
+    if (req.user?.department === 'student' || !meetingKeyOf(req)) return res.status(403).json({ error: 'Only staff can create meetings' });
+    const b = req.body || {};
+    const title = String(b.title || '').trim().slice(0, 160);
+    if (!title) return res.status(400).json({ error: 'Give the meeting a title' });
+    const kind = ['personal', 'team', 'one_on_one', 'other'].includes(b.kind) ? b.kind : 'team';
+    const startNow = Boolean(b.startNow) || !b.scheduledAt;
+    const scheduledAt = startNow ? new Date() : new Date(b.scheduledAt);
+    if (Number.isNaN(scheduledAt.getTime())) return res.status(400).json({ error: 'Invalid meeting date/time' });
+    const hostKey = meetingKeyOf(req);
+    const hostBranch = isTrainerReq(req) ? await trainerBranchOf(myTrainerId(req)) : String(req.user?.branch || '');
+    const m = await StaffMeeting.create({
+      title, kind,
+      agenda: String(b.agenda || '').trim().slice(0, 2000),
+      hostKey, hostName: meetingNameOf(req), hostDepartment: String(req.user?.department || ''), hostBranch,
+      scheduledAt,
+      durationMin: Math.min(480, Math.max(10, Number(b.durationMin) || 60)),
+      invitees: cleanInvitees(b.invitees).filter((i) => i.key !== hostKey),
+      allowGuests: b.allowGuests !== false,
+      joinCode: await uniqueMeetingCode(),
+      status: 'scheduled'
+    });
+    if (!startNow) {
+      await notifyMeetingInvitees(m, {
+        title: `Meeting invite: ${m.title}`,
+        message: `${m.hostName} invited you to "${m.title}" on ${fmtMeetingWhen(m.scheduledAt)} (${m.durationMin} min).${m.agenda ? ` Agenda: ${m.agenda.slice(0, 200)}` : ''} Open Meetings on your dashboard to join.`
+      });
+    }
+    res.status(201).json(meetingView(m, req, publicAppBase(req)));
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+router.put('/meetings/:id', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid meeting' });
+    const m = await StaffMeeting.findById(req.params.id);
+    if (!m) return res.status(404).json({ error: 'Meeting not found' });
+    if (m.hostKey !== meetingKeyOf(req)) return res.status(403).json({ error: 'Only the host can change this meeting' });
+    const b = req.body || {};
+    if (typeof b.notes === 'string') m.notes = b.notes.trim().slice(0, 5000);
+    if (b.cancel) {
+      if (meetingIsLive(m)) return res.status(400).json({ error: 'End the meeting instead of cancelling it' });
+      m.status = 'cancelled';
+      await notifyMeetingInvitees(m, { title: `Meeting cancelled: ${m.title}`, message: `${m.hostName} cancelled "${m.title}" (${fmtMeetingWhen(m.scheduledAt)}).` });
+    } else if (m.status === 'scheduled') {
+      if (typeof b.title === 'string' && b.title.trim()) m.title = b.title.trim().slice(0, 160);
+      if (typeof b.agenda === 'string') m.agenda = b.agenda.trim().slice(0, 2000);
+      if (b.kind && ['personal', 'team', 'one_on_one', 'other'].includes(b.kind)) m.kind = b.kind;
+      if (b.scheduledAt) { const d = new Date(b.scheduledAt); if (!Number.isNaN(d.getTime())) m.scheduledAt = d; }
+      if (b.durationMin) m.durationMin = Math.min(480, Math.max(10, Number(b.durationMin) || 60));
+      if (typeof b.allowGuests === 'boolean') m.allowGuests = b.allowGuests;
+      if (Array.isArray(b.invitees)) {
+        const before = new Set((m.invitees || []).map((i) => i.key).filter(Boolean));
+        m.invitees = cleanInvitees(b.invitees).filter((i) => i.key !== m.hostKey);
+        const added = { ...m.toObject(), invitees: m.invitees.filter((i) => i.key && !before.has(i.key)) };
+        await notifyMeetingInvitees(added, { title: `Meeting invite: ${m.title}`, message: `${m.hostName} invited you to "${m.title}" on ${fmtMeetingWhen(m.scheduledAt)} (${m.durationMin} min). Open Meetings on your dashboard to join.` });
+      }
+    }
+    await m.save();
+    res.json(meetingView(m, req, publicAppBase(req)));
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+// Host starts the meeting → room opens; invitees are told it's live
+router.post('/meetings/:id/start', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid meeting' });
+    if (!livekitConfigured()) return res.status(503).json({ error: LIVEKIT_NOT_CONFIGURED });
+    const m = await StaffMeeting.findById(req.params.id);
+    if (!m) return res.status(404).json({ error: 'Meeting not found' });
+    if (m.hostKey !== meetingKeyOf(req)) return res.status(403).json({ error: 'Only the host can start this meeting' });
+    if (m.status === 'cancelled') return res.status(400).json({ error: 'This meeting was cancelled' });
+    if (!meetingIsLive(m)) {
+      m.status = 'live';
+      m.startedAt = new Date();
+      m.endedAt = null;
+      m.roomName = `tf-meet-${m._id}`;
+      await m.save();
+      await notifyMeetingInvitees(m, { title: `Meeting live now: ${m.title}`, message: `${m.hostName} has started "${m.title}". Open Meetings on your dashboard and click Join.` });
+    }
+    res.json(meetingView(m, req, publicAppBase(req)));
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+// Join details for staff (host joins as room admin; invitees / colleagues as participants)
+router.get('/meetings/:id/join', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid meeting' });
+    if (!livekitConfigured()) return res.status(503).json({ error: LIVEKIT_NOT_CONFIGURED });
+    const m = await StaffMeeting.findById(req.params.id);
+    if (!m) return res.status(404).json({ error: 'Meeting not found' });
+    const host = m.hostKey === meetingKeyOf(req);
+    if (!host && !isMeetingInvitee(req, m) && !m.allowGuests) return res.status(403).json({ error: 'You are not invited to this meeting' });
+    if (!meetingIsLive(m)) return res.status(409).json({ error: host ? 'Start the meeting first' : 'The host has not started this meeting yet', waiting: true });
+    const key = meetingKeyOf(req);
+    const name = meetingNameOf(req);
+    await recordMeetingJoin(m, { key: `staff-${key}`, name, guest: false });
+    const token = livekitToken({ room: m.roomName, identity: `staff-${key}`, name, host, metadata: { meetingId: m._id.toString(), kind: 'meeting' } });
+    res.json({ provider: 'livekit', serverUrl: livekitUrl(), token, roomName: m.roomName, host });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.post('/meetings/:id/end', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid meeting' });
+    const m = await StaffMeeting.findById(req.params.id);
+    if (!m) return res.status(404).json({ error: 'Meeting not found' });
+    if (m.hostKey !== meetingKeyOf(req)) return res.status(403).json({ error: 'Only the host can end this meeting' });
+    if (m.roomName) await endLivekitRoom(m.roomName);
+    m.status = 'ended';
+    m.endedAt = new Date();
+    await m.save();
+    res.json(meetingView(m, req, publicAppBase(req)));
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+// PUBLIC — guest join page /join/meet/<code> (no login)
+router.get('/public/meeting/:code', async (req, res) => {
+  try {
+    const m = await StaffMeeting.findOne({ joinCode: String(req.params.code) }).lean();
+    if (!m) return res.status(404).json({ error: 'This meeting link is not valid. Please ask the host for a new link.' });
+    const live = meetingIsLive(m);
+    res.json({
+      title: m.title, hostName: m.hostName, kind: m.kind, scheduledAt: m.scheduledAt, durationMin: m.durationMin,
+      isLive: live, ended: m.status === 'ended' || (m.status === 'live' && !live), cancelled: m.status === 'cancelled',
+      allowGuests: m.allowGuests
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.post('/public/meeting/:code/join', async (req, res) => {
+  try {
+    if (!livekitConfigured()) return res.status(503).json({ error: 'Meetings are temporarily unavailable. Please try again shortly.' });
+    const m = await StaffMeeting.findOne({ joinCode: String(req.params.code) });
+    if (!m) return res.status(404).json({ error: 'This meeting link is not valid. Please ask the host for a new link.' });
+    if (!m.allowGuests) return res.status(403).json({ error: 'This meeting is only for invited staff. Please join from your ThoughtFlows dashboard.' });
+    if (m.status === 'cancelled') return res.status(410).json({ error: 'This meeting was cancelled.' });
+    if (!meetingIsLive(m)) return res.status(409).json({ error: 'The host has not started the meeting yet. Keep this page open — it will let you in as soon as it starts.', waiting: true });
+    const name = String(req.body?.name || '').trim().slice(0, 60) || 'Guest';
+    const guestId = `guest-${String(req.body?.guestId || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 24) || cryptoRandomInt(1e9)}`;
+    await recordMeetingJoin(m, { key: guestId, name, guest: true });
+    const token = livekitToken({ room: m.roomName, identity: guestId, name, host: false, metadata: { meetingId: m._id.toString(), kind: 'meeting', guest: true } });
+    res.json({ provider: 'livekit', serverUrl: livekitUrl(), token, roomName: m.roomName });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+
+// =====================================================================
+// Cross-trainer mock interviews ("simulation interviews")
+//   The student's own trainer (or a training leader) allocates the student to
+//   ANOTHER trainer for a mock interview. The interviewer runs it online in the
+//   ThoughtFlows Live Classroom (or in person) and records a rubric score and
+//   feedback. While the student still has one of their two official attempts,
+//   the session IS that attempt (mockScore / attempts / readiness update and
+//   the student's Placement Prep request is scheduled → resolved); after that it
+//   is a practice session (scored, but the official mock score is unchanged).
+// =====================================================================
+const MOCK_RESULTS = ['Interview ready', 'Needs improvement', 'Not ready'];
+const MOCK_RUBRIC = ['communication', 'domainKnowledge', 'codingAccuracy', 'confidence', 'hrReadiness'];
+const istNowParts = () => {
+  const d = new Date(Date.now() + 330 * 60000);
+  return { date: d.toISOString().slice(0, 10), min: d.getUTCHours() * 60 + d.getUTCMinutes() };
+};
+const fmtClock = (m) => {
+  const h = Math.floor(m / 60) % 24;
+  return `${((h + 11) % 12) + 1}:${String(m % 60).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+};
+const parseClock = (v) => {
+  const m = String(v || '').match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return null;
+  const h = Number(m[1]), mi = Number(m[2]);
+  return h < 24 && mi < 60 ? h * 60 + mi : null;
+};
+const mockMeId = (req) => String((isTrainerReq(req) && myTrainerId(req)) || req.user?.trainerId || '').trim();
+const isMockLeader = (req) => !isTrainerReq(req) || isTrainerLeader(req);
+const mockWhen = (m) => `${new Date(`${m.date}T12:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })} · ${fmtClock(m.startMin)}`;
+const mockLiveWindowOk = (m) => m.status === 'live' && m.startedAt && Date.now() - new Date(m.startedAt).getTime() < 4 * 3600 * 1000;
+function mockView(m, req) {
+  const me = mockMeId(req);
+  return {
+    _id: String(m._id), studentId: m.studentId, studentName: m.studentName, course: m.course, batch: m.batch,
+    ownerTrainerId: m.ownerTrainerId, ownerTrainerName: m.ownerTrainerName, allocatedBy: m.allocatedBy,
+    interviewerId: m.interviewerId, interviewerName: m.interviewerName, interviewerBranch: m.interviewerBranch,
+    date: m.date, startMin: m.startMin, durationMin: m.durationMin, time: fmtClock(m.startMin), when: mockWhen(m),
+    mode: m.mode, location: m.location, focus: m.focus, counted: m.counted, attemptNumber: m.attemptNumber,
+    status: m.status === 'live' && !mockLiveWindowOk(m) ? 'scheduled' : m.status, isLive: mockLiveWindowOk(m),
+    startedAt: m.startedAt, endedAt: m.endedAt, studentJoinedAt: m.studentJoinedAt, cancelReason: m.cancelReason,
+    evaluation: m.evaluation?.evaluatedAt ? m.evaluation : null,
+    isInterviewer: Boolean(me && me === m.interviewerId),
+    isOwner: Boolean(me && me === m.ownerTrainerId),
+    canManage: isMockLeader(req) || Boolean(me && (me === m.ownerTrainerId || me === m.interviewerId)),
+    createdAt: m.createdAt
+  };
+}
+async function canAllocateMock(req, st) {
+  if (isMockLeader(req)) return true;
+  return trainerOwnsStudent(req, st);
+}
+
+// Trainer list (mine = allocated by me or interviewing me); leaders: ?scope=all
+router.get('/mock-interviews', async (req, res) => {
+  try {
+    const me = mockMeId(req);
+    const since = new Date(Date.now() - 60 * 864e5 + 330 * 60000).toISOString().slice(0, 10);
+    const q = { date: { $gte: since } };
+    if (req.query.scope === 'all' && isMockLeader(req)) { /* every session */ }
+    else if (me) q.$or = [{ ownerTrainerId: me }, { interviewerId: me }];
+    else return res.json([]);
+    const list = await MockInterviewSession.find(q).sort({ date: -1, startMin: -1 }).limit(400);
+    res.json(list.map((m) => mockView(m, req)));
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.post('/mock-interviews', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const st = await findStudentByAnyId(b.studentId);
+    if (!st) return res.status(404).json({ error: 'Student not found' });
+    if (!(await canAllocateMock(req, st))) return res.status(403).json({ error: 'You can allocate only your own students for a mock interview.' });
+    const interviewer = await Trainer.findOne({ trainerId: String(b.interviewerId || '') }).select('trainerId trainerName branchName active').lean();
+    if (!interviewer || interviewer.active === false) return res.status(404).json({ error: 'Pick the trainer who will take the interview' });
+    if (interviewer.trainerId === st.trainerId) return res.status(400).json({ error: `${interviewer.trainerName} is ${st.name}'s own trainer — choose a different trainer for the mock interview.` });
+    const date = String(b.date || '');
+    const startMin = Number.isFinite(Number(b.startMin)) && b.startMin !== '' ? Number(b.startMin) : parseClock(b.time);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || startMin === null || !Number.isFinite(startMin)) return res.status(400).json({ error: 'Pick a date and time' });
+    const durationMin = Math.min(120, Math.max(15, Number(b.durationMin) || 30));
+    const now = istNowParts();
+    if (date < now.date || (date === now.date && startMin + durationMin <= now.min)) return res.status(400).json({ error: 'That time has already passed' });
+    // Interviewer clash
+    const sameDay = await MockInterviewSession.find({ interviewerId: interviewer.trainerId, date, status: { $in: ['scheduled', 'live'] } }).select('startMin durationMin studentName').lean();
+    const clash = sameDay.find((x) => startMin < x.startMin + x.durationMin && x.startMin < startMin + durationMin);
+    if (clash) return res.status(409).json({ error: `${interviewer.trainerName} already has a mock interview with ${clash.studentName} at ${fmtClock(clash.startMin)}` });
+    const openForStudent = await MockInterviewSession.findOne({ studentId: st.studentId, status: { $in: ['scheduled', 'live'] } }).lean();
+    if (openForStudent) return res.status(409).json({ error: `${st.name} already has a mock interview on ${mockWhen(openForStudent)} with ${openForStudent.interviewerName}. Complete or cancel it first.` });
+
+    const by = req.user?.name || 'Trainer';
+    const scheduledLabel = `${date} ${fmtClock(startMin)}`;
+    // Two-attempt policy: use the student's open request, or book the next attempt, else practice
+    let counted = false, attemptNumber = 0, requestId = '', autoRequest = false;
+    const mocks = await StudentRequest.find({ studentId: st.studentId, type: 'mock_interview', status: { $in: ['Open', 'Scheduled', 'Resolved'] } }).sort({ createdAt: 1 });
+    const open = mocks.find((m) => ['Open', 'Scheduled'].includes(m.status));
+    if (open) {
+      counted = true;
+      attemptNumber = open.attemptNumber || open.details?.attemptNumber || 1;
+      requestId = String(open._id);
+      open.status = 'Scheduled';
+      open.scheduledFor = scheduledLabel;
+      open.respondedBy = by;
+      open.respondedAt = new Date();
+      open.response = `Mock interview with ${interviewer.trainerName}${interviewer.branchName ? ` (${interviewer.branchName})` : ''} on ${scheduledLabel}`;
+      await open.save();
+    } else if (mocks.length < 2) {
+      counted = true;
+      attemptNumber = mocks.length + 1;
+      autoRequest = true;
+      const reqDoc = await StudentRequest.create({
+        studentId: st.studentId, studentName: st.name, course: st.course, batch: studentBatchOf(st),
+        type: 'mock_interview', audience: 'trainer', attemptNumber,
+        trainerId: st.trainerId || '', trainerName: st.trainerName || '', hrName: st.hrName || '',
+        subject: `Mock Interview — Attempt ${attemptNumber} of 2 (${attemptNumber === 1 ? 'Initial Assessment' : 'Readiness Improvement'})`,
+        message: `Allocated by ${by} to ${interviewer.trainerName}.`,
+        status: 'Scheduled', scheduledFor: scheduledLabel, respondedBy: by, respondedAt: new Date(),
+        response: `Mock interview with ${interviewer.trainerName}${interviewer.branchName ? ` (${interviewer.branchName})` : ''} on ${scheduledLabel}`,
+        details: { attemptNumber, crossTrainer: true }
+      });
+      requestId = String(reqDoc._id);
+    }
+    if (counted) {
+      st.mockInterview = `Attempt ${attemptNumber} Scheduled`;
+      st.mockInterviewAttemptsCount = Math.max(st.mockInterviewAttemptsCount || 0, attemptNumber);
+      await st.save().catch(() => {});
+    }
+
+    const m = await MockInterviewSession.create({
+      studentId: st.studentId, studentName: st.name || '', course: st.course || '', batch: studentBatchOf(st),
+      ownerTrainerId: st.trainerId || '', ownerTrainerName: st.trainerName || '', allocatedBy: by,
+      interviewerId: interviewer.trainerId, interviewerName: interviewer.trainerName, interviewerBranch: interviewer.branchName || '',
+      date, startMin, durationMin, mode: b.mode === 'in_person' ? 'in_person' : 'online',
+      location: String(b.location || '').trim().slice(0, 160), focus: String(b.focus || '').trim().slice(0, 1000),
+      counted, attemptNumber, requestId, autoRequest
+    });
+    const when = mockWhen(m);
+    const kind = counted ? `Attempt ${attemptNumber} of 2` : 'Practice round';
+    await pushNotification({
+      audience: 'trainer', recipientId: interviewer.trainerId, recipientName: interviewer.trainerName, type: 'mock_interview',
+      title: `Mock interview to take: ${st.name}`.slice(0, 180),
+      message: `${by} allocated ${st.name} (${st.course || ''}${st.trainerName ? `, ${st.trainerName}'s student` : ''}) to you for a mock interview on ${when} (${durationMin} min, ${m.mode === 'online' ? 'online' : `in person${m.location ? ` at ${m.location}` : ''}`}).${m.focus ? ` Focus: ${m.focus.slice(0, 160)}` : ''} Open Mock Interviews to start it.`.slice(0, 500),
+      studentId: st.studentId, createdBy: by
+    });
+    await notifyStudent(st.studentId, {
+      type: 'mock_interview', title: `Mock interview booked · ${kind}`,
+      message: `You have a mock interview with ${interviewer.trainerName}${interviewer.branchName ? ` (${interviewer.branchName})` : ''} on ${when} (${durationMin} min). ${m.mode === 'online' ? 'Join from Mock Interviews in your portal when it starts.' : `In person${m.location ? ` at ${m.location}` : ''}.`}`,
+      createdBy: by
+    });
+    if (st.trainerId && st.trainerId !== mockMeId(req)) {
+      await pushNotification({ audience: 'trainer', recipientId: st.trainerId, recipientName: st.trainerName, type: 'mock_interview', title: `Mock interview booked: ${st.name}`, message: `${by} booked a mock interview for ${st.name} with ${interviewer.trainerName} on ${when}.`, studentId: st.studentId, createdBy: by });
+    }
+    res.status(201).json(mockView(m, req));
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+async function loadMockFor(req, res, { as = 'any' } = {}) {
+  if (!mongoose.isValidObjectId(req.params.id)) { res.status(400).json({ error: 'Invalid mock interview' }); return null; }
+  const m = await MockInterviewSession.findById(req.params.id);
+  if (!m) { res.status(404).json({ error: 'Mock interview not found' }); return null; }
+  const me = mockMeId(req);
+  const leader = isMockLeader(req);
+  const ok = leader
+    || (as === 'interviewer' && me === m.interviewerId)
+    || (as === 'manage' && (me === m.ownerTrainerId || me === m.interviewerId))
+    || (as === 'any' && (me === m.ownerTrainerId || me === m.interviewerId));
+  if (!ok) { res.status(403).json({ error: as === 'interviewer' ? 'Only the interviewing trainer can do this' : 'Not your mock interview' }); return null; }
+  return m;
+}
+
+// Reschedule / change details / cancel (owner, interviewer or leader)
+router.put('/mock-interviews/:id', async (req, res) => {
+  try {
+    const m = await loadMockFor(req, res, { as: 'manage' });
+    if (!m) return;
+    if (!['scheduled'].includes(m.status) && !(m.status === 'live' && !mockLiveWindowOk(m))) return res.status(400).json({ error: 'Only an upcoming mock interview can be changed' });
+    const b = req.body || {};
+    const by = req.user?.name || 'Trainer';
+    if (b.cancel) {
+      m.status = 'cancelled';
+      m.cancelReason = String(b.reason || '').trim().slice(0, 300);
+      await m.save();
+      if (m.requestId && mongoose.isValidObjectId(m.requestId)) {
+        const r = await StudentRequest.findById(m.requestId);
+        if (r && r.status === 'Scheduled') {
+          r.status = m.autoRequest ? 'Declined' : 'Open'; // auto-booked attempt is given back
+          r.response = `Mock interview on ${mockWhen(m)} was cancelled${m.cancelReason ? `: ${m.cancelReason}` : ''}`;
+          await r.save();
+        }
+        const st = await findStudentByAnyId(m.studentId);
+        if (st && /Scheduled/.test(st.mockInterview || '')) { st.mockInterview = m.autoRequest ? 'Pending' : `Attempt ${m.attemptNumber} Requested`; await st.save().catch(() => {}); }
+      }
+      const msg = `The mock interview on ${mockWhen(m)} (${m.studentName} with ${m.interviewerName}) was cancelled by ${by}.${m.cancelReason ? ` Reason: ${m.cancelReason}` : ''}`;
+      await notifyStudent(m.studentId, { type: 'mock_interview', title: 'Mock interview cancelled', message: msg, createdBy: by });
+      for (const [id, name] of [[m.interviewerId, m.interviewerName], [m.ownerTrainerId, m.ownerTrainerName]]) {
+        if (id && id !== mockMeId(req)) await pushNotification({ audience: 'trainer', recipientId: id, recipientName: name, type: 'mock_interview', title: `Mock interview cancelled: ${m.studentName}`, message: msg, createdBy: by });
+      }
+      return res.json(mockView(m, req));
+    }
+    const before = mockWhen(m);
+    if (b.date && /^\d{4}-\d{2}-\d{2}$/.test(b.date)) m.date = b.date;
+    const sm = b.time ? parseClock(b.time) : null;
+    if (sm !== null) m.startMin = sm;
+    if (b.durationMin) m.durationMin = Math.min(120, Math.max(15, Number(b.durationMin) || 30));
+    if (b.mode) m.mode = b.mode === 'in_person' ? 'in_person' : 'online';
+    if (typeof b.location === 'string') m.location = b.location.trim().slice(0, 160);
+    if (typeof b.focus === 'string') m.focus = b.focus.trim().slice(0, 1000);
+    const now = istNowParts();
+    if (m.date < now.date || (m.date === now.date && m.startMin + m.durationMin <= now.min)) return res.status(400).json({ error: 'That time has already passed' });
+    const clash = await MockInterviewSession.findOne({ _id: { $ne: m._id }, interviewerId: m.interviewerId, date: m.date, status: { $in: ['scheduled', 'live'] }, startMin: { $lt: m.startMin + m.durationMin } }).lean();
+    if (clash && clash.startMin + clash.durationMin > m.startMin) return res.status(409).json({ error: `${m.interviewerName} already has a mock interview at ${fmtClock(clash.startMin)}` });
+    await m.save();
+    if (m.requestId && mongoose.isValidObjectId(m.requestId)) await StudentRequest.updateOne({ _id: m.requestId, status: 'Scheduled' }, { $set: { scheduledFor: `${m.date} ${fmtClock(m.startMin)}` } });
+    const after = mockWhen(m);
+    if (after !== before) {
+      const msg = `${by} moved the mock interview (${m.studentName} with ${m.interviewerName}) from ${before} to ${after}.`;
+      await notifyStudent(m.studentId, { type: 'mock_interview', title: 'Mock interview rescheduled', message: msg, createdBy: by });
+      for (const [id, name] of [[m.interviewerId, m.interviewerName], [m.ownerTrainerId, m.ownerTrainerName]]) {
+        if (id && id !== mockMeId(req)) await pushNotification({ audience: 'trainer', recipientId: id, recipientName: name, type: 'mock_interview', title: `Mock interview rescheduled: ${m.studentName}`, message: msg, createdBy: by });
+      }
+    }
+    res.json(mockView(m, req));
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+// Interviewer opens the online interview room
+router.post('/mock-interviews/:id/start', async (req, res) => {
+  try {
+    const m = await loadMockFor(req, res, { as: 'interviewer' });
+    if (!m) return;
+    if (!['scheduled', 'live'].includes(m.status)) return res.status(400).json({ error: 'This mock interview is not upcoming' });
+    if (m.mode !== 'online') return res.status(400).json({ error: 'This is an in-person interview — just record the score after it' });
+    if (!livekitConfigured()) return res.status(503).json({ error: LIVEKIT_NOT_CONFIGURED });
+    const now = istNowParts();
+    if (m.date !== now.date) return res.status(400).json({ error: `This interview is on ${mockWhen(m)} — it can be started that day` });
+    if (now.min < m.startMin - 15) return res.status(400).json({ error: `You can start from ${fmtClock(Math.max(0, m.startMin - 15))} (15 minutes before)` });
+    if (!mockLiveWindowOk(m)) {
+      m.status = 'live';
+      m.startedAt = new Date();
+      m.roomName = `tf-mock-${m._id}`;
+      await m.save();
+      await notifyStudent(m.studentId, { type: 'mock_interview', title: 'Your mock interview has started', message: `${m.interviewerName} is waiting for you. Open Mock Interviews in your portal and click Join.`, createdBy: m.interviewerName });
+    }
+    res.json(mockView(m, req));
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+// Staff join: interviewer = host; the student's own trainer / leaders may observe
+router.get('/mock-interviews/:id/join', async (req, res) => {
+  try {
+    const m = await loadMockFor(req, res, { as: 'any' });
+    if (!m) return;
+    if (!livekitConfigured()) return res.status(503).json({ error: LIVEKIT_NOT_CONFIGURED });
+    if (!mockLiveWindowOk(m)) return res.status(409).json({ error: 'The interviewer has not started this interview yet' });
+    const me = mockMeId(req) || String(req.user?._id || 'staff');
+    const host = me === m.interviewerId;
+    const token = livekitToken({ room: m.roomName, identity: `${host ? 'interviewer' : 'observer'}-${me}`, name: `${req.user?.name || 'Trainer'}${host ? ' (Interviewer)' : ' (Observer)'}`, host, metadata: { mockId: String(m._id), kind: 'mock_interview' } });
+    res.json({ provider: 'livekit', serverUrl: livekitUrl(), token, roomName: m.roomName, host });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Interviewer records the score + feedback (or a no-show)
+router.post('/mock-interviews/:id/evaluate', async (req, res) => {
+  try {
+    const m = await loadMockFor(req, res, { as: 'interviewer' });
+    if (!m) return;
+    if (m.status === 'cancelled') return res.status(400).json({ error: 'This mock interview was cancelled' });
+    const b = req.body || {};
+    const by = req.user?.name || m.interviewerName;
+    if (m.roomName && m.status === 'live') await endLivekitRoom(m.roomName).catch(() => {});
+    m.endedAt = m.endedAt || new Date();
+
+    if (b.noShow) {
+      m.status = 'no_show';
+      await m.save();
+      if (m.requestId && mongoose.isValidObjectId(m.requestId)) {
+        const r = await StudentRequest.findById(m.requestId);
+        if (r && r.status === 'Scheduled') { r.status = m.autoRequest ? 'Declined' : 'Open'; r.response = `Did not attend the mock interview on ${mockWhen(m)}`; await r.save(); }
+      }
+      await notifyStudent(m.studentId, { type: 'mock_interview', title: 'Missed mock interview', message: `You did not join the mock interview with ${m.interviewerName} on ${mockWhen(m)}. Please ask your trainer to book a new time.`, createdBy: by });
+      if (m.ownerTrainerId) await pushNotification({ audience: 'trainer', recipientId: m.ownerTrainerId, recipientName: m.ownerTrainerName, type: 'mock_interview', title: `No-show: ${m.studentName}`, message: `${m.studentName} did not attend the mock interview with ${m.interviewerName} on ${mockWhen(m)}. The attempt was not used — book a new time.`, studentId: m.studentId, createdBy: by });
+      return res.json(mockView(m, req));
+    }
+
+    const rubric = {};
+    MOCK_RUBRIC.forEach((k) => {
+      const v = Number(b.rubric?.[k]);
+      rubric[k] = Number.isFinite(v) && v >= 1 && v <= 10 ? Math.round(v) : null;
+    });
+    const filled = MOCK_RUBRIC.map((k) => rubric[k]).filter((v) => v !== null);
+    let score = b.score !== undefined && b.score !== '' && b.score !== null ? Number(b.score) : null;
+    if (score === null || !Number.isFinite(score)) score = filled.length ? Math.round((filled.reduce((t, v) => t + v, 0) / filled.length) * 10) : null;
+    if (score === null) return res.status(400).json({ error: 'Give a score (rate the rubric or enter the overall score)' });
+    score = Math.max(0, Math.min(100, Math.round(score)));
+    const result = MOCK_RESULTS.includes(b.result) ? b.result : (score >= 75 ? 'Interview ready' : score >= 50 ? 'Needs improvement' : 'Not ready');
+    const feedback = String(b.feedback || '').trim().slice(0, 3000);
+    const strengths = String(b.strengths || '').trim().slice(0, 1500);
+    const improvements = String(b.improvements || '').trim().slice(0, 1500);
+    if (!feedback && !strengths && !improvements) return res.status(400).json({ error: 'Add some feedback for the student' });
+    const firstEvaluation = !m.evaluation?.evaluatedAt;
+    m.evaluation = { rubric, score, result, strengths, improvements, feedback, evaluatedAt: new Date(), evaluatedBy: by };
+    m.status = 'completed';
+    await m.save();
+
+    const st = await findStudentByAnyId(m.studentId);
+    const conductedBy = `${m.interviewerName}${m.interviewerBranch ? ` (${m.interviewerBranch})` : ''}`;
+    const fullFeedback = [feedback, strengths && `Strengths: ${strengths}`, improvements && `Improve: ${improvements}`].filter(Boolean).join('\n');
+    if (st && m.counted) {
+      st.mockScore = score;
+      st.interviewPrepScore = score;
+      st.readinessScore = computeReadiness(st);
+      st.mockInterview = `Completed (Attempt ${m.attemptNumber}/2)`;
+      if (!Array.isArray(st.mockInterviewAttempts)) st.mockInterviewAttempts = [];
+      const entry = { attemptNumber: m.attemptNumber, requestId: m.requestId, date: new Date(), score, feedback: fullFeedback, conductedBy, status: 'Completed', improvementNotes: improvements };
+      const idx = st.mockInterviewAttempts.findIndex((a) => (m.requestId && a.requestId === m.requestId) || a.attemptNumber === m.attemptNumber);
+      if (idx >= 0) st.mockInterviewAttempts[idx] = entry; else st.mockInterviewAttempts.push(entry);
+      st.mockInterviewAttemptsCount = st.mockInterviewAttempts.filter((a) => a.status === 'Completed').length;
+      await st.save();
+      if (m.requestId && mongoose.isValidObjectId(m.requestId)) {
+        await StudentRequest.updateOne({ _id: m.requestId }, { $set: { status: 'Resolved', response: fullFeedback, respondedBy: conductedBy, respondedAt: new Date(), 'details.mockScore': score, 'details.attemptNumber': m.attemptNumber, 'details.mockSessionId': String(m._id) } });
+      }
+    }
+    if (firstEvaluation || b.notify) {
+      await notifyStudent(m.studentId, {
+        type: 'mock_interview_result',
+        title: `Mock interview result · ${score}% · ${result}`,
+        message: `${conductedBy} scored your ${m.counted ? `mock interview (Attempt ${m.attemptNumber} of 2)` : 'practice mock interview'}. Open Mock Interviews to read the feedback.`,
+        createdBy: by
+      });
+      if (m.ownerTrainerId && m.ownerTrainerId !== m.interviewerId) {
+        await pushNotification({ audience: 'trainer', recipientId: m.ownerTrainerId, recipientName: m.ownerTrainerName, type: 'mock_interview', title: `Mock result: ${m.studentName} · ${score}%`, message: `${conductedBy} interviewed ${m.studentName}: ${score}% — ${result}.${improvements ? ` To improve: ${improvements.slice(0, 200)}` : ''}`, studentId: m.studentId, createdBy: by });
+      }
+    }
+    res.json(mockView(m, req));
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+// Student portal: my mock interviews + join the live one
+router.get('/student-portal/mock-interviews', async (req, res) => {
+  try {
+    const isStudent = req.user?.department === 'student';
+    const st = await findPortalStudent({ studentId: isStudent ? req.user.studentId : req.query.studentId, email: isStudent ? req.user.email : req.query.email });
+    if (!st) return res.status(404).json({ error: 'Student record not found' });
+    const list = await MockInterviewSession.find({ studentId: st.studentId }).sort({ date: -1, startMin: -1 }).limit(50);
+    res.json(list.map((m) => {
+      const v = mockView(m, req);
+      delete v.isInterviewer; delete v.isOwner; delete v.canManage;
+      return v;
+    }));
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.post('/student-portal/mock-interviews/:id/join', async (req, res) => {
+  try {
+    const isStudent = req.user?.department === 'student';
+    const st = await findPortalStudent({ studentId: isStudent ? req.user.studentId : req.body?.studentId, email: isStudent ? req.user.email : req.body?.email });
+    if (!st) return res.status(404).json({ error: 'Student record not found' });
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid mock interview' });
+    const m = await MockInterviewSession.findById(req.params.id);
+    if (!m || m.studentId !== st.studentId) return res.status(404).json({ error: 'Mock interview not found' });
+    if (!mockLiveWindowOk(m)) return res.status(409).json({ error: `${m.interviewerName} has not started your interview yet. Keep this page open.` });
+    if (!livekitConfigured()) return res.status(503).json({ error: 'The interview room is temporarily unavailable. Please tell your trainer.' });
+    if (!m.studentJoinedAt) { m.studentJoinedAt = new Date(); await m.save(); }
+    const token = livekitToken({ room: m.roomName, identity: `student-${st.studentId}`, name: st.name || 'Student', host: false, metadata: { mockId: String(m._id), kind: 'mock_interview' } });
+    res.json({ provider: 'livekit', serverUrl: livekitUrl(), token, roomName: m.roomName });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
 router.use('/wiseapp', wiseappRouter);

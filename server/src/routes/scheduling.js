@@ -8,6 +8,7 @@ import LiveClassSession from '../models/LiveClassSession.js';
 import BookingLink from '../models/BookingLink.js';
 import OneOnOneEnrollment from '../models/OneOnOneEnrollment.js';
 import OneOnOneSession from '../models/OneOnOneSession.js';
+import ClassJoinRequest from '../models/ClassJoinRequest.js';
 import * as A from '../utils/trainerAvailability.js';
 import { livekitConfigured, livekitUrl, livekitToken, endLivekitRoom, LIVEKIT_NOT_CONFIGURED } from '../utils/livekit.js';
 
@@ -253,6 +254,250 @@ export function registerSchedulingRoutes(router, deps) {
   // --------------------------------------------------------------------------
   // STUDENT — My Schedule: batch classes, 1:1 sessions and demos
   // --------------------------------------------------------------------------
+
+  // =========================================================================
+  // Course class calendar + "request to join" another batch's class
+  //   Student sees every running batch of THEIR course (classes by date, live
+  //   now, trainer, mode). To attend another batch's class they send a request;
+  //   that batch's trainer accepts / rejects; both sides get notifications. Only
+  //   an accepted request lets them into that batch's live class on that date.
+  // =========================================================================
+  const courseKeyOf = (c) => String(c || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const sameCourse = (a, b) => {
+    const x = courseKeyOf(a), y = courseKeyOf(b);
+    if (!x || !y) return false;
+    if (x === y) return true;
+    return Math.min(x.length, y.length) >= 3 && (x.startsWith(y) || y.startsWith(x));
+  };
+  const RUNNING = ['active', 'forming', ''];
+  const studentNotify = (st, payload) => notify({ audience: 'student', recipientId: String(st.studentId), studentId: String(st.studentId), ...payload });
+
+  // Class occurrences of one batch on each date (batch timing / days / start-end dates)
+  function batchClassesOn(b, dates) {
+    const out = [];
+    const r = A.parseRange(b.scheduledTime);
+    if (!r) return out;
+    const start = String(b.startDate || '').slice(0, 10) || (b.createdAt ? A.zonedParts(new Date(b.createdAt)).date : '');
+    for (const d of dates) {
+      if (start && start > d) continue;
+      if (b.endDate && String(b.endDate).slice(0, 10) < d) continue;
+      if (!A.daysInclude(b.days, A.weekdayOf(d))) continue;
+      out.push({ date: d, startMin: r.startMin, endMin: r.endMin });
+    }
+    return out;
+  }
+
+  async function portalStudentFor(req) {
+    const isStudent = req.user?.department === 'student';
+    const st = await findPortalStudent({
+      studentId: isStudent ? req.user.studentId : (req.query.studentId || req.body?.studentId),
+      email: isStudent ? req.user.email : (req.query.email || req.body?.email)
+    });
+    if (!st) throw httpErr(404, 'Student record not found');
+    return st;
+  }
+
+  router.get('/student-portal/course-calendar', async (req, res) => {
+    try {
+      const st = await portalStudentFor(req);
+      const today = A.zonedParts();
+      let from = isDate(req.query.from) ? req.query.from : today.date;
+      let to = isDate(req.query.to) ? req.query.to : A.addDays(from, 6);
+      if (to < from) [from, to] = [to, from];
+      const dates = A.dateRange(from, to, 31);
+      to = dates[dates.length - 1];
+      const myBatch = studentBatchOf(st);
+      const course = st.course || '';
+      if (!course) return res.json({ course: '', myBatch, from, to, events: [], requests: [] });
+
+      const batches = (await Batch.find({}).select('batchName course trainerId trainerName scheduledTime days startDate endDate createdAt status mode branch').lean())
+        .filter((b) => RUNNING.includes(norm(b.status)) && sameCourse(b.course, course));
+      const trainerIds = [...new Set(batches.map((b) => b.trainerId).filter(Boolean))];
+      const trainers = trainerIds.length ? await Trainer.find({ trainerId: { $in: trainerIds } }).select('trainerId trainerName branchName leaves').lean() : [];
+      const tById = new Map(trainers.map((t) => [t.trainerId, t]));
+      const names = batches.map((b) => b.batchName);
+      const [held, myReqs] = await Promise.all([
+        names.length ? LiveClassSession.find({
+          batch: { $in: names },
+          startedAt: { $gte: new Date(`${A.addDays(from, -1)}T00:00:00Z`), $lte: new Date(`${A.addDays(to, 1)}T23:59:59Z`) }
+        }).select('batch topic trainerName startedAt endedAt isLive').lean() : [],
+        ClassJoinRequest.find({ studentId: st.studentId, date: { $gte: A.addDays(today.date, -30) } }).sort({ date: -1, createdAt: -1 }).lean()
+      ]);
+      const heldBy = new Map();
+      held.forEach((l) => {
+        const z = A.zonedParts(new Date(l.startedAt));
+        const k = `${A.batchKey(l.batch)}|${z.date}`;
+        if (!heldBy.has(k)) heldBy.set(k, []);
+        heldBy.get(k).push({ ...l, z });
+      });
+      const reqBy = new Map(myReqs.filter((r) => r.status !== 'cancelled').map((r) => [`${r.batchKey}|${r.date}`, r]));
+
+      const events = [];
+      for (const b of batches) {
+        const t = tById.get(b.trainerId) || {};
+        const mine = Boolean(myBatch) && A.batchKey(b.batchName) === A.batchKey(myBatch);
+        for (const o of batchClassesOn(b, dates)) {
+          const k = `${A.batchKey(b.batchName)}|${o.date}`;
+          const sessions = heldBy.get(k) || [];
+          const liveSess = sessions.find((l) => l.isLive && !l.endedAt && Date.now() - new Date(l.startedAt).getTime() < LIVE_WINDOW_MS);
+          const doneSess = sessions.find((l) => l.endedAt || !l.isLive);
+          let status = 'scheduled';
+          if (liveSess) status = 'live';
+          else if (doneSess) status = 'done';
+          else if (A.trainerOnLeave(t, o.date)) status = 'leave';
+          else if (o.date < today.date || (o.date === today.date && today.min > o.endMin)) status = 'over';
+          const r = reqBy.get(k);
+          events.push({
+            id: `${A.batchKey(b.batchName)}-${o.date}`,
+            batch: b.batchName, course: b.course, trainerId: b.trainerId, trainerName: b.trainerName || t.trainerName || '',
+            branch: b.branch || t.branchName || '', mode: b.mode || '', date: o.date, startMin: o.startMin, endMin: o.endMin,
+            slot: A.fmtSlot(o.startMin, o.endMin), status, topic: (liveSess || doneSess)?.topic || '',
+            isMine: mine,
+            request: r ? { id: String(r._id), status: r.status, reply: r.reply || '', message: r.message || '' } : null,
+            canRequest: !mine && !r && ['scheduled', 'live'].includes(status)
+          });
+        }
+      }
+      events.sort((a, b) => (a.date === b.date ? a.startMin - b.startMin : a.date < b.date ? -1 : 1));
+      res.json({
+        course, myBatch, from, to, today: today.date,
+        batchCount: batches.length,
+        events,
+        requests: myReqs.slice(0, 40).map((r) => ({
+          id: String(r._id), batch: r.batch, trainerName: r.trainerName, date: r.date,
+          slot: Number.isFinite(r.startMin) && Number.isFinite(r.endMin) ? A.fmtSlot(r.startMin, r.endMin) : '',
+          status: r.status, message: r.message, reply: r.reply, decidedAt: r.decidedAt, createdAt: r.createdAt, joinedAt: r.joinedAt
+        }))
+      });
+    } catch (e) {
+      res.status(e.status || 500).json({ error: e.message });
+    }
+  });
+
+  router.post('/student-portal/class-requests', async (req, res) => {
+    try {
+      const st = await portalStudentFor(req);
+      const batchName = String(req.body?.batch || '').trim();
+      const date = String(req.body?.date || '');
+      const message = String(req.body?.message || '').trim().slice(0, 500);
+      if (!batchName || !isDate(date)) throw httpErr(400, 'Pick a class from the calendar');
+      const today = A.zonedParts();
+      if (date < today.date) throw httpErr(400, 'That class is already over');
+      const b = await Batch.findOne({ batchKey: A.batchKey(batchName) }).lean() || await Batch.findOne({ batchName }).lean();
+      if (!b || !RUNNING.includes(norm(b.status))) throw httpErr(404, 'This batch is not running');
+      if (!sameCourse(b.course, st.course)) throw httpErr(403, 'You can only join classes of your own course');
+      const myBatch = studentBatchOf(st);
+      if (myBatch && A.batchKey(myBatch) === A.batchKey(b.batchName)) throw httpErr(400, 'This is your own batch — just join from Classes');
+      const occ = batchClassesOn(b, [date])[0];
+      if (!occ) throw httpErr(400, 'This batch has no class on that day');
+      if (date === today.date && today.min > occ.endMin) throw httpErr(400, 'That class is already over');
+      const dup = await ClassJoinRequest.findOne({ studentId: st.studentId, batchKey: A.batchKey(b.batchName), date, status: { $in: ['pending', 'accepted'] } });
+      if (dup) throw httpErr(409, `You already ${dup.status === 'accepted' ? 'have approval' : 'requested'} for this class`);
+      // Fair-use: at most 5 open requests at a time
+      const open = await ClassJoinRequest.countDocuments({ studentId: st.studentId, status: 'pending', date: { $gte: today.date } });
+      if (open >= 5) throw httpErr(429, 'You have 5 requests waiting already. Please wait for the trainers to reply.');
+      const t = b.trainerId ? await Trainer.findOne({ trainerId: b.trainerId }).select('trainerName branchName').lean() : null;
+      const doc = await ClassJoinRequest.create({
+        studentId: st.studentId, studentName: st.name || '', studentBatch: myBatch || '', course: st.course || '',
+        batch: b.batchName, batchKey: A.batchKey(b.batchName), trainerId: b.trainerId || '', trainerName: b.trainerName || t?.trainerName || '',
+        branch: b.branch || t?.branchName || '', mode: b.mode || '', date, startMin: occ.startMin, endMin: occ.endMin, message
+      });
+      const when = `${date} · ${A.fmtSlot(occ.startMin, occ.endMin)}`;
+      if (doc.trainerId) {
+        notify({
+          audience: 'trainer', recipientId: doc.trainerId, recipientName: doc.trainerName, type: 'class_request',
+          title: `Join request: ${st.name} → ${doc.batch}`.slice(0, 180),
+          message: `${st.name}${myBatch ? ` (${myBatch})` : ''} asks to join your ${doc.batch} class on ${when}.${message ? ` Reason: ${message}` : ''} Open Class Session Room → Join requests to accept or reject.`.slice(0, 500),
+          studentId: st.studentId, createdBy: st.name
+        });
+      }
+      studentNotify(st, { type: 'class_request', title: `Request sent: ${doc.batch}`, message: `Your request to join ${doc.trainerName || 'the trainer'}'s ${doc.batch} class on ${when} is waiting for approval.`, createdBy: st.name });
+      res.status(201).json({ id: String(doc._id), status: doc.status });
+    } catch (e) {
+      res.status(e.status || 400).json({ error: e.message });
+    }
+  });
+
+  router.delete('/student-portal/class-requests/:id', async (req, res) => {
+    try {
+      const st = await portalStudentFor(req);
+      if (!mongoose.isValidObjectId(req.params.id)) throw httpErr(400, 'Invalid request');
+      const doc = await ClassJoinRequest.findById(req.params.id);
+      if (!doc || doc.studentId !== st.studentId) throw httpErr(404, 'Request not found');
+      if (!['pending', 'accepted'].includes(doc.status)) throw httpErr(400, 'This request is already closed');
+      const wasAccepted = doc.status === 'accepted';
+      doc.status = 'cancelled';
+      await doc.save();
+      if (doc.trainerId) {
+        notify({
+          audience: 'trainer', recipientId: doc.trainerId, recipientName: doc.trainerName, type: 'class_request',
+          title: `Request withdrawn: ${st.name}`, message: `${st.name} withdrew ${wasAccepted ? 'their approved' : 'the'} request to join ${doc.batch} on ${doc.date}.`,
+          studentId: st.studentId, createdBy: st.name
+        });
+      }
+      res.json({ success: true });
+    } catch (e) {
+      res.status(e.status || 400).json({ error: e.message });
+    }
+  });
+
+  // Trainer: join requests for my batches (leaders may pass ?trainerId= or ?all=1)
+  router.get('/trainer/class-requests', async (req, res) => {
+    try {
+      const me = sessionTrainerId(req);
+      const leader = isTrainerLeader(req);
+      const q = {};
+      if (leader && req.query.all === '1') { /* every trainer */ }
+      else if (leader && req.query.trainerId) q.trainerId = String(req.query.trainerId);
+      else if (me) q.trainerId = me;
+      else return res.json([]);
+      const today = A.zonedParts().date;
+      if (req.query.status === 'pending') { q.status = 'pending'; q.date = { $gte: today }; }
+      else q.date = { $gte: A.addDays(today, -14) };
+      const list = await ClassJoinRequest.find(q).sort({ status: 1, date: 1, startMin: 1, createdAt: 1 }).limit(300).lean();
+      res.json(list.map((r) => ({
+        id: String(r._id), studentId: r.studentId, studentName: r.studentName, studentBatch: r.studentBatch, course: r.course,
+        batch: r.batch, trainerId: r.trainerId, trainerName: r.trainerName, date: r.date,
+        slot: Number.isFinite(r.startMin) && Number.isFinite(r.endMin) ? A.fmtSlot(r.startMin, r.endMin) : '',
+        status: r.date < today && r.status === 'pending' ? 'expired' : r.status,
+        message: r.message, reply: r.reply, decidedBy: r.decidedBy, decidedAt: r.decidedAt, joinedAt: r.joinedAt, createdAt: r.createdAt
+      })));
+    } catch (e) {
+      res.status(e.status || 500).json({ error: e.message });
+    }
+  });
+
+  router.put('/trainer/class-requests/:id', async (req, res) => {
+    try {
+      if (!mongoose.isValidObjectId(req.params.id)) throw httpErr(400, 'Invalid request');
+      const decision = String(req.body?.decision || '');
+      if (!['accepted', 'rejected'].includes(decision)) throw httpErr(400, 'Choose accept or reject');
+      const doc = await ClassJoinRequest.findById(req.params.id);
+      if (!doc) throw httpErr(404, 'Request not found');
+      const me = sessionTrainerId(req);
+      if (!isTrainerLeader(req) && (!me || me !== doc.trainerId)) throw httpErr(403, 'Only this batch\'s trainer can answer this request');
+      if (doc.status === 'cancelled') throw httpErr(400, 'The student withdrew this request');
+      if (doc.date < A.zonedParts().date) throw httpErr(400, 'This class date has passed');
+      doc.status = decision;
+      doc.reply = String(req.body?.reply || '').trim().slice(0, 500);
+      doc.decidedBy = req.user?.name || doc.trainerName || 'Trainer';
+      doc.decidedAt = new Date();
+      await doc.save();
+      const when = `${doc.date}${Number.isFinite(doc.startMin) ? ` · ${A.fmtSlot(doc.startMin, doc.endMin)}` : ''}`;
+      notify({
+        audience: 'student', recipientId: doc.studentId, studentId: doc.studentId, type: 'class_request',
+        title: decision === 'accepted' ? `✅ Approved: join ${doc.batch}` : `Request not approved: ${doc.batch}`,
+        message: (decision === 'accepted'
+          ? `${doc.decidedBy} approved your request to join the ${doc.batch} class on ${when}. Open Course Calendar — the Join button appears when the class goes live.`
+          : `${doc.decidedBy} could not approve your request to join ${doc.batch} on ${when}.`) + (doc.reply ? ` Note: ${doc.reply}` : ''),
+        createdBy: doc.decidedBy
+      });
+      res.json({ id: String(doc._id), status: doc.status });
+    } catch (e) {
+      res.status(e.status || 400).json({ error: e.message });
+    }
+  });
+
   router.get('/student-portal/schedule', async (req, res) => {
     try {
       const isStudent = req.user?.department === 'student';

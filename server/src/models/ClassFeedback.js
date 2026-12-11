@@ -15,7 +15,15 @@ const classFeedbackSchema = new mongoose.Schema(
     rating: { type: Number, min: 1, max: 5, required: true },
     comment: { type: String, default: '' },
     // Quick tags the student ticks on the session feedback form (e.g. "Clear explanation", "Audio issue")
-    tags: { type: [String], default: [] }
+    tags: { type: [String], default: [] },
+    // Trainer rating for this session (1–5 each, optional): explanation clarity,
+    // doubt clearing, punctuality & time use, engagement
+    trainerCriteria: {
+      clarity: { type: Number, default: null },
+      doubtClearing: { type: Number, default: null },
+      punctuality: { type: Number, default: null },
+      engagement: { type: Number, default: null }
+    }
   },
   { timestamps: true }
 );

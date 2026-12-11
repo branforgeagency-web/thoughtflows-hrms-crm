@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import HeadSidebarNav from './HeadSidebarNav';
 import { handedOverOnly } from '../utils/handover';
+import { weakStatusOf, WEAK_PASS } from '../utils/weakStudents';
 import {
   LayoutDashboard as MenuOverviewIcon, PlayCircle as MenuLiveIcon, CalendarRange as MenuCalendarIcon,
   UserPlus as MenuHandoverIcon, CalendarX as MenuLeaveIcon, Presentation as MenuDemoIcon, MessageCircleQuestion as MenuDoubtIcon,
@@ -10,6 +11,7 @@ import {
   FileQuestion as MenuSeriesIcon, Trophy as MenuHoursIcon
 } from 'lucide-react';
 import TrainerHoursScorecard from './TrainerHoursScorecard';
+import TrainerPerformanceRanking from './TrainerPerformanceRanking';
 import SchedulingCalendar from './scheduling/SchedulingCalendar';
 import AvailabilityFinder from './scheduling/AvailabilityFinder';
 import LiveClassMonitor from './scheduling/LiveClassMonitor';
@@ -95,6 +97,10 @@ import {
 import TrainerOrgHierarchyChart from './TrainerOrgHierarchyChart';
 import { redirectToWhatsAppWeb } from '../utils/whatsapp';
 import CourseSyllabusBoard from './CourseSyllabusBoard';
+import ModuleHandoverBoard from './ModuleHandoverBoard';
+import MeetingsPanel from './MeetingsPanel';
+import ClassJoinRequestsPanel from './ClassJoinRequestsPanel';
+import MockInterviewDesk from './MockInterviewDesk';
 import ClassSessionRoom from './ClassSessionRoom';
 import TeamRosterBoard from './TeamRosterBoard';
 import UtilizationDashboard from './UtilizationDashboard';
@@ -247,7 +253,7 @@ export default function TrainerHeadDashboard({
   const [weakBranchFilter, setWeakBranchFilter] = useState('all');
   const [weakBatchFilter, setWeakBatchFilter] = useState('all');
   const [weakFacultyFilter, setWeakFacultyFilter] = useState('all');
-  const [weakReasonFilter, setWeakReasonFilter] = useState('all'); // 'all' | 'attendance' | 'score'
+  const [weakReasonFilter, setWeakReasonFilter] = useState('all'); // 'all' | 'assessment' | 'mock' | 'critical'
   const [weakSearch, setWeakSearch] = useState('');
 
   // 6. Demo Details Table Filters
@@ -918,9 +924,7 @@ export default function TrainerHeadDashboard({
       const branchTrainers = scopedTrainers.filter(
         (t) => String(t.branchName || t.branch || '').toLowerCase() === branchName.toLowerCase()
       );
-      const weakCount = branchStudents.filter(
-        (s) => Number(s.attendancePercentage ?? s.attendance ?? 85) < 75 || s.isWeak === true
-      ).length;
+      const weakCount = branchStudents.filter((s) => weakStatusOf(s).isWeak).length;
 
       const totalStudents = branchStudents.length;
       const { online: onlineStudents, classroom: classroomStudents } = countStudentsByMode(branchStudents);
@@ -972,9 +976,7 @@ export default function TrainerHeadDashboard({
               studentsWithScore.length
           )
         : null;
-      const weakInBatch = batchStudents.filter(
-        (s) => Number(s.attendancePct ?? s.attendancePercentage ?? s.attendance ?? 85) < 75 || s.isWeak === true
-      );
+      const weakInBatch = batchStudents.filter((s) => weakStatusOf(s).isWeak);
       const completedSyllabusCount = batchStudents.filter(
         (s) => Boolean(s.syllabusCompleted) || Number(s.syllabusProgressPct ?? s.syllabusPercentage ?? 0) >= 100 || s.syllabusStatus === 'Completed'
       ).length;
@@ -1001,27 +1003,21 @@ export default function TrainerHeadDashboard({
   }, [scopedBatches, scopedStudents]);
 
   // 3. Weak Students Report
+  // Weak = assessment average or mock interview score below the pass mark (utils/weakStudents.js)
   const allWeakStudents = useMemo(() => {
     return scopedStudents
-      .filter((s) => {
-        const att = Number(s.attendancePercentage ?? s.attendancePct ?? s.attendance ?? (s.isWeak ? 60 : 85));
-        const score = Number(s.averageScore ?? s.assessmentScore ?? s.readinessScore ?? s.score ?? (s.isWeak ? 50 : 80));
-        return att < 75 || score < 60 || s.isWeak === true || s.status === 'Needs Attention' || s.academicStatus === 'Weak';
-      })
-      .map((s) => {
-        const att = Number(s.attendancePercentage ?? s.attendancePct ?? s.attendance ?? 70);
-        const score = Number(s.averageScore ?? s.assessmentScore ?? s.readinessScore ?? s.score ?? 58);
-        return {
-          ...s,
-          attPct: att,
-          scorePct: score,
-          learningProgress: s.completedModules || s.currentModule || 'Module 2 · In Progress',
-          attentionReason:
-            att < 75
-              ? 'Attendance Drop below 75%'
-              : (score < 60 ? 'Low Test Score (<60%)' : (s.notes || 'Identified as needing academic support'))
-        };
-      });
+      .map((s) => ({ s, w: weakStatusOf(s) }))
+      .filter(({ w }) => w.isWeak)
+      .map(({ s, w }) => ({
+        ...s,
+        weak: w,
+        assessmentPct: w.assessment,
+        mockPct: w.mock,
+        weakLevel: w.level,
+        learningProgress: s.completedModules || s.currentModule || '',
+        attentionReason: w.reason
+      }))
+      .sort((a, b) => (a.weakLevel === b.weakLevel ? 0 : a.weakLevel === 'critical' ? -1 : 1));
   }, [scopedStudents]);
 
   // 4. Syllabus Completion Report
@@ -1711,8 +1707,9 @@ export default function TrainerHeadDashboard({
       }
       if (weakReasonFilter !== 'all') {
         const reason = String(st.attentionReason || '').toLowerCase();
-        if (weakReasonFilter === 'attendance' && !reason.includes('attendance')) return false;
-        if (weakReasonFilter === 'score' && !reason.includes('score')) return false;
+        if (weakReasonFilter === 'assessment' && !st.weak?.lowAssessment) return false;
+        if (weakReasonFilter === 'mock' && !st.weak?.lowMock) return false;
+        if (weakReasonFilter === 'critical' && st.weakLevel !== 'critical') return false;
       }
       if (weakSearch) {
         const q = weakSearch.toLowerCase();
@@ -1883,6 +1880,9 @@ export default function TrainerHeadDashboard({
       case 'batches': return 'Batch-Wise Details & Performance';
       case 'weak_students': return 'Weak Students Report & Intervention Desk';
       case 'syllabus': return 'Syllabus Completion Report';
+      case 'meetings': return 'Meetings';
+      case 'mock_interviews': return 'Cross-Trainer Mock Interviews';
+      case 'performance_ranking': return 'Trainer Scorecard & Performance Ranking';
       case 'mapping': return 'Trainer and Batch Mapping';
       case 'trainer_attendance': return 'Trainer Attendance & Shift Details';
       case 'demos': return 'Demo Sessions & Conversion Tracker';
@@ -2017,7 +2017,9 @@ export default function TrainerHeadDashboard({
             { id: 'home', title: 'Home', items: [
               { id: 'overview', label: 'Overview', icon: MenuOverviewIcon, hint: 'Executive overview' },
               { id: 'session_room', label: 'Live Classes', icon: MenuLiveIcon, hint: "Today's classes · observe live · your own classes" },
-              { id: 'sched_calendar', label: 'Calendar', icon: MenuCalendarIcon, hidden: !isHeadRole }
+              { id: 'sched_calendar', label: 'Calendar', icon: MenuCalendarIcon, hidden: !isHeadRole },
+              { id: 'meetings', label: 'Meetings', icon: Users, hint: 'Team, personal & 1:1 meetings · share a link' },
+              { id: 'mock_interviews', label: 'Mock Interviews', icon: Users, hint: 'Cross-trainer mock interviews · allocate · scores & feedback' }
             ] },
             { id: 'action', title: 'Needs action', items: [
               { id: 'allocation', label: 'Student Handover', icon: MenuHandoverIcon, hidden: !canMapTrainers, alert: pendingAllocationStudents.length, count: scopedStudents.length, hint: 'Student handover & trainer allocation' },
@@ -2033,6 +2035,7 @@ export default function TrainerHeadDashboard({
               { id: 'mapping', label: 'Trainer Mapping', icon: MenuMappingIcon, count: scopedTrainers.length, hint: 'Trainer & batch mapping' },
               { id: 'trainer_attendance', label: 'Trainer Attendance', icon: MenuAttendanceIcon },
               { id: 'utilization', label: 'Utilization', icon: MenuUtilIcon, hint: 'Hourly utilization dashboard' },
+              { id: 'performance_ranking', label: 'Trainer Ranking', icon: MenuHoursIcon, hint: 'Performance score: demos · certified · mock · assessments · placed' },
               { id: 'hours_scorecard', label: 'Hours Scorecard', icon: MenuHoursIcon, hint: 'Class hours vs 90 h target · extra-hour incentive' },
               { id: 'managers_tls', label: 'Managers & TLs', icon: MenuManagersIcon, hidden: !isHeadRole, count: `${trainerManagersList.length} · ${trainerTLsList.length}`, hint: `${trainerManagersList.length} managers · ${trainerTLsList.length} team leads` }
             ] },
@@ -2195,6 +2198,7 @@ export default function TrainerHeadDashboard({
                 <h3 className="text-sm font-extrabold text-slate-900">My own classes</h3>
                 <span className="text-[11px] text-slate-500">Batches allocated to you ({myBatchesForSessionRoom.length})</span>
               </div>
+              {myBatchesForSessionRoom.length > 0 && <ClassJoinRequestsPanel compact trainerId={currentLeaderTrainerId && currentLeaderTrainerId !== 'LEADER' ? currentLeaderTrainerId : ''} />}
               {myBatchesForSessionRoom.length > 0 ? (
                 <ClassSessionRoom
                   trainerId={currentLeaderTrainerId}
@@ -4001,8 +4005,9 @@ export default function TrainerHeadDashboard({
                         className="w-full text-xs bg-white border border-slate-200 rounded-lg px-2 py-1.5 font-bold text-slate-700 outline-none focus:border-teal-500"
                       >
                         <option value="all">All Reasons</option>
-                        <option value="attendance">Low Attendance (&lt;75%)</option>
-                        <option value="score">Low Score / Exam Risk</option>
+                        <option value="assessment">Low assessment (&lt;{WEAK_PASS}%)</option>
+                        <option value="mock">Low mock interview (&lt;{WEAK_PASS}%)</option>
+                        <option value="critical">Critical only</option>
                       </select>
                     </div>
 
@@ -4049,8 +4054,8 @@ export default function TrainerHeadDashboard({
                         <th className="py-3 px-3">Branch</th>
                         <th className="py-3 px-3">Batch</th>
                         <th className="py-3 px-3">Assigned Faculty</th>
-                        <th className="py-3 px-3">Attendance</th>
-                        <th className="py-3 px-3">Performance</th>
+                        <th className="py-3 px-3">Assessment</th>
+                        <th className="py-3 px-3">Mock interview</th>
                         <th className="py-3 px-3">Attention Reason</th>
                         <th className="py-3 px-3 text-right">Action</th>
                       </tr>
@@ -4063,9 +4068,12 @@ export default function TrainerHeadDashboard({
                           <td className="py-3 px-3">{st.branch || st.location || st.leadBranch || '—'}</td>
                           <td className="py-3 px-3 font-semibold text-teal-700">{st.batch || 'Batch'}</td>
                           <td className="py-3 px-3 font-medium text-slate-900">{st.trainer || st.faculty || 'Faculty'}</td>
-                          <td className="py-3 px-3 font-black text-rose-600">{st.attPct}%</td>
-                          <td className="py-3 px-3 font-medium text-slate-800">{st.scorePct}% Score</td>
-                          <td className="py-3 px-3 text-rose-600 font-bold text-[11px]">{st.attentionReason}</td>
+                          <td className={`py-3 px-3 font-black ${st.weak?.lowAssessment ? 'text-rose-600' : 'text-slate-700'}`}>{st.assessmentPct == null ? '—' : `${st.assessmentPct}%`}</td>
+                          <td className={`py-3 px-3 font-black ${st.weak?.lowMock ? 'text-rose-600' : 'text-slate-700'}`}>{st.mockPct == null ? 'Not taken' : `${st.mockPct}%`}</td>
+                          <td className="py-3 px-3 text-[11px]">
+                            <span className={`inline-block mb-0.5 px-1.5 py-0.5 rounded text-[10px] font-black ${st.weakLevel === 'critical' ? 'bg-rose-600 text-white' : 'bg-amber-100 text-amber-800'}`}>{st.weak?.levelLabel}</span>
+                            <div className="text-rose-600 font-bold">{st.attentionReason}</div>
+                          </td>
                           <td className="py-3 px-3 text-right">
                             <button
                               type="button"
@@ -4120,9 +4128,22 @@ export default function TrainerHeadDashboard({
                 >
                   {canManageSyllabus ? '📖 Add / Manage Course Syllabus' : '📖 All Courses Master Syllabus (View)'}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setSyllabusSubTab('handover')}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    syllabusSubTab === 'handover'
+                      ? 'bg-teal-700 text-white shadow-sm'
+                      : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+                  }`}
+                >
+                  🔁 Module Handover & Trainer Records
+                </button>
               </div>
 
-              {syllabusSubTab === 'master' ? (
+              {syllabusSubTab === 'handover' ? (
+                <ModuleHandoverBoard batches={scopedBatches} trainers={trainers} branches={branches} />
+              ) : syllabusSubTab === 'master' ? (
                 <CourseSyllabusBoard
                   currentUser={currentUser}
                   roleType={roleType}
@@ -4535,6 +4556,8 @@ export default function TrainerHeadDashboard({
           {/* ================= SECTION: SHIFT & AVAILABILITY (HEAD, MANAGER, TL) ================= */}
           {/* Head of Trainer scheduling (Wise-style) */}
           {isHeadRole && activeTab === 'sched_calendar' && <SchedulingCalendar />}
+          {activeTab === 'meetings' && <MeetingsPanel roster={trainers} myKey={currentLeaderTrainerId} />}
+          {activeTab === 'mock_interviews' && <MockInterviewDesk leader myStudents={scopedStudents} roster={trainers} myKey={currentLeaderTrainerId} />}
           {isHeadRole && activeTab === 'sched_availability' && <AvailabilityFinder />}
           {/* Consultations (booking links) removed from the menu */}
 
@@ -5629,6 +5652,9 @@ export default function TrainerHeadDashboard({
           {/* ================= TRAINER HOURS SCORECARD (90 h target → incentive) ================= */}
           {activeTab === 'hours_scorecard' && (
             <TrainerHoursScorecard teamView />
+          )}
+          {activeTab === 'performance_ranking' && (
+            <TrainerPerformanceRanking teamView />
           )}
 
           {/* ================= SECTION 9: UTILIZATION & HOURLY WORK TRACKER ================= */}

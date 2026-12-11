@@ -111,7 +111,10 @@ const PUBLIC_ROUTES = [
   ['GET', /^\/public\/booking\/[A-Za-z0-9]{6,32}(\/slots)?$/],
   ['POST', /^\/public\/booking\/[A-Za-z0-9]{6,32}$/],
   ['GET', /^\/public\/session\/[A-Za-z0-9]{6,32}$/],
-  ['POST', /^\/public\/session\/[A-Za-z0-9]{6,32}\/join$/]
+  ['POST', /^\/public\/session\/[A-Za-z0-9]{6,32}\/join$/],
+  // Staff meeting guest link /join/meet/<code> (no login; host must allow guests)
+  ['GET', /^\/public\/meeting\/[A-Za-z0-9]{6,32}$/],
+  ['POST', /^\/public\/meeting\/[A-Za-z0-9]{6,32}\/join$/]
 ];
 
 // Staff routes limited to Admin / Leadership
@@ -292,6 +295,13 @@ const STUDENT_RULES = [
   ['DELETE', /^\/student-portal\/class-notes\/[^/]+$/],
   // My Schedule (the route pins it to the signed-in student)
   ['GET', /^\/student-portal\/schedule$/],
+  // Course Calendar + requests to join another batch's class (routes pin them to the signed-in student)
+  ['GET', /^\/student-portal\/course-calendar$/],
+  ['POST', /^\/student-portal\/class-requests$/],
+  ['DELETE', /^\/student-portal\/class-requests\/[^/]+$/],
+  // Cross-trainer mock interviews (routes pin them to the signed-in student)
+  ['GET', /^\/student-portal\/mock-interviews$/],
+  ['POST', /^\/student-portal\/mock-interviews\/[^/]+\/join$/],
   ['POST', /^\/student-portal\/live-class\/join$/, (req, u) => { req.body = { ...(req.body || {}), studentId: u.studentId || req.body?.studentId, email: u.email || req.body?.email }; }],
   ['GET', /^\/wiseapp\/(questions|videos|packages|resources|feedback)$/],
   ['POST', /^\/wiseapp\/questions\/[^/]+\/report$/],

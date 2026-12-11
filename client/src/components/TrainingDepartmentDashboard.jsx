@@ -2,9 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { localDateKey } from '../utils/dateUtils';
 import LiveClassroom from './LiveClassroom';
 import { handedOverOnly } from '../utils/handover';
+import { weakStatusOf, WEAK_PASS } from '../utils/weakStudents';
 import SchedulingCalendar from './scheduling/SchedulingCalendar';
 import { CalendarRange as MyCalendarIcon } from 'lucide-react';
 import TrainerHoursScorecard from './TrainerHoursScorecard';
+import TrainerPerformanceRanking from './TrainerPerformanceRanking';
 import { 
   Home, 
   PlayCircle, 
@@ -106,7 +108,9 @@ import {
   updateStudentReadiness,
   updateTrainerApproval,
   getLiveClassHistory,
-  getBatchSyllabus
+  getBatchSyllabus,
+  getMyModuleAssignments,
+  assignStudentsToBatch
 } from '../services/api';
 import { TRAINER_COURSES } from '../constants/courses';
 import { redirectToWhatsAppWeb } from '../utils/whatsapp';
@@ -116,7 +120,10 @@ import BreakControl from './BreakControl';
 import WorkSessionCard, { WorkSessionStatusPill } from './WorkSessionCard';
 import { StartWorkConfirmationModal, CloseWorkConfirmationModal } from './WorkSessionModals';
 import { useWorkSession, formatWorkTimeDisplay } from '../hooks/useWorkSession';
-import { BatchDetailModal } from './BatchManagementModals';
+import { BatchDetailModal, CreateBatchModal } from './BatchManagementModals';
+import MeetingsPanel from './MeetingsPanel';
+import ClassJoinRequestsPanel from './ClassJoinRequestsPanel';
+import MockInterviewDesk from './MockInterviewDesk';
 import ClassRecordingsPanel from './ClassRecordingsPanel';
 import { countStudentsByMode, isClassroomStudent } from '../constants/studentMode';
 const MyProfileModal = React.lazy(() => import('./staffdesk/MyProfileModal'));
@@ -285,6 +292,16 @@ export default function TrainingDepartmentDashboard({
   // Live Database States
   const [loading, setLoading] = useState(true);
   const [students, setStudents] = useState([]);
+  // Module-handover batches (another trainer's batch where I teach some modules)
+  const [guestAssignments, setGuestAssignments] = useState([]);
+  // Batches I own (incl. ones I created that have no students yet)
+  const [myBatchDocs, setMyBatchDocs] = useState([]);
+  const [scorecardTab, setScorecardTab] = useState('ranking'); // ranking | hours
+  const [showCreateBatch, setShowCreateBatch] = useState(false);
+  const [addStudentsBatch, setAddStudentsBatch] = useState(null); // batch to move my students into
+  const [addStudentIds, setAddStudentIds] = useState([]);
+  const [addStudentsBusy, setAddStudentsBusy] = useState(false);
+  const [batchToast, setBatchToast] = useState('');
   const [demos, setDemos] = useState([]);
   const [leads, setLeads] = useState([]);
   const [doubts, setDoubts] = useState([]);
@@ -384,6 +401,13 @@ export default function TrainingDepartmentDashboard({
   const loadRealData = async () => {
     try {
       setLoading(true);
+      // Batches where the Head of Trainer handed me some modules (another branch's batch)
+      getMyModuleAssignments()
+        .then((rows) => setGuestAssignments((Array.isArray(rows) ? rows : []).filter((r) => r.active)))
+        .catch(() => setGuestAssignments([]));
+      getBatches()
+        .then((rows) => setMyBatchDocs(Array.isArray(rows) ? rows : []))
+        .catch(() => setMyBatchDocs([]));
       // This month's student ratings feed the quality score
       if (trainerId) {
         getFeedbackSummary({ trainerId, days: new Date().getDate() })
@@ -808,7 +832,7 @@ export default function TrainingDepartmentDashboard({
     }
   };
 
-  // Batches = HR-assigned batch names of the trainer's students
+  // Batches = HR-assigned batch names of the trainer's students (+ module-handover batches)
   const batches = React.useMemo(() => {
     const map = {};
     myStudents.forEach(st => {
@@ -832,11 +856,55 @@ export default function TrainingDepartmentDashboard({
       map[key].students.push(st);
       if (st.syllabusModule) map[key].modules[st.syllabusModule] = (map[key].modules[st.syllabusModule] || 0) + 1;
     });
-    return Object.values(map).map(b => ({
+    const own = Object.values(map).map(b => ({
       ...b,
       module: Object.entries(b.modules).sort((a, c) => c[1] - a[1])[0]?.[0] || ''
     }));
-  }, [myStudents, trainerProfile?.classZoomLink]);
+    const keyOf = (n) => String(n || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    // Batch records I own: fill in missing batch ids, and show batches that have no students yet
+    const myDocs = (myBatchDocs || []).filter((d) => !trainerId || !d.trainerId || String(d.trainerId) === String(trainerId))
+      .filter((d) => !['Completed', 'Archived'].includes(d.status));
+    myDocs.forEach((d) => {
+      const hit = own.find((b) => keyOf(b.name) === keyOf(d.batchName || d.name));
+      if (hit) {
+        if (!hit.batchId) hit.batchId = d.batchId || d._id || '';
+        hit.ownedBatch = true;
+      } else {
+        own.push({
+          id: keyOf(d.batchName || d.name), batchId: d.batchId || d._id || '', name: d.batchName || d.name,
+          course: d.course || '', timing: d.scheduledTime || d.timing || '', mode: d.mode || '',
+          minStudents: d.minStudents || 10, maxStudents: d.maxStudents || 15, modules: {},
+          zoomLink: trainerProfile?.classZoomLink || '', students: [], module: '', ownedBatch: true
+        });
+      }
+    });
+    const ownKeys = new Set(own.map((b) => keyOf(b.name)));
+    const guest = (guestAssignments || [])
+      .filter((g) => g.batch && !ownKeys.has(keyOf(g.batch)))
+      .map((g) => {
+        const batchStudents = (students || []).filter((st) => keyOf(st.batchName || st.course) === keyOf(g.batch));
+        const nextModule = (g.modules || []).find((m) => !m.done)?.name || '';
+        return {
+          id: `guest-${keyOf(g.batch)}`,
+          batchId: batchStudents.find((st) => st.batchId)?.batchId || '',
+          name: g.batch,
+          course: g.course || batchStudents[0]?.course || '',
+          timing: batchStudents[0]?.batchTiming || '',
+          mode: batchStudents[0]?.mode || '',
+          minStudents: 10,
+          maxStudents: 15,
+          modules: {},
+          zoomLink: trainerProfile?.classZoomLink || '',
+          students: batchStudents,
+          module: nextModule,
+          guest: true,
+          guestModules: g.modules || [],
+          ownerTrainerName: g.ownerTrainerName || '',
+          ownerBranch: g.ownerBranch || ''
+        };
+      });
+    return [...own, ...guest];
+  }, [myStudents, students, guestAssignments, myBatchDocs, trainerId, trainerProfile?.classZoomLink]);
 
   useEffect(() => {
     if (!attendanceBatchId && batches[0]) setAttendanceBatchId(batches[0].id);
@@ -908,18 +976,17 @@ export default function TrainingDepartmentDashboard({
 
   const myStudentKeys = React.useMemo(() => new Set(myStudents.map(studentKeyOf)), [myStudents]);
 
-  // Derived Weak Students — only from real signals (attendance, test average, hold)
+  // Weak Students — assessment average and mock interview score below the pass mark
+  // (shared rule: utils/weakStudents.js)
   const weakStudents = React.useMemo(() => {
     return myStudents
       .map((s) => {
-        const reasons = [];
-        if (s.statusGroup === 'on_hold') reasons.push(`Enrollment on hold${s.pendingBalance ? ` · balance ₹${Number(s.pendingBalance).toLocaleString('en-IN')}` : ''}`);
-        if (typeof s.attendancePct === 'number' && s.attendancePct < 80) reasons.push(`Attendance ${s.attendancePct}%`);
-        if (typeof s.assessmentScore === 'number' && s.assessmentScore < 60) reasons.push(`Test average ${s.assessmentScore}%`);
-        if (!reasons.length) return null;
+        const w = weakStatusOf(s);
+        if (!w.isWeak) return null;
+        const reasons = w.reasons;
         const actions = Array.isArray(s.remedialActions) ? s.remedialActions : [];
         const lastAction = actions[actions.length - 1];
-        const severe = s.statusGroup === 'on_hold' || reasons.length > 1;
+        const severe = w.level === 'critical';
         return {
           id: s._id || studentKeyOf(s),
           realId: s._id || s.studentId,
@@ -932,10 +999,15 @@ export default function TrainingDepartmentDashboard({
           dotGradient: severe ? 'from-rose-400 to-rose-600' : 'from-amber-300 to-amber-500',
           bgTone: severe ? 'bg-[#fee2e2]/70' : 'bg-[#fef3c7]/70',
           lastAction,
-          reviewed: Boolean(lastAction)
+          reviewed: Boolean(lastAction),
+          level: w.level,
+          levelLabel: w.levelLabel,
+          assessment: w.assessment,
+          mock: w.mock
         };
       })
-      .filter(Boolean);
+      .filter(Boolean)
+      .sort((a, b) => (a.level === b.level ? 0 : a.level === 'critical' ? -1 : 1));
   }, [myStudents]);
 
   // Doubts routed to this trainer (legacy unrouted doubts: my students or my course)
@@ -1688,6 +1760,30 @@ export default function TrainingDepartmentDashboard({
                 </button>
 
                 <button
+                  onClick={() => setActiveNav('meetings')}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
+                    activeNav === 'meetings'
+                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
+                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
+                  }`}
+                >
+                  <Users className="w-4 h-4 shrink-0" />
+                  <span>Meetings</span>
+                </button>
+
+                <button
+                  onClick={() => setActiveNav('mock_interviews')}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
+                    activeNav === 'mock_interviews'
+                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
+                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
+                  }`}
+                >
+                  <MessageSquare className="w-4 h-4 shrink-0" />
+                  <span>Mock Interviews</span>
+                </button>
+
+                <button
                   onClick={() => setActiveNav('batch_desk')}
                   className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
                     activeNav === 'batch_desk'
@@ -1975,12 +2071,14 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'allocation' && 'Student Handover & Trainer Allocation Desk'}
               {activeNav === 'session_room' && 'Class Session Room'}
               {activeNav === 'my_calendar' && 'My Calendar'}
+              {activeNav === 'meetings' && 'Meetings'}
+              {activeNav === 'mock_interviews' && 'Mock Interviews'}
               {activeNav === 'class_recordings' && 'Class Recordings'}
               {activeNav === 'batch_desk' && 'Syllabus & Announcements'}
               {activeNav === 'attendance' && 'Attendance'}
               {activeNav === 'demos' && 'Demos'}
               {activeNav === 'doubts' && 'Student Doubt Box'}
-              {(activeNav === 'scorecard' || activeNav === 'incentives') && 'My Scorecard · Class Hours & Incentive'}
+              {(activeNav === 'scorecard' || activeNav === 'incentives') && 'My Scorecard · Ranking, Class Hours & Incentive'}
               {activeNav === 'batches' && 'My Batches'}
               {activeNav === 'students' && 'My Students'}
               {activeNav === 'weak_students' && 'Weak Students'}
@@ -1999,15 +2097,17 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'allocation' && `${pendingAllocationStudents.length} student(s) awaiting allocation · ${allocatedStudents.length} allocated`}
               {activeNav === 'session_room' && 'Run a live session'}
               {activeNav === 'my_calendar' && 'Your classes, demos and 1:1 sessions'}
+              {activeNav === 'meetings' && 'Personal, team and 1:1 meetings · share a link with anyone'}
+              {activeNav === 'mock_interviews' && 'Send your students to another trainer for a mock interview · interview students other trainers send you'}
               {activeNav === 'class_recordings' && 'Full recordings of your live classes'}
               {activeNav === 'batch_desk' && 'Syllabus tracker · batch announcements · class recordings'}
               {activeNav === 'attendance' && `My login attendance & my students' daily attendance · ${trainerBranch}`}
               {activeNav === 'demos' && 'HR–allocated demos'}
               {activeNav === 'doubts' && 'SLA–tracked'}
-              {(activeNav === 'scorecard' || activeNav === 'incentives') && 'Monthly class hours · target · extra-hour incentive'}
+              {(activeNav === 'scorecard' || activeNav === 'incentives') && 'Performance score & rank · monthly class hours · extra-hour incentive'}
               {activeNav === 'batches' && `${batches.length} active batches · ${myStudents.length} students`}
               {activeNav === 'students' && 'Allocated students · module-wise'}
-              {activeNav === 'weak_students' && 'Auto-flagged drop-out risk · remediation'}
+              {activeNav === 'weak_students' && 'Auto-flagged: assessment average or mock interview below 60% · remediation'}
               {activeNav === 'assessments' && 'Weekly tests · mock exams · rationale'}
               {activeNav === 'test_series' && 'Course-wide mock tests for students'}
               {activeNav === 'question_bank' && 'Every test-series question · view-only for trainers'}
@@ -2349,6 +2449,9 @@ export default function TrainingDepartmentDashboard({
 
           <div className={activeNav === 'session_room' ? '' : 'fixed top-0 -left-[4000px] w-[1100px] pointer-events-none'} aria-hidden={activeNav !== 'session_room'}>
             {/* 1:1 Sessions panel removed from the trainer dashboard (2026-12-10) */}
+            {activeNav === 'session_room' && trainerId && (
+              <div className="mb-4"><ClassJoinRequestsPanel /></div>
+            )}
             <ClassSessionRoom
               trainerId={trainerId}
               trainerName={trainerName}
@@ -3980,8 +4083,16 @@ export default function TrainingDepartmentDashboard({
 
           {/* ================= MY SCORECARD: class hours vs 90 h target → incentive ================= */}
           {(activeNav === 'scorecard' || activeNav === 'incentives') && (
-            <div className="max-w-[1280px] animate-fadeIn">
-              <TrainerHoursScorecard />
+            <div className="max-w-[1280px] animate-fadeIn space-y-4">
+              <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
+                {[['ranking', '🏆 Performance Ranking'], ['hours', '⏱ Class Hours & Incentive']].map(([k, label]) => (
+                  <button key={k} type="button" onClick={() => setScorecardTab(k)}
+                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${scorecardTab === k ? 'bg-teal-700 text-white shadow-sm' : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'}`}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {scorecardTab === 'ranking' ? <TrainerPerformanceRanking /> : <TrainerHoursScorecard />}
             </div>
           )}
 
@@ -4002,14 +4113,25 @@ export default function TrainingDepartmentDashboard({
                     </div>
                     <h2 className="text-sm sm:text-base font-bold text-slate-900">Active Batches</h2>
                   </div>
-                  <span className="text-xs text-slate-500 font-medium">
-                    {batches.length} {batches.length === 1 ? 'batch' : 'batches'} · {myStudents.length} students
-                  </span>
+                  <div className="flex items-center gap-3">
+                    <span className="text-xs text-slate-500 font-medium">
+                      {batches.length} {batches.length === 1 ? 'batch' : 'batches'} · {myStudents.length} students
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowCreateBatch(true)}
+                      disabled={!trainerId}
+                      className="px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold disabled:opacity-40"
+                    >
+                      ＋ Create batch
+                    </button>
+                  </div>
                 </div>
+                {batchToast && <div className="p-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold">{batchToast}</div>}
 
                 {batches.length === 0 ? (
                   <div className="py-8 text-center text-xs text-slate-500 font-medium">
-                    No active student batches currently assigned to you.
+                    No active student batches yet. Click <b>＋ Create batch</b> to set one up and group your students into it.
                   </div>
                 ) : (
                   batches.map((batch, bIdx) => (
@@ -4025,8 +4147,18 @@ export default function TrainingDepartmentDashboard({
                             {batch.mode?.toLowerCase().includes('offline') ? '🏫' : '💻'}
                           </div>
                           <div className="min-w-0">
-                            <div className="text-sm font-bold text-slate-900 group-hover:text-teal-700 transition-colors truncate">
+                            <div className="text-sm font-bold text-slate-900 group-hover:text-teal-700 transition-colors truncate flex items-center gap-2">
                               {batch.name}
+                              {batch.guest && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">🔁 Handover</span>}
+                              {!batch.guest && batch.batchId && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); setAddStudentIds([]); setAddStudentsBatch(batch); }}
+                                  className="text-[10px] font-bold px-2 py-0.5 rounded-lg border border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100"
+                                >
+                                  ＋ Add my students
+                                </button>
+                              )}
                             </div>
                             <div className="text-xs text-slate-500 font-medium mt-0.5 truncate">
                               {[batch.course, batch.module, batch.timing, batch.mode].filter(Boolean).join(' · ')}
@@ -4410,7 +4542,7 @@ export default function TrainingDepartmentDashboard({
 
                 {weakStudents.length === 0 ? (
                   <div className="py-8 text-center text-xs text-slate-500 font-medium">
-                    ✓ All students currently meeting attendance and academic benchmarks. No weak students flagged!
+                    ✓ No weak students — every student with scores is at or above {WEAK_PASS}% in assessments and mock interviews.
                   </div>
                 ) : (
                   <div className="space-y-3">
@@ -4961,6 +5093,14 @@ export default function TrainingDepartmentDashboard({
           )}
 
           {/* ================= TAB: SYLLABUS, ANNOUNCEMENTS & RECORDINGS ================= */}
+          {activeNav === 'meetings' && (
+            <MeetingsPanel roster={trainerRoster} myKey={trainerId} />
+          )}
+
+          {activeNav === 'mock_interviews' && (
+            <MockInterviewDesk myStudents={myStudents} roster={trainerRoster} myKey={trainerId} />
+          )}
+
           {activeNav === 'batch_desk' && (
             <TrainerBatchDesk batches={batches} />
           )}
@@ -5835,6 +5975,66 @@ export default function TrainingDepartmentDashboard({
         </div>
       )}
 
+      <CreateBatchModal
+        isOpen={showCreateBatch}
+        onClose={() => setShowCreateBatch(false)}
+        lockTrainer
+        trainers={trainerId ? [{ trainerId, trainerName, branchName: trainerBranch }] : []}
+        students={myStudents}
+        branches={trainerBranch ? [trainerBranch] : []}
+        onCreated={() => { loadRealData(); setBatchToast('✓ Batch created — it now shows in My Batches, Class Session Room and Batch Desk'); setTimeout(() => setBatchToast(''), 5000); }}
+        flashToast={(m) => { setBatchToast(m); setTimeout(() => setBatchToast(''), 5000); }}
+      />
+      {addStudentsBatch && (() => {
+        const keyOf = (n) => String(n || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const pool = myStudents.filter((st) => keyOf(st.batchName) !== keyOf(addStudentsBatch.name));
+        const toggle = (id) => setAddStudentIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
+        const save = async (allowOverflow = false) => {
+          if (!addStudentIds.length) return;
+          setAddStudentsBusy(true);
+          try {
+            await assignStudentsToBatch(addStudentsBatch.batchId, { studentIds: addStudentIds, allowOverflow });
+            setAddStudentsBatch(null);
+            setBatchToast(`✓ ${addStudentIds.length} student(s) moved into ${addStudentsBatch.name}`);
+            setTimeout(() => setBatchToast(''), 5000);
+            loadRealData();
+          } catch (e) {
+            const d = e?.response?.data || {};
+            if (d.code === 'BATCH_CAPACITY_EXCEEDED' && window.confirm(`${d.error}\n\nAdd them anyway?`)) { setAddStudentsBusy(false); return save(true); }
+            setBatchToast(`⚠ ${d.error || e.message}`);
+            setTimeout(() => setBatchToast(''), 6000);
+          } finally {
+            setAddStudentsBusy(false);
+          }
+        };
+        return (
+          <div className="fixed inset-0 z-[80] bg-slate-900/60 flex items-center justify-center p-4" onClick={() => setAddStudentsBatch(null)}>
+            <div className="bg-white rounded-2xl w-full max-w-lg p-6 max-h-[85vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+              <h3 className="text-base font-bold text-slate-900">Add my students to {addStudentsBatch.name}</h3>
+              <p className="text-xs text-slate-500 mt-0.5 mb-3">Only students already allocated to you are listed. They move from their current batch into this one.</p>
+              <div className="flex-1 overflow-y-auto divide-y divide-slate-100 border border-slate-100 rounded-xl">
+                {pool.length === 0 && <p className="text-xs text-slate-400 text-center py-6">All your students are already in this batch.</p>}
+                {pool.map((st) => {
+                  const id = st.studentId || st._id;
+                  return (
+                    <label key={id} className="flex items-center gap-3 px-3 py-2 text-xs cursor-pointer hover:bg-slate-50">
+                      <input type="checkbox" checked={addStudentIds.includes(id)} onChange={() => toggle(id)} className="w-4 h-4 accent-teal-600" />
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-800 truncate">{st.name}</div>
+                        <div className="text-[10px] text-slate-400 truncate">{[st.studentId, st.course, st.batchName ? `now in ${st.batchName}` : 'no batch'].filter(Boolean).join(' · ')}</div>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+              <div className="flex justify-end gap-2 mt-4">
+                <button onClick={() => setAddStudentsBatch(null)} className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100">Cancel</button>
+                <button onClick={() => save(false)} disabled={addStudentsBusy || !addStudentIds.length} className="px-5 py-2 rounded-xl text-xs font-bold bg-teal-700 hover:bg-teal-800 text-white disabled:opacity-40">{addStudentsBusy ? 'Moving…' : `Move ${addStudentIds.length || ''} student${addStudentIds.length === 1 ? '' : 's'}`}</button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
       <BatchDetailModal
         batchIdOrName={inspectBatchTarget}
         isOpen={Boolean(inspectBatchTarget)}

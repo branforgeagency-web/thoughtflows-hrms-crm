@@ -75,7 +75,10 @@ export function CreateBatchModal({
   students = [],
   branches = [],
   onCreated,
-  flashToast
+  flashToast,
+  // Trainer creating their own batch: trainer is fixed to themselves and the
+  // student list is their own allocated students (not only unallocated ones)
+  lockTrainer = false
 }) {
   const [course, setCourse] = useState('CPC');
   const [trainerId, setTrainerId] = useState('');
@@ -92,7 +95,7 @@ export function CreateBatchModal({
   const [maxStudents, setMaxStudents] = useState(15);
   const [selectedIds, setSelectedIds] = useState([]);
   const [studentSearch, setStudentSearch] = useState('');
-  const [onlyUnallocated, setOnlyUnallocated] = useState(true);
+  const [onlyUnallocated, setOnlyUnallocated] = useState(!lockTrainer);
   const [allowOverflow, setAllowOverflow] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -104,7 +107,7 @@ export function CreateBatchModal({
 
   useEffect(() => {
     if (!isOpen) return;
-    if (!trainerId && trainers.length) {
+    if ((lockTrainer || !trainerId) && trainers.length) {
       setTrainerId(trainers[0].trainerId || trainers[0].id || '');
     }
     setError('');
@@ -241,14 +244,20 @@ export function CreateBatchModal({
 
             <div>
               <label className="block font-bold text-slate-700 mb-1">Assigned Trainer *</label>
-              <select
-                value={trainerId}
-                onChange={(e) => setTrainerId(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold outline-none focus:border-teal-600"
-              >
-                <option value="">Select trainer…</option>
-                <TrainerOptions trainers={trainers} detail="full" />
-              </select>
+              {lockTrainer ? (
+                <div className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 font-semibold text-slate-700">
+                  {selectedTrainer?.trainerName || selectedTrainer?.name || 'You'} <span className="text-[10px] text-slate-400 font-medium">(your own batch)</span>
+                </div>
+              ) : (
+                <select
+                  value={trainerId}
+                  onChange={(e) => setTrainerId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold outline-none focus:border-teal-600"
+                >
+                  <option value="">Select trainer…</option>
+                  <TrainerOptions trainers={trainers} detail="full" />
+                </select>
+              )}
             </div>
 
             <div>

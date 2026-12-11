@@ -37,6 +37,11 @@ export default function TrainerBatchDesk({ batches = [] }) {
   const [dirty, setDirty] = useState(false);
   const [hasCourseSyllabus, setHasCourseSyllabus] = useState(true);
   const [savingSyl, setSavingSyl] = useState(false);
+  const [sylMeta, setSylMeta] = useState(null); // { owner, viewer, contributions }
+  const applySyllabus = (syl) => {
+    setModules((syl?.modules || []).map((m) => ({ ...m, done: Boolean(m.done) })));
+    setSylMeta({ owner: syl?.owner || null, viewer: syl?.viewer || null, contributions: syl?.contributions || [] });
+  };
 
   // ---- announcements ----
   const [posts, setPosts] = useState([]);
@@ -61,7 +66,7 @@ export default function TrainerBatchDesk({ batches = [] }) {
         getLiveClassHistory({ batch: batch.name }).catch(() => []),
         getBatchDetail(batch.batchId || batch.name).catch(() => null)
       ]);
-      setModules((syl?.modules || []).map((m) => ({ _id: m._id, name: m.name, done: Boolean(m.done), doneAt: m.doneAt })));
+      applySyllabus(syl);
       setDirty(false);
       setHasCourseSyllabus(syl?.hasCourseSyllabus !== false);
       setPosts(Array.isArray(ann) ? ann : []);
@@ -100,6 +105,7 @@ export default function TrainerBatchDesk({ batches = [] }) {
   // Trainers may only tick/untick existing modules — the module list itself (adding,
   // renaming, removing, reordering) is managed solely by the Head of Trainer, per course.
   const toggleModule = (i) => {
+    if (modules[i]?.lockedForMe) return;
     setModules((prev) => {
       const next = [...prev];
       next[i] = { ...next[i], done: !next[i].done };
@@ -111,10 +117,12 @@ export default function TrainerBatchDesk({ batches = [] }) {
   const saveSyllabus = async () => {
     setSavingSyl(true);
     try {
-      const doc = await saveBatchSyllabus({ batch: batch.name, course: batch.course, modules });
-      setModules((doc?.modules || []).map((m) => ({ _id: m._id, name: m.name, done: Boolean(m.done), doneAt: m.doneAt })));
+      const doc = await saveBatchSyllabus({ batch: batch.name, course: batch.course, modules: modules.map((m) => ({ name: m.name, done: m.done })) });
+      applySyllabus(doc);
       setDirty(false);
-      flash('✓ Progress saved — students of this batch see it');
+      flash((doc?.blocked || []).length
+        ? `✓ Saved · not changed (assigned to another trainer): ${doc.blocked.join(', ')}`
+        : '✓ Progress saved — students of this batch see it', (doc?.blocked || []).length ? 6000 : 3500);
     } catch (e) {
       flash(`⚠ ${errOf(e, 'Could not save progress')}`, 5000);
     } finally {
@@ -221,12 +229,20 @@ export default function TrainerBatchDesk({ batches = [] }) {
         <div className="flex items-center gap-2">
           {batches.length > 1 && (
             <select value={batch.id} onChange={(e) => setBatchId(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white">
-              {batches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              {batches.map((b) => <option key={b.id} value={b.id}>{b.guest ? `🔁 ${b.name} (handover)` : b.name}</option>)}
             </select>
           )}
           <button onClick={load} className="p-2 rounded-xl border border-slate-200 bg-white text-slate-500 hover:bg-slate-50" title="Refresh"><RefreshCw className="w-4 h-4" /></button>
         </div>
       </div>
+
+      {(batch.guest || sylMeta?.viewer?.isGuest) && (
+        <div className="p-3 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-900">
+          <b>🔁 Module handover batch</b> — you are taking {modules.filter((m) => m.assignedTrainerId === sylMeta?.viewer?.trainerId).length || 'some'} module(s) of this batch
+          {sylMeta?.owner?.trainerName ? <> from <b>{sylMeta.owner.trainerName}</b>{sylMeta.owner.branch ? ` (${sylMeta.owner.branch})` : ''}</> : ''}.
+          You can tick only the modules assigned to you; your branch is recorded with each one you complete.
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* ---------------- Syllabus tracker (view-only list; Head of Trainer manages modules) ---------------- */}
@@ -250,17 +266,40 @@ export default function TrainerBatchDesk({ batches = [] }) {
           ) : (
             <div className="divide-y divide-slate-100 border border-slate-100 rounded-xl">
               {modules.map((m, i) => (
-                <div key={m._id || `mod-${i}`} className="flex items-center gap-3 px-3 py-2.5 text-xs">
-                  <input type="checkbox" checked={m.done} onChange={() => toggleModule(i)} className="w-4 h-4 accent-[#00897b] cursor-pointer" aria-label={`Mark ${m.name} done`} />
+                <div key={m._id || `mod-${i}`} className={`flex items-center gap-3 px-3 py-2.5 text-xs ${m.lockedForMe ? 'bg-slate-50/70' : ''}`}>
+                  {m.lockedForMe
+                    ? <Lock className="w-4 h-4 text-slate-300 shrink-0" title="Assigned to another trainer" />
+                    : <input type="checkbox" checked={m.done} onChange={() => toggleModule(i)} className="w-4 h-4 accent-[#00897b] cursor-pointer" aria-label={`Mark ${m.name} done`} />}
                   <div className="flex-1 min-w-0">
-                    <div className={`font-semibold truncate ${m.done ? 'text-slate-400 line-through' : 'text-slate-800'}`}>{i + 1}. {m.name}</div>
-                    {m.done && m.doneAt && <div className="text-[10px] text-slate-400">Covered {fmtDate(m.doneAt)}</div>}
+                    <div className={`font-semibold truncate ${m.done ? 'text-slate-400 line-through' : m.lockedForMe ? 'text-slate-500' : 'text-slate-800'}`}>{i + 1}. {m.name}</div>
+                    {m.done && m.doneAt && (
+                      <div className="text-[10px] text-slate-400">
+                        Covered {fmtDate(m.doneAt)}{m.doneBy ? ` · ${m.doneBy}` : ''}{m.doneBranch ? ` · 📍 ${m.doneBranch}` : ''}{m.sessionCount ? ` · ${m.sessionCount} session${m.sessionCount > 1 ? 's' : ''}` : ''}
+                      </div>
+                    )}
+                    {m.assignedTrainerId && !m.done && (
+                      <div className="text-[10px] text-amber-700 font-semibold">
+                        🔁 {m.assignedTrainerId === sylMeta?.viewer?.trainerId ? 'Assigned to you' : `Assigned to ${m.assignedTrainerName}`}{m.assignedBranch ? ` · 📍 ${m.assignedBranch}` : ''}
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}
             </div>
           )}
           <p className="text-[10px] text-slate-400 flex items-center gap-1"><Lock className="w-3 h-3 inline" /> Modules are set by the Head of Trainer for this course — tick them off as you teach them.</p>
+          {(sylMeta?.contributions || []).length > 1 && (
+            <div className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 space-y-1.5">
+              <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">Trainers on this batch</div>
+              {sylMeta.contributions.map((c) => (
+                <div key={`${c.trainerId}-${c.branch}`} className="text-[11px] text-slate-700 flex flex-wrap items-center gap-1.5">
+                  <b>{c.trainerName}</b>{c.branch && <span className="text-sky-700">📍 {c.branch}</span>}
+                  <span className="text-slate-500">· ✓ {c.completed.length} completed{c.pending.length ? ` · ⏳ ${c.pending.length} assigned` : ''}{c.sessions ? ` · ${c.sessions} sessions` : ''}</span>
+                  {c.isPrimary && <span className="text-[9px] font-bold text-teal-700 bg-teal-50 border border-teal-200 px-1 rounded">Batch trainer</span>}
+                </div>
+              ))}
+            </div>
+          )}
 
           <button onClick={saveSyllabus} disabled={!dirty || savingSyl || modules.length === 0} className="w-full py-2.5 rounded-xl bg-[#009688] hover:bg-[#00897b] text-white text-xs font-bold disabled:opacity-40">
             {savingSyl ? 'Saving…' : dirty ? 'Save progress' : 'Saved'}
