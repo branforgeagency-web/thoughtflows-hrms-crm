@@ -124,7 +124,7 @@ export default function TrainerRoleLoginModal({
           if (authedUser.leaderId) {
             sessionStorage.setItem('thoughtflows_trainer_leader_id', authedUser.leaderId);
           }
-          if (targetRole === 'trainer' || authedUser.trainerId) {
+          if (targetRole === 'trainer' || targetRole === 'part_time') {
             sessionStorage.setItem('thoughtflows_trainer_selected_user', JSON.stringify(authedUser));
           }
         } catch (_) {}

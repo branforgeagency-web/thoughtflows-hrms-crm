@@ -16,6 +16,7 @@ import {
   X
 } from 'lucide-react';
 import { decideApproval, getHrStaffAttendance, onDataUpdate, updateHrStaffLeave, getTrainerTeamAttendance, updateTrainerStaffLeave, decideTrainerLeave } from '../services/api';
+import LeaveCoverModal from './scheduling/LeaveCoverModal';
 import { localDateKey } from '../utils/dateUtils';
 import { HR_BRANCH_FILTERS } from '../constants/branches';
 import TransferLeadsModal from './TransferLeadsModal';
@@ -306,12 +307,15 @@ export default function HrAttendanceLeavesSection({
     }
   };
 
+  const [coverLeave, setCoverLeave] = useState(null);
   const handleLeaveDecision = async (id, action) => {
     setDecidingId(`${id}-${action}`);
     try {
       if (isTraining) {
         const lv = (data.leaves || []).find((l) => l._id === id);
         await decideTrainerLeave(lv?.trainerId, id, action);
+        // Approved trainer leave: choose who takes their classes
+        if (action === 'approved' && lv?.trainerId && lv?.leaveFrom) setCoverLeave(lv);
       } else {
         await decideApproval(id, action);
       }
@@ -327,6 +331,10 @@ export default function HrAttendanceLeavesSection({
 
   return (
     <div className="space-y-6">
+      {coverLeave && (
+        <LeaveCoverModal trainerId={coverLeave.trainerId} trainerName={coverLeave.requestedBy} from={coverLeave.leaveFrom}
+          to={coverLeave.leaveTo || coverLeave.leaveFrom} leaveId={coverLeave._id || ''} onClose={() => setCoverLeave(null)} />
+      )}
       {/* Header & Controls */}
       <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">

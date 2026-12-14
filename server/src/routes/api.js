@@ -61,6 +61,7 @@ import StudentRequest, { TRAINER_REQUEST_TYPES, POINT_REQUEST_TYPES } from '../m
 import { registerStudentExploreRoutes, PORTAL_REWARDS, computeMerit, loadPortalSettings, moduleOff, REQUEST_MODULE, achievementCoupons } from './studentExplore.js';
 import { registerStudentMessageRoutes } from './studentMessages.js';
 import { registerCodiviaRoutes } from './codivia.js';
+import ClassCover from '../models/ClassCover.js';
 import { syncStudentLogin } from '../utils/codiviaClient.js';
 import StudentDirectMessage from '../models/StudentDirectMessage.js';
 import BatchSyllabus from '../models/BatchSyllabus.js';
@@ -21129,7 +21130,7 @@ router.post('/trainer/live-class/start', async (req, res) => {
     // A batch is run by its own trainer. Leaders watch other trainers' classes
     // from Today's Classes (join as observer) instead of starting them.
     const owner = await Batch.findOne({ batchName: batch }).select('trainerId trainerName').lean();
-    if (owner?.trainerId && owner.trainerId !== trainerId && !(await guestModulesFor(trainerId, batch)).length) {
+    if (owner?.trainerId && owner.trainerId !== trainerId && !(await guestModulesFor(trainerId, batch)).length && !(await coversBatchToday(trainerId, batch))) {
       return res.status(403).json({ error: `${batch} belongs to ${owner.trainerName || 'another trainer'}. Only they can start it — you can join it as an observer from Today's Classes once it is live.` });
     }
 
@@ -21659,8 +21660,14 @@ async function guestModulesFor(trainerId, batch) {
   const cutoff = Date.now() - GUEST_GRACE_MS;
   return (doc.modules || []).filter((m) => m.assignedTrainerId === trainerId && (!m.done || !m.doneAt || new Date(m.doneAt).getTime() >= cutoff));
 }
+// Substitute for a trainer on leave: this trainer covers the batch today (ClassCover)
+async function coversBatchToday(trainerId, batch) {
+  if (!trainerId || !batch) return false;
+  const today = new Date(Date.now() + IST_OFFSET_MIN * 60000).toISOString().slice(0, 10);
+  return Boolean(await ClassCover.exists({ coverTrainerId: trainerId, date: today, batchKey: String(batch).toLowerCase().replace(/[^a-z0-9]/g, '') }));
+}
 async function isGuestTrainerFor(req, batch, trainerId = myTrainerId(req)) {
-  return (await guestModulesFor(trainerId, batch)).length > 0;
+  return (await guestModulesFor(trainerId, batch)).length > 0 || coversBatchToday(trainerId, batch);
 }
 async function trainerBranchOf(trainerId) {
   if (!trainerId) return '';

@@ -125,7 +125,7 @@ export default function TrainersDepartmentHub({
         currentUser?.trainerRole || currentUser?.trainerId || currentUser?.department === 'training' ? currentUser : null
       );
       if (trainerUser?.trainerRole) return trainerUser.trainerRole;
-      if (trainerUser?.trainerId) return 'trainer';
+      if (trainerUser?.trainerId && !/head|chief|director|manager|lead|\btl\b/i.test(String(trainerUser?.role || ''))) return 'trainer';
       const roleStr = String(trainerUser?.role || '').toLowerCase();
       if (/department head of training|head of trainer|chief trainer|chief faculty|training head|trainer head/i.test(roleStr)) return 'head';
       if (/manager/i.test(roleStr)) return 'manager';
@@ -332,12 +332,14 @@ export default function TrainersDepartmentHub({
       sessionStorage.setItem('thoughtflows_trainer_role', targetRole);
     } catch (_) {}
 
-    if (targetRole === 'trainer' || user.trainerId) {
+    // Only trainers / part-time trainers open the trainer desk. Head, Manager and TL accounts can
+    // also have a roster record (trainerId) so they can take batches; they keep their own desk.
+    if (targetRole === 'trainer' || targetRole === 'part_time') {
       setSelectedTrainerUser(user);
       try {
         sessionStorage.setItem('thoughtflows_trainer_selected_user', JSON.stringify(user));
       } catch (_) {}
-      setSelectedRole('trainer');
+      setSelectedRole(targetRole);
     } else {
       setSelectedRole(targetRole);
     }

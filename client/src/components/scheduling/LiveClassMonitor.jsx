@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshCw, Eye, BellRing, Search, X, Radio, CheckCircle2, Clock, AlertTriangle } from 'lucide-react';
+import { RefreshCw, Eye, BellRing, Search, X, Radio, CheckCircle2, Clock, AlertTriangle, ArrowRightLeft } from 'lucide-react';
 import LiveClassroom from '../LiveClassroom';
 import { getSchedulingCalendar, observeLiveClass, remindTrainerToStart } from '../../services/api';
 import { fmtMin, todayKey, prettyDate, errMsg } from './schedUtils';
+import LeaveCoverModal from './LeaveCoverModal';
 
 // Head / Manager / TL → Class Session Room → Today's Classes (Wise-style).
 // Every trainer runs their own class; leaders see all of today's classes,
@@ -38,6 +39,7 @@ export default function LiveClassMonitor({ trainerIds = null, scopeLabel = 'all 
   const [observing, setObserving] = useState(null);
   const [toast, setToast] = useState('');
   const [reminded, setReminded] = useState({});
+  const [coverFor, setCoverFor] = useState(null); // trainer-on-leave class to transfer
   const flash = (m) => { setToast(m); setTimeout(() => setToast(''), 3500); };
   const today = todayKey();
 
@@ -53,7 +55,7 @@ export default function LiveClassMonitor({ trainerIds = null, scopeLabel = 'all 
 
   const scoped = useMemo(() => {
     const ids = trainerIds ? new Set(trainerIds.map(String)) : null;
-    return events.filter((e) => !ids || ids.has(String(e.trainerId)))
+    return events.filter((e) => !ids || ids.has(String(e.trainerId)) || (e.coverForId && ids.has(String(e.coverForId))))
       .map((e) => ({ ...e, state: stateOf(e, now) }));
   }, [events, trainerIds, now]);
 
@@ -61,7 +63,7 @@ export default function LiveClassMonitor({ trainerIds = null, scopeLabel = 'all 
   const ql = q.trim().toLowerCase();
   const order = { live: 0, late: 1, upcoming: 2, not_held: 3, leave: 4, done: 5 };
   const shown = scoped
-    .filter((e) => (tab === 'all' || e.state === tab || (tab === 'late' && e.state === 'not_held')) && (!ql || `${e.title} ${e.trainerName} ${e.course}`.toLowerCase().includes(ql)))
+    .filter((e) => (tab === 'all' || e.state === tab || (tab === 'late' && e.state === 'not_held')) && (!ql || `${e.title} ${e.trainerName} ${e.coverFor || ''} ${e.course}`.toLowerCase().includes(ql)))
     .sort((a, b) => order[a.state] - order[b.state] || a.startMin - b.startMin);
 
   const remind = async (e) => {
@@ -116,6 +118,11 @@ export default function LiveClassMonitor({ trainerIds = null, scopeLabel = 'all 
                   <div className="text-[11px] font-bold text-slate-500">{fmtMin(start)} – {fmtMin(e.endMin)}</div>
                   <div className="font-extrabold text-slate-900 truncate" title={e.title}>{e.title}</div>
                   <div className="text-xs text-slate-600 truncate">{e.trainerName}{e.topic ? ` · ${e.topic}` : ''}</div>
+                  {e.coverFor && (
+                    <div className="text-[11px] font-semibold text-amber-700 truncate flex items-center gap-1" title={`Substitute for ${e.coverFor} (on leave)`}>
+                      <ArrowRightLeft className="w-3 h-3 shrink-0" />Substitute for {e.coverFor} (on leave)
+                    </div>
+                  )}
                 </div>
                 <span className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${st.cls}`}>
                   {e.state === 'live' && <span className="inline-block w-1.5 h-1.5 rounded-full bg-white mr-1 align-middle animate-pulse" />}{st.label}
@@ -128,7 +135,11 @@ export default function LiveClassMonitor({ trainerIds = null, scopeLabel = 'all 
                   {e.state === 'upcoming' && (startsIn > 0 ? `Starts in ${startsIn >= 60 ? `${Math.floor(startsIn / 60)}h ${startsIn % 60}m` : `${startsIn} min`}` : 'Due now')}
                   {e.state === 'late' && `${now - start} min past start`}
                   {e.state === 'not_held' && 'Class time is over'}
+                  {e.state === 'leave' && 'No trainer assigned yet'}
                 </span>
+                {e.state === 'leave' && e.needsCover && (
+                  <button onClick={() => setCoverFor(e)} className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold flex items-center gap-1 cursor-pointer"><ArrowRightLeft className="w-3.5 h-3.5" />Transfer class</button>
+                )}
                 {e.state === 'live' && (e.canObserve
                   ? <button onClick={() => setObserving(e)} className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1 cursor-pointer"><Eye className="w-3.5 h-3.5" />Join as observer</button>
                   : <span className="text-[11px] text-slate-400">Running on old Zoom setup</span>)}
@@ -155,6 +166,10 @@ export default function LiveClassMonitor({ trainerIds = null, scopeLabel = 'all 
               onLeft={() => { setObserving(null); load(); }} />
           </div>
         </div>
+      )}
+      {coverFor && (
+        <LeaveCoverModal trainerId={coverFor.leaveTrainerId} trainerName={coverFor.trainerName} from={coverFor.date} to={coverFor.date}
+          onClose={() => { setCoverFor(null); load(); }} onSaved={() => { flash('Class transferred'); load(); }} />
       )}
       {toast && <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[130] px-4 py-2.5 rounded-xl bg-slate-900 text-white text-sm shadow-xl">{toast}</div>}
     </div>

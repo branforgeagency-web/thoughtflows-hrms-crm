@@ -287,7 +287,7 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
               </div>
               {batches.length > 1 && (
                 <select value={batch.id} onChange={(e) => setBatchId(e.target.value)} className="bg-[#172b38] border border-[#244255] rounded-xl px-3 py-2 text-xs text-white">
-                  {batches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                  {batches.map((b) => <option key={b.id} value={b.id}>{b.name}{b.cover ? ` · substitute for ${b.ownerTrainerName}` : ""}</option>)}
                 </select>
               )}
             </div>

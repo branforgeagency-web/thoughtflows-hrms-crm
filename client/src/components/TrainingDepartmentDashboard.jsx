@@ -110,6 +110,7 @@ import {
   getLiveClassHistory,
   getBatchSyllabus,
   getMyModuleAssignments,
+  getMyCovers,
   assignStudentsToBatch
 } from '../services/api';
 import { TRAINER_COURSES } from '../constants/courses';
@@ -332,6 +333,7 @@ export default function TrainingDepartmentDashboard({
   const [students, setStudents] = useState([]);
   // Module-handover batches (another trainer's batch where I teach some modules)
   const [guestAssignments, setGuestAssignments] = useState([]);
+  const [coverAssignments, setCoverAssignments] = useState([]); // classes I take for a trainer on leave
   // Batches I own (incl. ones I created that have no students yet)
   const [myBatchDocs, setMyBatchDocs] = useState([]);
   const [scorecardTab, setScorecardTab] = useState('ranking'); // ranking | hours
@@ -443,6 +445,10 @@ export default function TrainingDepartmentDashboard({
       getMyModuleAssignments()
         .then((rows) => setGuestAssignments((Array.isArray(rows) ? rows : []).filter((r) => r.active)))
         .catch(() => setGuestAssignments([]));
+      // Substitute classes (another trainer is on approved leave)
+      getMyCovers()
+        .then((rows) => setCoverAssignments(Array.isArray(rows) ? rows : []))
+        .catch(() => setCoverAssignments([]));
       getBatches()
         .then((rows) => setMyBatchDocs(Array.isArray(rows) ? rows : []))
         .catch(() => setMyBatchDocs([]));
@@ -941,8 +947,33 @@ export default function TrainingDepartmentDashboard({
           ownerBranch: g.ownerBranch || ''
         };
       });
-    return [...own, ...guest];
-  }, [myStudents, students, guestAssignments, myBatchDocs, trainerId, trainerProfile?.classZoomLink]);
+    // Today's substitute classes: the trainer of this batch is on leave and I take it
+    const todayIst = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+    const takenKeys = new Set([...own, ...guest].map((b) => keyOf(b.name)));
+    const covers = (coverAssignments || [])
+      .filter((c) => c.date === todayIst && c.batch && !takenKeys.has(keyOf(c.batch)))
+      .map((c) => {
+        const batchStudents = (students || []).filter((st) => keyOf(st.batchName || st.course) === keyOf(c.batch));
+        return {
+          id: `cover-${keyOf(c.batch)}`,
+          batchId: batchStudents.find((st) => st.batchId)?.batchId || '',
+          name: c.batch,
+          course: c.course || batchStudents[0]?.course || '',
+          timing: batchStudents[0]?.batchTiming || '',
+          mode: batchStudents[0]?.mode || '',
+          minStudents: 10,
+          maxStudents: 15,
+          modules: {},
+          zoomLink: trainerProfile?.classZoomLink || '',
+          students: batchStudents,
+          module: '',
+          guest: true,
+          cover: true,
+          ownerTrainerName: c.originalTrainerName ? `${c.originalTrainerName} (on leave)` : ''
+        };
+      });
+    return [...own, ...guest, ...covers];
+  }, [myStudents, students, guestAssignments, coverAssignments, myBatchDocs, trainerId, trainerProfile?.classZoomLink]);
 
   useEffect(() => {
     if (!attendanceBatchId && batches[0]) setAttendanceBatchId(batches[0].id);

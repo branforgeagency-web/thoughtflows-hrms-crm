@@ -9,6 +9,7 @@ import BookingLink from '../models/BookingLink.js';
 import OneOnOneEnrollment from '../models/OneOnOneEnrollment.js';
 import OneOnOneSession from '../models/OneOnOneSession.js';
 import ClassJoinRequest from '../models/ClassJoinRequest.js';
+import ClassCover from '../models/ClassCover.js';
 import * as A from '../utils/trainerAvailability.js';
 import { livekitConfigured, livekitUrl, livekitToken, endLivekitRoom, LIVEKIT_NOT_CONFIGURED } from '../utils/livekit.js';
 
@@ -138,6 +139,114 @@ export function registerSchedulingRoutes(router, deps) {
   // --------------------------------------------------------------------------
   // CALENDAR — classes (held / missed / upcoming), demos, 1:1 sessions
   // --------------------------------------------------------------------------
+  // --------------------------------------------------------------------------
+  // CLASS COVER — trainer on approved leave: their classes go to free trainers
+  //   GET    /scheduling/leave-covers?trainerId&from&to   classes in the leave + free trainers per class
+  //   POST   /scheduling/leave-covers                     assign a substitute to one class
+  //   DELETE /scheduling/leave-covers/:id                 remove the substitute
+  //   GET    /trainer/my-covers                           substitute: classes I cover (today onwards)
+  // --------------------------------------------------------------------------
+  router.get('/scheduling/leave-covers', async (req, res) => {
+    try {
+      requireLeader(req);
+      const trainerId = String(req.query.trainerId || '');
+      if (!trainerId || !isDate(req.query.from)) throw httpErr(400, 'trainerId and from are required');
+      const from = req.query.from;
+      const to = isDate(req.query.to) && req.query.to >= from ? req.query.to : from;
+      const today = A.zonedParts().date;
+      const dates = A.dateRange(from < today ? today : from, to, 31).filter((d) => d >= today);
+      const all = await activeTrainers();
+      const t = all.find((x) => x.trainerId === trainerId) || await Trainer.findOne({ trainerId }).select(TRAINER_FIELDS).lean();
+      if (!t) throw httpErr(404, 'Trainer not found');
+      if (!dates.length) return res.json({ trainerId, trainerName: t.trainerName, classes: [] });
+      const ctx = await loadCtx({ trainerIds: all.map((x) => x.trainerId), dates, trainers: all });
+      const existing = await ClassCover.find({ date: { $in: dates } }).lean();
+      const classes = [];
+      for (const d of dates) {
+        for (const o of A.trainerDayBusy(t, d, ctx).filter((b) => b.type === 'class')) {
+          const key = A.batchKey(o.batch);
+          const cover = existing.find((c) => c.date === d && c.originalTrainerId === trainerId && c.batchKey === key);
+          const available = [];
+          for (const x of all) {
+            if (x.trainerId === trainerId) continue;
+            const chk = A.checkTrainerFree(x, d, o.startMin, o.endMin, ctx);
+            if (!chk.free) continue;
+            // already covering another class at that time
+            if (existing.some((c) => c.date === d && c.coverTrainerId === x.trainerId && c.batchKey !== key
+              && Math.max(c.startMin ?? 0, o.startMin) < Math.min(c.endMin ?? 1440, o.endMin))) continue;
+            available.push({
+              trainerId: x.trainerId, trainerName: x.trainerName, branchName: x.branchName || '',
+              courseMatch: Boolean(o.course) && A.matchesTags(x, { courses: [o.course] }),
+              sameBranch: looseEq(x.branchName, t.branchName)
+            });
+          }
+          available.sort((a, b) => (b.courseMatch - a.courseMatch) || (b.sameBranch - a.sameBranch) || String(a.trainerName).localeCompare(String(b.trainerName)));
+          classes.push({
+            date: d, batch: o.batch, course: o.course || '', startMin: o.startMin, endMin: o.endMin, time: A.fmtSlot(o.startMin, o.endMin),
+            cover: cover ? { id: String(cover._id), trainerId: cover.coverTrainerId, trainerName: cover.coverTrainerName } : null,
+            available
+          });
+        }
+      }
+      res.json({ trainerId, trainerName: t.trainerName, branchName: t.branchName || '', classes });
+    } catch (e) { fail(res, e); }
+  });
+
+  router.post('/scheduling/leave-covers', async (req, res) => {
+    try {
+      requireLeader(req);
+      const { trainerId = '', date = '', batch = '', course = '', coverTrainerId = '', leaveId = '' } = req.body || {};
+      if (!trainerId || !isDate(date) || !String(batch).trim() || !coverTrainerId) throw httpErr(400, 'trainerId, date, batch and coverTrainerId are required');
+      if (coverTrainerId === trainerId) throw httpErr(400, 'Pick a different trainer');
+      const [orig, sub] = await Promise.all([
+        Trainer.findOne({ trainerId }).select('trainerName').lean(),
+        Trainer.findOne({ trainerId: coverTrainerId }).select('trainerName').lean()
+      ]);
+      if (!orig || !sub) throw httpErr(404, 'Trainer not found');
+      const startMin = toInt(req.body.startMin, null);
+      const endMin = toInt(req.body.endMin, null);
+      const doc = await ClassCover.findOneAndUpdate(
+        { date, originalTrainerId: trainerId, batchKey: A.batchKey(batch) },
+        { $set: {
+          batch: String(batch).trim(), course: String(course || ''), startMin, endMin,
+          originalTrainerName: orig.trainerName, coverTrainerId, coverTrainerName: sub.trainerName,
+          leaveId: String(leaveId || ''), assignedBy: req.user?.name || ''
+        } },
+        { upsert: true, new: true, setDefaultsOnInsert: true }
+      );
+      const when = `${date}${Number.isFinite(startMin) && Number.isFinite(endMin) ? ` ${A.fmtSlot(startMin, endMin)}` : ''}`;
+      notify({ audience: 'trainer', recipientName: sub.trainerName, type: 'class',
+        title: `You are taking ${doc.batch} on ${date}`,
+        message: `${orig.trainerName} is on leave. Please take ${doc.batch} (${when}). It is in your Live Classes list that day.`,
+        createdBy: req.user?.name || '' });
+      notify({ audience: 'trainer', recipientName: orig.trainerName, type: 'class',
+        title: `${doc.batch} on ${date} moved to ${sub.trainerName}`,
+        message: `While you are on leave, ${sub.trainerName} takes ${doc.batch} (${when}).`,
+        createdBy: req.user?.name || '' });
+      res.json(doc);
+    } catch (e) { fail(res, e); }
+  });
+
+  router.delete('/scheduling/leave-covers/:id', async (req, res) => {
+    try {
+      requireLeader(req);
+      if (!mongoose.isValidObjectId(req.params.id)) throw httpErr(400, 'Invalid id');
+      const doc = await ClassCover.findByIdAndDelete(req.params.id);
+      if (doc) notify({ audience: 'trainer', recipientName: doc.coverTrainerName, type: 'class',
+        title: `${doc.batch} on ${doc.date} no longer with you`, message: 'The substitute class was removed.', createdBy: req.user?.name || '' });
+      res.json({ ok: true });
+    } catch (e) { fail(res, e); }
+  });
+
+  router.get('/trainer/my-covers', async (req, res) => {
+    try {
+      const me = String(sessionTrainerId(req) || '');
+      if (!me) return res.json([]);
+      const today = A.zonedParts().date;
+      res.json(await ClassCover.find({ coverTrainerId: me, date: { $gte: today } }).sort({ date: 1, startMin: 1 }).lean());
+    } catch (e) { fail(res, e); }
+  });
+
   router.get('/scheduling/calendar', async (req, res) => {
     try {
       const today = A.zonedParts();
@@ -159,10 +268,14 @@ export function registerSchedulingRoutes(router, deps) {
 
       const staleBatchKeys = await staleBatchKeysFor(trainers);
       if (isTrainerLeader(req)) pruneStaleTimetables(trainers, staleBatchKeys);
+      // Classes of trainers on leave that another trainer takes (substitute)
+      const covers = await ClassCover.find({ date: { $gte: from, $lte: to }, $or: [{ originalTrainerId: { $in: ids } }, { coverTrainerId: { $in: ids } }] }).lean();
+      const coverOf = new Map(covers.map((c) => [`${c.date}|${c.originalTrainerId}|${c.batchKey}`, c]));
+      const liveIds = [...new Set([...ids, ...covers.map((c) => c.coverTrainerId)])];
       const [batches, live, demos, sessions] = await Promise.all([
         Batch.find({ trainerId: { $in: ids } }).select('batchName course trainerId scheduledTime days startDate endDate createdAt status').lean(),
         LiveClassSession.find({
-          trainerId: { $in: ids },
+          trainerId: { $in: liveIds },
           startedAt: { $gte: new Date(`${A.addDays(from, -1)}T00:00:00Z`), $lte: new Date(`${A.addDays(to, 1)}T23:59:59Z`) }
         }).select('trainerId trainerName batch course topic startedAt endedAt isLive meetingSource').lean(),
         Demo.find({ preferredDate: { $gte: from, $lte: to } }).select('candidateName course trainerId trainer preferredDate timeSlot time status bookingLinkId').lean(),
@@ -179,21 +292,41 @@ export function registerSchedulingRoutes(router, deps) {
           for (const d of dates) {
             const onLeave = A.trainerOnLeave(t, d);
             for (const o of A.trainerDayBusy(t, d, { batches, staleBatchKeys }).filter((b) => b.type === 'class')) {
-              const match = held.find((l) => !used.has(String(l._id)) && l.trainerId === t.trainerId && l.z.date === d && looseEq(l.batch, o.batch));
+              const cover = coverOf.get(`${d}|${t.trainerId}|${A.batchKey(o.batch)}`);
+              const match = held.find((l) => !used.has(String(l._id)) && (l.trainerId === t.trainerId || (cover && l.trainerId === cover.coverTrainerId)) && l.z.date === d && looseEq(l.batch, o.batch));
               if (match) used.add(String(match._id));
               let status = 'scheduled';
               if (match) status = match.isLive && !match.endedAt ? 'live' : 'done';
-              else if (onLeave) status = 'leave';
+              else if (onLeave && !cover) status = 'leave';
               else if (d < today.date || (d === today.date && today.min > o.endMin)) status = 'missed';
               events.push({
                 id: `c-${t.trainerId}-${d}-${o.startMin}-${o.batch}`, type: 'class', date: d,
                 startMin: match ? match.z.min : o.startMin, endMin: o.endMin,
-                title: o.batch || o.label, course: o.course || '', trainerId: t.trainerId, trainerName: t.trainerName, status,
+                title: o.batch || o.label, course: o.course || '',
+                trainerId: cover ? cover.coverTrainerId : t.trainerId, trainerName: cover ? cover.coverTrainerName : t.trainerName, status,
+                ...(cover ? { coverId: String(cover._id), coverFor: t.trainerName, coverForId: t.trainerId } : {}),
+                ...(onLeave && !cover ? { needsCover: true, leaveTrainerId: t.trainerId } : {}),
                 sessionId: match ? String(match._id) : '', canObserve: Boolean(match && status === 'live' && match.meetingSource === 'livekit'),
                 scheduledStartMin: o.startMin, topic: match?.topic || ''
               });
             }
           }
+        }
+        for (const c of covers) {
+          if (byId.has(c.originalTrainerId) || !byId.has(c.coverTrainerId) || !dates.includes(c.date)) continue;
+          const match = held.find((l) => !used.has(String(l._id)) && l.trainerId === c.coverTrainerId && l.z.date === c.date && looseEq(l.batch, c.batch));
+          if (match) used.add(String(match._id));
+          const endMin = Number.isFinite(c.endMin) ? c.endMin : (Number.isFinite(c.startMin) ? c.startMin + 120 : 0);
+          let status = 'scheduled';
+          if (match) status = match.isLive && !match.endedAt ? 'live' : 'done';
+          else if (c.date < today.date || (c.date === today.date && today.min > endMin)) status = 'missed';
+          events.push({
+            id: `v-${c._id}`, type: 'class', date: c.date, startMin: match ? match.z.min : (c.startMin || 0), endMin,
+            title: c.batch, course: c.course || '', trainerId: c.coverTrainerId, trainerName: c.coverTrainerName, status,
+            coverId: String(c._id), coverFor: c.originalTrainerName, coverForId: c.originalTrainerId,
+            sessionId: match ? String(match._id) : '', canObserve: Boolean(match && status === 'live' && match.meetingSource === 'livekit'),
+            scheduledStartMin: c.startMin, topic: match?.topic || ''
+          });
         }
         for (const l of held) {
           if (used.has(String(l._id))) continue;

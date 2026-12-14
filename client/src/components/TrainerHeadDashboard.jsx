@@ -15,6 +15,7 @@ import TrainerPerformanceRanking from './TrainerPerformanceRanking';
 import SchedulingCalendar from './scheduling/SchedulingCalendar';
 import AvailabilityFinder from './scheduling/AvailabilityFinder';
 import LiveClassMonitor from './scheduling/LiveClassMonitor';
+import LeaveCoverModal from './scheduling/LeaveCoverModal';
 import {
   Home,
   UserCheck,
@@ -522,6 +523,7 @@ export default function TrainerHeadDashboard({
   // ================= TRAINER LEAVE REQUESTS (HEAD, MANAGER, TL) =================
   const [leaveFilter, setLeaveFilter] = useState('pending');
   const [leaveDecidingId, setLeaveDecidingId] = useState('');
+  const [coverLeave, setCoverLeave] = useState(null); // approved leave → transfer its classes to free trainers
   const scopedLeaveRequests = useMemo(() => {
     const out = [];
     scopedTrainers.forEach((t) => (t.leaves || []).forEach((l) => out.push({
@@ -592,6 +594,8 @@ export default function TrainerHeadDashboard({
         setTrainers((prev) => prev.map((t) => ((t.trainerId || t.id) === leave.trainerId ? { ...t, leaves: res.trainer.leaves } : t)));
       }
       flashToast(action === 'approved' ? `Approved ${leave.trainerName}'s leave.` : action === 'rejected' ? `Rejected ${leave.trainerName}'s leave.` : 'Moved back to pending.');
+      // Approved: ask straight away who takes this trainer's classes during the leave
+      if (action === 'approved') setCoverLeave(leave);
     } catch (err) {
       flashToast(err?.response?.data?.error || 'Could not update the leave request.');
     } finally {
@@ -4745,6 +4749,10 @@ export default function TrainerHeadDashboard({
           )}
 
           {/* ================= SECTION: TRAINER LEAVE REQUESTS (HEAD, MANAGER, TL) ================= */}
+          {coverLeave && (
+            <LeaveCoverModal trainerId={coverLeave.trainerId} trainerName={coverLeave.trainerName} from={coverLeave.from} to={coverLeave.to || coverLeave.from}
+              leaveId={coverLeave._id || ''} onClose={() => setCoverLeave(null)} onSaved={() => flashToast('Class transferred.')} />
+          )}
           {activeTab === 'leave_requests' && (
             <div className="space-y-6">
               {/* Manager / TL: apply for own leave (goes to the Department Head only) */}
@@ -4906,7 +4914,12 @@ export default function TrainerHeadDashboard({
                                     <button type="button" disabled={busy} onClick={() => handleLeaveDecision(l, 'rejected')} className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-bold disabled:opacity-50">Reject</button>
                                   </div>
                                 ) : l._id ? (
-                                  <button type="button" disabled={busy} onClick={() => handleLeaveDecision(l, 'pending')} className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600 font-bold disabled:opacity-50">Undo</button>
+                                  <div className="inline-flex gap-1.5">
+                                    {l.status === 'approved' && (
+                                      <button type="button" onClick={() => setCoverLeave(l)} className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold">Transfer classes</button>
+                                    )}
+                                    <button type="button" disabled={busy} onClick={() => handleLeaveDecision(l, 'pending')} className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600 font-bold disabled:opacity-50">Undo</button>
+                                  </div>
                                 ) : null}
                               </td>
                             </tr>

@@ -403,7 +403,14 @@ export default function AdminManagementDashboard({
     managedBranches: [],
     managerName: '',
     password: '',
-    status: 'Active'
+    status: 'Active',
+    trainerId: '',
+    zoomEmail: '',
+    expertCourse: 'CPC',
+    trainerLanguages: ['English'],
+    experienceType: '',
+    shiftStart: '09:00',
+    shiftEnd: '18:00'
   });
 
   // Selected Department Filter for Employee Directory
@@ -709,7 +716,9 @@ export default function AdminManagementDashboard({
   };
 
   // Open Edit User Account Modal
+  const minToTime = (m, fb) => (typeof m === 'number' && !Number.isNaN(m) ? `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}` : fb);
   const handleOpenEditUserModal = (u) => {
+    const isTr = /trainer/i.test(u.role || '') && !/head|manager|team lead/i.test(u.role || '');
     setEditUserForm({
       id: u.id || u._id,
       _id: u._id || u.id,
@@ -723,10 +732,37 @@ export default function AdminManagementDashboard({
       managedBranches: Array.isArray(u.managedBranches) ? u.managedBranches : [],
       managerName: u.managerName || '',
       password: '',
-      status: u.status || 'Active'
+      status: u.status || 'Active',
+      trainerId: u.trainerId || '',
+      zoomEmail: u.zoomEmail || u.email || '',
+      expertCourse: u.expertCourse || 'CPC',
+      trainerLanguages: Array.isArray(u.languages) && u.languages.length ? u.languages : ['English'],
+      experienceType: u.experienceType || '',
+      shiftStart: u.shiftStart || '09:00',
+      shiftEnd: u.shiftEnd || '18:00'
     });
     setIsEditRoleDropdownOpen(false);
     setShowEditUserModal(true);
+    if (isTr) {
+      axios.get('/api/trainer/settings').then((res) => {
+        const list = Array.isArray(res.data) ? res.data : [];
+        const em = String(u.email || '').trim().toLowerCase();
+        const nm = String(u.name || '').trim().toLowerCase();
+        const hit = list.find((t) => (em && String(t.email || '').trim().toLowerCase() === em) || (nm && String(t.trainerName || '').trim().toLowerCase() === nm));
+        if (hit) {
+          setEditUserForm((prev) => ({
+            ...prev,
+            trainerId: hit.trainerId || prev.trainerId || `TR-${Math.floor(100 + Math.random() * 900)}`,
+            zoomEmail: hit.zoomEmail || hit.email || prev.zoomEmail,
+            expertCourse: hit.courseKey || prev.expertCourse,
+            trainerLanguages: Array.isArray(hit.languages) && hit.languages.length ? hit.languages : prev.trainerLanguages,
+            experienceType: hit.experienceLevel || prev.experienceType,
+            shiftStart: minToTime(hit.shiftStartMin, prev.shiftStart),
+            shiftEnd: minToTime(hit.shiftEndMin, prev.shiftEnd)
+          }));
+        }
+      }).catch(() => {});
+    }
   };
 
   // Save Edits to User Account
@@ -735,6 +771,17 @@ export default function AdminManagementDashboard({
     if (!editUserForm.name || !editUserForm.email) {
       showToast('⚠️ Please enter full name and email address.');
       return;
+    }
+    const isTrainerAccount = editUserForm.role === 'TRAINER' || editUserForm.role === 'PART TIME TRAINER';
+    if (isTrainerAccount) {
+      if (!editUserForm.trainerLanguages || editUserForm.trainerLanguages.length === 0) {
+        showToast('⚠️ Please select at least one language taught.');
+        return;
+      }
+      if (!editUserForm.experienceType) {
+        showToast('⚠️ Please select an Experience Type for this trainer.');
+        return;
+      }
     }
     const userId = editUserForm.id || editUserForm._id;
     try {
@@ -756,6 +803,34 @@ export default function AdminManagementDashboard({
 
       const res = await axios.put(`/api/admin/users/${userId}`, payload);
       const updatedUser = res.data;
+
+      if (isTrainerAccount && editUserForm.trainerId) {
+        const courseLabel = TRAINER_COURSES.find((c) => c.key === editUserForm.expertCourse)?.label || editUserForm.expertCourse;
+        const EXPERIENCE_MAP = {
+          fresher_expert:   { demoTrainer: true,  isExperienced: true,  experienceLevel: 'fresher_expert',   role: 'Fresher Demo Expert', shiftStartMin: 0, shiftEndMin: 1440, shift: '00:00 – 23:59 (All Day)' },
+          specialty_expert: { demoTrainer: true,  isExperienced: true,  experienceLevel: 'specialty_expert', role: 'Specialty Demo Expert' },
+          demo:             { demoTrainer: true,  isExperienced: true,  experienceLevel: 'demo',             role: 'Demo Trainer' },
+          regular:          { demoTrainer: false, isExperienced: true,  experienceLevel: 'regular',          role: 'Regular Trainer' },
+          fresher:          { demoTrainer: false, isExperienced: false, experienceLevel: 'fresher',          role: 'Fresher Trainer' },
+        };
+        const expFields = EXPERIENCE_MAP[editUserForm.experienceType] || EXPERIENCE_MAP['fresher'];
+        await axios.put(`/api/trainer/settings/${encodeURIComponent(editUserForm.trainerId.trim())}`, {
+          trainerName: editUserForm.name.trim(),
+          email: (editUserForm.email || '').trim().toLowerCase(),
+          zoomEmail: (editUserForm.zoomEmail || editUserForm.email || '').trim().toLowerCase(),
+          courseKey: editUserForm.expertCourse,
+          expertCourse: courseLabel,
+          specialization: courseLabel,
+          languages: editUserForm.trainerLanguages,
+          branchName: editUserForm.branch,
+          ...expFields,
+          active: editUserForm.status !== 'Inactive' && editUserForm.status !== 'Suspended' && editUserForm.status !== 'Relieved',
+          shift: expFields.shift || `${editUserForm.shiftStart} – ${editUserForm.shiftEnd}`,
+          shiftStartMin: expFields.shiftStartMin ?? timeToMinutes(editUserForm.shiftStart),
+          shiftEndMin: expFields.shiftEndMin ?? timeToMinutes(editUserForm.shiftEnd)
+        });
+        notifyDataUpdate('trainers');
+      }
 
       setUsers(prev => prev.map(u => (u.id === userId || u._id === userId) ? { ...u, ...updatedUser } : u));
       notifyDataUpdate('users');
@@ -3332,6 +3407,150 @@ export default function AdminManagementDashboard({
                   </select>
                 </div>
               </div>
+
+              {(editUserForm.role === 'TRAINER' || editUserForm.role === 'PART TIME TRAINER') && (
+                <div className="space-y-4 rounded-2xl border border-blue-100 bg-blue-50/50 p-4">
+                  <p className="text-[11px] font-extrabold text-blue-700 uppercase tracking-wider flex items-center gap-1.5">
+                    <Award className="w-3.5 h-3.5" /> Trainer Details {editUserForm.role === 'PART TIME TRAINER' ? '(Part Time)' : ''}
+                  </p>
+
+                  <div>
+                    <label className="text-[#2563eb] font-extrabold text-[11px] tracking-wider uppercase mb-1.5 block">
+                      TRAINER ID
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g., TR-809"
+                      value={editUserForm.trainerId || ''}
+                      onChange={(e) => setEditUserForm({ ...editUserForm, trainerId: e.target.value })}
+                      className="w-full px-4 py-2.5 rounded-xl border border-slate-200 hover:border-slate-300 focus:border-blue-500 bg-white text-slate-800 placeholder:text-slate-400 focus:outline-none text-sm shadow-2xs font-medium transition-all"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[#2563eb] font-extrabold text-[11px] tracking-wider uppercase mb-1.5 block">
+                      ZOOM ACCOUNT EMAIL (HOST)
+                    </label>
+                    <input
+                      type="email"
+                      placeholder="Trainer's own Zoom user — defaults to login email"
+                      value={editUserForm.zoomEmail || ''}
+                      onChange={(e) => setEditUserForm({ ...editUserForm, zoomEmail: e.target.value })}
+                      className="w-full px-4 py-2.5 rounded-xl border border-slate-200 hover:border-slate-300 focus:border-blue-500 bg-white text-slate-800 placeholder:text-slate-400 focus:outline-none text-sm shadow-2xs font-medium transition-all"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[#2563eb] font-extrabold text-[11px] tracking-wider uppercase mb-1.5 block">
+                      EXPERT COURSE / SPECIALIZATION
+                    </label>
+                    <div className="relative">
+                      <select
+                        value={editUserForm.expertCourse || 'CPC'}
+                        onChange={(e) => setEditUserForm({ ...editUserForm, expertCourse: e.target.value })}
+                        className="w-full px-4 py-2.5 pr-10 rounded-xl border border-slate-200 hover:border-slate-300 focus:border-blue-500 bg-white text-slate-800 focus:outline-none text-sm shadow-2xs font-medium appearance-none cursor-pointer transition-all"
+                      >
+                        {COURSE_CATEGORIES.map((cat) => (
+                          <optgroup key={cat.category} label={cat.title}>
+                            {cat.courses.map((c) => (
+                              <option key={c.code} value={c.code}>
+                                {c.code === c.name ? c.name : `${c.code} — ${c.name}`}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
+                      <ChevronDown className="w-4 h-4 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none stroke-[2.5]" />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-[#2563eb] font-extrabold text-[11px] tracking-wider uppercase mb-1.5 block flex items-center justify-between">
+                      <span>LANGUAGES TAUGHT</span>
+                      <span className="text-rose-500 font-bold text-[10px]">* REQUIRED</span>
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      {TRAINER_LANGUAGES.map((lang) => {
+                        const selected = (editUserForm.trainerLanguages || []).includes(lang);
+                        return (
+                          <button
+                            type="button"
+                            key={lang}
+                            onClick={() => {
+                              const cur = editUserForm.trainerLanguages || [];
+                              const next = selected ? cur.filter((l) => l !== lang) : [...cur, lang];
+                              setEditUserForm({ ...editUserForm, trainerLanguages: next });
+                            }}
+                            className={`px-3 py-1.5 rounded-full text-[11px] font-bold border transition-all cursor-pointer ${
+                              selected
+                                ? 'bg-blue-600 border-blue-600 text-white'
+                                : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
+                            }`}
+                          >
+                            {lang}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-[#2563eb] font-extrabold text-[11px] tracking-wider uppercase mb-1.5 block flex items-center justify-between">
+                      <span>EXPERIENCE TYPE</span>
+                      <span className="text-rose-500 font-bold text-[10px]">* REQUIRED</span>
+                    </label>
+                    <div className="relative">
+                      <select
+                        value={editUserForm.experienceType || ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const patch = { experienceType: val };
+                          if (val === 'fresher_expert') {
+                            patch.shiftStart = '00:00';
+                            patch.shiftEnd = '23:59';
+                          }
+                          setEditUserForm({ ...editUserForm, ...patch });
+                        }}
+                        className="w-full px-4 py-2.5 pr-10 rounded-xl border border-slate-200 hover:border-slate-300 focus:border-blue-500 bg-white text-slate-800 focus:outline-none text-sm shadow-2xs font-medium appearance-none cursor-pointer transition-all"
+                      >
+                        <option value="">Select experience type</option>
+                        <option value="fresher_expert">Fresher Demo Expert (Available throughout the day)</option>
+                        <option value="specialty_expert">Specialty Demo Expert (Scheduled per trainer availability)</option>
+                        <option value="demo">Demo Trainer (General)</option>
+                        <option value="regular">Regular Trainer</option>
+                        <option value="fresher">Fresher Trainer</option>
+                      </select>
+                      <ChevronDown className="w-4 h-4 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none stroke-[2.5]" />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[#2563eb] font-extrabold text-[11px] tracking-wider uppercase mb-1.5 block">
+                        SHIFT START
+                      </label>
+                      <input
+                        type="time"
+                        value={editUserForm.shiftStart || '09:00'}
+                        onChange={(e) => setEditUserForm({ ...editUserForm, shiftStart: e.target.value })}
+                        className="w-full px-4 py-2.5 rounded-xl border border-slate-200 hover:border-slate-300 focus:border-blue-500 bg-white text-slate-800 focus:outline-none text-sm shadow-2xs font-medium transition-all"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[#2563eb] font-extrabold text-[11px] tracking-wider uppercase mb-1.5 block">
+                        SHIFT END
+                      </label>
+                      <input
+                        type="time"
+                        value={editUserForm.shiftEnd || '18:00'}
+                        onChange={(e) => setEditUserForm({ ...editUserForm, shiftEnd: e.target.value })}
+                        className="w-full px-4 py-2.5 rounded-xl border border-slate-200 hover:border-slate-300 focus:border-blue-500 bg-white text-slate-800 focus:outline-none text-sm shadow-2xs font-medium transition-all"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Action Buttons */}
               <div className="pt-3 flex items-center gap-3">

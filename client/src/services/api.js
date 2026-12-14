@@ -3013,3 +3013,9 @@ export const fetchCodiviaAllocations = async (id) => (await api.get(`/codivia/st
 export const saveCodiviaAllocations = async (id, depts) => (await api.put(`/codivia/students/${encodeURIComponent(id)}/allocations`, { depts })).data;
 export const fetchMyCodiviaAccount = async () => (await api.get('/codivia/me/account')).data; // { appUrl, embedId, email, codiviaId }
 export const setMyCodiviaPassword = async (password) => (await api.put('/codivia/me/password', { password })).data;
+
+// ---- Class cover: trainer on approved leave → their classes go to free trainers ----
+export const getLeaveCovers = async (params) => (await api.get('/scheduling/leave-covers', { params })).data; // { classes: [{ date, batch, time, cover, available[] }] }
+export const saveLeaveCover = async (body) => (await api.post('/scheduling/leave-covers', body)).data;
+export const deleteLeaveCover = async (id) => (await api.delete(`/scheduling/leave-covers/${encodeURIComponent(id)}`)).data;
+export const getMyCovers = async () => (await api.get('/trainer/my-covers')).data;
