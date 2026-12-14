@@ -5201,9 +5201,9 @@ export default function TrainingDepartmentDashboard({
           )}
 
           {/* ================= TAB: SYLLABUS, ANNOUNCEMENTS & RECORDINGS ================= */}
-          {activeNav === 'meetings' && (
+          <div className={activeNav === 'meetings' ? '' : 'hidden'}>
             <MeetingsPanel roster={trainerRoster} myKey={trainerId} />
-          )}
+          </div>
 
           {activeNav === 'mock_interviews' && (
             <MockInterviewDesk myStudents={myStudents} roster={trainerRoster} myKey={trainerId} />

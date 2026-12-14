@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Video, Plus, Zap, Copy, Users, Clock, X, RefreshCw, Search, Link2, CalendarDays, StickyNote, Crown, LogOut } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Video, Plus, Zap, Copy, Users, Clock, X, RefreshCw, Search, Link2, CalendarDays, StickyNote, Crown, LogOut, Minimize2, Maximize2 } from 'lucide-react';
 import LiveClassroom from './LiveClassroom';
 import { getMyMeetings, getMeetingColleagues, createMeeting, updateMeeting, startMeeting, joinMeeting, endMeeting, onDataUpdate, getMeeting, getMeetingPeople, setMeetingHost } from '../services/api';
 
@@ -39,6 +40,7 @@ export default function MeetingsPanel({ roster: trainerRoster = [], myKey = '' }
   const [toast, setToast] = useState('');
   const [formOpen, setFormOpen] = useState(false);
   const [inMeeting, setInMeeting] = useState(null); // meeting object while in the call
+  const [minimized, setMinimized] = useState(false);
   const [notesFor, setNotesFor] = useState(null);
   const [hostPanel, setHostPanel] = useState(null); // null | 'manage' | 'leave'
   const meetingId = inMeeting?._id;
@@ -103,18 +105,20 @@ export default function MeetingsPanel({ roster: trainerRoster = [], myKey = '' }
   const begin = async (m) => {
     try {
       const started = m.isLive ? m : await startMeeting(m._id);
+      setMinimized(false);
       setInMeeting(started);
       load();
     } catch (e) {
       flash(`⚠ ${errOf(e, 'Could not start the meeting')}`, 6000);
     }
   };
-  const join = (m) => setInMeeting(m);
+  const join = (m) => { setMinimized(false); setInMeeting(m); };
   const end = async (m) => {
     if (!window.confirm(`End "${m.title}" for everyone?`)) return;
     try {
       await endMeeting(m._id);
       setInMeeting(null);
+      setMinimized(false);
       flash('✓ Meeting ended');
       load();
       setNotesFor({ ...m, isLive: false });
@@ -128,9 +132,45 @@ export default function MeetingsPanel({ roster: trainerRoster = [], myKey = '' }
   };
 
   // ------------------------------------------------------------- in the call
-  if (inMeeting) {
-    return (
-      <div className="fixed inset-0 z-[95] bg-[#030b0f] flex flex-col">
+  const callOverlay = inMeeting ? (
+    <>
+      {minimized && (
+        <div className="fixed bottom-5 right-5 z-[95] bg-[#07151c] border-2 border-teal-500/60 rounded-2xl shadow-2xl p-3.5 flex items-center gap-3 text-white">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse shrink-0" />
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-white truncate max-w-[180px]">{inMeeting.title}</div>
+              <div className="text-[10px] text-teal-300">{kindOf(inMeeting.kind).label} · Host {inMeeting.hostName}</div>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              onClick={() => setMinimized(false)}
+              className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+              title="Expand meeting"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+              <span>Full View</span>
+            </button>
+            <button
+              onClick={() => { if (inMeeting.isHost) { setMinimized(false); setHostPanel('leave'); } else { setInMeeting(null); setMinimized(false); load(); } }}
+              className="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+              title="Leave meeting"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Leave</span>
+            </button>
+          </div>
+        </div>
+      )}
+      <div
+        className={
+          minimized
+            ? 'fixed inset-0 -z-10 opacity-0 pointer-events-none flex flex-col bg-[#030b0f]'
+            : 'fixed inset-0 z-[95] bg-[#030b0f] flex flex-col'
+        }
+        aria-hidden={minimized}
+      >
         <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-[#0c1921] border-b border-white/10">
           <div className="min-w-0">
             <div className="text-sm font-bold text-white truncate flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />{inMeeting.title}</div>
@@ -138,18 +178,21 @@ export default function MeetingsPanel({ roster: trainerRoster = [], myKey = '' }
           </div>
           <div className="flex items-center gap-2 shrink-0">
             {inMeeting.joinLink && (
-              <button onClick={() => copyLink(inMeeting)} className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold flex items-center gap-1.5"><Copy className="w-3.5 h-3.5" /><span className="hidden sm:inline">Copy link</span></button>
+              <button onClick={() => copyLink(inMeeting)} className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"><Copy className="w-3.5 h-3.5" /><span className="hidden sm:inline">Copy link</span></button>
             )}
             {inMeeting.isHost && (
-              <button onClick={() => setHostPanel('manage')} className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-white text-xs font-bold flex items-center gap-1.5"><Crown className="w-3.5 h-3.5" /><span className="hidden sm:inline">Hosts</span></button>
+              <button onClick={() => setHostPanel('manage')} className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"><Crown className="w-3.5 h-3.5" /><span className="hidden sm:inline">Hosts</span></button>
             )}
+            <button onClick={() => setMinimized(true)} className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer" title="Minimize meeting (keeps screen share & audio active)">
+              <Minimize2 className="w-3.5 h-3.5" /><span className="hidden sm:inline">Minimize</span>
+            </button>
             {inMeeting.isHost && (
-              <button onClick={() => end(inMeeting)} className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold">End for all</button>
+              <button onClick={() => end(inMeeting)} className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer">End for all</button>
             )}
-            <button onClick={() => { if (inMeeting.isHost) setHostPanel('leave'); else { setInMeeting(null); load(); } }} className="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold flex items-center gap-1"><X className="w-3.5 h-3.5" />Leave</button>
+            <button onClick={() => { if (inMeeting.isHost) setHostPanel('leave'); else { setInMeeting(null); setMinimized(false); load(); } }} className="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"><X className="w-3.5 h-3.5" />Leave</button>
           </div>
         </div>
-        {toast && <div className="px-4 py-2 bg-slate-900 text-white text-xs font-semibold">{toast}</div>}
+        {!minimized && toast && <div className="px-4 py-2 bg-slate-900 text-white text-xs font-semibold">{toast}</div>}
         <div className="flex-1 min-h-0">
           <LiveClassroom
             key={inMeeting._id}
@@ -157,7 +200,7 @@ export default function MeetingsPanel({ roster: trainerRoster = [], myKey = '' }
             isHost={Boolean(inMeeting.isHost)}
             canRaiseHand={false}
             height="100%"
-            onLeft={() => { setInMeeting(null); load(); }}
+            onLeft={() => { setInMeeting(null); setMinimized(false); load(); }}
           />
         </div>
         {hostPanel && (
@@ -166,13 +209,13 @@ export default function MeetingsPanel({ roster: trainerRoster = [], myKey = '' }
             mode={hostPanel}
             onClose={() => setHostPanel(null)}
             onUpdated={(m) => setInMeeting((cur) => ({ ...cur, ...m }))}
-            onLeave={() => { setHostPanel(null); setInMeeting(null); load(); }}
+            onLeave={() => { setHostPanel(null); setInMeeting(null); setMinimized(false); load(); }}
             onEndAll={() => { setHostPanel(null); end(inMeeting); }}
           />
         )}
       </div>
-    );
-  }
+    </>
+  ) : null;
 
   // ------------------------------------------------------------- list
   const MeetingCard = ({ m }) => {
@@ -272,6 +315,7 @@ export default function MeetingsPanel({ roster: trainerRoster = [], myKey = '' }
         />
       )}
       {notesFor && <NotesModal meeting={notesFor} onClose={() => setNotesFor(null)} onSaved={() => { setNotesFor(null); load(); flash('✓ Notes saved'); }} />}
+      {callOverlay && createPortal(callOverlay, document.body)}
     </div>
   );
 }

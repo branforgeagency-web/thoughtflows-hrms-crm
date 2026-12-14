@@ -2569,10 +2569,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
         ) : activeTab === 'Scoreboard' ? (
           <HrScoreboard currentUser={currentUser} />
         ) : activeTab === 'Meetings' ? (
-          <MeetingsPanel
-            roster={(teamNames || branchOwnerNames || []).map((n) => ({ id: n, name: n, role: 'HR Team' }))}
-            myKey={String(currentUser?._id || currentUser?.id || currentUser?.sub || '')}
-          />
+          null
         ) : activeTab === 'Home' ? (
           <>
         
@@ -3325,6 +3322,13 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
           <MyProfileModal onClose={() => setProfileOpen(false)} onSaved={(u) => { if (u && 'photo' in u) setMyPhoto(u.photo || ''); }} />
         </React.Suspense>
       )}
+
+      <div className={activeTab === 'Meetings' ? '' : 'hidden'}>
+        <MeetingsPanel
+          roster={(teamNames || branchOwnerNames || []).map((n) => ({ id: n, name: n, role: 'HR Team' }))}
+          myKey={String(currentUser?._id || currentUser?.id || currentUser?.sub || '')}
+        />
+      </div>
 
       {/* Home KPI card drill-down */}
       {kpiDrill && kpiDrillData && (

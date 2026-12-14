@@ -93,7 +93,7 @@ function HandRaise({ isHost, canRaise }) {
   const lowerAll = () => { send({ type: 'lower' }); setHands({}); };
   const queue = Object.entries(hands).sort((a, b) => a[1].at - b[1].at);
 
-  const box = { position: 'absolute', top: 12, right: 12, zIndex: 20, display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 };
+  const box = { position: 'absolute', top: 12, left: 12, zIndex: 20, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8 };
   const btn = (bg) => ({ background: bg, color: '#fff', border: 'none', borderRadius: 12, padding: '8px 14px', fontWeight: 700, fontSize: 13, cursor: 'pointer', boxShadow: '0 4px 14px rgba(0,0,0,.35)' });
 
   if (!isHost) {

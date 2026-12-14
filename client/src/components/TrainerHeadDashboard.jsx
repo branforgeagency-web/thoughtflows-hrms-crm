@@ -4624,7 +4624,9 @@ export default function TrainerHeadDashboard({
           {/* ================= SECTION: SHIFT & AVAILABILITY (HEAD, MANAGER, TL) ================= */}
           {/* Head of Trainer scheduling (Wise-style) */}
           {isHeadRole && activeTab === 'sched_calendar' && <SchedulingCalendar />}
-          {activeTab === 'meetings' && <MeetingsPanel roster={trainers} myKey={currentLeaderTrainerId} />}
+          <div className={activeTab === 'meetings' ? '' : 'hidden'}>
+            <MeetingsPanel roster={trainers} myKey={currentLeaderTrainerId} />
+          </div>
           {activeTab === 'mock_interviews' && <MockInterviewDesk leader myStudents={scopedStudents} roster={trainers} myKey={currentLeaderTrainerId} />}
           {isHeadRole && activeTab === 'sched_availability' && <AvailabilityFinder />}
           {/* Consultations (booking links) removed from the menu */}
