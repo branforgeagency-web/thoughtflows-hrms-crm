@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { ExternalLink, RefreshCw, Maximize2, Minimize2, KeyRound, Eye, EyeOff } from 'lucide-react';
-import { updateStudentPortalPrefs, fetchMyCodiviaAccount, setMyCodiviaPassword } from '../services/api';
+import { ExternalLink, RefreshCw } from 'lucide-react';
+import { updateStudentPortalPrefs, fetchMyCodiviaAccount } from '../services/api';
 
 const errMsg = (e, f) => e?.response?.data?.error || e?.message || f;
 const PILL = {
@@ -11,20 +11,14 @@ const PILL = {
 const pillFor = (acc) => (acc >= 90 ? PILL.green : acc >= 75 ? PILL.amber : PILL.rose);
 const when = (ms) => (ms ? new Date(ms).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '');
 
-// Codivia runs inside the portal (iframe); the student signs in there with their email + Codivia
-// password (set below). Scores come from Codivia server to server (server/src/routes/codivia.js).
+// Codivia opens in its own browser tab. Its login is the same email + password as the Student Portal
+// (the server copies the password to Codivia at every portal sign-in). Scores come from Codivia server to server (server/src/routes/codivia.js).
 // `codivia` = GET /codivia/me/progress, loaded by StudentPortalDashboard.
-const PW_RULE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z\d]).{8,72}$/;
 export default function CodiviaLiveCharts({ codivia, loading, reload, st, showToast }) {
-  const [tab, setTab] = useState('workspace'); // 'workspace' | 'scores'
   const [saving, setSaving] = useState(false);
   const [openIdx, setOpenIdx] = useState(null);
   const [account, setAccount] = useState(null);
   const [accountErr, setAccountErr] = useState('');
-  const [full, setFull] = useState(false);
-  const [frameKey, setFrameKey] = useState(0);
-  const [pwOpen, setPwOpen] = useState(false);
-  const [pw, setPw] = useState({ a: '', b: '', show: false, busy: false, msg: '' });
 
   useEffect(() => {
     let off = false;
@@ -34,31 +28,8 @@ export default function CodiviaLiveCharts({ codivia, loading, reload, st, showTo
     return () => { off = true; };
   }, []);
 
-  useEffect(() => {
-    if (!full) return undefined;
-    const onKey = (e) => { if (e.key === 'Escape') setFull(false); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [full]);
-
   const appUrl = account?.appUrl || 'https://rebuild.d1xc3mg7u5szci.amplifyapp.com';
-  const frameSrc = `${appUrl}/sign-in${account?.embedId ? `?embed=${encodeURIComponent(account.embedId)}` : ''}`;
-
-  const savePassword = async (e) => {
-    e.preventDefault();
-    if (!PW_RULE.test(pw.a)) return setPw({ ...pw, msg: 'Use 8+ characters with an uppercase letter, a lowercase letter, a number and a special character.' });
-    if (pw.a !== pw.b) return setPw({ ...pw, msg: 'The two passwords do not match.' });
-    setPw({ ...pw, busy: true, msg: '' });
-    try {
-      const r = await setMyCodiviaPassword(pw.a);
-      setPw({ a: '', b: '', show: false, busy: false, msg: '' });
-      setPwOpen(false);
-      setFrameKey((k) => k + 1); // old Codivia sessions were ended: reload the sign-in page
-      showToast?.(`✓ Codivia password set. Sign in with ${r.email || account?.email}`);
-    } catch (err) {
-      setPw({ ...pw, busy: false, msg: errMsg(err, 'Could not set the password') });
-    }
-  };
+  const signInUrl = `${appUrl}/sign-in`;
 
   const signNda = async () => {
     setSaving(true);
@@ -96,7 +67,7 @@ export default function CodiviaLiveCharts({ codivia, loading, reload, st, showTo
         <div>
           <h2 className="text-2xl sm:text-3xl font-black tracking-tight">Codivia Live Chart Coding</h2>
           <p className="text-xs sm:text-sm text-indigo-200/90 mt-1 max-w-2xl">
-            Code real-format, de-identified charts right here. Your scores and audit feedback show under My Scores.
+            Code real-format, de-identified charts in Codivia. Your scores and audit feedback show here automatically.
           </p>
         </div>
         <div className="flex items-center gap-3 flex-wrap">
@@ -104,94 +75,30 @@ export default function CodiviaLiveCharts({ codivia, loading, reload, st, showTo
             <div className="text-[10px] uppercase font-bold text-indigo-200 tracking-wider">Accuracy</div>
             <div className="text-lg font-black text-emerald-300">{s.overallAvg || 0}%</div>
           </div>
-          <div className="bg-white/10 border border-white/15 rounded-xl p-1 flex">
-            {[['workspace', 'Codivia Workspace'], ['scores', 'My Scores']].map(([k, l]) => (
-              <button key={k} type="button" onClick={() => setTab(k)}
-                className={`px-3.5 py-2 rounded-lg text-xs font-extrabold transition cursor-pointer ${tab === k ? 'bg-emerald-400 text-slate-950' : 'text-indigo-100 hover:bg-white/10'}`}>{l}</button>
-            ))}
+          <a href={signInUrl} target="_blank" rel="noopener noreferrer"
+            className="px-4 py-2.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-2 shadow-sm transition">
+            <span>Open Codivia</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+        </div>
+      </div>
+
+      <div className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-[0_2px_16px_rgba(0,0,0,0.03)]">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs text-slate-600">
+            {accountErr ? <span className="text-rose-600 font-semibold">{accountErr}</span> : !account ? 'Loading your Codivia login…' : account.connected === false ? (
+              <span>Sign in to Codivia with your Student Portal email and password.</span>
+            ) : (
+              <span>
+                Sign in to Codivia with <b className="text-slate-900">{account.email}</b>
+                {account.codiviaId ? <span className="text-slate-400"> · Codivia ID {account.codiviaId}</span> : null}
+                {' '}and your Student Portal password.
+              </span>
+            )}
           </div>
         </div>
       </div>
 
-      {tab === 'workspace' && (
-        <div className="space-y-4">
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-[0_2px_16px_rgba(0,0,0,0.03)]">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="text-xs text-slate-600">
-                {accountErr ? <span className="text-rose-600 font-semibold">{accountErr}</span> : !account ? 'Loading your Codivia login…' : account.connected === false ? (
-                  <span>Sign in below with your Codivia email and password.</span>
-                ) : (
-                  <span>
-                    Sign in below with <b className="text-slate-900">{account.email}</b>
-                    {account.codiviaId ? <span className="text-slate-400"> · Codivia ID {account.codiviaId}</span> : null}
-                    {' '}and your Codivia password.
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-2 flex-wrap">
-                {account?.connected !== false && (
-                  <button type="button" onClick={() => setPwOpen((v) => !v)}
-                    className="px-3 py-2 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-[#483ec7] inline-flex items-center gap-1.5 cursor-pointer">
-                    <KeyRound className="w-3.5 h-3.5" /> {account?.created ? 'Create Codivia password' : 'Set / reset password'}
-                  </button>
-                )}
-                <button type="button" onClick={() => setFrameKey((k) => k + 1)} title="Reload Codivia"
-                  className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer"><RefreshCw className="w-3.5 h-3.5" /></button>
-                <button type="button" onClick={() => setFull(true)} title="Full screen"
-                  className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer"><Maximize2 className="w-3.5 h-3.5" /></button>
-                <a href={frameSrc} target="_blank" rel="noopener noreferrer" title="Open in a new tab"
-                  className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50"><ExternalLink className="w-3.5 h-3.5" /></a>
-              </div>
-            </div>
-            {account?.created && !pwOpen && (
-              <p className="mt-2 text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                Your Codivia account is ready. Create your password first, then sign in below.
-              </p>
-            )}
-            {pwOpen && (
-              <form onSubmit={savePassword} className="mt-3 grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 items-start">
-                <div className="relative">
-                  <input type={pw.show ? 'text' : 'password'} value={pw.a} onChange={(e) => setPw({ ...pw, a: e.target.value, msg: '' })} placeholder="New Codivia password" autoComplete="new-password"
-                    className="w-full p-2.5 pr-9 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:outline-none focus:border-[#483ec7]" />
-                  <button type="button" onClick={() => setPw({ ...pw, show: !pw.show })} className="absolute right-2.5 top-2.5 text-slate-400 cursor-pointer" aria-label="Show password">
-                    {pw.show ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-                <input type={pw.show ? 'text' : 'password'} value={pw.b} onChange={(e) => setPw({ ...pw, b: e.target.value, msg: '' })} placeholder="Type it again" autoComplete="new-password"
-                  className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:outline-none focus:border-[#483ec7]" />
-                <button type="submit" disabled={pw.busy} className="px-4 py-2.5 rounded-xl text-xs font-bold bg-[#483ec7] hover:bg-[#3b33a8] text-white disabled:opacity-60 cursor-pointer">
-                  {pw.busy ? 'Saving…' : 'Save password'}
-                </button>
-                <p className={`sm:col-span-3 text-[11px] ${pw.msg ? 'text-rose-600 font-semibold' : 'text-slate-500'}`}>
-                  {pw.msg || '8+ characters with an uppercase letter, a lowercase letter, a number and a special character. Saving signs Codivia out on other devices.'}
-                </p>
-              </form>
-            )}
-          </div>
-
-          <div className={full ? 'fixed inset-0 z-[80] bg-slate-900 flex flex-col' : 'bg-white border border-slate-200/80 rounded-3xl overflow-hidden shadow-[0_2px_16px_rgba(0,0,0,0.03)]'}>
-            {full && (
-              <div className="flex items-center justify-between px-4 py-2 text-white text-xs font-bold">
-                <span>Codivia Workspace</span>
-                <button type="button" onClick={() => setFull(false)} className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 inline-flex items-center gap-1.5 cursor-pointer">
-                  <Minimize2 className="w-3.5 h-3.5" /> Exit full screen
-                </button>
-              </div>
-            )}
-            <iframe
-              key={frameKey}
-              title="Codivia Workspace"
-              src={frameSrc}
-              className={full ? 'flex-1 w-full bg-white border-0' : 'w-full border-0 block'}
-              style={full ? undefined : { height: 'calc(100vh - 260px)', minHeight: 640 }}
-              allow="clipboard-read; clipboard-write; fullscreen"
-              referrerPolicy="strict-origin-when-cross-origin"
-            />
-          </div>
-        </div>
-      )}
-
-      {tab === 'scores' && (<>
       {!connected && (
         <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-2xl p-4 text-xs font-semibold">
           Codivia is not connected yet. Your scores will appear here once the academy turns it on.
@@ -199,7 +106,7 @@ export default function CodiviaLiveCharts({ codivia, loading, reload, st, showTo
       )}
       {connected && !loading && !linked && (
         <div className="bg-teal-50 border border-teal-200 text-teal-800 rounded-2xl p-4 text-xs font-semibold">
-          Sign in on the Codivia Workspace tab to start. Your trainer gives you access to chart departments; scores show here after you submit charts.
+          Click “Open Codivia” and sign in to start. Your trainer gives you access to chart departments; scores show here after you submit charts.
         </div>
       )}
 
@@ -304,7 +211,6 @@ export default function CodiviaLiveCharts({ codivia, loading, reload, st, showTo
           </div>
         </div>
       </div>
-      </>)}
     </div>
   );
 }

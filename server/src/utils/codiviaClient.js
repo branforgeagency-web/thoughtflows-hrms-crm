@@ -37,14 +37,15 @@ async function call(method, path, body) {
 export const externalIdOf = (st) => String(st._id);
 
 const linkCache = new Map(); // externalId → time linked (skip re-linking on every click)
-export async function linkStudent(st) {
+export async function linkStudent(st, { loginEmail = '', force = false } = {}) {
   const externalId = externalIdOf(st);
   const at = linkCache.get(externalId);
-  if (at && Date.now() - at < 6 * 3600 * 1000) return { externalId };
+  if (!force && at && Date.now() - at < 6 * 3600 * 1000) return { externalId };
+  const emailOf = (v) => (/^\S+@\S+\.\S+$/.test(String(v || '').trim()) ? String(v).trim() : '');
   const out = await call('POST', '/integration/students/link', {
     externalId,
     name: String(st.name || '').slice(0, 100),
-    email: /^\S+@\S+\.\S+$/.test(String(st.email || '').trim()) ? String(st.email).trim() : '',
+    email: emailOf(loginEmail) || emailOf(st.email), // the email the student signs in to the portal with
     phone: String(st.phone || '').replace(/[^\d+]/g, '').slice(0, 20)
   });
   linkCache.set(externalId, Date.now());
@@ -54,10 +55,17 @@ export async function linkStudent(st) {
 // Codivia website opened inside the Student Portal (iframe). CODIVIA_APP_URL overrides it.
 export const codiviaAppUrl = () => String(process.env.CODIVIA_APP_URL || 'https://rebuild.d1xc3mg7u5szci.amplifyapp.com').replace(/\/+$/, '');
 
-export async function linkStudentFull(st) {
-  linkCache.delete(externalIdOf(st));
-  return linkStudent(st);
+// Portal login = Codivia login. Called after a successful student portal sign-in; never throws.
+export async function syncStudentLogin(st, loginEmail, password) {
+  if (!codiviaConfigured() || !st || !password) return;
+  try {
+    const { externalId } = await linkStudent(st, { loginEmail, force: true });
+    await call('POST', `/integration/students/${encodeURIComponent(externalId)}/sync-password`, { password: String(password) });
+  } catch (e) {
+    console.warn('Codivia login sync failed:', e.message);
+  }
 }
+
 export const setStudentPassword = (externalId, password) => call('PUT', `/integration/students/${encodeURIComponent(externalId)}/password`, { password });
 
 export const createSsoTicket = (externalId) => call('POST', `/integration/students/${encodeURIComponent(externalId)}/sso-ticket`);

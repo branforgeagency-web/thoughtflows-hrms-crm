@@ -3,13 +3,13 @@ import Student from '../models/Student.js';
 import {
   codiviaConfigured, CodiviaError, externalIdOf, linkStudent, createSsoTicket,
   getStudentProgress, getBatchProgress, getAllocations, setAllocations, gateOf,
-  codiviaAppUrl, linkStudentFull, setStudentPassword
+  codiviaAppUrl, setStudentPassword
 } from '../utils/codiviaClient.js';
 
 // ============================================================================
 // CODIVIA — live chart coding practice (separate app, linked server to server)
 //   GET  /codivia/status                         is Codivia connected
-//   GET  /codivia/me/account                     student: Codivia login email + site address (portal iframe)
+//   GET  /codivia/me/account                     student: Codivia login email (same email + password as the portal)
 //   PUT  /codivia/me/password                    student: set own Codivia password
 //   POST /codivia/sso                            student: one-click sign-in link (not used by the portal now)
 //   GET  /codivia/me/progress                    student: own scores + unlock gate
@@ -62,7 +62,7 @@ export function registerCodiviaRoutes(router, { findStudentByAnyId, trainerOwnsS
       if (!st) return res.status(404).json({ error: 'Student not found' });
       const appUrl = codiviaAppUrl();
       if (!codiviaConfigured()) return res.json({ connected: false, appUrl, embedId: externalIdOf(st) });
-      const acc = await linkStudentFull(st);
+      const acc = await linkStudent(st, { loginEmail: req.user.email, force: true });
       res.json({ connected: true, appUrl, embedId: externalIdOf(st), email: acc.email, codiviaId: acc.codiviaId, created: Boolean(acc.created) });
     } catch (e) { fail(res, e); }
   });

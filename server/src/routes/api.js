@@ -61,6 +61,7 @@ import StudentRequest, { TRAINER_REQUEST_TYPES, POINT_REQUEST_TYPES } from '../m
 import { registerStudentExploreRoutes, PORTAL_REWARDS, computeMerit, loadPortalSettings, moduleOff, REQUEST_MODULE, achievementCoupons } from './studentExplore.js';
 import { registerStudentMessageRoutes } from './studentMessages.js';
 import { registerCodiviaRoutes } from './codivia.js';
+import { syncStudentLogin } from '../utils/codiviaClient.js';
 import StudentDirectMessage from '../models/StudentDirectMessage.js';
 import BatchSyllabus from '../models/BatchSyllabus.js';
 import Batch from '../models/Batch.js';
@@ -12087,8 +12088,10 @@ router.post('/auth/login', async (req, res) => {
         let studentId;
         if (mapping.department === 'student') {
           // Returning students have several admissions on one email — use the latest
-          const st = await Student.findOne(contactFilter(Student, { email: dbUser.email || normalizedEmail })).sort({ createdAt: -1 }).select('studentId');
+          const st = await Student.findOne(contactFilter(Student, { email: dbUser.email || normalizedEmail })).sort({ createdAt: -1 }).select('studentId name email phone');
           studentId = st?.studentId;
+          // Same email + password on Codivia (live chart coding); runs in the background
+          if (st) syncStudentLogin(st, dbUser.email || normalizedEmail, password);
         }
 
         let trainerRole = dbUser.trainerRole;
