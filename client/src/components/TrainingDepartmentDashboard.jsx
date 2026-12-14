@@ -125,6 +125,40 @@ import MeetingsPanel from './MeetingsPanel';
 import ClassJoinRequestsPanel from './ClassJoinRequestsPanel';
 import MockInterviewDesk from './MockInterviewDesk';
 import ClassRecordingsPanel from './ClassRecordingsPanel';
+import StudentSyllabusMap from './trainer360/StudentSyllabusMap';
+import TfConnect from './trainer360/TfConnect';
+import RevisionRecoveryDesk from './trainer360/RevisionRecoveryDesk';
+import TrainerEodPanel from './trainer360/TrainerEodPanel';
+import MyLearning from './trainer360/MyLearning';
+import MaterialApprovalQueue from './trainer360/MaterialApprovalQueue';
+import TrainerRequestsDesk from './trainer360/TrainerRequestsDesk';
+import TrainerTeamDesk from './trainer360/TrainerTeamDesk';
+import IncentivePayouts from './trainer360/IncentivePayouts';
+import AnnouncementsBoard from './trainer360/AnnouncementsBoard';
+import QuestionSubmissions from './trainer360/QuestionSubmissions';
+import SubjectPods from './trainer360/SubjectPods';
+import ExpertNetwork from './trainer360/ExpertNetwork';
+import PolicyConfig from './trainer360/PolicyConfig';
+import TrainerDocuments from './trainer360/TrainerDocuments';
+import { getTrainer360Policy } from '../services/api';
+import { setWeakPass } from '../utils/weakStudents';
+
+// Trainer 360 sections (see components/trainer360)
+const T360_NAV = [
+  { id: 'syllabus_map', label: 'Student Syllabus Map', title: 'Student Syllabus Map', sub: 'Each student × each module · covered, missed, other trainer, revision' },
+  { id: 'tf_connect', label: 'TF Connect', title: 'TF Connect · Batch & Study Groups', sub: 'Group chat · questions · verified answers · escalation' },
+  { id: 'revision', label: 'Revision & Recovery', title: 'Revision, Recovery & Interview Excellence', sub: 'Weak students · missed-topic classes · recovery plans' },
+  { id: 'trainer_eod', label: 'Daily EOD', title: 'Daily EOD', sub: 'Counted automatically from your work today · you write only Other work' },
+  { id: 'my_learning', label: 'My Learning', title: 'My Learning', sub: 'Induction · internal assessments · certifications · development plan' },
+  { id: 'ppt_approval', label: 'Submit PPT for Approval', title: 'PPT & Material Approval', sub: 'Submit your PPTs · Head / Manager approve before students see them' },
+  { id: 'question_submit', label: 'Propose Questions', title: 'Propose Questions for the Question Bank', sub: 'Head / Manager approve them into the Question Bank' },
+  { id: 'announcements', label: 'Announcements & Guidelines', title: 'Announcements & Guideline Updates', sub: 'Management announcements · academic updates · coding-guideline changes' },
+  { id: 'trainer_requests', label: 'My Requests', title: 'My Requests', sub: 'Shift change · attendance correction · academic escalation' },
+  { id: 'trainer_team', label: 'Trainer Team', title: 'Trainer Team per Student', sub: 'Primary · secondary · tertiary · responsible trainer' },
+  { id: 'my_pod', label: 'My Subject Pod', title: 'My Subject Pod', sub: 'Your pod, pod lead and pod numbers' },
+  { id: 'experts', label: 'Expert Network', title: 'Freelancer & Expert Network', sub: 'Subject experts available for sessions' },
+  { id: 'my_documents', label: 'My Documents', title: 'My Documents', sub: 'Certificates · education · ID proof · resume' }
+];
 import { countStudentsByMode, isClassroomStudent } from '../constants/studentMode';
 const MyProfileModal = React.lazy(() => import('./staffdesk/MyProfileModal'));
 
@@ -253,6 +287,8 @@ export default function TrainingDepartmentDashboard({
     } catch (_) {}
   }, [activeNav]);
   const [navOpen, setNavOpen] = useState(false); // mobile sidebar
+  // Weak-student pass mark from Trainer 360 → Policy configuration
+  useEffect(() => { getTrainer360Policy().then((p) => setWeakPass(p?.academic?.weakPassMark)).catch(() => {}); }, []);
   const [onlineTestFor, setOnlineTestFor] = useState(null); // test opened in the online-test builder
   useEffect(() => { setNavOpen(false); }, [activeNav]);
   // Restored after a page refresh so the trainer is put straight back into the demo (a refresh always drops the Zoom connection)
@@ -1833,6 +1869,29 @@ export default function TrainingDepartmentDashboard({
               </div>
             </div>
 
+            {/* TRAINER 360 SECTION */}
+            <div>
+              <div className="px-3 pb-1 text-[10px] font-bold tracking-wider uppercase text-[#476b74]">
+                TRAINER 360
+              </div>
+              <div className="space-y-1">
+                {T360_NAV.map((n) => (
+                  <button
+                    key={n.id}
+                    onClick={() => setActiveNav(n.id)}
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
+                      activeNav === n.id
+                        ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
+                        : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
+                    }`}
+                  >
+                    <BookOpen className="w-4 h-4 shrink-0" />
+                    <span>{n.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {/* GROWTH SECTION */}
             <div>
               <div className="px-3 pb-1 text-[10px] font-bold tracking-wider uppercase text-[#476b74]">
@@ -2091,6 +2150,7 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'profile' && 'My Profile'}
               {activeNav === 'skills' && 'Skill & Course Mapping'}
               {activeNav === 'shift' && "Today's Load & Shift Availability"}
+              {T360_NAV.find((n) => n.id === activeNav)?.title}
             </h1>
             <p className="text-xs text-slate-500 font-medium">
               {activeNav === 'home' && 'Your day at a glance'}
@@ -2117,7 +2177,8 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'profile' && `${trainerName} · ${trainerId} · ${trainerRole} · ${trainerBranch}`}
               {activeNav === 'skills' && 'L1 Assistant · L2 Regular · L3 Senior · L4 Lead. You can be allocated to a subject only at L2 or above.'}
               {activeNav === 'shift' && `${trainerShift} · Max load protection`}
-              {activeNav !== 'home' && activeNav !== 'attendance' && activeNav !== 'allocation' && activeNav !== 'session_room' && activeNav !== 'batch_desk' && activeNav !== 'demos' && activeNav !== 'doubts' && activeNav !== 'scorecard' && activeNav !== 'incentives' && activeNav !== 'batches' && activeNav !== 'students' && activeNav !== 'weak_students' && activeNav !== 'assessments' && activeNav !== 'library' && activeNav !== 'placement' && activeNav !== 'profile' && activeNav !== 'skills' && activeNav !== 'shift' && `Thoughtflows Medical Coding Academy · ${trainerBranch}`}
+              {activeNav !== 'home' && activeNav !== 'attendance' && activeNav !== 'allocation' && activeNav !== 'session_room' && activeNav !== 'batch_desk' && activeNav !== 'demos' && activeNav !== 'doubts' && activeNav !== 'scorecard' && activeNav !== 'incentives' && activeNav !== 'batches' && activeNav !== 'students' && activeNav !== 'weak_students' && activeNav !== 'assessments' && activeNav !== 'library' && activeNav !== 'placement' && activeNav !== 'profile' && activeNav !== 'skills' && activeNav !== 'shift' && !T360_NAV.some((n) => n.id === activeNav) && `Thoughtflows Medical Coding Academy · ${trainerBranch}`}
+              {T360_NAV.find((n) => n.id === activeNav)?.sub}
             </p>
           </div>
 
@@ -2435,6 +2496,19 @@ export default function TrainingDepartmentDashboard({
               disconnected and failing to rejoin on the way back. Only
               visually hidden (off-screen), not unmounted, on other tabs. */}
           {activeNav === 'class_recordings' && <ClassRecordingsPanel leaderView={false} />}
+          {activeNav === 'syllabus_map' && <StudentSyllabusMap isLeader={false} />}
+          {activeNav === 'tf_connect' && <TfConnect myStudents={myStudents} />}
+          {activeNav === 'revision' && <RevisionRecoveryDesk myStudents={myStudents} />}
+          {activeNav === 'trainer_eod' && <TrainerEodPanel />}
+          {activeNav === 'my_learning' && <MyLearning />}
+          {activeNav === 'ppt_approval' && <MaterialApprovalQueue currentUser={{ name: trainerName, branch: trainerBranch }} />}
+          {activeNav === 'question_submit' && <QuestionSubmissions />}
+          {activeNav === 'announcements' && <AnnouncementsBoard />}
+          {activeNav === 'trainer_requests' && <TrainerRequestsDesk />}
+          {activeNav === 'trainer_team' && <TrainerTeamDesk />}
+          {activeNav === 'my_pod' && <SubjectPods />}
+          {activeNav === 'experts' && <ExpertNetwork />}
+          {activeNav === 'my_documents' && <TrainerDocuments />}
           {activeNav === 'my_calendar' && (
             trainerId ? (
               <SchedulingCalendar
@@ -4092,7 +4166,7 @@ export default function TrainingDepartmentDashboard({
                   </button>
                 ))}
               </div>
-              {scorecardTab === 'ranking' ? <TrainerPerformanceRanking /> : <TrainerHoursScorecard />}
+              {scorecardTab === 'ranking' ? <TrainerPerformanceRanking /> : (<><TrainerHoursScorecard /><IncentivePayouts /></>)}
             </div>
           )}
 

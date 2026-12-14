@@ -252,6 +252,14 @@ const studentSchema = new mongoose.Schema({
   // ---- HR → Training handover & trainer allocation ----
   trainerId: { type: String, default: '' },
   trainerName: { type: String, default: '' },
+  // Trainer 360 trainer team: secondary / tertiary trainers support the primary;
+  // the responsible trainer is accountable for the student's outcome (defaults to primary)
+  secondaryTrainerId: { type: String, default: '' },
+  secondaryTrainerName: { type: String, default: '' },
+  tertiaryTrainerId: { type: String, default: '' },
+  tertiaryTrainerName: { type: String, default: '' },
+  responsibleTrainerId: { type: String, default: '' },
+  responsibleTrainerName: { type: String, default: '' },
   batchId: { type: String, default: '' },
   batchName: { type: String, default: '' },
   trainerNote: { type: String, default: '' },

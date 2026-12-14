@@ -87,6 +87,15 @@ export async function endLivekitRoom(room) {
   try { await roomService('DeleteRoom', { room }); } catch (e) { console.warn('LiveKit DeleteRoom:', e.message); }
 }
 
+// Who is in the room right now: [{ identity, name }]
+export async function listLivekitParticipants(room) {
+  if (!room) return [];
+  try {
+    const r = await roomService('ListParticipants', { room });
+    return (r?.data?.participants || []).map((p) => ({ identity: p.identity, name: p.name || p.identity }));
+  } catch (_) { return []; }
+}
+
 // Trainer removes a participant from the room
 export async function removeLivekitParticipant(room, identity) {
   return roomService('RemoveParticipant', { room, identity });

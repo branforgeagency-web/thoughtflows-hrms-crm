@@ -94,6 +94,9 @@ export default function TrainerBatchDesk({ batches = [] }) {
   };
 
   useEffect(() => { load(); }, [load]);
+  // Must stay above the early return below (hooks run in the same order every render)
+  const [remarkEdit, setRemarkEdit] = useState(null); // { sessionId, value }
+  const [savingRemark, setSavingRemark] = useState(false);
 
   if (!batch) {
     return <div className={`${card} text-center text-xs text-slate-500 py-10`}>No batch has been allocated to you yet. Head of Trainer allocates students to you from the Allocation Desk.</div>;
@@ -158,8 +161,6 @@ export default function TrainerBatchDesk({ batches = [] }) {
   };
 
   // Post-class remarks editor (one session open at a time)
-  const [remarkEdit, setRemarkEdit] = useState(null); // { sessionId, value }
-  const [savingRemark, setSavingRemark] = useState(false);
   const saveRemarks = async () => {
     if (!remarkEdit || !hasRemarks(remarkEdit.value)) return;
     setSavingRemark(true);

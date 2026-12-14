@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Video, Plus, Zap, Copy, Users, Clock, X, RefreshCw, Search, Link2, CalendarDays, StickyNote } from 'lucide-react';
+import { Video, Plus, Zap, Copy, Users, Clock, X, RefreshCw, Search, Link2, CalendarDays, StickyNote, Crown, LogOut } from 'lucide-react';
 import LiveClassroom from './LiveClassroom';
-import { getMyMeetings, createMeeting, updateMeeting, startMeeting, joinMeeting, endMeeting, onDataUpdate } from '../services/api';
+import { getMyMeetings, createMeeting, updateMeeting, startMeeting, joinMeeting, endMeeting, onDataUpdate, getTrainerCredentials, getMeeting, getMeetingPeople, setMeetingHost } from '../services/api';
 
 // Meetings — a trainer's own meeting room in the ThoughtFlows Live Classroom:
 //   • Personal meeting (anyone with the link, e.g. a parent / candidate / vendor)
@@ -25,13 +25,43 @@ const localInputValue = (d) => {
   return x.toISOString().slice(0, 16);
 };
 
-export default function MeetingsPanel({ roster = [], myKey = '' }) {
+export default function MeetingsPanel({ roster: trainerRoster = [], myKey = '' }) {
+  // Invite list = trainers + Head of Training / Trainer Managers / Team Leads
+  const [leaders, setLeaders] = useState([]);
+  useEffect(() => {
+    getTrainerCredentials().then((d) => {
+      const tag = (list, role) => (list || []).map((u) => ({ id: u.id || u.leaderId, name: u.name || u.userName, branch: u.branch || '', role: u.role || role }));
+      setLeaders([...tag(d?.head, 'Head of Training'), ...tag(d?.managers, 'Trainer Manager'), ...tag(d?.teamLeads, 'Team Lead')]);
+    }).catch(() => {});
+  }, []);
+  const roster = useMemo(() => [...leaders, ...(trainerRoster || [])], [leaders, trainerRoster]);
   const [meetings, setMeetings] = useState([]);
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState('');
   const [formOpen, setFormOpen] = useState(false);
   const [inMeeting, setInMeeting] = useState(null); // meeting object while in the call
   const [notesFor, setNotesFor] = useState(null);
+  const [hostPanel, setHostPanel] = useState(null); // null | 'manage' | 'leave'
+  const meetingId = inMeeting?._id;
+  // While in the call, keep host status fresh (someone may make you host / co-host, or end it)
+  useEffect(() => {
+    if (!meetingId) return undefined;
+    let stop = false;
+    const tick = async () => {
+      try {
+        const m = await getMeeting(meetingId);
+        if (stop) return;
+        if (m.status === 'ended' || m.status === 'cancelled') { setInMeeting(null); setHostPanel(null); load(); return; }
+        setInMeeting((cur) => {
+          if (!cur || cur._id !== m._id) return cur;
+          if (!cur.isHost && m.isHost) { setToast('👑 You are now a host of this meeting'); setTimeout(() => setToast(''), 6000); }
+          return { ...cur, ...m };
+        });
+      } catch (_) { /* keep going */ }
+    };
+    const t = setInterval(tick, 8000);
+    return () => { stop = true; clearInterval(t); };
+  }, [meetingId]); // eslint-disable-line react-hooks/exhaustive-deps
   const flash = (m, ms = 4000) => { setToast(m); setTimeout(() => setToast(''), ms); };
 
   const load = useCallback(async () => {
@@ -112,9 +142,12 @@ export default function MeetingsPanel({ roster = [], myKey = '' }) {
               <button onClick={() => copyLink(inMeeting)} className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold flex items-center gap-1.5"><Copy className="w-3.5 h-3.5" /><span className="hidden sm:inline">Copy link</span></button>
             )}
             {inMeeting.isHost && (
+              <button onClick={() => setHostPanel('manage')} className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-white text-xs font-bold flex items-center gap-1.5"><Crown className="w-3.5 h-3.5" /><span className="hidden sm:inline">Hosts</span></button>
+            )}
+            {inMeeting.isHost && (
               <button onClick={() => end(inMeeting)} className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold">End for all</button>
             )}
-            <button onClick={() => { setInMeeting(null); load(); }} className="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold flex items-center gap-1"><X className="w-3.5 h-3.5" />Leave</button>
+            <button onClick={() => { if (inMeeting.isHost) setHostPanel('leave'); else { setInMeeting(null); load(); } }} className="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold flex items-center gap-1"><X className="w-3.5 h-3.5" />Leave</button>
           </div>
         </div>
         {toast && <div className="px-4 py-2 bg-slate-900 text-white text-xs font-semibold">{toast}</div>}
@@ -128,6 +161,16 @@ export default function MeetingsPanel({ roster = [], myKey = '' }) {
             onLeft={() => { setInMeeting(null); load(); }}
           />
         </div>
+        {hostPanel && (
+          <HostControls
+            meeting={inMeeting}
+            mode={hostPanel}
+            onClose={() => setHostPanel(null)}
+            onUpdated={(m) => setInMeeting((cur) => ({ ...cur, ...m }))}
+            onLeave={() => { setHostPanel(null); setInMeeting(null); load(); }}
+            onEndAll={() => { setHostPanel(null); end(inMeeting); }}
+          />
+        )}
       </div>
     );
   }
@@ -230,6 +273,87 @@ export default function MeetingsPanel({ roster = [], myKey = '' }) {
         />
       )}
       {notesFor && <NotesModal meeting={notesFor} onClose={() => setNotesFor(null)} onSaved={() => { setNotesFor(null); load(); flash('✓ Notes saved'); }} />}
+    </div>
+  );
+}
+
+// Zoom-style host controls
+//   manage → make someone host (hand over) or co-host, remove co-hosts
+//   leave  → "Assign a new host and leave" · "Leave (meeting keeps running)" · "End for all"
+function HostControls({ meeting, mode, onClose, onUpdated, onLeave, onEndAll }) {
+  const [people, setPeople] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState('');
+  const [pick, setPick] = useState('');
+  const loadPeople = useCallback(() => { getMeetingPeople(meeting._id).then(setPeople).catch((e) => { setPeople([]); setError(errOf(e, 'Could not load people')); }); }, [meeting._id]);
+  useEffect(() => { loadPeople(); const t = setInterval(loadPeople, 10000); return () => clearInterval(t); }, [loadPeople]);
+  const act = async (p, action, leave = false) => {
+    setBusy(`${p.key}${action}`); setError('');
+    try {
+      const m = await setMeetingHost(meeting._id, { key: p.key, name: p.name, action, leave });
+      if (leave) { onLeave(); return; }
+      onUpdated(m); loadPeople();
+    } catch (e) { setError(errOf(e, 'Could not change host')); }
+    setBusy('');
+  };
+  const inCall = (people || []).filter((p) => p.inCall);
+  const otherHosts = (meeting.coHosts || []).length + (meeting.isOwner ? 0 : 1);
+  const btn = 'px-2.5 py-1 rounded-lg text-[11px] font-bold disabled:opacity-50';
+
+  return (
+    <div className="fixed inset-0 z-[100] bg-black/60 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="bg-white rounded-2xl w-full max-w-md p-5 max-h-[85vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-start justify-between gap-3 mb-3">
+          <div>
+            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">{mode === 'leave' ? <><LogOut className="w-4 h-4 text-slate-600" />Leave meeting</> : <><Crown className="w-4 h-4 text-amber-500" />Hosts</>}</h3>
+            <p className="text-xs text-slate-500">Host: <b>{meeting.isOwner ? 'You' : meeting.hostName}</b>{(meeting.coHosts || []).length > 0 && <> · Co-hosts: {meeting.coHosts.map((c) => c.name).join(', ')}</>}</p>
+          </div>
+          <button type="button" onClick={onClose} className="p-1 rounded-lg text-slate-400 hover:bg-slate-100"><X className="w-5 h-5" /></button>
+        </div>
+        {error && <div className="mb-3 p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">{error}</div>}
+
+        {mode === 'leave' ? (
+          <div className="space-y-3">
+            <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3">
+              <div className="text-xs font-bold text-slate-800 mb-2">Assign a new host and leave</div>
+              {people === null ? <div className="text-xs text-slate-500">Loading…</div> : inCall.length ? (
+                <div className="flex gap-2">
+                  <select value={pick} onChange={(e) => setPick(e.target.value)} className={inputCls}>
+                    <option value="">Choose who will be host</option>
+                    {inCall.map((p) => <option key={p.key} value={p.key}>{p.name}{p.isCoHost ? ' (co-host)' : ''}</option>)}
+                  </select>
+                  <button type="button" disabled={!pick || Boolean(busy)} onClick={() => act(inCall.find((p) => p.key === pick), 'make_host', true)} className={`${btn} bg-amber-500 hover:bg-amber-400 text-white whitespace-nowrap px-3`}>Assign & leave</button>
+                </div>
+              ) : <div className="text-xs text-slate-500">No other colleague is in the call right now (guests can't be host).</div>}
+            </div>
+            <button type="button" onClick={onLeave} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 text-left">
+              Leave — keep the meeting running<div className="text-[10.5px] font-medium text-slate-500">{otherHosts > 0 ? 'Other hosts stay in charge.' : 'Others can carry on; you can rejoin and end it later from Meetings.'}</div>
+            </button>
+            <button type="button" onClick={onEndAll} className="w-full px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold">End meeting for all</button>
+          </div>
+        ) : (
+          <div className="space-y-1">
+            {people === null && <div className="text-xs text-slate-500">Loading…</div>}
+            {people && !people.length && <div className="text-xs text-slate-500">No colleagues in the call yet. Guests who joined with the link can't be made host.</div>}
+            {(people || []).map((p) => (
+              <div key={p.key} className="flex flex-wrap items-center justify-between gap-2 py-2 border-b border-slate-100 last:border-0">
+                <div className="text-xs">
+                  <span className="font-bold text-slate-800">{p.name}</span>
+                  <span className={`ml-2 text-[10px] font-bold ${p.inCall ? 'text-emerald-600' : 'text-slate-400'}`}>{p.inCall ? '● in call' : 'invited'}</span>
+                  {p.isOwner && <span className="ml-1 text-[10px] font-bold text-amber-600">Host</span>}
+                  {p.isCoHost && <span className="ml-1 text-[10px] font-bold text-amber-600">Co-host</span>}
+                </div>
+                <div className="flex gap-1.5">
+                  {!p.isOwner && <button type="button" disabled={Boolean(busy)} onClick={() => { if (window.confirm(`Make ${p.name} the host? You will stay as co-host.`)) act(p, 'make_host'); }} className={`${btn} bg-amber-500 hover:bg-amber-400 text-white`}>Make host</button>}
+                  {!p.isOwner && !p.isCoHost && <button type="button" disabled={Boolean(busy)} onClick={() => act(p, 'add_cohost')} className={`${btn} border border-amber-300 text-amber-700 hover:bg-amber-50`}>Make co-host</button>}
+                  {p.isCoHost && <button type="button" disabled={Boolean(busy)} onClick={() => act(p, 'remove_cohost')} className={`${btn} border border-slate-200 text-slate-600 hover:bg-slate-50`}>Remove co-host</button>}
+                </div>
+              </div>
+            ))}
+            <p className="text-[10.5px] text-slate-400 pt-2">Hosts and co-hosts can start the meeting, end it for everyone and make others host.</p>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

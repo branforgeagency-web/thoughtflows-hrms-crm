@@ -39,6 +39,9 @@ import { CalendarClock as ScheduleIcon } from 'lucide-react';
 import StudentSchedule from './scheduling/StudentSchedule';
 import CourseCalendar from './CourseCalendar';
 import StudentMockInterviews from './StudentMockInterviews';
+import TfConnect from './trainer360/TfConnect';
+import { MyRevision } from './trainer360/RevisionRecoveryDesk';
+import { MyTopicMap } from './trainer360/StudentSyllabusMap';
 import StudentOnlineTest from './StudentOnlineTest';
 import StudentDocuments from './StudentDocuments';
 import StudentTestSeries from './StudentTestSeries';
@@ -678,6 +681,8 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
       { id: 'classes', label: 'Classes', icon: Calendar },
       { id: 'lms', label: 'Materials & Tests', icon: BookOpen },
       { id: 'test-series', label: 'Test Series', icon: Award },
+      { id: 'connect', label: 'TF Connect', icon: Users },
+      { id: 'revision', label: 'My Topics & Revision', icon: TrendingUp },
       { id: 'trainers', label: 'My Trainer', icon: Users }
     ] },
     { category: 'CAREER', items: [
@@ -3456,6 +3461,19 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
           {activeNav === 'progress' && renderProgress()}
           {activeNav === 'schedule' && <StudentSchedule onJoinBatchClass={handleOpenLiveClass} />}
           {activeNav === 'mock-interviews' && <StudentMockInterviews showToast={showToast} />}
+          {activeNav === 'connect' && (
+            <div className="space-y-5">
+              <PageHeader title="TF Connect" sub="Your batch group and study groups — ask doubts, see answers your trainer verified" />
+              <TfConnect asStudent />
+            </div>
+          )}
+          {activeNav === 'revision' && (
+            <div className="space-y-5">
+              <PageHeader title="My Topics & Revision" sub="Which topics you covered or missed, your revision classes and recovery plan" />
+              <MyTopicMap />
+              <MyRevision />
+            </div>
+          )}
           {activeNav === 'course-calendar' && <CourseCalendar student={st} onJoinOwnClass={handleOpenLiveClass} showToast={showToast} />}
           {activeNav === 'classes' && renderClasses()}
           {activeNav === 'lms' && renderLms()}

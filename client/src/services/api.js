@@ -1287,6 +1287,10 @@ export const createMeeting = async (data) => { const r = await api.post('/meetin
 export const updateMeeting = async (id, data) => { const r = await api.put(`/meetings/${encodeURIComponent(id)}`, data); notifyDataUpdate('meetings'); return r.data; };
 export const startMeeting = async (id) => { const r = await api.post(`/meetings/${encodeURIComponent(id)}/start`); notifyDataUpdate('meetings'); return r.data; };
 export const joinMeeting = async (id) => (await api.get(`/meetings/${encodeURIComponent(id)}/join`, { skipCache: true })).data;
+export const getMeeting = async (id) => (await api.get(`/meetings/${encodeURIComponent(id)}`, { skipCache: true })).data;
+export const getMeetingPeople = async (id) => (await api.get(`/meetings/${encodeURIComponent(id)}/people`, { skipCache: true })).data;
+// action: 'make_host' | 'add_cohost' | 'remove_cohost'; leave=true with make_host = hand over and leave
+export const setMeetingHost = async (id, data) => { const r = await api.post(`/meetings/${encodeURIComponent(id)}/hosts`, data); notifyDataUpdate('meetings'); return r.data; };
 export const endMeeting = async (id) => { const r = await api.post(`/meetings/${encodeURIComponent(id)}/end`); notifyDataUpdate('meetings'); return r.data; };
 export const getPublicMeeting = async (code) => (await api.get(`/public/meeting/${encodeURIComponent(code)}`, { skipCache: true })).data;
 export const joinPublicMeeting = async (code, data) => (await api.post(`/public/meeting/${encodeURIComponent(code)}/join`, data)).data;
@@ -2862,3 +2866,100 @@ export const createWiseAppCatalogItem = async (data) => (await api.post('/wiseap
 export const updateWiseAppCatalogItem = async (id, data) => (await api.put(`/wiseapp/catalog/${id}`, data)).data;
 export const deleteWiseAppCatalogItem = async (id) => (await api.delete(`/wiseapp/catalog/${id}`)).data;
 export const getWiseAppCenters = async () => (await api.get('/wiseapp/centers')).data;
+
+// ---------------------------------------------------------------------------
+// Trainer 360 — Student Syllabus Map, TF Connect, Revision & Recovery,
+// Trainer EOD, My Learning, PPT approval queue
+// ---------------------------------------------------------------------------
+const t360 = async (method, url, data, entity) => {
+  const r = method === 'get'
+    ? await api.get(url, { params: data, skipCache: true })
+    : method === 'delete' ? await api.delete(url) : await api[method](url, data);
+  if (entity) notifyDataUpdate(entity);
+  return r.data;
+};
+const enc = encodeURIComponent;
+// Syllabus map
+export const getSyllabusMapBatches = (params = {}) => t360('get', '/trainer360/syllabus-map/batches', params);
+export const getSyllabusMap = (params = {}) => t360('get', '/trainer360/syllabus-map', params);
+export const markSyllabusMap = (data) => t360('post', '/trainer360/syllabus-map/mark', data, 'syllabus_map');
+export const getMySyllabusMap = () => t360('get', '/student-portal/syllabus-map');
+// TF Connect
+export const getConnectGroups = (asStudent = false) => t360('get', asStudent ? '/student-portal/connect/groups' : '/trainer360/connect/groups');
+export const getConnectMessages = (group, asStudent = false) => t360('get', asStudent ? '/student-portal/connect/messages' : '/trainer360/connect/messages', { group });
+export const postConnectMessage = (data, asStudent = false) => t360('post', asStudent ? '/student-portal/connect/messages' : '/trainer360/connect/messages', data);
+export const escalateConnectMessage = (id, note = '', asStudent = false) => t360('put', `${asStudent ? '/student-portal' : '/trainer360'}/connect/messages/${enc(id)}/escalate`, { note });
+export const verifyConnectMessage = (id, verified = true) => t360('put', `/trainer360/connect/messages/${enc(id)}/verify`, { verified });
+export const deleteConnectMessage = (id) => t360('delete', `/trainer360/connect/messages/${enc(id)}`);
+export const createConnectGroup = (data) => t360('post', '/trainer360/connect/groups', data, 'connect');
+export const updateConnectGroup = (id, data) => t360('put', `/trainer360/connect/groups/${enc(id)}`, data, 'connect');
+export const getConnectEscalations = () => t360('get', '/trainer360/connect/escalations');
+// Revision & Recovery
+export const getRevisionSessions = (params = {}) => t360('get', '/trainer360/revision', params);
+export const createRevisionSession = (data) => t360('post', '/trainer360/revision', data, 'revision');
+export const updateRevisionSession = (id, data) => t360('put', `/trainer360/revision/${enc(id)}`, data, 'revision');
+export const getRevisionSuggestions = (params = {}) => t360('get', '/trainer360/revision/suggestions', params);
+export const getRecoveryPlans = (params = {}) => t360('get', '/trainer360/recovery', params);
+export const createRecoveryPlan = (data) => t360('post', '/trainer360/recovery', data, 'revision');
+export const updateRecoveryPlan = (id, data) => t360('put', `/trainer360/recovery/${enc(id)}`, data, 'revision');
+export const getMyRevision = () => t360('get', '/student-portal/revision');
+// Trainer EOD
+export const getTrainerEod = (params = {}) => t360('get', '/trainer360/eod', params);
+export const saveTrainerEod = (data) => t360('put', '/trainer360/eod', data, 'trainer_eod');
+export const getTrainerEodHistory = (params = {}) => t360('get', '/trainer360/eod/history', params);
+export const getTrainerEodTeam = (params = {}) => t360('get', '/trainer360/eod/team', params);
+// My Learning
+export const getTrainerLearning = (params = {}) => t360('get', '/trainer360/learning', params);
+export const trainerLearningCall = (method, path, data = {}, trainerId = '') =>
+  t360(method, `/trainer360/learning${path}${trainerId && method === 'delete' ? `?trainerId=${enc(trainerId)}` : ''}`, trainerId ? { ...data, trainerId } : data, 'learning');
+export const getTrainerLearningTeam = () => t360('get', '/trainer360/learning/team');
+// PPT approval queue
+export const getMaterialApprovals = () => t360('get', '/training/materials-approval');
+export const decideMaterialApproval = (id, decision, note = '') => t360('put', `/training/materials/${enc(id)}/approval`, { decision, note }, 'materials');
+export const withdrawMaterialSubmission = (id) => t360('delete', `/training/materials/${enc(id)}/submission`, null, 'materials');
+
+// ---------------------------------------------------------------------------
+// Trainer 360 (part 2) — requests desk, trainer team, incentive payouts,
+// announcements, question approval, subject pods, expert network, policy, documents
+// ---------------------------------------------------------------------------
+const t360b = async (method, url, data, entity) => {
+  const r = method === 'get' ? await api.get(url, { params: data, skipCache: true })
+    : method === 'delete' ? await api.delete(url) : await api[method](url, data);
+  if (entity) notifyDataUpdate(entity);
+  return r.data;
+};
+const e360 = encodeURIComponent;
+export const getTrainerRequests = (params = {}) => t360b('get', '/trainer360/requests', params);
+export const createTrainerRequest = (data) => t360b('post', '/trainer360/requests', data, 'trainer_requests');
+export const decideTrainerRequest = (id, decision, note = '') => t360b('put', `/trainer360/requests/${e360(id)}`, { decision, note }, 'trainer_requests');
+export const getTrainerTeam = (params = {}) => t360b('get', '/trainer360/trainer-team', params);
+export const setTrainerTeam = (data) => t360b('put', '/trainer360/trainer-team', data, 'students');
+export const getIncentivePayouts = (params = {}) => t360b('get', '/trainer360/incentives', params);
+export const generateIncentivePayouts = (data) => t360b('post', '/trainer360/incentives/generate', data, 'incentives');
+export const updateIncentivePayout = (id, data) => t360b('put', `/trainer360/incentives/${e360(id)}`, data, 'incentives');
+export const getStaffAnnouncements = (params = {}) => t360b('get', '/trainer360/announcements', params);
+export const createStaffAnnouncement = (data) => t360b('post', '/trainer360/announcements', data, 'announcements');
+export const readStaffAnnouncement = (id) => t360b('put', `/trainer360/announcements/${e360(id)}/read`, {});
+export const pinStaffAnnouncement = (id, pinned) => t360b('put', `/trainer360/announcements/${e360(id)}`, { pinned }, 'announcements');
+export const deleteStaffAnnouncement = (id) => t360b('delete', `/trainer360/announcements/${e360(id)}`, null, 'announcements');
+export const getQuestionSubmissions = (params = {}) => t360b('get', '/trainer360/question-submissions', params);
+export const submitQuestion = (data) => t360b('post', '/trainer360/question-submissions', data, 'question_submissions');
+export const decideQuestionSubmission = (id, data) => t360b('put', `/trainer360/question-submissions/${e360(id)}`, data, 'question_submissions');
+export const getSubjectPods = () => t360b('get', '/trainer360/pods');
+export const saveSubjectPod = (id, data) => (id ? t360b('put', `/trainer360/pods/${e360(id)}`, data, 'pods') : t360b('post', '/trainer360/pods', data, 'pods'));
+export const getExperts = (params = {}) => t360b('get', '/trainer360/experts', params);
+export const createExpert = (data) => t360b('post', '/trainer360/experts', data, 'experts');
+export const updateExpert = (id, data) => t360b('put', `/trainer360/experts/${e360(id)}`, data, 'experts');
+export const getTrainer360Policy = () => t360b('get', '/trainer360/policy');
+export const saveAcademicPolicy = (data) => t360b('put', '/trainer360/policy/academic', data, 'policy');
+export const getTrainerDocuments = (params = {}) => t360b('get', '/trainer360/documents', params);
+export const reviewTrainerDocument = (id, status, remark = '') => t360b('put', `/trainer360/documents/${e360(id)}/review`, { status, remark }, 'trainer_documents');
+export const deleteTrainerDocument = (id) => t360b('delete', `/trainer360/documents/${e360(id)}`, null, 'trainer_documents');
+export const trainerDocumentFileUrl = (id) => withAuthToken(`${API_BASE}/trainer360/documents/${e360(id)}/file`);
+// Browser → S3 directly (presigned PUT), then the record is saved
+export const uploadTrainerDocument = async (file, { docType, title }) => {
+  const { uploadUrl, storageKey } = await t360b('post', '/trainer360/documents/upload-url', { docType, mimeType: file.type, fileSize: file.size, fileName: file.name });
+  const put = await fetch(uploadUrl, { method: 'PUT', body: file, headers: { 'Content-Type': file.type } });
+  if (!put.ok) throw new Error(`Upload failed (${put.status})`);
+  return t360b('post', '/trainer360/documents', { docType, title, storageKey, fileName: file.name, mimeType: file.type, fileSize: file.size }, 'trainer_documents');
+};

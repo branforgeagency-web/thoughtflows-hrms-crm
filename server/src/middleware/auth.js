@@ -65,7 +65,7 @@ export function signDeviceToken(user) {
 const DEVICE_ROUTES = [['POST', /^\/recordings\/phone-sync(\/upload-url)?$/], ['PATCH', /^\/recordings\/[^/]+\/contact$/], ['GET', /^\/auth\/device-check$/]];
 const MATERIAL_HTML5_ROUTE = /^\/training\/materials\/([^/]+)\/html5\/([^/]+)\/.+$/;
 
-const FILE_ROUTES = [/^\/recordings\/[^/]+\/audio$/, /^\/training\/materials\/[^/]+\/file$/, /^\/student-portal\/submissions\/[^/]+\/file$/, /^\/student-portal\/[^/]+\/documents\/[^/]+\/file$/];
+const FILE_ROUTES = [/^\/trainer360\/documents\/[^/]+\/file$/, /^\/recordings\/[^/]+\/audio$/, /^\/training\/materials\/[^/]+\/file$/, /^\/student-portal\/submissions\/[^/]+\/file$/, /^\/student-portal\/[^/]+\/documents\/[^/]+\/file$/];
 
 // ---------------------------------------------------------------------------
 // Passwords
@@ -198,6 +198,9 @@ const STAFF_RULES = [
   ['POST', /^\/scheduling\/availability$/, ['training', 'hr']],
   ['*', /^\/trainer\/one-on-one(\/|$)/, ['training']],
   ['POST', /^\/trainer\/live-class\/remind$/, ['training']],
+  // Trainer 360 (Syllabus Map, TF Connect, Revision & Recovery, EOD, My Learning) — own-data checks are in the routes
+  ['*', /^\/trainer360(\/|$)/, ['training']],
+  ['*', /^\/training\/materials\/[^/]+\/(approval|submission)$/, ['training']],
   // Placement & marketing
   ['*', /^\/cccp\//, ['cccp']],
   ['*', /^\/marketing\/(campaigns|creatives|content)/, ['marketing']],
@@ -301,6 +304,11 @@ const STUDENT_RULES = [
   ['DELETE', /^\/student-portal\/class-requests\/[^/]+$/],
   // Cross-trainer mock interviews (routes pin them to the signed-in student)
   ['GET', /^\/student-portal\/mock-interviews$/],
+  // Trainer 360: TF Connect groups, Revision & Recovery, own Syllabus Map (routes pin them to the signed-in student)
+  ['GET', /^\/student-portal\/connect\/(groups|messages)$/],
+  ['POST', /^\/student-portal\/connect\/messages$/],
+  ['PUT', /^\/student-portal\/connect\/messages\/[^/]+\/escalate$/],
+  ['GET', /^\/student-portal\/(revision|syllabus-map)$/],
   ['POST', /^\/student-portal\/mock-interviews\/[^/]+\/join$/],
   ['POST', /^\/student-portal\/live-class\/join$/, (req, u) => { req.body = { ...(req.body || {}), studentId: u.studentId || req.body?.studentId, email: u.email || req.body?.email }; }],
   ['GET', /^\/wiseapp\/(questions|videos|packages|resources|feedback)$/],

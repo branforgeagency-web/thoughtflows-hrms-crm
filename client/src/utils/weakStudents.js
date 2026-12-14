@@ -8,7 +8,9 @@
 // A student with no assessment and no mock score yet is NOT flagged (no data).
 // Attendance, fees or hold status do not decide this list.
 
-export const WEAK_PASS = 60;
+// Set by Trainer 360 → Policy configuration (weak-student pass mark); 60 until loaded
+export let WEAK_PASS = 60;
+export const setWeakPass = (v) => { const n = Number(v); if (Number.isFinite(n) && n >= 30 && n <= 95) WEAK_PASS = n; };
 export const WEAK_CRITICAL = 40;
 
 const num = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Math.round(Number(v)));

@@ -44,6 +44,13 @@ const trainingMaterialSchema = new mongoose.Schema(
     html5Entry: { type: String, default: '' },  // start page inside that folder (e.g. index.html)
     html5Error: { type: String, default: '' },
     html5UpdatedAt: { type: Date },
+    // Approval queue: trainer uploads wait for the Head of Trainer / Trainer Manager.
+    // Legacy rows have no value and count as approved.
+    approvalStatus: { type: String, enum: ['approved', 'pending', 'rejected'], default: 'approved' },
+    approvalRequested: { type: Boolean, default: false },
+    approvalNote: { type: String, default: '' },
+    approvalDecidedBy: { type: String, default: '' },
+    approvalDecidedAt: { type: Date, default: null },
     allocatedTrainers: {
       type: [{ trainerId: String, name: String, email: String, by: String, at: Date }],
       default: []

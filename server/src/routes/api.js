@@ -80,8 +80,11 @@ import { DEFAULT_WORK_SLOTS } from '../constants/trainerHierarchy.js';
 import wiseappRouter from './wiseapp.js';
 import { registerSchedulingRoutes, matchDemoTrainers } from './scheduling.js';
 import { registerStaffDeskRoutes } from './staffdesk.js';
+import { registerTrainer360Routes } from './trainer360.js';
+import { registerTrainer360bRoutes } from './trainer360b.js';
 import { registerDailyTargetRoutes } from './dailyTargets.js';
 import { isS3Configured, copyRemoteRecordingToS3, putRecordingBuffer, streamS3Object, signedUrlForStoredFile, streamS3File, getObjectBuffer, deleteObjectIn, s3Bucket, presignPutUrl, headObject, checkObject, streamRecording, checkRecordingObject } from '../utils/s3Storage.js';
+import { listLivekitParticipants } from '../utils/livekit.js';
 import { livekitConfigured, livekitUrl, livekitToken, classRoomName, endLivekitRoom, LIVEKIT_NOT_CONFIGURED, classRecordingEnabled, startRoomRecording, stopRoomRecording } from '../utils/livekit.js';
 import { randomInt as cryptoRandomInt } from 'crypto';
 import { NEW_YEAR_2027_OFFER, isOfferActive } from '../constants/feeOffers.js';
@@ -16905,6 +16908,9 @@ router.get('/training/materials', async (req, res) => {
     const { batch } = req.query;
     const query = batch ? { 'assignments.batch': batch } : {};
     let list = await TrainingMaterial.find(query).sort({ createdAt: -1 }).lean();
+    // Awaiting approval / rejected: only the uploader sees them here (leaders use the approval queue)
+    const meIds = new Set([req.user?.trainerId, req.user?.sub, req.user?.id].map((v) => String(v || '')).filter(Boolean));
+    list = list.filter((m) => !['pending', 'rejected'].includes(m.approvalStatus) || (req.user?.department !== 'student' && meIds.has(String(m.uploaderId || ''))));
     if (req.user?.department !== 'student' && !(await canSeeAllTrainingMaterials(req))) {
       list = list.filter((m) => isMaterialAllocatedToUser(m, req.user));
     }
@@ -16937,9 +16943,16 @@ async function canvaEmbedUrl(raw) {
 
 router.post('/training/materials', async (req, res) => {
   try {
-    if (!canManageTrainingMaterials(req)) {
-      return res.status(403).json({ error: 'Only Head of Department and Manager can upload PPT or teaching materials.' });
+    // Head / Manager uploads go straight to the library; any other trainer's upload
+    // waits in the approval queue (Head of Trainer / Trainer Manager approve it).
+    const needsApproval = !canManageTrainingMaterials(req);
+    if (needsApproval && req.user?.department !== 'training') {
+      return res.status(403).json({ error: 'Only trainers can upload PPT or teaching materials.' });
     }
+    const selfId = String(req.user?.trainerId || req.user?.sub || req.user?.id || '');
+    const approvalFields = needsApproval
+      ? { approvalStatus: 'pending', approvalRequested: true, allocatedTrainers: [{ trainerId: selfId, name: req.user?.name || '', email: req.user?.email || '', by: 'self (awaiting approval)', at: new Date() }] }
+      : { approvalStatus: 'approved' };
     const { title, description, category, folder, fileName, mimeType, uploadedBy, uploaderId, branch, storageKey, storageUrl } = req.body || {};
     // Canva presentation: saved as a link (animations play inside Canva), no file upload
     if (req.body?.linkUrl) {
@@ -16968,8 +16981,10 @@ router.post('/training/materials', async (req, res) => {
         linkUrl: canva.url,
         uploadedBy: uploadedBy || req.user?.name || '',
         uploaderId: String(req.user?.trainerId || req.user?.sub || req.user?.id || uploaderId || ''),
-        branch: branch || req.user?.branch || ''
+        branch: branch || req.user?.branch || '',
+        ...approvalFields
       });
+      if (needsApproval) notifyTrainingLeaders({ type: 'material_approval', title: `Material to approve: ${linkDoc.title}`, message: `${linkDoc.uploadedBy} submitted a Canva presentation. Open LMS → Approval queue.` }).catch(() => {});
       return res.status(201).json(linkDoc.toObject());
     }
     // S3 is the only store. A request carrying inline file bytes comes from a
@@ -17022,8 +17037,10 @@ router.post('/training/materials', async (req, res) => {
       storageProvider: 'amplify',
       uploadedBy: uploadedBy || req.user?.name || '',
       uploaderId: String(req.user?.trainerId || req.user?.sub || req.user?.id || uploaderId || ''),
-      branch: branch || req.user?.branch || ''
+      branch: branch || req.user?.branch || '',
+      ...approvalFields
     });
+    if (needsApproval) notifyTrainingLeaders({ type: 'material_approval', title: `Material to approve: ${doc.title}`, message: `${doc.uploadedBy} submitted ${doc.fileName}. Open LMS → Approval queue.` }).catch(() => {});
     // Animated HTML5 copy of a PowerPoint, made in the background
     if (await queueHtml5Conversion(doc).catch(() => false)) doc.html5Status = 'pending';
     const obj = doc.toObject();
@@ -17040,6 +17057,7 @@ async function materialViewDenied(req, doc) {
     const st = await findStudentByAnyId(req.user.studentId || '');
     const batch = studentBatchOf(st);
     if (!batch || !(doc.assignments || []).some((a) => a.batch === batch)) return 'This material is not assigned to your batch';
+    if (['pending', 'rejected'].includes(doc.approvalStatus)) return 'This material is waiting for approval';
     return '';
   }
   if (!(await canSeeAllTrainingMaterials(req)) && !isMaterialAllocatedToUser(doc, req.user)) {
@@ -17295,6 +17313,7 @@ router.post('/training/materials/:id/assign', async (req, res) => {
     if (!batches.length) return res.status(400).json({ error: 'Select at least one batch' });
     const doc = await TrainingMaterial.findById(req.params.id);
     if (!doc) return res.status(404).json({ error: 'Material not found' });
+    if (['pending', 'rejected'].includes(doc.approvalStatus)) return res.status(409).json({ error: 'This material is waiting for approval. It can be assigned to batches once the Head / Manager approves it.' });
     batches.forEach((batch) => {
       doc.assignments = doc.assignments.filter((a) => a.batch !== batch);
       doc.assignments.push({ batch, module, note, by, at: new Date() });
@@ -19357,7 +19376,7 @@ router.get('/student-portal/me', async (req, res) => {
       TrainerAssessment.find({ $or: [...(batch ? [{ batch }] : []), { [`scores.${key}`]: { $exists: true } }] })
         .select('name type topic date course timeLimit totalMarks passMark trainerName status rationale mode durationMin createdAt scores questions._id')
         .sort({ createdAt: -1 }),
-      batch ? TrainingMaterial.find({ 'assignments.batch': batch }).sort({ createdAt: -1 }) : [],
+      batch ? TrainingMaterial.find({ 'assignments.batch': batch, approvalStatus: { $nin: ['pending', 'rejected'] } }).sort({ createdAt: -1 }) : [],
       TrainerDoubt.find({ studentId: st.studentId }).sort({ createdAt: -1 }),
       StudentSubmission.find({ studentId: st.studentId }).sort({ createdAt: -1 }),
       StudentRequest.find({ studentId: st.studentId }).sort({ createdAt: -1 }),
@@ -23628,6 +23647,26 @@ registerSchedulingRoutes(router, {
   findPortalStudent, studentBatchOf
 });
 
+// Trainer 360: Student Syllabus Map, TF Connect, Revision & Recovery, Trainer EOD, My Learning, PPT approval queue
+async function notifyTrainingLeaders(payload) {
+  const names = new Set();
+  try { (await User.find({ role: TRAINING_HEAD_ROLE_RX }).select('name').lean()).forEach((h) => h.name && names.add(h.name.trim())); } catch (_) { /* best effort */ }
+  HEAD_OF_TRAINERS_MASTER.forEach((h) => h.name && names.add(h.name.trim()));
+  for (const recipientName of names) await pushNotification({ audience: 'trainer', recipientName, ...payload });
+}
+registerTrainer360Routes(router, {
+  isTrainerLeader, canManageTrainingMaterials, pushNotification, notifyStudent,
+  findStudentByAnyId, findPortalStudent, studentBatchOf, batchMatchKey, courseKeyForSyllabus,
+  notifyTrainingLeaders, createEscalation: (data) => Escalation.create(data)
+});
+// Trainer 360 part 2: requests desk, trainer team, incentive payouts, announcements,
+// question approval, subject pods, expert network, policy configuration, trainer documents
+registerTrainer360bRoutes(router, {
+  isTrainerLeader, pushNotification, notifyTrainingLeaders, canManageTrainerHours, isTrainerManagerUser,
+  canManageTestSeries, cleanBankQuestion, bankChanged, studentBatchOf, batchMatchKey, perfIsCertified,
+  isS3Configured, presignPutUrl, signedUrlForStoredFile
+});
+
 // Attendance & Leave desk for every employee
 // One HR's performance over the last few FULL months (IJP / promotion eligibility).
 // Targets are the ones their heads set in My Targets (Team Lead / Branch Head /
@@ -23780,9 +23819,16 @@ registerDailyTargetRoutes(router, {
 // colleagues join from their dashboard, outsiders from /join/meet/<code>.
 // =====================================================================
 const MEETING_MAX_LIVE_MS = 12 * 3600 * 1000;
-const meetingKeyOf = (req) => String((isTrainerReq(req) && myTrainerId(req)) || req.user?.trainerId || req.user?._id || req.user?.id || '').trim();
+// Login tokens carry the account id as `sub` — Head / Manager / TL accounts often have no
+// trainerId, so without `sub` their key was empty and they could not create meetings.
+const meetingKeyOf = (req) => String((isTrainerReq(req) && myTrainerId(req)) || req.user?.trainerId || req.user?._id || req.user?.id || req.user?.sub || '').trim();
 const meetingNameOf = (req) => String(req.user?.name || req.user?.userName || 'Staff').trim();
 const meetingIsLive = (m) => m?.status === 'live' && m.startedAt && (Date.now() - new Date(m.startedAt).getTime()) < MEETING_MAX_LIVE_MS;
+// Host or co-host (Zoom-style) — both can start, end for all and make others host
+const isMeetingHost = (req, m) => {
+  const key = meetingKeyOf(req);
+  return Boolean(key) && (m?.hostKey === key || (m?.coHosts || []).some((c) => c.key === key));
+};
 const isMeetingInvitee = (req, m) => {
   const key = meetingKeyOf(req);
   const name = meetingNameOf(req).toLowerCase();
@@ -23816,7 +23862,9 @@ const meetingView = (m, req, base = '') => {
     endedAt: m.endedAt,
     participants: (m.participants || []).map((p) => ({ name: p.name, guest: p.guest, joinedAt: p.joinedAt })),
     notes: m.notes || '',
-    isHost: req ? m.hostKey === meetingKeyOf(req) : false,
+    isHost: req ? isMeetingHost(req, m) : false,
+    isOwner: req ? m.hostKey === meetingKeyOf(req) : false,
+    coHosts: (m.coHosts || []).map((c) => ({ key: c.key, name: c.name })),
     joinLink: base ? `${base}/join/meet/${m.joinCode}` : '',
     createdAt: m.createdAt
   };
@@ -23852,7 +23900,7 @@ router.get('/meetings', async (req, res) => {
     const since = new Date(Date.now() - 30 * 864e5);
     const list = await StaffMeeting.find({
       $and: [
-        { $or: [{ hostKey: key }, { 'invitees.key': key }, ...(name ? [{ 'invitees.name': new RegExp(`^\\s*${escapeRegex(name)}\\s*$`, 'i') }] : [])] },
+        { $or: [{ hostKey: key }, { 'coHosts.key': key }, { 'invitees.key': key }, ...(name ? [{ 'invitees.name': new RegExp(`^\\s*${escapeRegex(name)}\\s*$`, 'i') }] : [])] },
         { $or: [{ scheduledAt: { $gte: since } }, { scheduledAt: null, createdAt: { $gte: since } }, { status: 'live' }] }
       ]
     }).sort({ scheduledAt: -1, createdAt: -1 }).limit(150);
@@ -23903,7 +23951,7 @@ router.put('/meetings/:id', async (req, res) => {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid meeting' });
     const m = await StaffMeeting.findById(req.params.id);
     if (!m) return res.status(404).json({ error: 'Meeting not found' });
-    if (m.hostKey !== meetingKeyOf(req)) return res.status(403).json({ error: 'Only the host can change this meeting' });
+    if (!isMeetingHost(req, m)) return res.status(403).json({ error: 'Only the host can change this meeting' });
     const b = req.body || {};
     if (typeof b.notes === 'string') m.notes = b.notes.trim().slice(0, 5000);
     if (b.cancel) {
@@ -23938,7 +23986,7 @@ router.post('/meetings/:id/start', async (req, res) => {
     if (!livekitConfigured()) return res.status(503).json({ error: LIVEKIT_NOT_CONFIGURED });
     const m = await StaffMeeting.findById(req.params.id);
     if (!m) return res.status(404).json({ error: 'Meeting not found' });
-    if (m.hostKey !== meetingKeyOf(req)) return res.status(403).json({ error: 'Only the host can start this meeting' });
+    if (!isMeetingHost(req, m)) return res.status(403).json({ error: 'Only the host can start this meeting' });
     if (m.status === 'cancelled') return res.status(400).json({ error: 'This meeting was cancelled' });
     if (!meetingIsLive(m)) {
       m.status = 'live';
@@ -23961,7 +24009,7 @@ router.get('/meetings/:id/join', async (req, res) => {
     if (!livekitConfigured()) return res.status(503).json({ error: LIVEKIT_NOT_CONFIGURED });
     const m = await StaffMeeting.findById(req.params.id);
     if (!m) return res.status(404).json({ error: 'Meeting not found' });
-    const host = m.hostKey === meetingKeyOf(req);
+    const host = isMeetingHost(req, m);
     if (!host && !isMeetingInvitee(req, m) && !m.allowGuests) return res.status(403).json({ error: 'You are not invited to this meeting' });
     if (!meetingIsLive(m)) return res.status(409).json({ error: host ? 'Start the meeting first' : 'The host has not started this meeting yet', waiting: true });
     const key = meetingKeyOf(req);
@@ -23979,10 +24027,95 @@ router.post('/meetings/:id/end', async (req, res) => {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid meeting' });
     const m = await StaffMeeting.findById(req.params.id);
     if (!m) return res.status(404).json({ error: 'Meeting not found' });
-    if (m.hostKey !== meetingKeyOf(req)) return res.status(403).json({ error: 'Only the host can end this meeting' });
+    if (!isMeetingHost(req, m)) return res.status(403).json({ error: 'Only the host can end this meeting' });
     if (m.roomName) await endLivekitRoom(m.roomName);
     m.status = 'ended';
     m.endedAt = new Date();
+    await m.save();
+    res.json(meetingView(m, req, publicAppBase(req)));
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+// One meeting (the in-call screen polls it so a person made host sees host controls)
+router.get('/meetings/:id', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid meeting' });
+    const m = await StaffMeeting.findById(req.params.id);
+    if (!m) return res.status(404).json({ error: 'Meeting not found' });
+    if (!isMeetingHost(req, m) && !isMeetingInvitee(req, m) && !m.allowGuests) return res.status(403).json({ error: 'You are not invited to this meeting' });
+    res.json(meetingView(m, req, publicAppBase(req)));
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Staff in the call right now (to choose a new host). Guests can't be host — they have no login.
+router.get('/meetings/:id/people', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid meeting' });
+    const m = await StaffMeeting.findById(req.params.id).lean();
+    if (!m) return res.status(404).json({ error: 'Meeting not found' });
+    if (!isMeetingHost(req, m)) return res.status(403).json({ error: 'Only the host can manage hosts' });
+    const me = meetingKeyOf(req);
+    const inRoom = meetingIsLive(m) ? await listLivekitParticipants(m.roomName) : [];
+    const people = new Map();
+    for (const p of inRoom) {
+      if (!String(p.identity).startsWith('staff-')) continue;
+      const key = String(p.identity).slice(6);
+      people.set(key, { key, name: p.name, inCall: true });
+    }
+    // Fallback / extra: invited colleagues (can be made host before they join)
+    for (const i of m.invitees || []) if (i.key && !people.has(i.key)) people.set(i.key, { key: i.key, name: i.name, inCall: false });
+    const co = new Set((m.coHosts || []).map((c) => c.key));
+    res.json([...people.values()].filter((p) => p.key !== me).map((p) => ({ ...p, isOwner: p.key === m.hostKey, isCoHost: co.has(p.key) }))
+      .sort((a, b) => Number(b.inCall) - Number(a.inCall) || a.name.localeCompare(b.name)));
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Zoom-style host controls
+//   action 'make_host'   → hand the meeting over: they become the host; you stay as co-host
+//                          (unless leave=true, then you become a normal participant)
+//   action 'add_cohost'  → they get host powers alongside you
+//   action 'remove_cohost'
+router.post('/meetings/:id/hosts', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid meeting' });
+    const m = await StaffMeeting.findById(req.params.id);
+    if (!m) return res.status(404).json({ error: 'Meeting not found' });
+    if (!isMeetingHost(req, m)) return res.status(403).json({ error: 'Only the host can do this' });
+    const { action, leave } = req.body || {};
+    const key = String(req.body?.key || '').trim().slice(0, 80);
+    const name = String(req.body?.name || '').trim().slice(0, 120) || key;
+    if (!key) return res.status(400).json({ error: 'Pick a person' });
+    const me = meetingKeyOf(req);
+    const by = meetingNameOf(req);
+    if (key === me) return res.status(400).json({ error: 'You are already a host' });
+    const dropCo = (k) => { m.coHosts = (m.coHosts || []).filter((c) => c.key !== k); };
+    if (action === 'make_host') {
+      const oldKey = m.hostKey, oldName = m.hostName;
+      dropCo(key);
+      m.hostKey = key;
+      m.hostName = name;
+      // The previous host stays as co-host unless they are leaving
+      if (!leave && oldKey !== key) m.coHosts.push({ key: oldKey, name: oldName, by, at: new Date() });
+      if (leave) dropCo(me);
+      m.hostLog.push({ by, text: `${name} made host${leave ? ` · ${by} left` : ''}` });
+      await pushNotification({ audience: 'trainer', recipientId: key, recipientName: name, type: 'meeting', title: `You are now the host: ${m.title}`, message: `${by} made you the host of "${m.title}". You can end the meeting for everyone or make someone else host.`, createdBy: by });
+    } else if (action === 'add_cohost') {
+      if (key === m.hostKey) return res.status(400).json({ error: `${name} is already the host` });
+      if (!(m.coHosts || []).some((c) => c.key === key)) m.coHosts.push({ key, name, by, at: new Date() });
+      m.hostLog.push({ by, text: `${name} made co-host` });
+      await pushNotification({ audience: 'trainer', recipientId: key, recipientName: name, type: 'meeting', title: `You are co-host: ${m.title}`, message: `${by} made you a co-host of "${m.title}".`, createdBy: by });
+    } else if (action === 'remove_cohost') {
+      dropCo(key);
+      m.hostLog.push({ by, text: `${name} removed as co-host` });
+    } else {
+      return res.status(400).json({ error: 'Unknown action' });
+    }
     await m.save();
     res.json(meetingView(m, req, publicAppBase(req)));
   } catch (e) {

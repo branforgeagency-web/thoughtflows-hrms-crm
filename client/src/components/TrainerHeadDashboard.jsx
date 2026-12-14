@@ -118,6 +118,24 @@ import '../styles/trainerTheme.css';
 import { CreateBatchModal, AutoGroupBatchModal, BatchDetailModal } from './BatchManagementModals';
 import { getCurrentWeekScheduleDays, getWeekRangeString, localDateKey } from '../utils/dateUtils';
 import ClassRecordingsPanel from './ClassRecordingsPanel';
+import StudentSyllabusMap from './trainer360/StudentSyllabusMap';
+import TfConnect from './trainer360/TfConnect';
+import RevisionRecoveryDesk from './trainer360/RevisionRecoveryDesk';
+import TrainerEodPanel from './trainer360/TrainerEodPanel';
+import MyLearning from './trainer360/MyLearning';
+import MaterialApprovalQueue from './trainer360/MaterialApprovalQueue';
+import { getMaterialApprovals } from '../services/api';
+import TrainerRequestsDesk from './trainer360/TrainerRequestsDesk';
+import TrainerTeamDesk from './trainer360/TrainerTeamDesk';
+import IncentivePayouts from './trainer360/IncentivePayouts';
+import AnnouncementsBoard from './trainer360/AnnouncementsBoard';
+import QuestionSubmissions from './trainer360/QuestionSubmissions';
+import SubjectPods from './trainer360/SubjectPods';
+import ExpertNetwork from './trainer360/ExpertNetwork';
+import PolicyConfig from './trainer360/PolicyConfig';
+import TrainerDocuments from './trainer360/TrainerDocuments';
+import { getTrainer360Policy } from '../services/api';
+import { setWeakPass } from '../utils/weakStudents';
 import { countStudentsByMode, isClassroomStudent } from '../constants/studentMode';
 const MyProfileModal = React.lazy(() => import('./staffdesk/MyProfileModal'));
 
@@ -154,6 +172,17 @@ export default function TrainerHeadDashboard({
   const canMapTrainers = isHeadRole || roleType === 'manager';
   const [syllabusSubTab, setSyllabusSubTab] = useState(() => canManageSyllabus ? 'master' : 'progress');
   const [navOpen, setNavOpen] = useState(false);
+  // Weak-student pass mark from Trainer 360 → Policy configuration
+  useEffect(() => { getTrainer360Policy().then((p) => setWeakPass(p?.academic?.weakPassMark)).catch(() => {}); }, []);
+  // Trainer 360: PPTs waiting for approval (Head / Manager)
+  const [pendingPptCount, setPendingPptCount] = useState(0);
+  useEffect(() => {
+    if (!canManageSyllabus) return undefined;
+    const load = () => getMaterialApprovals().then((d) => setPendingPptCount((d?.items || []).filter((m) => m.approvalStatus === 'pending').length)).catch(() => {});
+    load();
+    const t = setInterval(load, 120000);
+    return () => clearInterval(t);
+  }, [canManageSyllabus, activeTab]);
 
   // Active Leader Selection
   const [activeLeaderId, setActiveLeaderId] = useState(() => {
@@ -1882,6 +1911,21 @@ export default function TrainerHeadDashboard({
       case 'syllabus': return 'Syllabus Completion Report';
       case 'meetings': return 'Meetings';
       case 'mock_interviews': return 'Cross-Trainer Mock Interviews';
+      case 'syllabus_map': return 'Student Syllabus Map';
+      case 'tf_connect': return 'TF Connect · Batch & Study Groups';
+      case 'revision': return 'Revision, Recovery & Interview Excellence';
+      case 'trainer_eod': return 'Trainer Daily EOD';
+      case 'my_learning': return 'Learning & Development';
+      case 'ppt_approval': return 'PPT & Material Approval Queue';
+      case 'question_approval': return 'Question Approval Queue';
+      case 'trainer_requests': return 'Trainer Requests';
+      case 'announcements': return 'Announcements & Guideline Updates';
+      case 'trainer_team': return 'Trainer Team per Student';
+      case 'incentives': return 'Incentive Approval & Payouts';
+      case 'pods': return 'Subject Pods';
+      case 'experts': return 'Freelancer & Expert Network';
+      case 'trainer_docs': return 'Trainer Documents';
+      case 'policy': return 'Policy Configuration';
       case 'performance_ranking': return 'Trainer Scorecard & Performance Ranking';
       case 'mapping': return 'Trainer and Batch Mapping';
       case 'trainer_attendance': return 'Trainer Attendance & Shift Details';
@@ -2048,6 +2092,23 @@ export default function TrainerHeadDashboard({
               { id: 'class_recordings', label: 'Class Recordings', icon: MenuBatchIcon, hint: 'Full recording of every live class' },
               { id: 'test_series', label: 'Test Series', icon: MenuSeriesIcon, hidden: roleType === 'tl', hint: 'Course-wide mock & practice tests' },
               { id: 'question_bank', label: 'Question Bank', icon: MenuSeriesIcon, hint: 'All test-series questions · upload & edit' }
+            ] },
+            { id: 'trainer360', title: 'Trainer 360', items: [
+              { id: 'syllabus_map', label: 'Student Syllabus Map', icon: MenuSyllabusIcon, hint: 'Each student × each module · missed / other trainer / revision' },
+              { id: 'tf_connect', label: 'TF Connect', icon: MenuDoubtIcon, hint: 'Batch & study groups · verified answers · escalations' },
+              { id: 'revision', label: 'Revision & Recovery', icon: MenuWeakIcon, hint: 'Recovery plans · missed-topic classes · Interview Excellence' },
+              { id: 'trainer_eod', label: 'Trainer EOD', icon: MenuUtilIcon, hint: 'Auto EOD of every trainer' },
+              { id: 'my_learning', label: 'Learning & Development', icon: MenuHoursIcon, hint: 'Induction · internal assessments · certifications' },
+              { id: 'ppt_approval', label: 'PPT Approvals', icon: MenuLmsIcon, alert: pendingPptCount, hint: canManageSyllabus ? 'Trainer PPTs waiting for approval' : 'Submit PPTs for approval' },
+              { id: 'question_approval', label: 'Question Approvals', icon: MenuSeriesIcon, hint: 'Questions trainers proposed for the Question Bank' },
+              { id: 'trainer_requests', label: 'Trainer Requests', icon: MenuLeaveIcon, hint: 'Shift change · attendance correction · academic escalation' },
+              { id: 'announcements', label: 'Announcements', icon: MenuDemoIcon, hint: 'Management · academic · guideline updates' },
+              { id: 'trainer_team', label: 'Trainer Team', icon: MenuMappingIcon, hint: 'Primary / secondary / tertiary / responsible trainer per student' },
+              { id: 'incentives', label: 'Incentive Payouts', icon: MenuHoursIcon, hint: 'Approve & pay extra-hour incentives' },
+              { id: 'pods', label: 'Subject Pods', icon: MenuManagersIcon, hint: 'Trainers grouped by subject · pod performance' },
+              { id: 'experts', label: 'Expert Network', icon: Users, hint: 'Freelancers & industry experts' },
+              { id: 'trainer_docs', label: 'Trainer Documents', icon: MenuAttendanceIcon, hint: 'Verify certificates & ID proofs' },
+              { id: 'policy', label: 'Policy Configuration', icon: MenuUtilIcon, hidden: !isHeadRole, hint: 'Hours target · scorecard weights · pass marks' }
             ] }
           ]}
         />
@@ -5632,6 +5693,21 @@ export default function TrainerHeadDashboard({
           {activeTab === 'test_series' && <TestSeriesManager />}
           {activeTab === 'question_bank' && <TestQuestionBank />}
           {activeTab === 'class_recordings' && <ClassRecordingsPanel leaderView />}
+          {activeTab === 'syllabus_map' && <StudentSyllabusMap isLeader />}
+          {activeTab === 'tf_connect' && <TfConnect isLeader myStudents={scopedStudents} />}
+          {activeTab === 'revision' && <RevisionRecoveryDesk isLeader myStudents={scopedStudents} />}
+          {activeTab === 'trainer_eod' && <TrainerEodPanel isLeader />}
+          {activeTab === 'my_learning' && <MyLearning isLeader />}
+          {activeTab === 'question_approval' && <QuestionSubmissions />}
+          {activeTab === 'trainer_requests' && <TrainerRequestsDesk isLeader />}
+          {activeTab === 'announcements' && <AnnouncementsBoard isLeader />}
+          {activeTab === 'trainer_team' && <TrainerTeamDesk isLeader />}
+          {activeTab === 'incentives' && <IncentivePayouts isLeader />}
+          {activeTab === 'pods' && <SubjectPods isLeader />}
+          {activeTab === 'experts' && <ExpertNetwork />}
+          {activeTab === 'trainer_docs' && <TrainerDocuments isLeader />}
+          {activeTab === 'policy' && <PolicyConfig />}
+          {activeTab === 'ppt_approval' && <MaterialApprovalQueue currentUser={{ name: currentLeader?.name, branch: currentUser?.branch || '' }} />}
           {/* ================= SECTION: LMS PPT & MATERIAL LIBRARY ================= */}
           {activeTab === 'lms_library' && (
             <TrainingLibraryMaterials

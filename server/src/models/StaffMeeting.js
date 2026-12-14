@@ -13,6 +13,9 @@ const staffMeetingSchema = new mongoose.Schema(
     hostName: { type: String, default: '' },
     hostDepartment: { type: String, default: '' },
     hostBranch: { type: String, default: '' },
+    // Co-hosts (Zoom-style): same powers as the host — start, end for all, make others host
+    coHosts: { type: [{ key: String, name: String, by: String, at: Date }], default: [] },
+    hostLog: { type: [{ at: { type: Date, default: Date.now }, by: String, text: String }], default: [] },
     scheduledAt: { type: Date, default: null }, // null = instant meeting
     durationMin: { type: Number, default: 60 },
     // Invited colleagues (trainers by trainerId; anyone else by name)
