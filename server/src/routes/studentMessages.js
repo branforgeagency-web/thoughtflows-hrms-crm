@@ -95,9 +95,10 @@ export function registerStudentMessageRoutes(router, deps) {
       const blocked = blockedBy(st);
       res.json(rows.map((r, i) => {
         const p = byId.get(peerIds[i]);
+        const fallbackName = r.last.fromId === sid ? r.last.toName : r.last.fromName;
         return {
           peerId: peerIds[i],
-          name: firstName(p?.name || r.last.fromName || 'Student'),
+          name: firstName(p?.name || fallbackName || 'Student'),
           branch: branchOf(p),
           batch: p?.batchName || '',
           last: view(r.last, sid),
@@ -111,8 +112,12 @@ export function registerStudentMessageRoutes(router, deps) {
   router.get('/student-portal/dm/unread', async (req, res) => {
     try {
       const sid = String(req.user?.studentId || '');
-      if (!isStudent(req) || !sid) return res.json({ unread: 0 });
-      res.json({ unread: await StudentDirectMessage.countDocuments({ toId: sid, readAt: null }) });
+      if (!isStudent(req) || !sid || await moduleOff('messages')) return res.json({ unread: 0 });
+      const st = await Student.findOne({ studentId: sid }).select('portalPrefs').lean();
+      const blocked = [...blockedBy(st)];
+      const q = { toId: sid, readAt: null };
+      if (blocked.length) q.fromId = { $nin: blocked };
+      res.json({ unread: await StudentDirectMessage.countDocuments(q) });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
 
@@ -161,7 +166,7 @@ export function registerStudentMessageRoutes(router, deps) {
       if (!alreadyUnread) {
         await pushNotification({
           audience: 'student', type: 'dm', recipientId: peer.studentId, studentId: peer.studentId,
-          title: `New message from ${firstName(st.name)}`, message: text.slice(0, 120), createdBy: st.name
+          title: `New message from ${firstName(st.name)}`, message: (text || (attachment ? `📎 ${attachment.name}` : '')).slice(0, 120), createdBy: st.name
         });
       }
       res.status(201).json(view(m.toObject(), st.studentId));

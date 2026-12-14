@@ -178,13 +178,15 @@ export function registerStudentExploreRoutes(router, deps) {
         Student.find({ $and: [{ certified: /certified/i }, { certified: { $not: /non[\s-]?certified/i } }] }).select('studentId name location branch course certified examDate updatedAt portalPrefs').sort({ updatedAt: -1 }).limit(300).lean(),
         Student.find({ updatedAt: { $gte: yearAgo }, $or: [{ $and: [{ certified: /certified/i }, { certified: { $not: /non[\s-]?certified/i } }] }, { examStatus: { $nin: ['', 'Not Booked', null] } }] })
           .select('location branch certified examStatus').lean(),
-        Student.find({
-          _id: { $ne: st._id },
-          $or: [
-            ...(st.batchId ? [{ batchId: st.batchId }] : []),
-            ...(myBatch ? [{ batchName: new RegExp(`^${escapeRegex(myBatch)}$`, 'i') }] : [])
-          ]
-        }).select('studentId name location branch course batchName portalPrefs').limit(120).lean(),
+        (st.batchId || myBatch)
+          ? Student.find({
+              _id: { $ne: st._id },
+              $or: [
+                ...(st.batchId ? [{ batchId: st.batchId }] : []),
+                ...(myBatch ? [{ batchName: new RegExp(`^${escapeRegex(myBatch)}$`, 'i') }] : [])
+              ]
+            }).select('studentId name location branch course batchName portalPrefs').limit(120).lean()
+          : Promise.resolve([]),
         Student.find({ $or: [{ statusGroup: 'placed' }, { placementStage: 7 }, { placementStatus: /placed|joined/i }] })
           .select('studentId name location branch course placementCompany placementRole placementStatus placementStage statusGroup createdAt portalPrefs')
           .sort({ updatedAt: -1 }).limit(300).lean(),
@@ -192,12 +194,14 @@ export function registerStudentExploreRoutes(router, deps) {
         CommunityPost.find({ active: true, $or: [{ date: '' }, { date: { $gte: today } }] }).sort({ date: 1 }).limit(100).lean(),
         Branch.find().select('name city state aliases').lean().catch(() => []),
         CommunityPost.find({ kind: 'convocation', date: { $lt: today, $ne: '' } }).sort({ date: -1 }).limit(10).lean(),
-        ExpertProfile.findOne({
-          $or: [
-            ...(st.email ? [{ email: String(st.email).toLowerCase() }] : []),
-            ...(String(st.phone || '').replace(/\D/g, '').length >= 10 ? [{ phone: new RegExp(`${String(st.phone).replace(/\D/g, '').slice(-10)}$`) }] : [])
-          ]
-        }).select('engagements').lean().catch(() => null)
+        (st.email || String(st.phone || '').replace(/\D/g, '').length >= 10)
+          ? ExpertProfile.findOne({
+              $or: [
+                ...(st.email ? [{ email: String(st.email).toLowerCase() }] : []),
+                ...(String(st.phone || '').replace(/\D/g, '').length >= 10 ? [{ phone: new RegExp(`${String(st.phone).replace(/\D/g, '').slice(-10)}$`) }] : [])
+              ]
+            }).select('engagements').lean().catch(() => null)
+          : Promise.resolve(null)
       ]);
       // Branch → state (branch master; also matches its alternate spellings)
       const stateBy = new Map();
@@ -398,6 +402,7 @@ export function registerStudentExploreRoutes(router, deps) {
     try {
       const st = await findStudentByAnyId(req.params.id);
       if (!st) return res.status(404).json({ error: 'Student not found' });
+      if (isStudent(req) && st.studentId !== req.user?.studentId) return res.status(403).json({ error: 'Not allowed' });
       const { privacy, feeReminders, notebook, codivia } = req.body || {};
       const prefs = { ...(st.portalPrefs || {}) };
       if (privacy && typeof privacy === 'object') {
@@ -521,7 +526,9 @@ export function registerStudentExploreRoutes(router, deps) {
       dailyChecks.set(st.studentId, { day, n: count + 1 });
       const q = await BankQuestion.findById(req.body?.id).select('answer rationale subject topic options').lean().catch(() => null);
       if (!q) return res.status(404).json({ error: 'Question not found' });
-      const choice = Number(req.body?.choice);
+      const rawChoice = req.body?.choice;
+      const choice = rawChoice === null || rawChoice === undefined || rawChoice === '' ? NaN : Number(rawChoice);
+      if (!Number.isInteger(choice) || choice < 0) return res.status(400).json({ error: 'Select an option' });
       const correct = choice === q.answer;
       const k = practiceKey(q.subject, q.topic);
       await Student.updateOne({ _id: st._id }, { $inc: { [`practiceStats.${k}.done`]: 1, [`practiceStats.${k}.correct`]: correct ? 1 : 0 } });

@@ -82,7 +82,7 @@ export default function StudentDocuments({ studentId, mode = 'student', canRevie
   const handleFile = async (docType, file) => {
     if (!file) return;
     setError('');
-    const mimeType = file.type || mimeFromName(file.name);
+    const mimeType = (!file.type || file.type === 'application/octet-stream') ? mimeFromName(file.name) : file.type;
     if (!OK_MIME.test(mimeType)) return setError('Upload a PDF or a photo (JPG / PNG).');
     if (file.size > MAX_BYTES) return setError(`This file is ${fmtSize(file.size)}. The limit is 10 MB per document.`);
     if (docType === 'other' && !otherLabel.trim()) return setError('Type a name for the other document first (e.g. "Experience letter").');
@@ -103,7 +103,8 @@ export default function StudentDocuments({ studentId, mode = 'student', canRevie
   };
 
   const handleDelete = async (doc) => {
-    if (!window.confirm(`Remove "${doc.label}" (${doc.fileName})?`)) return;
+    const docTitle = doc.label || doc.docType || doc.fileName || 'Document';
+    if (!window.confirm(`Remove "${docTitle}" (${doc.fileName})?`)) return;
     try {
       apply(await deleteStudentDocument(studentId, doc._id));
       flash('Document removed');
@@ -113,10 +114,11 @@ export default function StudentDocuments({ studentId, mode = 'student', canRevie
   };
 
   const handleReview = async (doc, status, remark = '') => {
+    const docTitle = doc.label || doc.docType || doc.fileName || 'Document';
     try {
       apply(await reviewStudentDocument(studentId, doc._id, { status, remark }));
       setRejecting(null);
-      flash(status === 'Verified' ? `✓ ${doc.label} verified` : `${doc.label} rejected — the student has been told why`);
+      flash(status === 'Verified' ? `✓ ${docTitle} verified` : `${docTitle} rejected — the student has been told why`);
     } catch (e) {
       setError(e?.response?.data?.error || e.message);
     }

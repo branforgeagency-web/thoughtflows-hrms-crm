@@ -44,7 +44,11 @@ export default function StudentSchedule({ onJoinBatchClass }) {
 
   const events = data?.events || [];
   const today = data?.today || todayKey();
-  const nowMin = useMemo(() => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); }, [tick, data]);
+  const nowMin = useMemo(() => {
+    if (typeof data?.nowMin === 'number') return data.nowMin;
+    const d = new Date();
+    return d.getHours() * 60 + d.getMinutes();
+  }, [tick, data]);
   const byDay = useMemo(() => { const m = {}; events.forEach((e) => { (m[e.date] ||= []).push(e); }); return m; }, [events]);
 
   const next = useMemo(() => {

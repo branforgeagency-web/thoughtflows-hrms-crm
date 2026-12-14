@@ -39,8 +39,10 @@ import {
   Send,
   ShieldCheck,
   Play,
-  MapPin
+  MapPin,
+  Video
 } from 'lucide-react';
+import MeetingsPanel from './MeetingsPanel';
 import HrEodReportSection from './HrEodReportSection';
 import { StartWorkConfirmationModal, CloseWorkConfirmationModal } from './WorkSessionModals';
 import HrPipelineView from './HrPipelineView';
@@ -1607,6 +1609,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
       { name: 'Call Recordings', badge: recordingsBadgeCount > 0 ? String(recordingsBadgeCount) : null, icon: PhoneCall, iconBg: 'bg-sky-600', badgeBg: 'bg-sky-500', color: 'sky' },
       { name: 'My Targets', badge: null, icon: Target, iconBg: 'bg-rose-500', color: 'pink' },
       { name: 'My Schedule', badge: null, icon: Calendar, iconBg: 'bg-blue-500', color: 'blue' },
+      { name: 'Meetings', badge: null, icon: Video, iconBg: 'bg-teal-600', color: 'teal' },
       { name: 'EOD Report', badge: closureSubmitted ? 'Done ✓' : 'Due', icon: FileText, iconBg: 'bg-[#0e6977]', badgeBg: closureSubmitted ? 'bg-emerald-500' : 'bg-amber-500', color: 'teal' },
       { name: 'LMS', badge: 'Learn', isPillBadge: true, icon: BookOpen, iconBg: 'bg-yellow-700', color: 'green' },
       { name: 'Fees', badge: pendingFeesStats.count > 0 ? String(pendingFeesStats.count) : null, badgeBg: 'bg-amber-500', icon: IndianRupee, iconBg: 'bg-teal-600', color: 'teal' },
@@ -2565,6 +2568,11 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
           </React.Suspense>
         ) : activeTab === 'Scoreboard' ? (
           <HrScoreboard currentUser={currentUser} />
+        ) : activeTab === 'Meetings' ? (
+          <MeetingsPanel
+            roster={(teamNames || branchOwnerNames || []).map((n) => ({ id: n, name: n, role: 'HR Team' }))}
+            myKey={String(currentUser?._id || currentUser?.id || currentUser?.sub || '')}
+          />
         ) : activeTab === 'Home' ? (
           <>
         

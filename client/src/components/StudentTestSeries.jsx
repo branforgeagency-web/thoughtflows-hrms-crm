@@ -45,7 +45,8 @@ export default function StudentTestSeries({ onOpenTest, refreshKey = 0 }) {
     ? Math.round(scoredTests.reduce((sum, t) => sum + (t.bestScore / t.totalMarks) * 100, 0) / scoredTests.length)
     : 0;
   const totalDone = series.reduce((sum, s) => sum + (s.done || 0), 0);
-  const highScores = scoredTests.filter((t) => (t.bestScore / t.totalMarks) * 100 >= 85).length;
+  const passPctOf = (t) => (t.totalMarks > 0 && typeof t.passMark === 'number' ? Math.round((t.passMark / t.totalMarks) * 100) : 70);
+  const weakCount = scoredTests.filter((t) => (t.bestScore / t.totalMarks) * 100 < passPctOf(t)).length;
 
   return (
     <div className="space-y-4">
@@ -63,13 +64,13 @@ export default function StudentTestSeries({ onOpenTest, refreshKey = 0 }) {
         </div>
         <div className="bg-white border border-slate-200 rounded-2xl p-3.5">
           <div className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1"><Trophy className="w-3.5 h-3.5 text-indigo-600" />Merit Eligible (85%+)</div>
-          <div className="text-xl font-black text-indigo-700 mt-1">{highScores}</div>
+          <div className="text-xl font-black text-indigo-700 mt-1">{scoredTests.filter((t) => (t.bestScore / t.totalMarks) * 100 >= 85).length}</div>
           <div className="text-[10px] text-slate-500">Earns bonus TF Points</div>
         </div>
         <div className="bg-white border border-slate-200 rounded-2xl p-3.5">
           <div className="text-[10px] font-bold uppercase text-slate-400">Weak Topics</div>
-          <div className="text-xl font-black text-amber-600 mt-1">{scoredTests.filter((t) => (t.bestScore / t.totalMarks) * 100 < 70).length}</div>
-          <div className="text-[10px] text-slate-500">Below 70% pass mark</div>
+          <div className="text-xl font-black text-amber-600 mt-1">{weakCount}</div>
+          <div className="text-[10px] text-slate-500">Below pass mark</div>
         </div>
       </div>
       {series.length > 1 && (
@@ -169,15 +170,15 @@ export default function StudentTestSeries({ onOpenTest, refreshKey = 0 }) {
           </div>
           <div className="space-y-2.5">
             {scoredTests
-              .map((t) => ({ name: t.topic || t.name, pct: Math.round((t.bestScore / t.totalMarks) * 100) }))
+              .map((t) => ({ name: t.topic || t.name, pct: Math.round((t.bestScore / t.totalMarks) * 100), passPct: passPctOf(t) }))
               .sort((a, b) => a.pct - b.pct)
               .map((row, idx) => (
                 <div key={idx} className="grid grid-cols-12 items-center gap-3 text-xs">
                   <span className="col-span-5 sm:col-span-4 font-semibold text-slate-700 truncate">{row.name}</span>
                   <div className="col-span-5 sm:col-span-6 h-2.5 rounded-full bg-slate-100 overflow-hidden">
-                    <div className={`h-full rounded-full ${row.pct < 70 ? 'bg-amber-500' : 'bg-[#0d9488]'}`} style={{ width: `${row.pct}%` }} />
+                    <div className={`h-full rounded-full ${row.pct < row.passPct ? 'bg-amber-500' : 'bg-[#0d9488]'}`} style={{ width: `${row.pct}%` }} />
                   </div>
-                  <span className={`col-span-2 text-right font-extrabold ${row.pct < 70 ? 'text-amber-700' : 'text-emerald-700'}`}>{row.pct}%</span>
+                  <span className={`col-span-2 text-right font-extrabold ${row.pct < row.passPct ? 'text-amber-700' : 'text-emerald-700'}`}>{row.pct}%</span>
                 </div>
               ))}
           </div>

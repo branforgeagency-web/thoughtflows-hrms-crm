@@ -19176,11 +19176,12 @@ export function computeStudentWeeklyRating(st, { attendance = [], assessments = 
   const weekLabel = `Week ${weekNumber} (${monday.getDate()} ${monthNames[monday.getMonth()]} - ${sunday.getDate()} ${monthNames[sunday.getMonth()]})`;
 
   // 1. ATTENDANCE PILLAR (0 - 5.0 stars)
-  const mondayStr = monday.toISOString().split('T')[0];
-  const sundayStr = sunday.toISOString().split('T')[0];
+  const fmtLocal = (dt) => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  const mondayStr = fmtLocal(monday);
+  const sundayStr = fmtLocal(sunday);
   const weeklyAttendance = attendance.filter((a) => {
     const dStr = a.date ? String(a.date).slice(0, 10) : '';
-    return dStr >= mondayStr && dStr <= sundayStr;
+    return dStr >= mondayStr && dStr <= sundayStr && a.status !== 'Unmarked';
   });
 
   let attScore = 0;
@@ -19364,7 +19365,11 @@ export function computeStudentWeeklyRating(st, { attendance = [], assessments = 
 // ---- Full portal payload for one student ----
 router.get('/student-portal/me', async (req, res) => {
   try {
-    const st = await findPortalStudent(req.query);
+    const st = await findPortalStudent(
+      req.user?.department === 'student'
+        ? { studentId: req.user?.studentId, email: req.user?.email }
+        : req.query
+    );
     if (!st) return res.status(404).json({ error: 'No admitted student record is linked to this login. Please contact your HR counsellor.' });
 
     const key = studentKeyOf(st);
@@ -19377,7 +19382,8 @@ router.get('/student-portal/me', async (req, res) => {
       ClassAttendance.find({
         $or: [
           { [`records.${key}`]: { $exists: true } },
-          { [`records.${st._id}`]: { $exists: true } }
+          { [`records.${st._id}`]: { $exists: true } },
+          ...(st.studentId && st.studentId !== key ? [{ [`records.${st.studentId}`]: { $exists: true } }] : [])
         ]
       }).sort({ date: -1 }).limit(120),
       // Summary fields only (questions are fetched when a test is opened); questions._id gives the count
@@ -19525,7 +19531,7 @@ router.get('/student-portal/me', async (req, res) => {
       bKey ? BatchSyllabus.findOne({ batchKey: bKey }) : null,
       bKey ? BatchAnnouncement.find({ batchKey: bKey }).sort({ createdAt: -1 }).limit(10) : [],
       batch ? LiveClassSession.find({ batch, isLive: false, recordingUrl: { $nin: ['', null] } }).sort({ startedAt: -1 }).limit(20).select('topic trainerName startedAt recordingUrl') : [],
-      TestAttempt.find({ studentId: st.studentId }).select('assessmentId status score totalMarks submittedAt endsAt')
+      TestAttempt.find({ studentId: st.studentId }).sort({ submittedAt: -1, createdAt: -1 }).select('assessmentId status score totalMarks submittedAt endsAt')
     ]);
     const batchMemberCount = batch
       ? await Student.countDocuments({
@@ -19556,7 +19562,7 @@ router.get('/student-portal/me', async (req, res) => {
     });
     const smp = Array.isArray(st.studentModuleProgress) ? st.studentModuleProgress : [];
     const completedSet = new Set((st.completedModules || []).map((x) => String(x).trim().toLowerCase()));
-    const hasIndividualTracking = smp.length > 0 || completedSet.size > 0 || attendance.length > 0;
+    const hasIndividualTracking = smp.length > 0 || completedSet.size > 0;
     const syllabus = syllabusDoc ? {
       modules: (syllabusDoc.modules || []).map((m) => {
         const norm = String(m.name || '').trim().toLowerCase();
@@ -24065,6 +24071,60 @@ async function recordMeetingJoin(m, { key, name, guest }) {
     await StaffMeeting.updateOne({ _id: m._id }, { $push: { participants: { key, name, guest: Boolean(guest), joinedAt: now, lastJoinAt: now, count: 1 } } });
   }
 }
+
+// All active staff colleagues (Trainers, HR, CCCP, Marketing, Leadership, etc.) for meeting invites
+router.get('/meetings/colleagues', async (req, res) => {
+  try {
+    if (req.user?.department === 'student') return res.status(403).json({ error: 'Only staff can view colleagues' });
+    const [users, trainers] = await Promise.all([
+      User.find({
+        active: { $ne: false },
+        status: { $nin: ['Relieved', 'Inactive', 'Suspended'] },
+        department: { $not: /student|scholar/i },
+        role: { $not: /student|scholar/i }
+      }).select('name branch role department').lean(),
+      Trainer.find({
+        status: { $nin: ['Inactive', 'Relieved'] }
+      }).select('trainerId trainerName branchName role').lean()
+    ]);
+
+    const byKey = new Map();
+    const trainerNames = new Set();
+    for (const t of trainers) {
+      const id = String(t.trainerId || '').trim();
+      const name = String(t.trainerName || '').trim();
+      if (!id || !name) continue;
+      trainerNames.add(name.toLowerCase());
+      byKey.set(id, {
+        id,
+        name,
+        branch: String(t.branchName || '').trim(),
+        role: String(t.role || 'Trainer').trim(),
+        department: 'Training'
+      });
+    }
+    for (const u of users) {
+      const id = String(u._id || '').trim();
+      const name = String(u.name || '').trim();
+      if (!id || !name || byKey.has(id)) continue;
+      const dept = String(u.department || '').trim();
+      const role = String(u.role || '').trim();
+      // Skip duplicate User row if this person is already in the list via Trainer.trainerId
+      if (trainerNames.has(name.toLowerCase()) && /train/i.test(`${dept} ${role}`)) continue;
+      byKey.set(id, {
+        id,
+        name,
+        branch: String(u.branch || '').trim(),
+        role: role || dept || 'Staff',
+        department: dept
+      });
+    }
+    const list = [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name));
+    res.json(list);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
 
 // My meetings: hosting or invited (upcoming, live and the last 30 days)
 router.get('/meetings', async (req, res) => {

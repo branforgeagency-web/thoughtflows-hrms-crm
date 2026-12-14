@@ -157,7 +157,7 @@ const statusTone = (s = '') => {
 // Small presentational pieces
 // ----------------------------------------------------------------------------
 const Card = ({ children, className = '' }) => (
-  <div className={`bg-white border border-slate-200/80 rounded-3xl p-6 sm:p-7 shadow-[0_2px_16px_rgba(0,0,0,0.03)] ${className}`}>{children}</div>
+  <div className={`bg-[#f9fcfc] border border-teal-100/90 rounded-3xl p-6 sm:p-7 shadow-[0_2px_16px_rgba(13,148,136,0.04)] ${className}`}>{children}</div>
 );
 const CardTitle = ({ icon, title, right, sub }) => (
   <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-100 mb-4">
@@ -186,18 +186,18 @@ const Empty = ({ icon = '📭', title, text }) => (
   </div>
 );
 const PageHeader = ({ title, sub, right }) => (
-  <div className="bg-gradient-to-r from-[#1e1b4b] via-[#312e81] to-[#1e1b4b] rounded-3xl p-6 sm:p-7 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-[0_8px_30px_rgba(30,27,75,0.2)]">
+  <div className="bg-gradient-to-r from-teal-50/90 via-white to-indigo-50/60 border border-slate-200/80 rounded-3xl p-6 sm:p-7 text-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-[0_2px_16px_rgba(0,0,0,0.03)]">
     <div>
-      <h2 className="text-2xl sm:text-3xl font-black tracking-tight">{title}</h2>
-      {sub && <p className="text-xs sm:text-sm text-indigo-200/90 mt-1 max-w-2xl">{sub}</p>}
+      <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900">{title}</h2>
+      {sub && <p className="text-xs sm:text-sm text-slate-600 mt-1 max-w-2xl">{sub}</p>}
     </div>
     {right}
   </div>
 );
 const HeaderStat = ({ label, value }) => (
-  <div className="bg-white/10 border border-white/15 rounded-2xl px-4 py-2.5 text-right">
-    <div className="text-[10px] uppercase font-bold text-indigo-200 tracking-wider">{label}</div>
-    <div className="text-lg font-black text-emerald-300">{value}</div>
+  <div className="bg-white border border-slate-200 rounded-2xl px-4 py-2.5 text-right shadow-2xs">
+    <div className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">{label}</div>
+    <div className="text-lg font-black text-[#0d9488]">{value}</div>
   </div>
 );
 const Btn = ({ children, onClick, tone = 'dark', type = 'button', disabled, className = '' }) => {
@@ -544,7 +544,8 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
 
     const latestOf = (type) => submissions.find((s) => s.type === type) || null;
 
-    const todayDateKey = new Date().toISOString().split('T')[0];
+    const nowDt = new Date();
+    const todayDateKey = `${nowDt.getFullYear()}-${String(nowDt.getMonth() + 1).padStart(2, '0')}-${String(nowDt.getDate()).padStart(2, '0')}`;
     const todayAttendance = attendance.find((a) => a.date === todayDateKey) || null;
     const latestAttendance = attendance[0] || null;
     const isSyllabusDone = Boolean(st.syllabusCompleted) || (sylModules.length > 0 && sylDone === sylModules.length);
@@ -822,680 +823,280 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
   // ==========================================================================
   const renderDashboard = () => {
     const actions = [];
-    if (d.balance > 0) actions.push({ icon: CreditCard, tone: 'rose', title: `Fee balance ${inr(d.balance)}`, sub: st.nextDueDate ? `Next due ${st.nextDueDate}` : 'Pending with accounts', go: () => setActiveNav('payments') });
+    if (d.balance > 0) actions.push({ title: `Fee balance ${inr(d.balance)}`, sub: st.nextDueDate ? `Due ${fmtDate(st.nextDueDate)}` : 'Pending with accounts', btn: 'Pay now', tone: 'teal', go: () => setActiveNav('payments') });
+    const openTest = assessments.find((t) => t.mode === 'online' && t.myScore === null && t.attempt?.status !== 'submitted' && (!t.date || t.date <= new Date().toISOString().slice(0, 10)));
+    if (openTest) actions.push({ title: `${openTest.attempt?.status === 'in_progress' ? 'Finish' : 'Take'} online test: ${openTest.name}`, sub: `${openTest.questionCount} questions · ${openTest.durationMin || ''} min`, btn: 'Take test', tone: 'teal', go: () => setTestId(openTest.id) });
+    const unrated = rateableClasses.find((c) => c.attended && !c.myRating && c.date && Date.now() - new Date(c.date).getTime() < 2 * 864e5);
+    if (unrated) actions.push({ title: `Rate ${unrated.trainerName || 'your trainer'}`, sub: unrated.topic || 'Your last class session', btn: 'Rate', tone: 'light', go: () => openSessionFeedback(unrated) });
+    if (!d.resume) actions.push({ title: 'Upload your resume', sub: 'Needed for the placement gate', btn: 'Upload', tone: 'light', go: () => openModal('submit', {}, { type: 'resume', title: 'Resume' }) });
     const failed = assessments.filter((t) => t.passed === false);
-    if (failed.length) actions.push({ icon: AlertCircle, tone: 'amber', title: `Revise: ${failed[0].name}`, sub: `Scored ${failed[0].myScore}/${failed[0].totalMarks} · pass mark ${failed[0].passMark}`, go: () => setActiveNav('lms') });
-    // Only flag a revision if it is still the latest version of that piece of work
+    if (failed.length) actions.push({ title: `Revise: ${failed[0].name}`, sub: `Scored ${failed[0].myScore}/${failed[0].totalMarks} · pass mark ${failed[0].passMark}`, btn: 'Review', tone: 'light', go: () => setActiveNav('lms') });
     const workKey = (s) => s.materialId || `${s.type}:${s.title}`;
     const revision = submissions.find((s) => s.status === 'Needs Revision' && submissions.find((x) => workKey(x) === workKey(s)) === s);
-    if (revision) actions.push({ icon: Upload, tone: 'amber', title: `Resubmit: ${revision.title}`, sub: revision.feedback || 'Trainer asked for a revision', go: () => setActiveNav('lms') });
-    const openTest = assessments.find((t) => t.mode === 'online' && t.myScore === null && t.attempt?.status !== 'submitted' && (!t.date || t.date <= new Date().toISOString().slice(0, 10)));
-    if (openTest) actions.unshift({ icon: BookOpen, tone: 'indigo', title: `${openTest.attempt?.status === 'in_progress' ? 'Finish' : 'Take'} online test: ${openTest.name}`, sub: `${openTest.questionCount} questions · ${openTest.durationMin || ''} min`, go: () => setTestId(openTest.id) });
-    const unrated = rateableClasses.find((c) => c.attended && !c.myRating && c.date && Date.now() - new Date(c.date).getTime() < 2 * 864e5);
-    if (unrated) actions.unshift({ icon: Star, tone: 'amber', title: `Rate ${unrated.trainerName || 'your trainer'} for ${unrated.topic ? `“${unrated.topic}”` : 'your last class'}`, sub: 'Takes 10 seconds · helps your trainer improve', go: () => openSessionFeedback(unrated) });
-    if (!d.resume) actions.push({ icon: Upload, tone: 'indigo', title: 'Upload your resume', sub: 'Needed before placement drives', go: () => openModal('submit', {}, { type: 'resume', title: 'Resume' }) });
-    if (newReplies.length) actions.push({ icon: MessageSquare, tone: 'green', title: `${newReplies.length} doubt${newReplies.length > 1 ? 's' : ''} answered`, sub: newReplies[0].topic, go: () => setActiveNav('trainers') });
-    if (materials[0]) actions.push({ icon: BookOpen, tone: 'indigo', title: `New material: ${materials[0].title}`, sub: materials[0].module || materials[0].category, go: () => setActiveNav('lms') });
-    const toneCls = { rose: 'bg-rose-50 text-rose-600 border-rose-200', amber: 'bg-amber-50 text-amber-600 border-amber-200', indigo: 'bg-indigo-50 text-[#483ec7] border-indigo-200', green: 'bg-emerald-50 text-emerald-600 border-emerald-200' };
+    if (revision) actions.push({ title: `Resubmit: ${revision.title}`, sub: revision.feedback || 'Trainer asked for a revision', btn: 'Upload', tone: 'light', go: () => setActiveNav('lms') });
+    if (dmUnread > 0) actions.push({ title: `${dmUnread} unread message${dmUnread === 1 ? '' : 's'}`, sub: 'Study groups and batchmates', btn: 'Open chat', tone: 'light', go: () => go('messages') });
+    if (newReplies.length) actions.push({ title: `${newReplies.length} doubt${newReplies.length > 1 ? 's' : ''} answered`, sub: newReplies[0].topic, btn: 'View', tone: 'light', go: () => setActiveNav('trainers') });
+
+    const nextMod = displaySylModules.find((m) => !m.done)?.name || st.syllabusModule || '';
+    const currentMod = st.syllabusModule || nextMod || 'Not started yet';
+    const todayTopic = d.todayAttendance?.topic || live?.topic || d.topics[d.topics.length - 1] || (trainer ? 'Scheduled session' : 'Awaiting batch allocation');
+    const starCount = Math.max(0, Math.min(5, Math.round(Number(weeklyRating.stars || 0))));
+    const pillars = [
+      { label: 'Attendance', score: weeklyRating.attendanceScore, detail: weeklyRating.attendanceDetail },
+      { label: 'Assessments', score: weeklyRating.assessmentScore, detail: weeklyRating.assessmentDetail },
+      { label: 'Daily Practice', score: weeklyRating.practiceScore, detail: weeklyRating.practiceDetail },
+      { label: 'Syllabus pace', score: weeklyRating.syllabusScore, detail: weeklyRating.syllabusDetail },
+      { label: 'Participation', score: weeklyRating.participationScore, detail: weeklyRating.participationDetail }
+    ];
 
     return (
       <div className="w-full space-y-5 pb-12">
         <StudentDemoNotice email={st.email || currentUser?.email} name={d.name} />
 
-        {/* Personalised Welcome & Identity Strip (SRS Section 2) */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-[0_2px_12px_rgba(0,0,0,0.03)] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">Welcome back, {d.name}!</h2>
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-teal-50 text-[#0d9488] border border-teal-200">{st.studentId}</span>
+        {/* 1. Top Class / Live Status Strip */}
+        <div className="bg-gradient-to-r from-[#d5efec] via-[#e3f5f3] to-[#daf2ee] border border-teal-300/80 rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-slate-900 shadow-2xs">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-teal-100/80 border border-teal-200 flex items-center justify-center flex-shrink-0">
+              <Video className="w-5 h-5 text-[#0d9488]" />
             </div>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
-              <span><strong>Course:</strong> {st.course || '—'}</span>
-              <span>·</span>
-              <span><strong>Branch:</strong> {st.location || '—'}</span>
-              <span>·</span>
-              <span><strong>Batch:</strong> {d.batch || 'Awaiting allocation'}</span>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {[
-              ['classes', 'Classes'],
-              ['test-series', 'Practice & Tests'],
-              ['connect', `TF Connect${dmUnread ? ` (${dmUnread})` : ''}`],
-              ['codivia', 'Codivia'],
-              ['payments', 'Fees'],
-              ['store', 'Course Store']
-            ].map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => go(id)}
-                className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-slate-50 hover:bg-teal-50 text-slate-700 hover:text-[#0d9488] border border-slate-200 hover:border-teal-300 transition cursor-pointer"
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Live class banner — started by the trainer from the Class Session Room */}
-        <div className="bg-gradient-to-r from-[#07252a] via-[#0b3842] to-[#061e22] border border-teal-500/30 rounded-3xl p-5 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-[0_8px_30px_rgba(7,37,42,0.25)]">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-[#0e3b43] border border-teal-400/40 flex items-center justify-center flex-shrink-0"><Video className="w-6 h-6 text-teal-300" /></div>
-            <div>
-              <div className="flex items-center gap-2.5 flex-wrap">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
                 {live ? (
-                  <span className="text-[10px] font-black uppercase tracking-widest text-emerald-300 bg-emerald-500/20 border border-emerald-400/40 px-2.5 py-0.5 rounded-md flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />LIVE NOW</span>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded-md flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />LIVE NOW
+                  </span>
                 ) : (
-                  <span className="text-[10px] font-black uppercase tracking-widest text-amber-300 bg-amber-400/15 border border-amber-400/40 px-2.5 py-0.5 rounded-md">{trainer ? 'NO LIVE CLASS' : 'AWAITING ALLOCATION'}</span>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-teal-100 text-[#0d9488] border border-teal-200">
+                    {trainer ? 'Allocated' : 'Awaiting allocation'}
+                  </span>
                 )}
-                <span className="text-white font-black text-base sm:text-lg tracking-tight">
+                <span className="text-sm sm:text-base font-bold text-slate-900 truncate">
                   {live
-                    ? `${live.topic || d.batch} — ${live.trainerName} is live`
-                    : `${st.course}${d.batch ? ` — ${d.batch}` : (trainer && st.syllabusModule ? ` — ${st.syllabusModule}` : ' — Awaiting Trainer & Batch Allocation')}`}
+                    ? `${live.topic || d.batch || st.course}`
+                    : [shortCourse(st.course), d.batch].filter(Boolean).join(', ') || st.course}
                 </span>
               </div>
-              <p className="text-xs text-slate-300 mt-1">
+              <p className="text-xs text-slate-600 mt-0.5 truncate">
                 {live
-                  ? `Started ${new Date(live.startedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} · join from here`
+                  ? `Trainer ${live.trainerName} · Started ${new Date(live.startedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`
                   : trainer
-                    ? `${trainer.trainerName}${st.batchTiming ? ` · ${st.batchTiming}` : ''} · this banner turns live when your trainer starts class`
-                    : 'The Head of Trainer will allocate a trainer and batch. Class links will appear here.'}
+                    ? [`Trainer ${trainer.trainerName}`, portal?.batchInfo?.scheduledTime || st.batchTiming, portal?.batchInfo?.mode || st.mode].filter(Boolean).join(' · ')
+                    : 'The Head of Trainer will allocate a trainer and batch shortly.'}
               </p>
             </div>
           </div>
-          <button onClick={handleOpenLiveClass}
-            className={`w-full sm:w-auto px-7 py-3 rounded-2xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer flex-shrink-0 ${live ? 'bg-[#009688] hover:bg-[#00897b] text-white shadow-lg animate-pulse' : 'bg-slate-800 hover:bg-slate-700 text-teal-300 border border-slate-700'}`}>
-            {live ? '▶ Join Class (Full View)' : 'Classroom Status'}<ArrowRight className="w-4 h-4" />
+          <button
+            onClick={handleOpenLiveClass}
+            className="px-5 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer flex-shrink-0 transition bg-[#0d9488] hover:bg-[#0f766e] text-white shadow-2xs"
+          >
+            {live ? 'Join live class' : (st.batchTiming ? `Join ${st.batchTiming.split(/[-–]/)[0].trim()} class` : 'Classroom status')}
           </button>
         </div>
 
-        {/* Break Status Banner (if student has an active approved break or pending break request) */}
+        {/* Break Status Banner (only shown when active/pending) */}
         {st?.breakStatus === 'approved' && (
-          <div className="p-4 sm:p-5 bg-emerald-50/90 border-2 border-emerald-300 rounded-3xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm">
-            <div className="flex items-start sm:items-center gap-3.5">
-              <div className="w-11 h-11 rounded-2xl bg-emerald-100 border border-emerald-300 text-2xl flex items-center justify-center flex-shrink-0">
-                🌴
-              </div>
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h4 className="font-black text-emerald-950 text-sm sm:text-base">Official Academic Break Active</h4>
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-200 text-emerald-900">
-                    Status: On Hold
-                  </span>
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-white text-emerald-800 border border-emerald-300">
-                    Prior Approval Granted
-                  </span>
-                </div>
-                <p className="text-xs text-emerald-900 mt-1 font-medium">
-                  Approved period: <strong>{fmtDate(st.breakStartDate)}</strong> to <strong>{fmtDate(st.breakEndDate)}</strong>
-                  {st.breakReason && <> · Reason: <em>{st.breakReason}</em></>}
-                  {st.breakApprovedBy && <> · Approved by: <strong>{st.breakApprovedBy}</strong></>}
-                </p>
-                <p className="text-[11px] text-emerald-700 mt-0.5">
-                  Your syllabus progress and attendance are protected on official hold. Please reach out to your branch HR on your return date to resume classes.
-                </p>
-              </div>
+          <div className="p-4 bg-emerald-50/90 border border-emerald-300 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="text-xs text-emerald-900">
+              <div className="font-bold text-emerald-950">🌴 Official Academic Break Active ({fmtDate(st.breakStartDate)} – {fmtDate(st.breakEndDate)})</div>
+              <div className="text-emerald-700 mt-0.5">Your syllabus progress and attendance are protected on official hold.</div>
             </div>
-            <Btn tone="light" onClick={() => setActiveNav('help')} className="text-xs flex-shrink-0 cursor-pointer">
-              Break Details
-            </Btn>
+            <Btn tone="light" onClick={() => setActiveNav('help')} className="flex-shrink-0">Break Details</Btn>
           </div>
         )}
-
         {st?.breakStatus === 'pending_approval' && (
-          <div className="p-4 sm:p-5 bg-amber-50/90 border-2 border-amber-300 rounded-3xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm">
-            <div className="flex items-start sm:items-center gap-3.5">
-              <div className="w-11 h-11 rounded-2xl bg-amber-100 border border-amber-300 text-2xl flex items-center justify-center flex-shrink-0">
-                ⏳
-              </div>
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h4 className="font-black text-amber-950 text-sm sm:text-base">Break Request Pending Prior Approval</h4>
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-200 text-amber-900">
-                    Under Review
-                  </span>
-                </div>
-                <p className="text-xs text-amber-900 mt-1 font-medium">
-                  Requested break: <strong>{fmtDate(st.breakStartDate)}</strong> to <strong>{fmtDate(st.breakEndDate)}</strong>
-                  {st.breakReason && <> · Reason: <em>{st.breakReason}</em></>}
-                </p>
-                <p className="text-[11px] text-amber-700 mt-0.5">
-                  Your supporting documentation is under review by HR / Operations authority. Prior approval is required before leave commences.
-                </p>
-              </div>
+          <div className="p-4 bg-amber-50/90 border border-amber-300 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="text-xs text-amber-900">
+              <div className="font-bold text-amber-950">⏳ Break Request Pending Approval ({fmtDate(st.breakStartDate)} – {fmtDate(st.breakEndDate)})</div>
+              <div className="text-amber-700 mt-0.5">Under review by HR / Operations.</div>
             </div>
-            <Btn tone="light" onClick={() => setActiveNav('help')} className="text-xs flex-shrink-0 cursor-pointer">
-              View Request
-            </Btn>
+            <Btn tone="light" onClick={() => setActiveNav('help')} className="flex-shrink-0">View Request</Btn>
           </div>
         )}
 
-        {/* ======================================================== */}
-        {/* COMPACT WEEKLY STAR RATING (5-PILLAR CONFIGURABLE MODEL)  */}
-        {/* ======================================================== */}
-        <div className="bg-gradient-to-br from-[#121633] via-[#1c224f] to-[#0d1029] rounded-2xl p-4 sm:p-5 text-white shadow-[0_6px_24px_rgba(20,25,60,0.28)] border border-indigo-500/30 space-y-3.5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-indigo-400/20">
-            <div className="flex items-center gap-3 flex-wrap">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-amber-500 to-amber-300 text-slate-950 font-black text-lg flex items-center justify-center shadow-sm flex-shrink-0">
-                ⭐
-              </div>
+        {/* 2. Weekly Star Rating */}
+        <div className="bg-gradient-to-br from-[#dff3f0] via-[#ebf8f6] to-[#e3f4f1] rounded-3xl p-5 sm:p-6 text-slate-900 border border-teal-300/70 shadow-[0_2px_16px_rgba(13,148,136,0.06)] space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-100 border border-amber-200 text-amber-700 font-black text-lg flex items-center justify-center flex-shrink-0">🏅</div>
               <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h3 className="text-base font-black tracking-tight text-white">Weekly Star Rating</h3>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-400/20 text-amber-300 border border-amber-400/40">
-                    {weeklyRating.tier}
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/10 text-indigo-200 border border-white/10">
-                    {weeklyRating.weekLabel}
-                  </span>
-                </div>
-                <p className="text-[11px] text-indigo-200/90 mt-0.5">{weeklyRating.feedback}</p>
+                <h3 className="text-base font-bold text-slate-900">Weekly star rating</h3>
+                <p className="text-xs text-slate-500">Attendance, assessments, practice, syllabus &amp; participation</p>
               </div>
             </div>
-
-            <div className="flex items-center gap-3 flex-shrink-0">
-              <div className="flex items-baseline gap-1 bg-white/10 border border-white/15 rounded-xl px-3 py-1.5">
-                <span className={`text-2xl font-black ${Number(weeklyRating.stars || 0) > 0 ? 'text-amber-400' : 'text-slate-400'}`}>
-                  {Number(weeklyRating.stars || 0) > 0 ? Number(weeklyRating.stars).toFixed(1) : '—'}
-                </span>
-                <span className="text-indigo-200 font-bold text-xs">/ 5.0</span>
-              </div>
+            <div className="flex items-center gap-2 self-start sm:self-auto">
+              <span className="px-3 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-200">
+                {weeklyRating.weekNumber ? `Week ${weeklyRating.weekNumber}` : weeklyRating.weekLabel}
+              </span>
               {weeklyRating.history?.length > 0 && (
                 <button
                   onClick={() => openModal('ratingHistory')}
-                  className="text-xs font-bold text-amber-300 hover:text-white bg-white/10 hover:bg-white/20 border border-amber-300/30 px-3 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1"
+                  className="text-xs font-bold text-slate-700 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200 px-3 py-1 rounded-full transition cursor-pointer flex items-center gap-1"
                 >
-                  <span>Trend</span>
-                  <ChevronRight className="w-3.5 h-3.5" />
+                  Trend <ChevronRight className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-            {[
-              { label: 'Attendance', icon: '📋', score: weeklyRating.attendanceScore, detail: weeklyRating.attendanceDetail, weight: starWeights.attendance, bar: 'from-emerald-400 to-teal-400' },
-              { label: 'Assessments', icon: '📝', score: weeklyRating.assessmentScore, detail: weeklyRating.assessmentDetail, weight: starWeights.assessment, bar: 'from-amber-400 to-orange-400' },
-              { label: 'Daily Practice', icon: '🎯', score: weeklyRating.practiceScore, detail: weeklyRating.practiceDetail, weight: starWeights.practice, bar: 'from-sky-400 to-blue-400' },
-              { label: 'Progress', icon: '🧭', score: weeklyRating.syllabusScore, detail: weeklyRating.syllabusDetail, weight: starWeights.progress, bar: 'from-indigo-400 to-cyan-400' },
-              { label: 'Participation', icon: '💬', score: weeklyRating.participationScore, detail: weeklyRating.participationDetail, weight: starWeights.participation, bar: 'from-purple-400 to-pink-400' }
-            ].map((p) => (
-              <div key={p.label} className="bg-white/5 border border-white/10 rounded-xl p-2.5 flex flex-col justify-between">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-[11px] font-bold text-slate-200 truncate">{p.icon} {p.label}</span>
-                  <span className={`text-[11px] font-black ${Number(p.score || 0) > 0 ? 'text-amber-400' : 'text-slate-400'}`}>
-                    {Number(p.score || 0) > 0 ? Number(p.score).toFixed(1) : '—'}★
-                  </span>
-                </div>
-                <div className="w-full bg-slate-700/60 rounded-full h-1 overflow-hidden my-1.5">
-                  <div className={`h-full rounded-full bg-gradient-to-r ${p.bar}`} style={{ width: `${Number(p.score || 0) > 0 ? Math.min(100, Math.max(8, ((p.score || 0) / 5) * 100)) : 0}%` }} />
-                </div>
-                <div className="flex items-center justify-between text-[10px] text-indigo-300/90 gap-1">
-                  <span className="truncate">{p.detail}</span>
-                  <span className="font-mono flex-shrink-0">{p.weight}%</span>
-                </div>
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <div className="flex items-baseline gap-1">
+                <span className="text-4xl font-black text-slate-900">
+                  {Number(weeklyRating.stars || 0) > 0 ? Number(weeklyRating.stars).toFixed(1) : '—'}
+                </span>
+                <span className="text-sm text-slate-400 font-semibold">/ 5.0</span>
               </div>
-            ))}
+              <div className="flex items-center gap-1 text-xl">
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <span key={n} className={n <= starCount ? 'text-amber-400' : 'text-slate-200'}>★</span>
+                ))}
+              </div>
+            </div>
+            <div className="bg-amber-50/80 border border-amber-200 rounded-2xl px-4 py-3 lg:max-w-md">
+              <div className="text-xs font-bold text-amber-800">This week&apos;s guidance</div>
+              <p className="text-xs text-amber-950/90 mt-0.5 leading-relaxed">{weeklyRating.feedback}</p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+            {pillars.map((p) => {
+              const sc = Number(p.score || 0);
+              const wPct = sc > 0 ? Math.min(100, Math.max(8, (sc / 5) * 100)) : 0;
+              return (
+                <div key={p.label} className="bg-white/85 border border-teal-200/80 rounded-2xl p-3 flex flex-col justify-between gap-2">
+                  <div className="flex items-center justify-between gap-1 text-xs">
+                    <span className="font-semibold text-slate-700 truncate">{p.label}</span>
+                    <span className="font-bold text-slate-900 flex-shrink-0">{sc > 0 ? `${sc.toFixed(1)} ★` : '—'}</span>
+                  </div>
+                  <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                    <div className={`h-full rounded-full ${sc >= 3.5 ? 'bg-[#0d9488]' : 'bg-amber-400'}`} style={{ width: `${wPct}%` }} />
+                  </div>
+                  <div className="text-[11px] text-slate-500 truncate">{p.detail}</div>
+                </div>
+              );
+            })}
           </div>
         </div>
 
-        {/* ======================================================== */}
-        {/* 03. STUDENT DASHBOARD - DAILY UPDATES                     */}
-        {/* Priority fields: Student Attendance & Syllabus Completion */}
-        {/* ======================================================== */}
-        <div className="bg-white border-2 border-indigo-100/90 rounded-3xl p-5 sm:p-7 shadow-[0_4px_24px_rgba(72,62,199,0.06)] space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-indigo-50 border border-indigo-200/80 flex items-center justify-center text-xl shadow-xs">
-                📅
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
-                    Daily Updates
-                  </h3>
-                  <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                    Updated Today
-                  </span>
+        {/* 3. Daily updates + What needs your attention */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+          <Card className="lg:col-span-6 flex flex-col justify-between !p-5 sm:!p-6">
+            <div>
+              <div className="flex items-start justify-between gap-3 mb-4">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Daily updates</h3>
+                  <p className="text-xs text-slate-500">Priority 1: attendance · Priority 2: syllabus</p>
                 </div>
-                <p className="text-xs text-slate-500 font-medium mt-0.5">
-                  Priority fields: Student Attendance &amp; Syllabus Completion Status
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-600 bg-slate-50 px-3.5 py-1.5 rounded-xl border border-slate-200 self-start sm:self-auto">
-              <Calendar className="w-3.5 h-3.5 text-indigo-600" />
-              <span>{fmtDate(new Date())}</span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {/* PRIORITY FIELD 1: STUDENT ATTENDANCE */}
-            <div className="bg-gradient-to-br from-emerald-50/50 to-teal-50/30 border border-emerald-200/80 rounded-2xl p-5 flex flex-col justify-between space-y-4">
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-800 font-mono flex items-center gap-1.5">
-                    <span>📋</span> Priority 1: Student Attendance
-                  </span>
-                  <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${
-                    d.attendancePct === null
-                      ? 'bg-slate-100 text-slate-600 border-slate-200'
-                      : d.attendancePct >= ATTENDANCE_TARGET
-                      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                      : 'bg-amber-100 text-amber-800 border-amber-300'
-                  }`}>
-                    {d.attendancePct === null
-                      ? 'No Classes Yet'
-                      : d.attendancePct >= ATTENDANCE_TARGET
-                      ? '✓ Target Met (75%+)'
-                      : '⚠ Below 75% Target'}
-                  </span>
-                </div>
-
-                <div className="flex items-baseline gap-3 my-2">
-                  <div className="text-3xl sm:text-4xl font-black text-emerald-950">
-                    {pct(d.attendancePct)}
-                  </div>
-                  <div className="text-xs text-slate-500 font-semibold">
-                    {d.attendancePct === null ? '0 classes conducted so far' : 'Overall Attendance Rate'}
-                  </div>
-                </div>
-
-                {/* Today's Attendance Status */}
-                <div className="p-3 bg-white/95 rounded-xl border border-emerald-200/70 text-xs space-y-1.5 shadow-2xs">
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-500 font-medium">Today's Class Status:</span>
-                    {d.todayAttendance ? (
-                      <span className={`font-bold px-2 py-0.5 rounded-md text-[11px] border ${
-                        d.todayAttendance.status === 'Present'
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                          : d.todayAttendance.status === 'Late'
-                          ? 'bg-amber-50 text-amber-700 border-amber-200'
-                          : 'bg-rose-50 text-rose-700 border-rose-200'
-                      }`}>
-                        {d.todayAttendance.status === 'Present' ? '✓ Present' : d.todayAttendance.status === 'Late' ? '⏱ Late' : '✕ Absent'}
-                      </span>
-                    ) : live ? (
-                      <span className="font-bold px-2 py-0.5 rounded-md text-[11px] bg-emerald-50 text-emerald-700 border border-emerald-200 animate-pulse">
-                        ● Class Live Now — Join to log
-                      </span>
-                    ) : (
-                      <span className="font-semibold text-slate-500 text-[11px]">
-                        {trainer || d.batch ? "Scheduled / Awaiting Today's Session" : 'Awaiting batch & trainer allocation'}
-                      </span>
-                    )}
-                  </div>
-                  {d.todayAttendance?.topic && (
-                    <div className="text-[11px] text-slate-600">
-                      Today's Topic: <strong className="text-slate-800">{d.todayAttendance.topic}</strong>
-                    </div>
-                  )}
-                  {d.latestAttendance && !d.todayAttendance && (
-                    <div className="text-[10.5px] text-slate-500">
-                      Last logged session: <strong>{fmtDate(d.latestAttendance.date)}</strong> · {d.latestAttendance.status}
-                    </div>
-                  )}
-                </div>
-
-                {/* Attendance Metric Breakdown */}
-                <div className="grid grid-cols-3 gap-2 text-center mt-3 text-xs">
-                  <div className="bg-white/80 p-2 rounded-xl border border-emerald-100">
-                    <div className="font-black text-emerald-700 text-sm">{d.attended}</div>
-                    <div className="text-[10px] text-slate-400 font-medium">Present</div>
-                  </div>
-                  <div className="bg-white/80 p-2 rounded-xl border border-emerald-100">
-                    <div className="font-black text-amber-700 text-sm">{d.late}</div>
-                    <div className="text-[10px] text-slate-400 font-medium">Late</div>
-                  </div>
-                  <div className="bg-white/80 p-2 rounded-xl border border-emerald-100">
-                    <div className="font-black text-rose-700 text-sm">{d.absent}</div>
-                    <div className="text-[10px] text-slate-400 font-medium">Absent</div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="pt-2 border-t border-emerald-100 flex items-center justify-between text-xs">
-                <span className="text-[11px] text-slate-500">
-                  Total classes held: <strong>{attendance.length}</strong>
+                <span className="text-[11px] font-bold text-[#0d9488] bg-teal-50 border border-teal-200 px-3 py-1 rounded-full whitespace-nowrap">
+                  {fmtDate(new Date())}
                 </span>
-                <button
-                  onClick={() => setActiveNav('progress')}
-                  className="text-emerald-700 font-bold hover:underline flex items-center gap-1 cursor-pointer"
-                >
-                  View Attendance Log <ChevronRight className="w-3.5 h-3.5" />
-                </button>
               </div>
-            </div>
 
-            {/* PRIORITY FIELD 2: SYLLABUS COMPLETION STATUS */}
-            <div className="bg-gradient-to-br from-indigo-50/50 to-blue-50/30 border border-indigo-200/80 rounded-2xl p-5 flex flex-col justify-between space-y-4">
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#483ec7] font-mono flex items-center gap-1.5">
-                    <span>🧭</span> Priority 2: Syllabus Completion
-                  </span>
-                  <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${
-                    d.isSyllabusDone
-                      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                      : displaySylModules.length === 0
-                      ? 'bg-slate-100 text-slate-600 border-slate-200'
-                      : 'bg-indigo-100 text-indigo-800 border-indigo-300'
-                  }`}>
-                    {d.isSyllabusDone
-                      ? '✓ 100% Completed'
-                      : displaySylModules.length === 0
-                      ? 'Not Started'
-                      : d.effectiveSylDone === 0
-                      ? 'Awaiting First Topic'
-                      : 'In Progress'}
-                  </span>
-                </div>
-
-                <div className="flex items-baseline gap-3 my-2">
-                  <div className="text-3xl sm:text-4xl font-black text-[#1e1b4b]">
-                    {d.effectiveSylPct}%
-                  </div>
-                  <div className="text-xs text-slate-500 font-semibold">
-                    {d.isSyllabusDone
-                      ? 'Full Syllabus Cleared'
-                      : displaySylModules.length === 0
-                      ? (trainer || d.batch ? 'No syllabus modules published yet' : 'Starts after batch allocation')
-                      : `${d.effectiveSylDone} of ${displaySylModules.length} Modules Covered`}
-                  </div>
-                </div>
-
-                {/* Progress bar */}
-                <div className="w-full bg-slate-200/70 rounded-full h-2.5 overflow-hidden my-2">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-[#483ec7] to-teal-500 transition-all duration-500"
-                    style={{ width: `${Math.min(100, d.effectiveSylPct)}%` }}
-                  />
-                </div>
-
-                {/* Current module & topics details */}
-                <div className="p-3 bg-white/95 rounded-xl border border-indigo-200/70 text-xs space-y-1.5 shadow-2xs">
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-500 font-medium">Current Module:</span>
-                    <strong className="text-slate-900 font-bold">
-                      {!trainer && !d.batch && d.effectiveSylDone === 0
-                        ? 'Not started yet'
-                        : (st.syllabusModule || 'Not started yet')}
-                    </strong>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-500 font-medium">Placement Eligibility:</span>
-                    <span className={`font-semibold text-[11px] ${d.isSyllabusDone ? 'text-emerald-700 font-bold' : 'text-slate-600'}`}>
-                      {d.isSyllabusDone ? '✓ Eligible (Sent to CCCP)' : 'Requires Syllabus Completion'}
-                    </span>
-                  </div>
-                  {d.topics.length > 0 && (
-                    <div className="text-[11px] text-slate-600 truncate">
-                      Latest Topic Covered: <strong className="text-slate-800">{d.topics[d.topics.length - 1]}</strong>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="bg-emerald-50/70 border border-emerald-100 rounded-2xl p-4 space-y-2.5">
+                  <div className="text-[11px] font-semibold text-slate-500">Today&apos;s class</div>
+                  <div className="text-sm font-bold text-slate-900 truncate" title={todayTopic}>{todayTopic}</div>
+                  <div className="grid grid-cols-3 gap-2 pt-1">
+                    <div>
+                      <div className="text-lg font-black text-slate-900">{d.attended}</div>
+                      <div className="text-[10px] text-slate-500">Present</div>
                     </div>
-                  )}
+                    <div>
+                      <div className="text-lg font-black text-slate-900">{d.late}</div>
+                      <div className="text-[10px] text-slate-500">Late</div>
+                    </div>
+                    <div>
+                      <div className="text-lg font-black text-slate-900">{d.absent}</div>
+                      <div className="text-[10px] text-slate-500">Absent</div>
+                    </div>
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    {d.todayAttendance ? `Today: ${d.todayAttendance.status}` : 'Attendance syncs after class'}
+                  </div>
+                </div>
+
+                <div className="bg-emerald-50/70 border border-emerald-100 rounded-2xl p-4 flex flex-col justify-between space-y-2.5">
+                  <div className="text-[11px] font-semibold text-slate-500">Syllabus completion</div>
+                  <div className="text-3xl font-black text-slate-900">{d.effectiveSylPct}%</div>
+                  <div className="w-full bg-emerald-100 rounded-full h-1.5 overflow-hidden">
+                    <div className="h-full rounded-full bg-[#0d9488]" style={{ width: bar(d.effectiveSylPct) }} />
+                  </div>
+                  <div className="text-[11px] text-slate-600 truncate">Current: {currentMod}</div>
                 </div>
               </div>
-
-              <div className="pt-2 border-t border-indigo-100 flex items-center justify-between text-xs">
-                <span className="text-[11px] text-slate-500">
-                  Batch: <strong>{d.batch || st.batchName || 'Not allocated yet'}</strong>
-                </span>
-                <button
-                  onClick={() => setActiveNav('classes')}
-                  className="text-[#483ec7] font-bold hover:underline flex items-center gap-1 cursor-pointer"
-                >
-                  View Module Tracker <ChevronRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
             </div>
-          </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 mt-4 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => go('classes')}
+                className="px-4 py-2 rounded-xl bg-[#111827] hover:bg-slate-800 text-white text-xs font-bold cursor-pointer truncate max-w-[240px]"
+              >
+                {nextMod ? `Continue: ${nextMod}` : 'View classes'}
+              </button>
+              <button
+                type="button"
+                onClick={() => go('progress')}
+                className="px-4 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 text-xs font-bold cursor-pointer"
+              >
+                Attendance log
+              </button>
+            </div>
+          </Card>
+
+          <Card className="lg:col-span-6 !p-5 sm:!p-6">
+            <h3 className="text-base font-bold text-slate-900 mb-3">What needs your attention</h3>
+            {actions.length === 0 ? (
+              <Empty icon="✅" title="You're all caught up" text="No pending fees, tests, or uploads right now." />
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {actions.slice(0, 4).map((a, i) => (
+                  <div key={i} className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-sm font-bold text-slate-900 truncate">{a.title}</div>
+                      <div className="text-[11px] text-slate-500 truncate">{a.sub}</div>
+                    </div>
+                    <Btn tone={a.tone || 'light'} onClick={a.go} className="!px-3.5 !py-1.5 flex-shrink-0">
+                      {a.btn}
+                    </Btn>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
         </div>
 
-        {/* Stats */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-6">
+        {/* 4. 4-Column KPI Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           {[
-            { label: 'Attendance', value: pct(d.attendancePct), sub: `${d.attended}/${attendance.length} classes`, color: '#0d9488', w: d.attendancePct },
-            { label: 'Test Average', value: pct(d.testAvg), sub: `${assessments.filter((t) => t.myScore !== null).length} tests scored`, color: '#ea580c', w: d.testAvg },
-            { label: 'Readiness Score', value: d.readiness !== null ? `${d.readiness}/100` : '—', sub: `Target ${READINESS_TARGET}+`, color: '#7c3aed', w: d.readiness }
-          ].map((c) => (
-            <div key={c.label} className="bg-white border border-slate-200/80 rounded-3xl p-6 text-center shadow-[0_2px_14px_rgba(0,0,0,0.03)]">
-              <div className="text-3xl sm:text-4xl font-black tracking-tight" style={{ color: c.color }}>{c.value}</div>
-              <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mt-2">{c.label}</div>
-              <div className="text-[11px] text-slate-400 mt-0.5">{c.sub}</div>
-              <div className="w-24 h-1 bg-slate-100 rounded-full mx-auto mt-2.5 overflow-hidden"><div className="h-full rounded-full" style={{ width: bar(c.w), background: c.color }} /></div>
+            { label: 'Attendance', value: pct(d.attendancePct) },
+            { label: 'Test average', value: pct(d.testAvg) },
+            { label: 'Readiness score', value: d.readiness !== null ? `${d.readiness}%` : '—' },
+            { label: 'Reward points', value: Number(st.rewardPoints || 0).toLocaleString('en-IN') }
+          ].map((k) => (
+            <div key={k.label} className="bg-[#f6fbfa] border border-teal-100/90 rounded-2xl p-4 sm:p-5 shadow-[0_2px_12px_rgba(13,148,136,0.03)]">
+              <div className="text-xs font-medium text-slate-500">{k.label}</div>
+              <div className="text-2xl sm:text-3xl font-black text-slate-900 mt-1">{k.value}</div>
             </div>
           ))}
         </div>
 
-        {/* Section 2 Snapshot Strip: Rankings, TF Connect, Wallet, TF Points, Codivia, Fees/Mocks */}
-        {(() => {
-          const r = explore?.rankings;
-          const codSum = codivia?.summary || {};
-          const codAcc = codSum.overallAvg || 0;
-          const rankVal = r?.all?.myRank ? `#${r.all.myRank} India` : 'Unranked';
-          const rankSub = r ? `${r.batch?.myRank ? `Batch #${r.batch.myRank}` : 'Batch —'} · ${r.branch?.myRank ? `Branch #${r.branch.myRank}` : 'Branch —'}` : 'Take a mock to rank';
-          return (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-              <button type="button" onClick={() => go('rankings')} className="bg-white border border-slate-200/80 hover:border-teal-400 rounded-2xl p-3.5 text-left transition cursor-pointer">
-                <div className="text-[10px] font-bold uppercase text-slate-400">Rankings</div>
-                <div className="text-base font-black text-slate-900 mt-1">{rankVal}</div>
-                <div className="text-[10px] text-slate-500 truncate mt-0.5">{rankSub}</div>
-              </button>
-              <button type="button" onClick={() => go(dmUnread ? 'messages' : 'connect')} className="bg-white border border-slate-200/80 hover:border-teal-400 rounded-2xl p-3.5 text-left transition cursor-pointer">
-                <div className="text-[10px] font-bold uppercase text-slate-400">TF Connect</div>
-                <div className="text-base font-black text-[#0d9488] mt-1">{dmUnread} Unread</div>
-                <div className="text-[10px] text-slate-500 truncate mt-0.5">{newReplies.length} doubt repl{newReplies.length === 1 ? 'y' : 'ies'}</div>
-              </button>
-              <button type="button" onClick={() => go('membership')} className="bg-white border border-slate-200/80 hover:border-teal-400 rounded-2xl p-3.5 text-left transition cursor-pointer">
-                <div className="text-[10px] font-bold uppercase text-slate-400">Referral Wallet</div>
-                <div className="text-base font-black text-amber-600 mt-1">{inr(st.rewardPoints || 0)}</div>
-                <div className="text-[10px] text-slate-500 truncate mt-0.5">{d.tier?.name || 'Silver'} tier</div>
-              </button>
-              <button type="button" onClick={() => go('membership')} className="bg-white border border-slate-200/80 hover:border-teal-400 rounded-2xl p-3.5 text-left transition cursor-pointer">
-                <div className="text-[10px] font-bold uppercase text-slate-400">TF Points & Coupons</div>
-                <div className="text-base font-black text-indigo-700 mt-1">{(explore?.merit?.available ?? 0).toLocaleString('en-IN')} pts</div>
-                <div className="text-[10px] text-slate-500 truncate mt-0.5">{explore?.coupons?.length ?? 0} coupon(s) available</div>
-              </button>
-              <button type="button" onClick={() => go('codivia')} className="bg-white border border-slate-200/80 hover:border-teal-400 rounded-2xl p-3.5 text-left transition cursor-pointer">
-                <div className="text-[10px] font-bold uppercase text-slate-400">Codivia Progress</div>
-                <div className="text-base font-black text-emerald-700 mt-1">{codAcc}% Acc</div>
-                <div className="text-[10px] text-slate-500 truncate mt-0.5">{codSum.audited || 0} audited · {codSum.totalWorked || 0} charts</div>
-              </button>
-              <button type="button" onClick={() => go(d.balance > 0 ? 'payments' : 'mock-interviews')} className="bg-white border border-slate-200/80 hover:border-teal-400 rounded-2xl p-3.5 text-left transition cursor-pointer">
-                <div className="text-[10px] font-bold uppercase text-slate-400">Next Fee / Mock</div>
-                <div className="text-base font-black text-rose-600 mt-1">{d.balance > 0 ? inr(d.balance) : 'Fees Paid'}</div>
-                <div className="text-[10px] text-slate-500 truncate mt-0.5">{d.openMock ? `Mock: ${d.openMock.status}` : (st.nextDueDate ? `Due ${st.nextDueDate}` : 'No pending mock')}</div>
-              </button>
-            </div>
-          );
-        })()}
+        {/* 5. Explore your ThoughtFlows ecosystem */}
+        <ExploreGrid explore={explore} go={go} />
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <div className="lg:col-span-7 space-y-6">
-            <Card>
-              <CardTitle icon="🎓" title="My Batch" right={<button onClick={() => setActiveNav('classes')} className="text-xs font-bold text-[#483ec7] hover:underline cursor-pointer">Classes ›</button>} />
-              <div className="divide-y divide-slate-100">
-                <Row label="Batch" value={[portal?.batchInfo?.batchName || st.batchName, portal?.batchInfo?.batchCode ? `(${portal.batchInfo.batchCode})` : ''].filter(Boolean).join(' ')} />
-                <Row label="Course" value={portal?.batchInfo?.course || st.course} />
-                <Row label="Assigned Trainer" value={portal?.batchInfo?.trainerName || st.trainerName || trainer?.trainerName} />
-                <Row label="Scheduled Time" value={portal?.batchInfo?.scheduledTime || st.batchTiming} />
-                <Row
-                  label="Batch Group Size"
-                  value={
-                    portal?.batchInfo?.studentsCount
-                      ? `${portal.batchInfo.studentsCount} students (Batch cap ${portal.batchInfo.minStudents || 10}–${portal.batchInfo.maxStudents || 15})`
-                      : undefined
-                  }
-                />
-                <Row label="Batch start" value={st.batchDate} />
-                <Row label="Mode · Branch" value={[portal?.batchInfo?.mode || st.mode, portal?.batchInfo?.branch || st.location].filter(Boolean).join(' · ')} />
-                <Row
-                  label="Current module"
-                  value={
-                    !trainer && !d.batch && d.effectiveSylDone === 0
-                      ? 'Not started yet'
-                      : (st.syllabusModule || 'Not started yet')
-                  }
-                />
-              </div>
-            </Card>
-            <Card>
-              <CardTitle
-                icon="🧭"
-                title="My Individual Syllabus Progress"
-                sub={
-                  displaySylModules.length > 0
-                    ? `${d.effectiveSylDone} of ${displaySylModules.length} modules credited individually to you`
-                    : (trainer || d.batch ? 'Batch syllabus has not been published yet' : 'Will appear once your batch is allocated')
-                }
-                right={<Pill tone={d.effectiveSylPct === 100 ? 'green' : displaySylModules.length === 0 ? 'slate' : 'indigo'}>{d.effectiveSylPct}%</Pill>}
-              />
-              <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden mb-4">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-[#483ec7] to-[#0d9488]"
-                  style={{ width: bar(d.effectiveSylPct) }}
-                />
-              </div>
-              {displaySylModules.length === 0 ? (
-                <Empty
-                  icon="📚"
-                  title={trainer || d.batch ? 'No syllabus modules yet' : 'Awaiting batch allocation'}
-                  text={trainer || d.batch ? 'Course modules will appear here as soon as your trainer or Head of Trainer publishes the batch syllabus.' : 'Your syllabus checklist and individual progress start once your trainer and batch are allocated.'}
-                />
-              ) : (
-              <div className="space-y-1.5">
-                {displaySylModules.map((m, i) => {
-                  const isNext = !m.done && displaySylModules.findIndex((x) => !x.done) === i;
-                  const missedBatchModule = !m.done && m.batchDone;
-                  return (
-                    <div
-                      key={`${m.name}-${i}`}
-                      className={`flex items-center justify-between gap-3 text-xs px-3 py-2 rounded-xl border ${
-                        m.done
-                          ? 'bg-emerald-50/60 border-emerald-100'
-                          : missedBatchModule
-                          ? 'bg-amber-50/80 border-amber-200'
-                          : isNext
-                          ? 'bg-indigo-50 border-indigo-200'
-                          : 'bg-white border-slate-100'
-                      }`}
-                    >
-                      <span className={`font-semibold ${m.done ? 'text-emerald-800' : missedBatchModule ? 'text-amber-800' : isNext ? 'text-[#483ec7]' : 'text-slate-500'}`}>
-                        {m.done ? '✓' : missedBatchModule ? '!' : isNext ? '●' : '○'} {m.name}
-                      </span>
-                      <span className="text-[10px] text-slate-400 shrink-0">
-                        {m.done ? fmtDate(m.doneAt) : missedBatchModule ? 'Covered in batch · Makeup needed' : isNext ? 'Up next' : ''}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-              )}
-            </Card>
-            <Card>
-              <CardTitle icon="📍" title="Topics Covered in Class" sub="Logged by your trainer with each attendance" right={<button onClick={() => setActiveNav('progress')} className="text-xs font-bold text-[#483ec7] hover:underline cursor-pointer">Progress ›</button>} />
-              {d.topics.length === 0 ? <Empty icon="🗂" title="No classes logged yet" text="Topics appear here as your trainer records each class." /> : (
-                <div className="flex flex-wrap gap-2">
-                  {d.topics.map((t, i) => <span key={t} className={`px-3 py-1.5 rounded-xl text-xs font-semibold border ${i === d.topics.length - 1 ? 'bg-indigo-50 border-indigo-200 text-[#483ec7]' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>{i === d.topics.length - 1 ? '● ' : '✓ '}{t}</span>)}
-                </div>
-              )}
-              {st.syllabusCompleted && <div className="mt-4 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-3">✓ Full syllabus completed {st.syllabusCompletedAt ? `on ${fmtDate(st.syllabusCompletedAt)}` : ''}</div>}
-            </Card>
+        {/* 6. Book a 1-on-1 course demo */}
+        <div className="bg-gradient-to-r from-[#e3f3f1] to-[#eaedf9] border border-teal-200/80 rounded-2xl px-6 py-5 text-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h3 className="text-base font-bold text-slate-900">Book a 1-on-1 course demo</h3>
+            <p className="text-xs text-slate-600 mt-0.5">Thinking about CPC, CCS, CPMA or RCM next? Book a free demo with a counsellor.</p>
           </div>
-
-          <div className="lg:col-span-5 space-y-6">
-            {announcements.length > 0 && (
-              <Card>
-                <CardTitle icon="📢" title="Announcements" sub={trainer ? `From ${trainer.trainerName}` : 'From your trainer'} />
-                <div className="space-y-3 max-h-72 overflow-y-auto">
-                  {announcements.slice(0, 5).map((a) => (
-                    <div key={a.id} className="border-l-4 border-[#483ec7] bg-indigo-50/40 rounded-r-xl px-3 py-2">
-                      <div className="text-xs font-bold text-slate-900">{a.title}</div>
-                      {a.message && <p className="text-[11px] text-slate-600 mt-0.5 whitespace-pre-line">{a.message}</p>}
-                      <div className="text-[10px] text-slate-400 mt-1">{fmtDate(a.createdAt)}{a.trainerName ? ` · ${a.trainerName}` : ''}</div>
-                    </div>
-                  ))}
-                </div>
-              </Card>
-            )}
-            <Card>
-              <CardTitle icon="⚡" title="What needs your attention" />
-              {actions.length === 0 ? <Empty icon="✅" title="You're all caught up" /> : (
-                <div className="space-y-3">
-                  {actions.slice(0, 5).map((a, i) => {
-                    const Icon = a.icon;
-                    return (
-                      <div key={i} onClick={a.go} className="group p-3.5 rounded-2xl border border-slate-200/70 hover:border-[#483ec7]/40 hover:bg-slate-50/70 cursor-pointer flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className={`w-10 h-10 rounded-xl border flex items-center justify-center flex-shrink-0 ${toneCls[a.tone]}`}><Icon className="w-5 h-5" /></div>
-                          <div className="min-w-0"><div className="text-xs sm:text-sm font-bold text-slate-900 truncate">{a.title}</div><div className="text-[11px] text-slate-400 truncate">{a.sub}</div></div>
-                        </div>
-                        <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-[#483ec7] flex-shrink-0" />
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </Card>
-
-            <Card>
-              <CardTitle icon="🧑‍🏫" title="My Trainer" right={<button onClick={() => setActiveNav('trainers')} className="text-xs font-bold text-[#483ec7] hover:underline cursor-pointer">Details ›</button>} />
-              {trainer ? (
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#4338ca] to-[#312e81] text-white font-black flex items-center justify-center">{trainer.trainerName[0]}</div>
-                    <div className="min-w-0"><div className="text-sm font-bold text-slate-900 truncate">{trainer.trainerName}</div><div className="text-[11px] text-slate-500 truncate">{trainer.specialization || trainer.expertCourse || trainer.role}</div></div>
-                  </div>
-                  <Btn onClick={() => openModal('doubt')}>Ask doubt</Btn>
-                </div>
-              ) : <Empty icon="⏳" title="Trainer not allocated yet" text="The Head of Trainer will allocate your trainer shortly." />}
-            </Card>
-
-            <div className="bg-gradient-to-br from-[#0f3b40] to-[#0a2a2e] rounded-3xl p-6 text-white space-y-3">
-              <h3 className="font-extrabold text-base">🎯 Book a 1-on-1 Course Demo</h3>
-              <p className="text-xs text-teal-100/90">Want to add another certification? Book a live demo with a course expert.</p>
-              <button onClick={() => setShowDemoModal(true)} className="w-full py-2.5 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"><Calendar className="w-4 h-4" />Book Course Demo</button>
-            </div>
-          </div>
-        </div>
-
-        {/* Upcoming Exams, Latest Job Opportunities & All-India Certification Achievements */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <Card className="!p-5">
-            <CardTitle icon="📝" title="Upcoming Exams & Practice" right={<button type="button" onClick={() => go('test-series')} className="text-xs font-bold text-[#0d9488] hover:underline cursor-pointer">Open ›</button>} />
-            {assessments.filter((t) => t.myScore === null).slice(0, 3).map((t) => (
-              <div key={t.id} className="py-2 border-b border-slate-100 last:border-0 flex items-center justify-between gap-2 text-xs">
-                <span className="font-semibold text-slate-800 truncate">{t.name}</span>
-                <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full flex-shrink-0">{t.date ? fmtDate(t.date) : 'Open'}</span>
-              </div>
-            ))}
-            {assessments.filter((t) => t.myScore === null).length === 0 && <p className="text-xs text-slate-500">All assigned exams completed. Practise more in Test Series.</p>}
-          </Card>
-
-          <Card className="!p-5">
-            <CardTitle icon="💼" title="Latest Job Opportunities" right={<button type="button" onClick={() => go('certification')} className="text-xs font-bold text-[#0d9488] hover:underline cursor-pointer">View ›</button>} />
-            {placements.slice(0, 3).map((p) => (
-              <div key={p._id} className="py-2 border-b border-slate-100 last:border-0 flex items-center justify-between gap-2 text-xs">
-                <div className="min-w-0"><div className="font-semibold text-slate-800 truncate">{p.company}</div><div className="text-[10px] text-slate-500 truncate">{p.role}</div></div>
-                <Pill tone={statusTone(p.status)}>{p.status}</Pill>
-              </div>
-            ))}
-            {placements.length === 0 && <p className="text-xs text-slate-500">Job drives & Talentera sync appear once your placement prep is cleared.</p>}
-          </Card>
-
-          <Card className="!p-5">
-            <CardTitle icon="🏆" title="All-India Certifications" right={<button type="button" onClick={() => go('rankings')} className="text-xs font-bold text-[#0d9488] hover:underline cursor-pointer">Success Wall ›</button>} />
-            {(explore?.successWall || []).slice(0, 3).map((w, idx) => (
-              <div key={idx} className="py-2 border-b border-slate-100 last:border-0 flex items-center justify-between gap-2 text-xs">
-                <div className="min-w-0"><div className="font-semibold text-slate-800 truncate">{w.name}</div><div className="text-[10px] text-slate-500 truncate">{w.branch || w.location}</div></div>
-                <Pill tone="green">{w.certified}</Pill>
-              </div>
-            ))}
-            {(!explore?.successWall || explore.successWall.length === 0) && <p className="text-xs text-slate-500">Recent AAPC/CCS passes across ThoughtFlows branches appear here.</p>}
-          </Card>
+          <button
+            type="button"
+            onClick={() => setShowDemoModal(true)}
+            className="px-5 py-2.5 rounded-xl bg-[#0d9488] hover:bg-[#0f766e] text-white font-bold text-xs cursor-pointer flex-shrink-0"
+          >
+            Book course demo
+          </button>
         </div>
       </div>
     );
@@ -1609,7 +1210,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
     const subjectStatus = (subj) => {
       const idx = displaySylModules.findIndex((m) => String(m.name || m).toLowerCase().includes(subj.toLowerCase().split(' ')[0]));
       const mod = idx >= 0 ? displaySylModules[idx] : null;
-      const done = mod ? Boolean(mod.done || sylDone[mod.name]) : false;
+      const done = mod ? Boolean(mod.done) : false;
       const matchedTest = assessments.find((t) => String(t.topic || t.name || '').toLowerCase().includes(subj.toLowerCase().split(' ')[0]) && t.myScore !== null);
       if (done && matchedTest?.passed) return { label: 'Mastered', tone: 'green', pct: 100 };
       if (matchedTest) return { label: 'Practised', tone: 'indigo', pct: 75 };
@@ -1962,7 +1563,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                               </button>
                               {sub && <Pill tone={statusTone(sub.status)}>{sub.status}</Pill>}
                               {m.isFoundation ? (
-                                <button type="button" onClick={() => { markViewed(m); showToast(`Opened ${m.title}`); }} className="px-3 py-1.5 rounded-xl bg-[#0d9488] text-white text-xs font-bold cursor-pointer">View</button>
+                                <button type="button" onClick={() => { markViewed(m); openModal('foundationResource', { resource: m }); }} className="px-3 py-1.5 rounded-xl bg-[#0d9488] text-white text-xs font-bold cursor-pointer">View</button>
                               ) : m.inClassOnly
                                 ? <span className="px-3 py-1.5 rounded-xl bg-violet-50 text-violet-700 border border-violet-200 text-xs font-bold" title="Your trainer presents this in the live class">Shown in class</span>
                                 : <a href={trainingMaterialFileUrl(m.id)} onClick={() => markViewed(m)} target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded-xl bg-[#483ec7] text-white text-xs font-bold flex items-center gap-1"><ExternalLink className="w-3 h-3" />Open</a>}
@@ -3208,7 +2809,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
               {form.type === 'video_intro'
                 ? <Field label="Video link (Google Drive / YouTube unlisted)"><input value={form.link || ''} onChange={setF('link')} placeholder="https://" className={inputCls} /></Field>
                 : null}
-              <Field label={form.type === 'video_intro' ? 'Or upload the video (max 12 MB)' : 'File (PDF, DOCX, XLSX, image — max 12 MB)'}>
+              <Field label={form.type === 'video_intro' ? `Or upload the video (max ${MAX_UPLOAD_MB} MB)` : `File (PDF, DOCX, XLSX, image — max ${MAX_UPLOAD_MB} MB)`}>
                 <input type="file" onChange={setF('file')} accept={form.type === 'video_intro' ? 'video/*' : undefined} className="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-indigo-50 file:text-[#483ec7] file:font-bold" />
               </Field>
               <Field label="Note to trainer (optional)"><textarea rows={2} value={form.note || ''} onChange={setF('note')} className={inputCls} /></Field>
@@ -3554,7 +3155,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                     className="block w-full text-xs text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-[#483ec7] hover:file:bg-indigo-100 cursor-pointer"
                   />
                   <p className="text-[11px] text-slate-500">
-                    Upload medical certificate, university exam timetable, employer letter, or official proof (PDF, JPG, PNG, DOC - max 12 MB).
+                    Upload medical certificate, university exam timetable, employer letter, or official proof (PDF, JPG, PNG, DOC - max {MAX_UPLOAD_MB} MB).
                   </p>
                   {form.file ? (
                     <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between text-xs text-emerald-800">
@@ -3586,7 +3187,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
 
       case 'ratingHistory':
         return (
-          <Modal title="Weekly Star Rating History & Trend" sub="Week-over-week performance evaluation across the 4 core pillars" onClose={closeModal}>
+          <Modal title="Weekly Star Rating History & Trend" sub="Week-over-week performance evaluation across the 5 core pillars" onClose={closeModal}>
             <div className="space-y-3.5">
               <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-2xl flex items-center justify-between text-xs text-indigo-950">
                 <div className="flex items-center gap-2">
@@ -3616,7 +3217,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">{h.tier || 'Rated'}</span>
                         </div>
                       </div>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px] pt-1">
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[10px] pt-1">
                         <div className="bg-slate-50 p-1.5 rounded-lg border border-slate-200 text-center">
                           <span className="text-slate-400 block font-medium">Attendance</span>
                           <span className="font-bold text-slate-800">{h.attendanceScore ? `${Number(h.attendanceScore).toFixed(1)}★` : '—'}</span>
@@ -3624,6 +3225,10 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                         <div className="bg-slate-50 p-1.5 rounded-lg border border-slate-200 text-center">
                           <span className="text-slate-400 block font-medium">Assessments</span>
                           <span className="font-bold text-slate-800">{h.assessmentScore ? `${Number(h.assessmentScore).toFixed(1)}★` : '—'}</span>
+                        </div>
+                        <div className="bg-slate-50 p-1.5 rounded-lg border border-slate-200 text-center">
+                          <span className="text-slate-400 block font-medium">Practice</span>
+                          <span className="font-bold text-slate-800">{h.practiceScore ? `${Number(h.practiceScore).toFixed(1)}★` : '—'}</span>
                         </div>
                         <div className="bg-slate-50 p-1.5 rounded-lg border border-slate-200 text-center">
                           <span className="text-slate-400 block font-medium">Syllabus</span>
@@ -3678,15 +3283,35 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
         );
       }
 
+      case 'foundationResource': {
+        const res = modal.resource || {};
+        return (
+          <Modal title={res.title || 'Foundation Resource'} sub={[res.module, res.fileFormat].filter(Boolean).join(' · ')} onClose={closeModal}>
+            <div className="space-y-3 text-xs text-slate-700">
+              {res.note && <div className="p-3 rounded-xl bg-teal-50 border border-teal-200 text-teal-900">📌 {res.note}</div>}
+              <p className="text-slate-600 leading-relaxed">
+                This core reference guide is covered in your live classes and presented by your trainer. Batch-specific downloadable PDFs and assignments uploaded by your trainer appear under <b>Batch Assigned</b>.
+              </p>
+            </div>
+            <div className="flex justify-end mt-5">
+              <Btn onClick={closeModal}>Got it</Btn>
+            </div>
+          </Modal>
+        );
+      }
+
       case 'liveClass':
         if (live) {
-          // Live class is rendered in Full View below, not in a modal
-          setTimeout(() => {
-            setInLiveClass(true);
-            setLiveClassMin(false);
-            closeModal();
-          }, 0);
-          return null;
+          return (
+            <Modal title="Live class started" onClose={closeModal}>
+              <div className="text-center space-y-3">
+                <Pill tone="green">LIVE NOW</Pill>
+                <h3 className="text-base font-extrabold text-slate-900">{live.topic || d.batch}</h3>
+                <p className="text-xs text-slate-500">{live.trainerName} is live now.</p>
+                <Btn tone="teal" className="mx-auto" onClick={handleOpenLiveClass}><Video className="w-4 h-4" />Join Class (Full View)</Btn>
+              </div>
+            </Modal>
+          );
         }
         return (
           <Modal title="Classroom status" onClose={closeModal}>
@@ -3713,17 +3338,17 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
   // LAYOUT
   // ==========================================================================
   return (
-    <div className="fixed inset-0 z-50 flex bg-[#f4f6fb] overflow-hidden text-slate-800 font-sans animate-fadeIn">
+    <div className="fixed inset-0 z-50 flex bg-[#eef5f4] overflow-hidden text-slate-800 font-sans animate-fadeIn">
       {navOpen && <div className="fixed inset-0 z-[54] bg-slate-900/50 lg:hidden" onClick={() => setNavOpen(false)} />}
-      <aside className={`fixed lg:static inset-y-0 left-0 z-[55] w-72 bg-[#0d9488] text-white flex flex-col justify-between p-4 sm:p-5 flex-shrink-0 h-full overflow-y-auto shadow-xl transition-transform duration-200 ${navOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0`}>
+      <aside className={`fixed lg:static inset-y-0 left-0 z-[55] w-72 bg-gradient-to-b from-[#e4f3f1] via-[#edf7f6] to-[#e2f1ef] border-r border-teal-200/80 text-slate-700 flex flex-col justify-between p-4 sm:p-5 flex-shrink-0 h-full overflow-y-auto shadow-sm transition-transform duration-200 ${navOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0`}>
         <div className="space-y-6">
           <div className="flex items-center gap-3 px-1 pt-1">
-            <div className="h-10 px-2.5 py-1 rounded-xl bg-white flex items-center justify-center shadow-sm flex-shrink-0"><img src="/thoughtflows-logo.png" alt="ThoughtFlows" className="h-7 w-auto object-contain" /></div>
-            <div><div className="text-sm font-black tracking-tight">ThoughtFlows</div><div className="text-[10px] text-teal-100 font-semibold uppercase tracking-wider">Student 360°</div></div>
+            <div className="h-10 px-2.5 py-1 rounded-xl bg-white/90 border border-teal-200/70 flex items-center justify-center flex-shrink-0"><img src="/thoughtflows-logo.png" alt="ThoughtFlows" className="h-7 w-auto object-contain" /></div>
+            <div><div className="text-sm font-black tracking-tight text-slate-900">ThoughtFlows</div><div className="text-[10px] text-[#0d9488] font-bold uppercase tracking-wider">Student 360°</div></div>
           </div>
-          <div className="bg-white/10 border border-white/15 rounded-2xl p-3 flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-white text-[#0d9488] font-black flex items-center justify-center flex-shrink-0">{d.initials}</div>
-            <div className="min-w-0"><div className="text-sm font-bold truncate">{d.name}</div><div className="text-[10px] font-mono text-teal-100 truncate">{st.studentId}</div></div>
+          <div className="bg-white/75 border border-teal-200/80 rounded-2xl p-3 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#0d9488] text-white font-black flex items-center justify-center flex-shrink-0">{d.initials}</div>
+            <div className="min-w-0"><div className="text-sm font-bold text-slate-900 truncate">{d.name}</div><div className="text-[10px] font-mono text-[#0d9488] font-semibold truncate">{st.studentId}</div></div>
           </div>
           <nav className="space-y-4">
             {navItems.map((group) => {
@@ -3734,7 +3359,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                   <button
                     type="button"
                     onClick={() => setCollapsedGroups((prev) => ({ ...prev, [group.category]: !prev[group.category] }))}
-                    className="w-full flex items-center justify-between px-3 pb-1.5 text-[10px] font-bold tracking-wider text-teal-100/80 hover:text-white cursor-pointer"
+                    className="w-full flex items-center justify-between px-3 pb-1.5 text-[10px] font-bold tracking-wider text-teal-800/60 hover:text-teal-950 cursor-pointer"
                   >
                     <span>{group.category}</span>
                     {isCollapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -3746,11 +3371,11 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                         const active = activeNav === item.id || (item.aliases || []).includes(activeNav);
                         return (
                           <button key={item.id} onClick={() => go(item.id)}
-                            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs sm:text-sm transition-all cursor-pointer ${active ? 'bg-white text-[#0d9488] shadow-sm font-bold' : 'text-white/90 hover:text-white hover:bg-white/10 font-medium'}`}>
+                            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs sm:text-sm transition-all cursor-pointer ${active ? 'bg-white/95 text-[#0d9488] border border-teal-200/80 shadow-2xs font-bold' : 'text-slate-700 hover:text-slate-950 hover:bg-white/55 font-medium'}`}>
                             <Icon className="w-4 h-4 flex-shrink-0" /><span className="truncate">{item.label}</span>
-                            {item.id === 'trainers' && newReplies.length > 0 && !active && <span className="ml-auto text-[10px] font-bold bg-white text-[#0d9488] rounded-full px-1.5">{newReplies.length}</span>}
-                            {item.id === 'connect' && dmUnread > 0 && !active && <span className="ml-auto text-[10px] font-bold bg-white text-[#0d9488] rounded-full px-1.5">{dmUnread}</span>}
-                            {item.id === 'classes' && live && !active && <span className="ml-auto w-2 h-2 rounded-full bg-emerald-300 animate-ping" />}
+                            {item.id === 'trainers' && newReplies.length > 0 && !active && <span className="ml-auto text-[10px] font-bold bg-[#0d9488] text-white rounded-full px-1.5">{newReplies.length}</span>}
+                            {item.id === 'connect' && dmUnread > 0 && !active && <span className="ml-auto text-[10px] font-bold bg-[#0d9488] text-white rounded-full px-1.5">{dmUnread}</span>}
+                            {item.id === 'classes' && live && !active && <span className="ml-auto w-2 h-2 rounded-full bg-emerald-500 animate-ping" />}
                           </button>
                         );
                       })}
@@ -3761,11 +3386,11 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
             })}
           </nav>
         </div>
-        <button onClick={onLogout || onClose} className="mt-6 w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold cursor-pointer"><LogOut className="w-4 h-4" /><span>Logout</span></button>
+        <button onClick={onLogout || onClose} className="mt-6 w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-white/75 hover:bg-white border border-teal-200/70 text-slate-700 text-xs font-bold cursor-pointer"><LogOut className="w-4 h-4" /><span>Logout</span></button>
       </aside>
 
       <main className="flex-1 min-w-0 flex flex-col h-full overflow-hidden">
-        <header className="h-16 px-3 sm:px-7 bg-white/80 backdrop-blur-xl border-b border-slate-200/80 flex items-center justify-between flex-shrink-0">
+        <header className="h-16 px-3 sm:px-7 bg-[#f3f9f8]/90 backdrop-blur-xl border-b border-teal-200/70 flex items-center justify-between flex-shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <button onClick={() => setNavOpen(true)} className="lg:hidden p-2 -ml-2 rounded-xl text-slate-600 hover:bg-slate-100 cursor-pointer" aria-label="Open menu"><Menu className="w-5 h-5" /></button>
             <span className="hidden sm:block w-2 h-2 rounded-full bg-emerald-500" />
@@ -3782,12 +3407,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
 
         <div className="flex-1 overflow-y-auto p-3 sm:p-7">
           {loadError && <div className="mb-4 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5">⚠ {loadError} — showing the last loaded data.</div>}
-          {activeNav === 'dashboard' && (
-            <>
-              {renderDashboard()}
-              <div className="-mt-6 pb-12"><ExploreGrid explore={explore} go={go} onBookDemo={() => setShowDemoModal(true)} /></div>
-            </>
-          )}
+          {activeNav === 'dashboard' && renderDashboard()}
           {activeNav === 'membership' && (
             <>
               {renderMembership()}

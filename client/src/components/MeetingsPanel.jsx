@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Video, Plus, Zap, Copy, Users, Clock, X, RefreshCw, Search, Link2, CalendarDays, StickyNote, Crown, LogOut } from 'lucide-react';
 import LiveClassroom from './LiveClassroom';
-import { getMyMeetings, createMeeting, updateMeeting, startMeeting, joinMeeting, endMeeting, onDataUpdate, getTrainerCredentials, getMeeting, getMeetingPeople, setMeetingHost } from '../services/api';
+import { getMyMeetings, getMeetingColleagues, createMeeting, updateMeeting, startMeeting, joinMeeting, endMeeting, onDataUpdate, getMeeting, getMeetingPeople, setMeetingHost } from '../services/api';
 
 // Meetings — a trainer's own meeting room in the ThoughtFlows Live Classroom:
 //   • Personal meeting (anyone with the link, e.g. a parent / candidate / vendor)
@@ -26,15 +26,14 @@ const localInputValue = (d) => {
 };
 
 export default function MeetingsPanel({ roster: trainerRoster = [], myKey = '' }) {
-  // Invite list = trainers + Head of Training / Trainer Managers / Team Leads
-  const [leaders, setLeaders] = useState([]);
+  // Invite list = all active employees (Trainers, HR, CCCP, Marketing, Leadership, etc.) + any passed roster
+  const [colleagues, setColleagues] = useState([]);
   useEffect(() => {
-    getTrainerCredentials().then((d) => {
-      const tag = (list, role) => (list || []).map((u) => ({ id: u.id || u.leaderId, name: u.name || u.userName, branch: u.branch || '', role: u.role || role }));
-      setLeaders([...tag(d?.head, 'Head of Training'), ...tag(d?.managers, 'Trainer Manager'), ...tag(d?.teamLeads, 'Team Lead')]);
+    getMeetingColleagues().then((list) => {
+      if (Array.isArray(list)) setColleagues(list);
     }).catch(() => {});
   }, []);
-  const roster = useMemo(() => [...leaders, ...(trainerRoster || [])], [leaders, trainerRoster]);
+  const roster = useMemo(() => [...colleagues, ...(trainerRoster || [])], [colleagues, trainerRoster]);
   const [meetings, setMeetings] = useState([]);
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState('');
@@ -372,10 +371,23 @@ function MeetingForm({ instant, roster, myKey, onClose, onCreated }) {
 
   const people = useMemo(() => {
     const seen = new Set();
+    const seenNames = new Set();
     const query = q.trim().toLowerCase();
     return (roster || [])
-      .map((t) => ({ key: String(t.trainerId || t.id || ''), name: t.trainerName || t.name || '', branch: t.branchName || t.branch || '', role: t.role || '' }))
-      .filter((p) => p.key && p.name && p.key !== String(myKey) && !seen.has(p.key) && seen.add(p.key))
+      .map((t) => {
+        const dept = String(t.department || '').trim();
+        const r = String(t.role || '').trim();
+        const roleLabel = dept && r && !r.toLowerCase().includes(dept.toLowerCase()) ? `${dept} · ${r}` : (r || dept);
+        return { key: String(t.trainerId || t.id || ''), name: t.trainerName || t.name || '', branch: t.branchName || t.branch || '', role: roleLabel };
+      })
+      .filter((p) => {
+        const nameKey = p.name.trim().toLowerCase();
+        if (!p.key || !nameKey || p.key === String(myKey)) return false;
+        if (seen.has(p.key) || seenNames.has(nameKey)) return false;
+        seen.add(p.key);
+        seenNames.add(nameKey);
+        return true;
+      })
       .filter((p) => !query || `${p.name} ${p.branch} ${p.role}`.toLowerCase().includes(query))
       .sort((a, b) => a.branch.localeCompare(b.branch) || a.name.localeCompare(b.name));
   }, [roster, myKey, q]);

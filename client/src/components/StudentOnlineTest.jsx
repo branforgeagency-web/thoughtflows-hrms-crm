@@ -135,18 +135,21 @@ export default function StudentOnlineTest({ testId, onClose, onFinished }) {
     }
   }, [answers, testId, apply, onFinished]);
 
+  const submitRef = useRef(submit);
+  submitRef.current = submit;
+
   // Countdown; submits automatically at 0
   useEffect(() => {
     if (view?.state !== 'in_progress') return undefined;
     const tick = () => {
       const ms = new Date(view.endsAt).getTime() - (Date.now() + offsetRef.current);
       setLeft(ms);
-      if (ms <= 0) submit(true);
+      if (ms <= 0) submitRef.current(true);
     };
     tick();
     const t = setInterval(tick, 1000);
     return () => clearInterval(t);
-  }, [view?.state, view?.endsAt, submit]);
+  }, [view?.state, view?.endsAt]);
 
   // Warn before closing the tab mid-test
   useEffect(() => {

@@ -29,7 +29,7 @@ const PILL = {
   slate: 'bg-slate-50 text-slate-600 border-slate-200'
 };
 export const Card = ({ children, className = '' }) => (
-  <div className={`bg-white border border-slate-200/80 rounded-3xl p-6 sm:p-7 shadow-[0_2px_16px_rgba(0,0,0,0.03)] ${className}`}>{children}</div>
+  <div className={`bg-[#f9fcfc] border border-teal-100/90 rounded-3xl p-6 sm:p-7 shadow-[0_2px_16px_rgba(13,148,136,0.04)] ${className}`}>{children}</div>
 );
 const CardTitle = ({ icon, title, right, sub }) => (
   <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-100 mb-4 flex-wrap">
@@ -51,18 +51,18 @@ const Empty = ({ icon = '📭', title, text }) => (
   </div>
 );
 const PageHeader = ({ title, sub, right }) => (
-  <div className="bg-gradient-to-r from-[#1e1b4b] via-[#312e81] to-[#1e1b4b] rounded-3xl p-6 sm:p-7 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-[0_8px_30px_rgba(30,27,75,0.2)]">
+  <div className="bg-gradient-to-r from-teal-50/90 via-white to-indigo-50/60 border border-slate-200/80 rounded-3xl p-6 sm:p-7 text-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-[0_2px_16px_rgba(0,0,0,0.03)]">
     <div>
-      <h2 className="text-2xl sm:text-3xl font-black tracking-tight">{title}</h2>
-      {sub && <p className="text-xs sm:text-sm text-indigo-200/90 mt-1 max-w-2xl">{sub}</p>}
+      <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900">{title}</h2>
+      {sub && <p className="text-xs sm:text-sm text-slate-600 mt-1 max-w-2xl">{sub}</p>}
     </div>
     {right}
   </div>
 );
 const HeaderStat = ({ label, value }) => (
-  <div className="bg-white/10 border border-white/15 rounded-2xl px-4 py-2.5 text-right">
-    <div className="text-[10px] uppercase font-bold text-indigo-200 tracking-wider">{label}</div>
-    <div className="text-lg font-black text-emerald-300">{value}</div>
+  <div className="bg-white border border-slate-200 rounded-2xl px-4 py-2.5 text-right shadow-2xs">
+    <div className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">{label}</div>
+    <div className="text-lg font-black text-[#0d9488]">{value}</div>
   </div>
 );
 const Btn = ({ children, onClick, tone = 'dark', type = 'button', disabled, className = '' }) => {
@@ -160,7 +160,8 @@ export function CourseStore({ explore, st, requests, sendRequest, busy, onBookDe
   if (!explore) return <Loading />;
 
   const toggleWish = (code) => setWish((prev) => (prev.includes(code) ? prev.filter((x) => x !== code) : [...prev, code]));
-  const walletAmt = Math.max(0, Number(st.rewardPoints || 0));
+  const pendingRedeem = requests.filter((r) => r.type === 'redeem_points' && OPEN.includes(r.status)).reduce((a, r) => a + Number(r.details?.points || 0), 0);
+  const walletAmt = Math.max(0, Number(st.rewardPoints || 0) - pendingRedeem);
 
   const enrolReqs = requests.filter((r) => r.type === 'course_enrollment');
   const statusOf = (name) => {
@@ -292,7 +293,7 @@ export function CourseStore({ explore, st, requests, sendRequest, busy, onBookDe
               {inCart.map((c) => (
                 <div key={c.code} className="py-3 flex items-center gap-3">
                   <div className="flex-1 min-w-0"><div className="text-sm font-bold text-slate-900">{c.name}</div><div className="text-[11px] text-slate-500">{c.duration} · its own batch, validity and certificate</div></div>
-                  <div className="text-sm font-bold">{inr(c.fee)}</div>
+                  <div className="text-sm font-bold">{c.fee > 0 ? inr(c.fee) : 'Ask your HR'}</div>
                   <button type="button" onClick={() => setCart(cart.filter((x) => x !== c.code))} className="text-xs font-bold text-rose-600 hover:underline cursor-pointer">Remove</button>
                 </div>
               ))}
@@ -702,13 +703,12 @@ export function GrowWithTf({ explore, st, requests, sendRequest, busy }) {
 // ============================================================================
 export function RewardsStore({ explore, st, requests, sendRequest, busy }) {
   if (!explore) return null;
-  const held = requests.filter((r) => ['redeem_points', 'redeem_reward'].includes(r.type) && OPEN.includes(r.status)).reduce((a, r) => a + Number(r.details?.points || 0), 0);
-  const available = Math.max(0, Number(st.rewardPoints || 0) - held);
+  const available = Math.max(0, Number(explore.merit?.available ?? 0));
   const mine = requests.filter((r) => r.type === 'redeem_reward');
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
       <Card className="lg:col-span-7">
-        <CardTitle icon="🎁" title="Rewards store" sub={`Spend reward points on academic rewards · ${available.toLocaleString('en-IN')} points available`} />
+        <CardTitle icon="🎁" title="Rewards store" sub={`Spend merit points on academic rewards · ${available.toLocaleString('en-IN')} points available`} />
         <div className="divide-y divide-slate-100">{explore.rewards.map((r) => (
           <div key={r.id} className="py-3 flex items-center gap-3">
             <div className="flex-1"><div className="text-sm font-bold">{r.title}</div><div className="text-[11px] text-slate-500">{r.points.toLocaleString('en-IN')} points</div></div>
@@ -735,16 +735,24 @@ export function RewardsStore({ explore, st, requests, sendRequest, busy }) {
 export function ClassesExtras({ explore, st, attendance, recordings, go, showToast }) {
   const [text, setText] = useState(null);
   const timer = useRef(null);
+  const pendingRef = useRef(null);
   const saved = explore?.prefs?.notebook ?? '';
   const value = text ?? saved;
   const onType = (v) => {
     setText(v);
+    pendingRef.current = v;
     clearTimeout(timer.current);
     timer.current = setTimeout(() => {
+      pendingRef.current = null;
       updateStudentPortalPrefs(st.studentId, { notebook: v }).catch((e) => showToast(`⚠ ${errMsg(e, 'Notebook not saved')}`));
     }, 800);
   };
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => () => {
+    clearTimeout(timer.current);
+    if (pendingRef.current !== null) {
+      updateStudentPortalPrefs(st.studentId, { notebook: pendingRef.current }).catch(() => {});
+    }
+  }, [st.studentId]);
   const ymd = (d) => { const x = new Date(d); return Number.isNaN(x.getTime()) ? '' : x.toISOString().slice(0, 10); };
   const missed = attendance.filter((a) => a.status === 'Absent').slice(0, 12);
   return (

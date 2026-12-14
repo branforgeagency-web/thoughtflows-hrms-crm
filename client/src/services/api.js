@@ -1283,6 +1283,7 @@ export const getPublicBookingSlots = async (slug, params) => (await api.get(`/pu
 export const createPublicBooking = async (slug, body) => (await api.post(`/public/booking/${encodeURIComponent(slug)}`, body)).data;
 // Staff meetings (personal / team / 1:1) in the ThoughtFlows Live Classroom
 export const getMyMeetings = async () => (await api.get('/meetings', { skipCache: true })).data;
+export const getMeetingColleagues = async () => (await api.get('/meetings/colleagues')).data;
 export const createMeeting = async (data) => { const r = await api.post('/meetings', data); notifyDataUpdate('meetings'); return r.data; };
 export const updateMeeting = async (id, data) => { const r = await api.put(`/meetings/${encodeURIComponent(id)}`, data); notifyDataUpdate('meetings'); return r.data; };
 export const startMeeting = async (id) => { const r = await api.post(`/meetings/${encodeURIComponent(id)}/start`); notifyDataUpdate('meetings'); return r.data; };

@@ -32,6 +32,7 @@ export default function CodiviaLiveCharts({ codivia, loading, reload, st, showTo
   const signInUrl = `${appUrl}/sign-in`;
 
   const signNda = async () => {
+    if (!st?.studentId) return;
     setSaving(true);
     try {
       await updateStudentPortalPrefs(st.studentId, { codivia: { nda: true } });
