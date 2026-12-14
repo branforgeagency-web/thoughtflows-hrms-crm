@@ -57,7 +57,11 @@ import { scoreTrainers, DEFAULT_PERFORMANCE_POLICY, METRICS as PERF_METRICS, isC
 import StudentClassNote from '../models/StudentClassNote.js';
 import StudentSubmission from '../models/StudentSubmission.js';
 import { PLACEMENT_EDITORS, autoStage, effectiveStage, blockReason, stageChecks } from '../constants/placement.js';
-import StudentRequest, { TRAINER_REQUEST_TYPES } from '../models/StudentRequest.js';
+import StudentRequest, { TRAINER_REQUEST_TYPES, POINT_REQUEST_TYPES } from '../models/StudentRequest.js';
+import { registerStudentExploreRoutes, PORTAL_REWARDS, computeMerit, loadPortalSettings, moduleOff, REQUEST_MODULE, achievementCoupons } from './studentExplore.js';
+import { registerStudentMessageRoutes } from './studentMessages.js';
+import { registerCodiviaRoutes } from './codivia.js';
+import StudentDirectMessage from '../models/StudentDirectMessage.js';
 import BatchSyllabus from '../models/BatchSyllabus.js';
 import Batch from '../models/Batch.js';
 import CourseSyllabus from '../models/CourseSyllabus.js';
@@ -6532,7 +6536,7 @@ const STUDENT_SYSTEM_FIELDS = [
   'courseCompletionApproved', 'courseCompletionApprovedAt', 'courseCompletionApprovedBy', 'courseCompletionStatus', 'courseCompletionTrainerNotes',
   'examApprovedByTrainer', 'examApprovedAt', 'examApprovedBy', 'examApprovalStatus', 'examTrainerNotes',
   'trainerApprovalVerification', 'seminarCompleted', 'seminarCompletedAt', 'seminarEvaluatedBy', 'seminarFeedback',
-  'rewardPoints', 'weeklyRating', 'mockInterviewAttempts', 'mockInterviewAttemptsCount',
+  'rewardPoints', 'portalPrefs', 'feeReminderLog', 'agreements', 'practiceStats', 'weeklyRating', 'mockInterviewAttempts', 'mockInterviewAttemptsCount',
   'syllabusCompleted', 'syllabusCompletedAt', 'syllabusProgressPct', 'studentModuleProgress', 'completedModules',
   'attendancePct', 'readinessScore', 'assessmentScore', 'mockScore', 'technicalScore', 'communicationScore', 'interviewPrepScore',
   'jobReadyStatus', 'readinessFeedback', 'readinessEvaluatedBy', 'readinessEvaluatedAt', 'trainerRecommendation', 'trainerRecommendationAt',
@@ -20213,10 +20217,22 @@ router.post('/student-portal/:id/requests', async (req, res) => {
     if (audience === 'trainer' && !st.trainerId) {
       return res.status(400).json({ error: 'No trainer has been allocated to you yet. Your HR counsellor will allocate one.' });
     }
-    if (type === 'redeem_points') {
+    if (await moduleOff(REQUEST_MODULE[type])) {
+      return res.status(403).json({ error: 'This section has been switched off by the academy.' });
+    }
+    if (type === 'redeem_reward') {
+      // Merit rewards: priced on the server, paid from merit points (academic record)
+      const reward = PORTAL_REWARDS.find((r) => r.id === details?.rewardId);
+      if (!reward) return res.status(400).json({ error: 'Unknown reward' });
+      details.points = reward.points;
+      details.rewardTitle = reward.title;
+      const merit = await computeMerit(st, await loadPortalSettings(), perfIsCertified);
+      if (merit.available < reward.points) return res.status(400).json({ error: `You have ${merit.available} merit points available — this reward needs ${reward.points}.` });
+    }
+    if (POINT_REQUEST_TYPES.includes(type)) {
       const pts = Math.round(Number(details.points || 0));
       // Points already asked for in open / scheduled redemptions are on hold
-      const pending = await StudentRequest.find({ studentId: st.studentId, type: 'redeem_points', status: { $in: ['Open', 'Scheduled'] } }).select('details');
+      const pending = await StudentRequest.find({ studentId: st.studentId, type: { $in: POINT_REQUEST_TYPES }, status: { $in: ['Open', 'Scheduled'] } }).select('details');
       const held = pending.reduce((a, r) => a + (Number(r.details?.points) || 0), 0);
       const available = Math.max(0, (st.rewardPoints || 0) - held);
       if (!(pts > 0) || pts > available) {
@@ -20281,6 +20297,54 @@ router.post('/student-portal/:id/requests', async (req, res) => {
       st.breakEndDate = endDate;
       st.breakReason = reasonCategory;
       await st.save().catch(() => {});
+    }
+
+    // ---- Explore requests (Course store, Convocation, Community, Grow with TF) ----
+    const openOf = (t, extra = {}) => StudentRequest.findOne({ studentId: st.studentId, type: t, status: { $in: ['Open', 'Scheduled'] }, ...extra });
+    if (type === 'course_enrollment') {
+      const list = Array.isArray(details?.courses) ? details.courses.filter((c) => c && c.name).slice(0, 10) : [];
+      if (!list.length) return res.status(400).json({ error: 'Add at least one course to your cart' });
+      const open = await StudentRequest.find({ studentId: st.studentId, type: 'course_enrollment', status: { $in: ['Open', 'Scheduled'] } }).select('details');
+      const pendingNames = new Set(open.flatMap((r) => (r.details?.courses || []).map((c) => String(c.name).toLowerCase())));
+      const dup = list.find((c) => pendingNames.has(String(c.name).toLowerCase()));
+      if (dup) return res.status(400).json({ error: `${dup.name} is already waiting with your HR` });
+      details.courses = list.map((c) => ({ code: String(c.code || ''), name: String(c.name), fee: Number(c.fee) || 0 }));
+      details.total = details.courses.reduce((a, c) => a + c.fee, 0);
+      // Achievement coupon: valid only if this student earned it and hasn't used it
+      const code = String(details.coupon || '').trim().toUpperCase();
+      details.coupon = code;
+      if (code) {
+        const mine = achievementCoupons(st, await loadPortalSettings(), perfIsCertified, perfIsPlaced).find((c) => c.code === code);
+        const used = mine && await StudentRequest.exists({ studentId: st.studentId, type: 'course_enrollment', status: 'Resolved', 'details.coupon': code });
+        details.couponValid = Boolean(mine && !used);
+        details.couponValue = details.couponValid ? mine.value : 0;
+      }
+    }
+    if (type === 'convocation_registration') {
+      if (await StudentRequest.findOne({ studentId: st.studentId, type, status: { $in: ['Open', 'Scheduled', 'Resolved'] } })) {
+        return res.status(400).json({ error: 'You have already registered for convocation' });
+      }
+      const docs = st.documents || [];
+      const bal = typeof st.pendingBalance === 'number' && st.pendingBalance > 0 ? st.pendingBalance : Math.max(0, Number(st.courseFee || 0) - Number(st.paidAmount || 0));
+      if (!st.courseCompletionApproved || !docs.length || docs.some((x) => x.status !== 'Verified') || bal > 0) {
+        return res.status(400).json({ error: 'Convocation needs trainer course-completion approval, verified documents and cleared fees first' });
+      }
+    }
+    if (type === 'employment_verification' && (!String(details?.company || '').trim() || !String(details?.role || '').trim())) {
+      return res.status(400).json({ error: 'Company and role are required' });
+    }
+    if (type === 'success_story') {
+      if (String(message || '').trim().length < 30) return res.status(400).json({ error: 'Please write at least a few sentences (30+ characters)' });
+      if (await openOf('success_story')) return res.status(400).json({ error: 'Your earlier story is still being reviewed' });
+    }
+    if (type === 'alumni_connect' && details?.alumniId && await openOf('alumni_connect', { 'details.alumniId': details.alumniId })) {
+      return res.status(400).json({ error: 'You have already asked for this introduction' });
+    }
+    if (type === 'expert_application' && details?.postId && await StudentRequest.findOne({ studentId: st.studentId, type, 'details.postId': details.postId, status: { $ne: 'Declined' } })) {
+      return res.status(400).json({ error: 'You have already applied for this opportunity' });
+    }
+    if (type === 'franchise_application' && await openOf('franchise_application')) {
+      return res.status(400).json({ error: 'Your partnership application is already under review' });
     }
 
     if (type === 'exam_booking') {
@@ -20369,6 +20433,23 @@ router.post('/student-portal/:id/requests', async (req, res) => {
         : [message, preferredDate ? `Preferred: ${preferredDate}` : ''].filter(Boolean).join(' · '),
       studentId: st.studentId, createdBy: st.name
     });
+    if (type === 'expert_application') {
+      // Expert openings are allocated by the Head of Training
+      await notifyTrainingLeaders({
+        type: 'expert_application',
+        title: `Grow with TF application: ${st.name}`,
+        message: [subject, message].filter(Boolean).join(' · '),
+        studentId: st.studentId, createdBy: st.name
+      }).catch(() => {});
+    }
+    if (type === 'employment_verification') {
+      await pushNotification({
+        audience: 'cccp', type: 'placement',
+        title: `Verify employment: ${st.name}`,
+        message: `${details?.role || ''} at ${details?.company || ''}${details?.from ? ` from ${details.from}` : ''}`,
+        studentId: st.studentId, createdBy: st.name
+      });
+    }
     if (type === 'exam_booking') {
       await pushNotification({
         audience: 'cccp', type: 'exam',
@@ -20442,6 +20523,77 @@ router.get('/student-portal/requests/:id/document', async (req, res) => {
   }
 });
 
+// Course Store: HR records the payment for one course of a student's enrolment
+// request → the course is admitted automatically (new course admission under the
+// same student's contact details, with its own student ID, fee ledger and receipt).
+router.post('/student-portal/requests/:id/enrol', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid id' });
+    const doc = await StudentRequest.findById(req.params.id);
+    if (!doc || doc.type !== 'course_enrollment') return res.status(404).json({ error: 'Enrolment request not found' });
+    if (doc.status === 'Declined') return res.status(400).json({ error: 'This request was declined' });
+    const b = req.body || {};
+    const courseName = String(b.courseName || '').trim();
+    const item = (doc.details?.courses || []).find((c) => c.name === courseName);
+    if (!item) return res.status(400).json({ error: 'Pick a course from this request' });
+    const enrolled = Array.isArray(doc.details?.enrolled) ? doc.details.enrolled : [];
+    if (enrolled.some((e) => e.name === courseName)) return res.status(400).json({ error: `${courseName} is already enrolled` });
+    const courseFee = Math.round(Number(b.courseFee));
+    const paidAmount = Math.round(Number(b.paidAmount));
+    const method = String(b.paymentMethod || '').trim();
+    const txn = String(b.transactionId || '').trim();
+    if (!(courseFee > 0)) return res.status(400).json({ error: 'Enter the final course fee' });
+    if (!(paidAmount > 0)) return res.status(400).json({ error: 'Enter the amount the student paid' });
+    if (paidAmount > courseFee) return res.status(400).json({ error: 'Amount paid is more than the course fee' });
+    if (!['UPI', 'GPay', 'Cash'].includes(method)) return res.status(400).json({ error: 'Payment mode must be UPI, GPay or Cash' });
+    if (method !== 'Cash' && txn.length < 6) return res.status(400).json({ error: 'UPI / GPay payments need the transaction ID' });
+    const src = await findStudentByAnyId(doc.studentId);
+    if (!src) return res.status(404).json({ error: 'Student record not found' });
+
+    const body = {};
+    PUBLIC_STUDENT_FIELDS.forEach((k) => { if (src[k] !== undefined && src[k] !== null && src[k] !== '') body[k] = src[k]; });
+    Object.assign(body, {
+      course: item.name,
+      courseFee,
+      paidAmount,
+      paymentMethod: method,
+      transactionId: txn,
+      paymentReference: txn,
+      mode: ['Online', 'Classroom'].includes(doc.details?.mode) ? doc.details.mode : (src.mode || 'Online'),
+      source: 'Course Store (existing student)',
+      leadBranch: src.leadBranch || src.branch || '',
+      batchTiming: '', batchType: '', batchDate: '',
+      ...(b.admissionDate ? { admissionDate: String(b.admissionDate).slice(0, 10) } : {})
+    });
+    if (Number(doc.details?.couponValue) > 0) {
+      body.feeOfferName = `Achievement coupon ${doc.details.coupon}`;
+      body.feeOfferDiscount = Number(doc.details.couponValue);
+    }
+    const r = await admitStudentRecord(req, body);
+    if (r.status >= 300) return res.status(r.status).json(r.json);
+    const newId = r.json?.studentId || '';
+
+    enrolled.push({ name: item.name, studentId: newId, courseFee, paidAmount, paymentMethod: method, transactionId: txn, by: req.user?.name || '', at: new Date() });
+    const all = (doc.details.courses || []).every((c) => enrolled.some((e) => e.name === c.name));
+    doc.details = { ...doc.details, enrolled };
+    doc.markModified('details');
+    doc.status = all ? 'Resolved' : 'Scheduled';
+    doc.response = `${item.name} enrolled as ${newId}${all ? '' : ' · other courses pending payment'}`;
+    doc.respondedBy = req.user?.name || '';
+    doc.respondedAt = new Date();
+    await doc.save();
+    await notifyStudent(doc.studentId, {
+      type: 'request',
+      title: `Enrolled: ${item.name}`,
+      message: `Payment of ₹${paidAmount.toLocaleString('en-IN')} recorded. Your student ID for this course is ${newId}. Your counsellor will confirm the batch.`,
+      createdBy: req.user?.name || ''
+    });
+    res.status(201).json({ request: doc, studentId: newId, login: r.json?.studentLogin || null });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
 router.put('/student-portal/requests/:id', async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid id' });
@@ -20459,10 +20611,10 @@ router.put('/student-portal/requests/:id', async (req, res) => {
       if (!ok) return res.status(403).json(NOT_YOUR_STUDENT);
     }
     const wasResolved = doc.status === 'Resolved';
-    if (wasResolved && status !== 'Resolved' && doc.type === 'redeem_points') {
+    if (wasResolved && status !== 'Resolved' && POINT_REQUEST_TYPES.includes(doc.type)) {
       return res.status(400).json({ error: 'This redemption is already approved and the points were deducted' });
     }
-    if (doc.type === 'redeem_points' && status === 'Resolved' && !wasResolved) {
+    if (POINT_REQUEST_TYPES.includes(doc.type) && status === 'Resolved' && !wasResolved) {
       const owner = await findStudentByAnyId(doc.studentId);
       const pts = Number(doc.details?.points || 0);
       if (owner && pts > (owner.rewardPoints || 0)) {
@@ -20542,8 +20694,12 @@ router.put('/student-portal/requests/:id', async (req, res) => {
         if (doc.scheduledFor) st.examDate = doc.scheduledFor;
         await st.save();
       }
+      // Reported chat message: resolving removes it from the conversation
+      if (doc.type === 'chat_report' && doc.details?.messageId) {
+        await StudentDirectMessage.updateOne({ _id: doc.details.messageId }, { $set: { deleted: status === 'Resolved' } }).catch(() => {});
+      }
       // Approved redemption → deduct the points once
-      if (doc.type === 'redeem_points' && status === 'Resolved' && !wasResolved) {
+      if (POINT_REQUEST_TYPES.includes(doc.type) && status === 'Resolved' && !wasResolved) {
         st.rewardPoints = Math.max(0, (st.rewardPoints || 0) - Number(doc.details?.points || 0));
         await st.save();
       }
@@ -23666,6 +23822,15 @@ registerTrainer360bRoutes(router, {
   canManageTestSeries, cleanBankQuestion, bankChanged, studentBatchOf, batchMatchKey, perfIsCertified,
   isS3Configured, presignPutUrl, signedUrlForStoredFile
 });
+// Student Portal Explore: course store, rankings, success wall, community, convocation, Grow with TF
+registerStudentExploreRoutes(router, {
+  findPortalStudent, findStudentByAnyId, escapeRegex,
+  perfIsCertified, perfIsPlaced, perfExamWritten
+});
+// Codivia live chart coding: one-click sign-in, scores, trainer chart access
+registerCodiviaRoutes(router, { findStudentByAnyId, trainerOwnsStudent, isTrainerLeader });
+// Student ⇄ student private messages (Student Portal → Messages)
+registerStudentMessageRoutes(router, { findPortalStudent, pushNotification });
 
 // Attendance & Leave desk for every employee
 // One HR's performance over the last few FULL months (IJP / promotion eligibility).

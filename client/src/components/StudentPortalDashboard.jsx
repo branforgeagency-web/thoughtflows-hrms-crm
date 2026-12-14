@@ -14,6 +14,7 @@ import {
   HelpCircle,
   User,
   ChevronRight,
+  ChevronDown,
   Video,
   CheckCircle2,
   Upload,
@@ -33,7 +34,11 @@ import {
   Sparkles,
   Star,
   Maximize2,
-  Minimize2
+  Minimize2,
+  ShoppingCart,
+  Trophy,
+  GraduationCap,
+  Sprout
 } from 'lucide-react';
 import { CalendarClock as ScheduleIcon } from 'lucide-react';
 import StudentSchedule from './scheduling/StudentSchedule';
@@ -47,6 +52,9 @@ import StudentDocuments from './StudentDocuments';
 import StudentTestSeries from './StudentTestSeries';
 import BookNewDemoModal from './BookNewDemoModal';
 import StudentDemoNotice from './StudentDemoNotice';
+import { ExploreGrid, CourseStore, Rankings, Community, Convocation, GrowWithTf, RewardsStore, ClassesExtras, FeePolicy, FeeReminders, ProfileExtras, EmploymentHistory } from './StudentExplore';
+import CodiviaLiveCharts from './CodiviaLiveCharts';
+import StudentMessages from './StudentMessages';
 import {
   getStudentPortal,
   updateStudentPortalProfile,
@@ -64,7 +72,10 @@ import {
   submitStudentFeedback,
   followUpDoubt,
   resolveDoubt,
-  onDataUpdate
+  onDataUpdate,
+  getStudentExplore,
+  fetchMyCodiviaProgress,
+  getDmUnread
 } from '../services/api';
 import NotificationBell from './NotificationBell';
 import MyClassNotes, { LiveClassNotesPanel } from './StudentClassNotes';
@@ -249,7 +260,7 @@ const TRAINER_CRITERIA = [
   { k: 'engagement', label: 'Kept the class engaging' }
 ];
 // Notification type → portal section
-const NOTIF_NAV = { module: 'dashboard', announcement: 'dashboard', recording: 'classes', exam: 'certification', payment: 'payments', doubt: 'trainers', handover: 'trainers', assessment: 'lms', score: 'lms', material: 'lms', submission: 'lms', live: 'classes', attendance: 'classes', class_request: 'course-calendar', feedback_request: 'classes', mock_interview: 'mock-interviews', mock_interview_result: 'mock-interviews', ticket: 'help', syllabus: 'placement-prep', recommendation: 'placement-prep', referral: 'membership', request: 'dashboard' };
+const NOTIF_NAV = { dm: 'messages', request_course_enrollment: 'store', module: 'dashboard', announcement: 'dashboard', recording: 'classes', exam: 'certification', payment: 'payments', doubt: 'trainers', handover: 'trainers', assessment: 'lms', score: 'lms', material: 'lms', submission: 'lms', live: 'classes', attendance: 'classes', class_request: 'course-calendar', feedback_request: 'classes', mock_interview: 'mock-interviews', mock_interview_result: 'mock-interviews', ticket: 'help', syllabus: 'placement-prep', recommendation: 'placement-prep', referral: 'membership', request: 'dashboard' };
 
 // ============================================================================
 export default function StudentPortalDashboard({ onClose, currentUser, onLogout }) {
@@ -263,6 +274,13 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
   const [busy, setBusy] = useState(false);
   const [showDemoModal, setShowDemoModal] = useState(false);
   const [navOpen, setNavOpen] = useState(false); // mobile sidebar
+  const [collapsedGroups, setCollapsedGroups] = useState({}); // expandable sidebar categories
+  const [lmsQuery, setLmsQuery] = useState('');
+  const [lmsFilter, setLmsFilter] = useState('All');
+  const [lmsBookmarks, setLmsBookmarks] = useState(() => { try { return JSON.parse(localStorage.getItem('tf-lms-bookmarks') || '{}'); } catch (_) { return {}; } });
+  const [lmsRecent, setLmsRecent] = useState(() => { try { return JSON.parse(localStorage.getItem('tf-lms-recent') || '[]'); } catch (_) { return []; } });
+  const [stickyNotes, setStickyNotes] = useState(() => { try { return JSON.parse(localStorage.getItem('tf-lms-sticky') || '[]'); } catch (_) { return []; } });
+  const [stickyDraft, setStickyDraft] = useState('');
   const [testId, setTestId] = useState(null); // online test being taken
   const [followText, setFollowText] = useState({}); // doubt id → follow-up draft
 
@@ -380,6 +398,38 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
     });
     return () => { clearInterval(poll); unsub(); document.removeEventListener('visibilitychange', onVisible); };
   }, [load]);
+
+  // Explore data (course store, rankings, community, convocation, Grow with TF, privacy, notebook)
+  const [explore, setExplore] = useState(null);
+  const loadExplore = useCallback(async () => {
+    try { setExplore(await getStudentExplore()); } catch (_) { /* sections show their own empty state */ }
+  }, []);
+  useEffect(() => {
+    if (portal?.student?.studentId && ['dashboard', 'progress', 'store', 'rankings', 'community', 'convocation', 'grow', 'franchise', 'codivia', 'membership', 'classes', 'profile', 'payments'].includes(activeNav)) loadExplore();
+  }, [activeNav, portal?.student?.studentId, loadExplore]);
+
+  // Codivia live chart coding: real scores from Codivia (server to server)
+  const [codivia, setCodivia] = useState(null);
+  const [codiviaLoading, setCodiviaLoading] = useState(false);
+  const loadCodivia = useCallback(async (fresh = false) => {
+    setCodiviaLoading(true);
+    try { setCodivia(await fetchMyCodiviaProgress(fresh)); } catch (_) { /* panel shows its empty state */ } finally { setCodiviaLoading(false); }
+  }, []);
+  useEffect(() => {
+    if (portal?.student?.studentId && ['dashboard', 'progress', 'codivia'].includes(activeNav)) loadCodivia();
+  }, [activeNav, portal?.student?.studentId, loadCodivia]);
+
+  // Messages: unread badge + chat to open (from TF Community "Message")
+  const [dmUnread, setDmUnread] = useState(0);
+  const [dmPeer, setDmPeer] = useState('');
+  useEffect(() => {
+    if (!portal?.student?.studentId) return undefined;
+    const poll = () => { if (document.visibilityState !== 'hidden') getDmUnread().then((r) => setDmUnread(r?.unread || 0)).catch(() => {}); };
+    poll();
+    const t = setInterval(poll, 60000);
+    return () => clearInterval(t);
+  }, [portal?.student?.studentId]);
+  const clearDmPeer = useCallback(() => setDmPeer(''), []);
 
   // Batch Conversion Ticket — Student is permitted to raise only once
   const hasBatchConversionTicket = Boolean(
@@ -522,11 +572,26 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
     };
   }, [st, portal?.batch, attendance, assessments, referrals, submissions, requests, placements, currentUser?.name, sylModules, sylDone, effectiveSylPct, effectiveSylDone]);
 
-  // Weekly Star Rating (derived from backend sync or live 4-pillar computation — no fake defaults for fresh students)
-  const weeklyRating = useMemo(() => {
-    if (portal?.weeklyRating && typeof portal.weeklyRating.stars === 'number') return portal.weeklyRating;
+  // Weekly Star Rating (5-pillar configurable model: Attendance 20%, Assessment 25%, Practice 25%, Progress 15%, Participation 15%)
+  const starWeights = useMemo(() => ({
+    attendance: 20, assessment: 25, practice: 25, progress: 15, participation: 15,
+    ...(explore?.starWeights || {})
+  }), [explore?.starWeights]);
 
-    const hasAttendance = typeof d?.attendancePct === 'number' || attendance.length > 0;
+  const weeklyRating = useMemo(() => {
+    const practiceDone = Object.values(st?.practiceStats || {}).reduce((n, x) => n + (Number(x?.done) || 0), 0);
+    const practiceCorrect = Object.values(st?.practiceStats || {}).reduce((n, x) => n + (Number(x?.correct) || 0), 0);
+    const practiceAcc = practiceDone > 0 ? Math.round((practiceCorrect / practiceDone) * 100) : null;
+    const practiceScore = practiceAcc === null ? (assessments.length > 0 ? 3.5 : 0) : (practiceAcc >= 85 ? 5.0 : practiceAcc >= 70 ? 4.4 : practiceAcc >= 55 ? 3.6 : 2.8);
+
+    if (portal?.weeklyRating && typeof portal.weeklyRating.stars === 'number') {
+      return {
+        ...portal.weeklyRating,
+        practiceScore: portal.weeklyRating.practiceScore ?? practiceScore,
+        practiceDetail: portal.weeklyRating.practiceDetail ?? (practiceDone > 0 ? `${practiceCorrect}/${practiceDone} correct (${practiceAcc}%)` : 'No daily practice logged yet')
+      };
+    }
+
     const attRate = typeof d?.attendancePct === 'number'
       ? d.attendancePct
       : (attendance.length ? Math.round((d?.attended / attendance.length) * 100) : null);
@@ -542,12 +607,21 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
     const hasPart = doubts.length > 0 || submissions.length > 0 || (attendance.length > 0);
     const partScore = !hasPart ? 0 : (doubts.length >= 2 && submissions.length >= 2) ? 5.0 : (doubts.length >= 1 || submissions.length >= 1) ? 4.4 : 3.2;
 
-    const active = [attScore, assScore, sylScore, partScore].filter((x) => x > 0);
-    const overall = active.length > 0 ? Number((active.reduce((a, b) => a + b, 0) / active.length).toFixed(1)) : 0;
+    const weightedPillars = [
+      [attScore, starWeights.attendance],
+      [assScore, starWeights.assessment],
+      [practiceScore, starWeights.practice],
+      [sylScore, starWeights.progress],
+      [partScore, starWeights.participation]
+    ].filter(([sc]) => sc > 0);
+    const weightSum = weightedPillars.reduce((s, [, w]) => s + w, 0);
+    const overall = weightSum > 0
+      ? Number((weightedPillars.reduce((s, [sc, w]) => s + sc * w, 0) / weightSum).toFixed(1))
+      : 0;
     const roundedStars = Math.round(overall);
 
     let tier = 'Not Evaluated Yet';
-    if (active.length > 0) {
+    if (weightedPillars.length > 0) {
       if (overall >= 4.5) tier = 'Outstanding Star';
       else if (overall >= 3.8) tier = 'High Performer';
       else if (overall >= 3.0) tier = 'On-Track Learner';
@@ -564,23 +638,25 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
       year: new Date().getFullYear(),
       attendanceScore: attScore,
       attendanceDetail: attRate === null
-        ? (trainer ? 'No classes logged yet — starts with first session' : 'No classes yet — awaiting batch & trainer allocation')
-        : `${attRate}% weekly attendance rate (target: 75%+)`,
+        ? (trainer ? 'No classes logged yet' : 'Awaiting batch allocation')
+        : `${attRate}% attendance (target ${explore?.thresholds?.attendanceTarget ?? ATTENDANCE_TARGET}%+)`,
       assessmentScore: assScore,
-      assessmentDetail: testRate === null ? 'No assessments conducted yet' : `${testRate}% average score across evaluations`,
+      assessmentDetail: testRate === null ? 'No assessments yet' : `${testRate}% avg score`,
+      practiceScore,
+      practiceDetail: practiceDone > 0 ? `${practiceCorrect}/${practiceDone} correct (${practiceAcc}%)` : (assessments.length > 0 ? `${assessments.length} test(s) practised` : 'No daily practice yet'),
       syllabusScore: sylScore,
       syllabusDetail: displaySylModules.length === 0
-        ? (trainer ? 'Batch syllabus not published yet (0 modules)' : '0% · Syllabus starts after batch allocation')
-        : `${d?.effectiveSylDone ?? 0}/${displaySylModules.length} modules completed (${sylRate}% syllabus progress)`,
+        ? (trainer ? 'Syllabus not published' : 'Starts after allocation')
+        : `${d?.effectiveSylDone ?? 0}/${displaySylModules.length} modules (${sylRate}%)`,
       participationScore: partScore,
-      participationDetail: !hasPart ? 'No sessions, doubts, or submissions recorded yet' : `${doubts.length} doubts · ${submissions.length} submissions uploaded`,
-      feedback: active.length === 0
+      participationDetail: !hasPart ? 'No activity yet' : `${doubts.length} doubts · ${submissions.length} submissions`,
+      feedback: weightedPillars.length === 0
         ? (trainer ? 'Your weekly rating will appear automatically once classes, modules, and assessments are logged.' : 'Welcome! Your attendance, syllabus, and weekly evaluation will begin once your trainer and batch are allocated.')
-        : 'Strong effort on your active coursework — keep tracking attendance and module completion.',
+        : 'Strong effort on your active coursework — keep tracking attendance, daily practice, and module completion.',
       evaluatedBy: 'Automated Weekly Audit',
       history: []
     };
-  }, [portal?.weeklyRating, d, attendance, doubts, submissions, displaySylModules.length, trainer]);
+  }, [portal?.weeklyRating, st?.practiceStats, d, attendance, assessments, doubts, submissions, displaySylModules.length, trainer, starWeights, explore?.thresholds?.attendanceTarget]);
 
   // --------------------------------------------------------------------------
   // Actions (all persisted to the server)
@@ -640,6 +716,13 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
     '✓ Request sent'
   );
 
+  // Explore requests (enrol, rewards, convocation, community, Grow with TF) — all land on the HR desk
+  const sendExploreRequest = async (payload, okMsg) => {
+    const ok = await run(() => createStudentRequest(st.studentId, payload), okMsg);
+    if (ok) loadExplore();
+    return ok;
+  };
+
   const saveProfile = (patch, okMsg) => run(() => updateStudentPortalProfile(st.studentId, patch), okMsg);
 
   // --------------------------------------------------------------------------
@@ -670,36 +753,64 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
   }
 
   const navItems = [
-    { category: 'OVERVIEW', items: [
-      { id: 'dashboard', label: 'Dashboard', icon: Home },
-      { id: 'membership', label: 'Membership & Referrals', icon: CreditCard },
-      { id: 'progress', label: 'My Progress', icon: TrendingUp }
+    { category: 'CORE & LEARNING', items: [
+      { id: 'dashboard', label: 'My Dashboard', icon: Home },
+      { id: 'lms', label: 'My Learning', icon: BookOpen, aliases: ['test-series', 'revision'] },
+      { id: 'classes', label: 'All India Classes', icon: Calendar, aliases: ['schedule', 'course-calendar'] },
+      { id: 'progress', label: 'Academic Performance', icon: TrendingUp }
     ] },
-    { category: 'LEARNING', items: [
-      { id: 'schedule', label: 'My Schedule', icon: ScheduleIcon },
-      { id: 'course-calendar', label: 'Course Calendar', icon: Calendar },
-      { id: 'classes', label: 'Classes', icon: Calendar },
-      { id: 'lms', label: 'Materials & Tests', icon: BookOpen },
-      { id: 'test-series', label: 'Test Series', icon: Award },
-      { id: 'connect', label: 'TF Connect', icon: Users },
-      { id: 'revision', label: 'My Topics & Revision', icon: TrendingUp },
-      { id: 'trainers', label: 'My Trainer', icon: Users }
+    { category: 'CONNECT & SUPPORT', items: [
+      { id: 'connect', label: 'TF Connect', icon: MessageSquare, aliases: ['messages'] },
+      { id: 'trainers', label: 'My Trainers', icon: Users }
     ] },
-    { category: 'CAREER', items: [
-      { id: 'placement-prep', label: 'Placement Prep', icon: Briefcase },
-      { id: 'mock-interviews', label: 'Mock Interviews', icon: Users },
-      { id: 'certification', label: 'Certificate & Placement', icon: Award }
+    { category: 'CAREER & CODIVIA', items: [
+      { id: 'certification', label: 'Career & Certification', icon: Award, aliases: ['placement-prep', 'mock-interviews'] },
+      { id: 'codivia', label: 'Codivia', icon: FileText }
+    ] },
+    { category: 'COMMERCE & COMMUNITY', items: [
+      { id: 'store', label: 'TF Course Store', icon: ShoppingCart },
+      { id: 'payments', label: 'Fees & Payments', icon: CreditCard },
+      { id: 'membership', label: 'Membership & Rewards', icon: Star },
+      { id: 'rankings', label: 'Rankings & Success Wall', icon: Trophy },
+      { id: 'community', label: 'Student & Alumni Community', icon: Users },
+      { id: 'convocation', label: 'Convocation', icon: GraduationCap },
+      { id: 'grow', label: 'Grow with ThoughtFlows', icon: Sprout },
+      { id: 'franchise', label: 'Franchise & Partnerships', icon: Briefcase }
     ] },
     { category: 'ACCOUNT', items: [
-      { id: 'payments', label: 'Payments', icon: CreditCard },
-      { id: 'admission', label: 'Admission Details', icon: FileText },
-      { id: 'documents', label: 'My Documents', icon: Upload },
-      { id: 'help', label: 'Help', icon: HelpCircle },
-      { id: 'profile', label: 'My Profile', icon: User }
+      { id: 'help', label: 'Help & Support', icon: HelpCircle },
+      { id: 'profile', label: 'My Account', icon: User, aliases: ['admission', 'documents'] }
     ] }
   ];
   const go = (id) => { setActiveNav(id); setNavOpen(false); };
-  const navTitle = navItems.flatMap((g) => g.items).find((i) => i.id === activeNav)?.label || 'Dashboard';
+  const SUB_VIEW_TITLES = {
+    schedule: 'My Schedule', 'course-calendar': 'All India Course Calendar',
+    'test-series': 'Test Series', revision: 'My Topics & Revision',
+    messages: 'Personal Messages', 'placement-prep': 'Placement Prep',
+    'mock-interviews': 'Mock Interviews', admission: 'Admission Details',
+    documents: 'My Documents'
+  };
+  const navTitle = SUB_VIEW_TITLES[activeNav] || navItems.flatMap((g) => g.items).find((i) => i.id === activeNav)?.label || 'My Dashboard';
+
+  const SubTabs = ({ items }) => (
+    <div className="flex flex-wrap gap-2 mb-5">
+      {items.map(([id, label, badge]) => (
+        <button
+          key={id}
+          type="button"
+          onClick={() => go(id)}
+          className={`px-4 py-2 rounded-full text-xs font-bold border transition cursor-pointer inline-flex items-center gap-1.5 ${
+            activeNav === id
+              ? 'bg-[#221f3f] text-white border-[#221f3f] shadow-sm'
+              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+          }`}
+        >
+          <span>{label}</span>
+          {badge > 0 && <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-teal-600 text-white">{badge}</span>}
+        </button>
+      ))}
+    </div>
+  );
 
   const pct = (v) => (typeof v === 'number' ? `${v}%` : '—');
   const bar = (v) => `${Math.min(100, Math.max(0, Number(v) || 0))}%`;
@@ -728,8 +839,44 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
     const toneCls = { rose: 'bg-rose-50 text-rose-600 border-rose-200', amber: 'bg-amber-50 text-amber-600 border-amber-200', indigo: 'bg-indigo-50 text-[#483ec7] border-indigo-200', green: 'bg-emerald-50 text-emerald-600 border-emerald-200' };
 
     return (
-      <div className="w-full space-y-6 pb-12">
+      <div className="w-full space-y-5 pb-12">
         <StudentDemoNotice email={st.email || currentUser?.email} name={d.name} />
+
+        {/* Personalised Welcome & Identity Strip (SRS Section 2) */}
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-[0_2px_12px_rgba(0,0,0,0.03)] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">Welcome back, {d.name}!</h2>
+              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-teal-50 text-[#0d9488] border border-teal-200">{st.studentId}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
+              <span><strong>Course:</strong> {st.course || '—'}</span>
+              <span>·</span>
+              <span><strong>Branch:</strong> {st.location || '—'}</span>
+              <span>·</span>
+              <span><strong>Batch:</strong> {d.batch || 'Awaiting allocation'}</span>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              ['classes', 'Classes'],
+              ['test-series', 'Practice & Tests'],
+              ['connect', `TF Connect${dmUnread ? ` (${dmUnread})` : ''}`],
+              ['codivia', 'Codivia'],
+              ['payments', 'Fees'],
+              ['store', 'Course Store']
+            ].map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => go(id)}
+                className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-slate-50 hover:bg-teal-50 text-slate-700 hover:text-[#0d9488] border border-slate-200 hover:border-teal-300 transition cursor-pointer"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
 
         {/* Live class banner — started by the trainer from the Class Session Room */}
         <div className="bg-gradient-to-r from-[#07252a] via-[#0b3842] to-[#061e22] border border-teal-500/30 rounded-3xl p-5 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-[0_8px_30px_rgba(7,37,42,0.25)]">
@@ -825,234 +972,71 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
         )}
 
         {/* ======================================================== */}
-        {/* WEEKLY STAR RATING - STUDENT DASHBOARD                    */}
-        {/* Updated weekly based on 4 pillars:                        */}
-        {/* 1. Attendance                                             */}
-        {/* 2. Assessment Performance                                 */}
-        {/* 3. Syllabus Progress                                      */}
-        {/* 4. Participation                                          */}
+        {/* COMPACT WEEKLY STAR RATING (5-PILLAR CONFIGURABLE MODEL)  */}
         {/* ======================================================== */}
-        <div className="bg-gradient-to-br from-[#121633] via-[#1c224f] to-[#0d1029] rounded-3xl p-5 sm:p-7 text-white shadow-[0_8px_32px_rgba(20,25,60,0.35)] border border-indigo-500/30 space-y-6">
-          {/* Card Header */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-indigo-400/20">
-            <div className="flex items-center gap-3.5">
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-amber-500 to-amber-300 text-slate-950 font-black text-2xl flex items-center justify-center shadow-md flex-shrink-0">
+        <div className="bg-gradient-to-br from-[#121633] via-[#1c224f] to-[#0d1029] rounded-2xl p-4 sm:p-5 text-white shadow-[0_6px_24px_rgba(20,25,60,0.28)] border border-indigo-500/30 space-y-3.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-indigo-400/20">
+            <div className="flex items-center gap-3 flex-wrap">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-amber-500 to-amber-300 text-slate-950 font-black text-lg flex items-center justify-center shadow-sm flex-shrink-0">
                 ⭐
               </div>
               <div>
-                <div className="flex items-center gap-2.5 flex-wrap">
-                  <h3 className="text-lg sm:text-xl font-black tracking-tight text-white flex items-center gap-2">
-                    Weekly Star Rating
-                  </h3>
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black tracking-wide uppercase bg-amber-400/20 text-amber-300 border border-amber-400/40">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-base font-black tracking-tight text-white">Weekly Star Rating</h3>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-400/20 text-amber-300 border border-amber-400/40">
                     {weeklyRating.tier}
                   </span>
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-white/10 text-indigo-200 border border-white/10">
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/10 text-indigo-200 border border-white/10">
                     {weeklyRating.weekLabel}
                   </span>
                 </div>
-                <p className="text-xs text-indigo-200 mt-1">
-                  Updated weekly based on attendance, assessment performance, syllabus progress, and participation
-                </p>
+                <p className="text-[11px] text-indigo-200/90 mt-0.5">{weeklyRating.feedback}</p>
               </div>
             </div>
 
-            {weeklyRating.history?.length > 0 && (
-              <button
-                onClick={() => openModal('ratingHistory')}
-                className="self-start sm:self-auto text-xs font-bold text-amber-300 hover:text-white bg-white/10 hover:bg-white/20 border border-amber-300/30 px-3.5 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1.5"
-              >
-                <span>Weekly Trend</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-            )}
+            <div className="flex items-center gap-3 flex-shrink-0">
+              <div className="flex items-baseline gap-1 bg-white/10 border border-white/15 rounded-xl px-3 py-1.5">
+                <span className={`text-2xl font-black ${Number(weeklyRating.stars || 0) > 0 ? 'text-amber-400' : 'text-slate-400'}`}>
+                  {Number(weeklyRating.stars || 0) > 0 ? Number(weeklyRating.stars).toFixed(1) : '—'}
+                </span>
+                <span className="text-indigo-200 font-bold text-xs">/ 5.0</span>
+              </div>
+              {weeklyRating.history?.length > 0 && (
+                <button
+                  onClick={() => openModal('ratingHistory')}
+                  className="text-xs font-bold text-amber-300 hover:text-white bg-white/10 hover:bg-white/20 border border-amber-300/30 px-3 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1"
+                >
+                  <span>Trend</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           </div>
 
-          {/* Hero Star Score & Feedback */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
-            {/* Left: Star Badge & Big Numerical Score */}
-            <div className="lg:col-span-5 bg-white/5 border border-white/10 rounded-2xl p-5 flex flex-col sm:flex-row items-center sm:items-start gap-4">
-              <div className="text-center sm:text-left">
-                <div className="flex items-baseline justify-center sm:justify-start gap-2">
-                  <span className={`text-4xl sm:text-5xl font-black tracking-tight ${Number(weeklyRating.stars || 0) > 0 ? 'text-amber-400' : 'text-slate-400'}`}>
-                    {Number(weeklyRating.stars || 0) > 0 ? Number(weeklyRating.stars).toFixed(1) : '—'}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+            {[
+              { label: 'Attendance', icon: '📋', score: weeklyRating.attendanceScore, detail: weeklyRating.attendanceDetail, weight: starWeights.attendance, bar: 'from-emerald-400 to-teal-400' },
+              { label: 'Assessments', icon: '📝', score: weeklyRating.assessmentScore, detail: weeklyRating.assessmentDetail, weight: starWeights.assessment, bar: 'from-amber-400 to-orange-400' },
+              { label: 'Daily Practice', icon: '🎯', score: weeklyRating.practiceScore, detail: weeklyRating.practiceDetail, weight: starWeights.practice, bar: 'from-sky-400 to-blue-400' },
+              { label: 'Progress', icon: '🧭', score: weeklyRating.syllabusScore, detail: weeklyRating.syllabusDetail, weight: starWeights.progress, bar: 'from-indigo-400 to-cyan-400' },
+              { label: 'Participation', icon: '💬', score: weeklyRating.participationScore, detail: weeklyRating.participationDetail, weight: starWeights.participation, bar: 'from-purple-400 to-pink-400' }
+            ].map((p) => (
+              <div key={p.label} className="bg-white/5 border border-white/10 rounded-xl p-2.5 flex flex-col justify-between">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[11px] font-bold text-slate-200 truncate">{p.icon} {p.label}</span>
+                  <span className={`text-[11px] font-black ${Number(p.score || 0) > 0 ? 'text-amber-400' : 'text-slate-400'}`}>
+                    {Number(p.score || 0) > 0 ? Number(p.score).toFixed(1) : '—'}★
                   </span>
-                  <span className="text-indigo-300 font-bold text-sm">/ 5.0</span>
                 </div>
-
-                {/* 5-Star Visual Display */}
-                <div className="flex items-center gap-1 my-2 justify-center sm:justify-start">
-                  {[1, 2, 3, 4, 5].map((starNum) => {
-                    const isFull = weeklyRating.stars >= starNum;
-                    const isHalf = !isFull && weeklyRating.stars >= starNum - 0.5;
-                    return (
-                      <span
-                        key={starNum}
-                        className={`text-2xl transition-transform hover:scale-110 ${
-                          isFull
-                            ? 'text-amber-400 drop-shadow-[0_0_8px_rgba(251,191,36,0.5)]'
-                            : isHalf
-                            ? 'text-amber-300'
-                            : 'text-slate-600'
-                        }`}
-                      >
-                        ★
-                      </span>
-                    );
-                  })}
+                <div className="w-full bg-slate-700/60 rounded-full h-1 overflow-hidden my-1.5">
+                  <div className={`h-full rounded-full bg-gradient-to-r ${p.bar}`} style={{ width: `${Number(p.score || 0) > 0 ? Math.min(100, Math.max(8, ((p.score || 0) / 5) * 100)) : 0}%` }} />
                 </div>
-
-                <div className="text-[11px] text-indigo-200 font-medium">
-                  {Number(weeklyRating.stars || 0) > 0
-                    ? 'Comprehensive Weekly Evaluation Score'
-                    : 'Begins once classes & evaluations start'}
+                <div className="flex items-center justify-between text-[10px] text-indigo-300/90 gap-1">
+                  <span className="truncate">{p.detail}</span>
+                  <span className="font-mono flex-shrink-0">{p.weight}%</span>
                 </div>
               </div>
-            </div>
-
-            {/* Right: Weekly Feedback / Tip Callout */}
-            <div className="lg:col-span-7 bg-amber-500/10 border border-amber-400/30 rounded-2xl p-4 sm:p-5 flex items-start gap-3">
-              <span className="text-2xl flex-shrink-0">💡</span>
-              <div className="space-y-1">
-                <h4 className="text-xs font-black text-amber-300 uppercase tracking-wider">
-                  Weekly Performance Guidance
-                </h4>
-                <p className="text-xs text-indigo-100 leading-relaxed font-medium">
-                  {weeklyRating.feedback || 'Maintain your strong attendance and syllabus pace this week to stay on track for placement readiness.'}
-                </p>
-                <div className="text-[10px] text-indigo-300 pt-1">
-                  Evaluated via {weeklyRating.evaluatedBy || 'Automated Weekly Audit'} · Updates weekly
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* The 4 Core Evaluation Pillars */}
-          <div>
-            <div className="text-xs font-bold text-indigo-200 mb-3 flex items-center justify-between">
-              <span className="uppercase tracking-wider text-[10px] font-black text-indigo-300">
-                4 Core Evaluation Pillars (Equal 25% Weightage)
-              </span>
-              <span className="text-[10px] text-indigo-300">Target: ≥ 4.0★ per pillar</span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-              {/* PILLAR 1: ATTENDANCE */}
-              <div className="bg-white/5 border border-white/10 rounded-2xl p-4 flex flex-col justify-between hover:bg-white/10 transition-colors">
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-                      <span>📋</span> Attendance
-                    </span>
-                    <span className={`text-xs font-black flex items-center gap-0.5 ${Number(weeklyRating.attendanceScore || 0) > 0 ? 'text-amber-400' : 'text-slate-400'}`}>
-                      {Number(weeklyRating.attendanceScore || 0) > 0 ? Number(weeklyRating.attendanceScore).toFixed(1) : '—'} <span className="text-[10px] text-amber-300">★</span>
-                    </span>
-                  </div>
-
-                  <div className="w-full bg-slate-700/60 rounded-full h-1.5 overflow-hidden my-2">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-teal-400"
-                      style={{ width: `${Number(weeklyRating.attendanceScore || 0) > 0 ? Math.min(100, Math.max(8, ((weeklyRating.attendanceScore || 0) / 5) * 100)) : 0}%` }}
-                    />
-                  </div>
-
-                  <p className="text-[11px] text-indigo-200 line-clamp-2 mt-1">
-                    {weeklyRating.attendanceDetail || 'No classes logged yet'}
-                  </p>
-                </div>
-                <div className="text-[10px] text-indigo-400 pt-2 border-t border-white/5 mt-3 flex justify-between font-mono">
-                  <span>{Number(weeklyRating.attendanceScore || 0) > 0 ? 'Target: 75%+' : 'Not started'}</span>
-                  <span>25% Weight</span>
-                </div>
-              </div>
-
-              {/* PILLAR 2: ASSESSMENT PERFORMANCE */}
-              <div className="bg-white/5 border border-white/10 rounded-2xl p-4 flex flex-col justify-between hover:bg-white/10 transition-colors">
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-                      <span>📝</span> Assessments
-                    </span>
-                    <span className={`text-xs font-black flex items-center gap-0.5 ${Number(weeklyRating.assessmentScore || 0) > 0 ? 'text-amber-400' : 'text-slate-400'}`}>
-                      {Number(weeklyRating.assessmentScore || 0) > 0 ? Number(weeklyRating.assessmentScore).toFixed(1) : '—'} <span className="text-[10px] text-amber-300">★</span>
-                    </span>
-                  </div>
-
-                  <div className="w-full bg-slate-700/60 rounded-full h-1.5 overflow-hidden my-2">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-r from-amber-400 to-orange-400"
-                      style={{ width: `${Number(weeklyRating.assessmentScore || 0) > 0 ? Math.min(100, Math.max(8, ((weeklyRating.assessmentScore || 0) / 5) * 100)) : 0}%` }}
-                    />
-                  </div>
-
-                  <p className="text-[11px] text-indigo-200 line-clamp-2 mt-1">
-                    {weeklyRating.assessmentDetail || 'No assessments conducted yet'}
-                  </p>
-                </div>
-                <div className="text-[10px] text-indigo-400 pt-2 border-t border-white/5 mt-3 flex justify-between font-mono">
-                  <span>{Number(weeklyRating.assessmentScore || 0) > 0 ? 'Target: 70%+' : 'Not started'}</span>
-                  <span>25% Weight</span>
-                </div>
-              </div>
-
-              {/* PILLAR 3: SYLLABUS PROGRESS */}
-              <div className="bg-white/5 border border-white/10 rounded-2xl p-4 flex flex-col justify-between hover:bg-white/10 transition-colors">
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-                      <span>🧭</span> Syllabus Pace
-                    </span>
-                    <span className={`text-xs font-black flex items-center gap-0.5 ${Number(weeklyRating.syllabusScore || 0) > 0 ? 'text-amber-400' : 'text-slate-400'}`}>
-                      {Number(weeklyRating.syllabusScore || 0) > 0 ? Number(weeklyRating.syllabusScore).toFixed(1) : '—'} <span className="text-[10px] text-amber-300">★</span>
-                    </span>
-                  </div>
-
-                  <div className="w-full bg-slate-700/60 rounded-full h-1.5 overflow-hidden my-2">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-r from-indigo-400 to-cyan-400"
-                      style={{ width: `${Number(weeklyRating.syllabusScore || 0) > 0 ? Math.min(100, Math.max(8, ((weeklyRating.syllabusScore || 0) / 5) * 100)) : 0}%` }}
-                    />
-                  </div>
-
-                  <p className="text-[11px] text-indigo-200 line-clamp-2 mt-1">
-                    {weeklyRating.syllabusDetail || 'Not started yet'}
-                  </p>
-                </div>
-                <div className="text-[10px] text-indigo-400 pt-2 border-t border-white/5 mt-3 flex justify-between font-mono">
-                  <span>{Number(weeklyRating.syllabusScore || 0) > 0 ? 'On-track pacing' : 'Pending modules'}</span>
-                  <span>25% Weight</span>
-                </div>
-              </div>
-
-              {/* PILLAR 4: PARTICIPATION */}
-              <div className="bg-white/5 border border-white/10 rounded-2xl p-4 flex flex-col justify-between hover:bg-white/10 transition-colors">
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-                      <span>💬</span> Participation
-                    </span>
-                    <span className={`text-xs font-black flex items-center gap-0.5 ${Number(weeklyRating.participationScore || 0) > 0 ? 'text-amber-400' : 'text-slate-400'}`}>
-                      {Number(weeklyRating.participationScore || 0) > 0 ? Number(weeklyRating.participationScore).toFixed(1) : '—'} <span className="text-[10px] text-amber-300">★</span>
-                    </span>
-                  </div>
-
-                  <div className="w-full bg-slate-700/60 rounded-full h-1.5 overflow-hidden my-2">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-r from-purple-400 to-pink-400"
-                      style={{ width: `${Number(weeklyRating.participationScore || 0) > 0 ? Math.min(100, Math.max(8, ((weeklyRating.participationScore || 0) / 5) * 100)) : 0}%` }}
-                    />
-                  </div>
-
-                  <p className="text-[11px] text-indigo-200 line-clamp-2 mt-1">
-                    {weeklyRating.participationDetail || 'No participation recorded yet'}
-                  </p>
-                </div>
-                <div className="text-[10px] text-indigo-400 pt-2 border-t border-white/5 mt-3 flex justify-between font-mono">
-                  <span>{Number(weeklyRating.participationScore || 0) > 0 ? 'Interactive' : 'Awaiting activity'}</span>
-                  <span>25% Weight</span>
-                </div>
-              </div>
-            </div>
+            ))}
           </div>
         </div>
 
@@ -1286,6 +1270,49 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
           ))}
         </div>
 
+        {/* Section 2 Snapshot Strip: Rankings, TF Connect, Wallet, TF Points, Codivia, Fees/Mocks */}
+        {(() => {
+          const r = explore?.rankings;
+          const codSum = codivia?.summary || {};
+          const codAcc = codSum.overallAvg || 0;
+          const rankVal = r?.all?.myRank ? `#${r.all.myRank} India` : 'Unranked';
+          const rankSub = r ? `${r.batch?.myRank ? `Batch #${r.batch.myRank}` : 'Batch —'} · ${r.branch?.myRank ? `Branch #${r.branch.myRank}` : 'Branch —'}` : 'Take a mock to rank';
+          return (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              <button type="button" onClick={() => go('rankings')} className="bg-white border border-slate-200/80 hover:border-teal-400 rounded-2xl p-3.5 text-left transition cursor-pointer">
+                <div className="text-[10px] font-bold uppercase text-slate-400">Rankings</div>
+                <div className="text-base font-black text-slate-900 mt-1">{rankVal}</div>
+                <div className="text-[10px] text-slate-500 truncate mt-0.5">{rankSub}</div>
+              </button>
+              <button type="button" onClick={() => go(dmUnread ? 'messages' : 'connect')} className="bg-white border border-slate-200/80 hover:border-teal-400 rounded-2xl p-3.5 text-left transition cursor-pointer">
+                <div className="text-[10px] font-bold uppercase text-slate-400">TF Connect</div>
+                <div className="text-base font-black text-[#0d9488] mt-1">{dmUnread} Unread</div>
+                <div className="text-[10px] text-slate-500 truncate mt-0.5">{newReplies.length} doubt repl{newReplies.length === 1 ? 'y' : 'ies'}</div>
+              </button>
+              <button type="button" onClick={() => go('membership')} className="bg-white border border-slate-200/80 hover:border-teal-400 rounded-2xl p-3.5 text-left transition cursor-pointer">
+                <div className="text-[10px] font-bold uppercase text-slate-400">Referral Wallet</div>
+                <div className="text-base font-black text-amber-600 mt-1">{inr(st.rewardPoints || 0)}</div>
+                <div className="text-[10px] text-slate-500 truncate mt-0.5">{d.tier?.name || 'Silver'} tier</div>
+              </button>
+              <button type="button" onClick={() => go('membership')} className="bg-white border border-slate-200/80 hover:border-teal-400 rounded-2xl p-3.5 text-left transition cursor-pointer">
+                <div className="text-[10px] font-bold uppercase text-slate-400">TF Points & Coupons</div>
+                <div className="text-base font-black text-indigo-700 mt-1">{(explore?.merit?.available ?? 0).toLocaleString('en-IN')} pts</div>
+                <div className="text-[10px] text-slate-500 truncate mt-0.5">{explore?.coupons?.length ?? 0} coupon(s) available</div>
+              </button>
+              <button type="button" onClick={() => go('codivia')} className="bg-white border border-slate-200/80 hover:border-teal-400 rounded-2xl p-3.5 text-left transition cursor-pointer">
+                <div className="text-[10px] font-bold uppercase text-slate-400">Codivia Progress</div>
+                <div className="text-base font-black text-emerald-700 mt-1">{codAcc}% Acc</div>
+                <div className="text-[10px] text-slate-500 truncate mt-0.5">{codSum.audited || 0} audited · {codSum.totalWorked || 0} charts</div>
+              </button>
+              <button type="button" onClick={() => go(d.balance > 0 ? 'payments' : 'mock-interviews')} className="bg-white border border-slate-200/80 hover:border-teal-400 rounded-2xl p-3.5 text-left transition cursor-pointer">
+                <div className="text-[10px] font-bold uppercase text-slate-400">Next Fee / Mock</div>
+                <div className="text-base font-black text-rose-600 mt-1">{d.balance > 0 ? inr(d.balance) : 'Fees Paid'}</div>
+                <div className="text-[10px] text-slate-500 truncate mt-0.5">{d.openMock ? `Mock: ${d.openMock.status}` : (st.nextDueDate ? `Due ${st.nextDueDate}` : 'No pending mock')}</div>
+              </button>
+            </div>
+          );
+        })()}
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <div className="lg:col-span-7 space-y-6">
             <Card>
@@ -1434,6 +1461,42 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
             </div>
           </div>
         </div>
+
+        {/* Upcoming Exams, Latest Job Opportunities & All-India Certification Achievements */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <Card className="!p-5">
+            <CardTitle icon="📝" title="Upcoming Exams & Practice" right={<button type="button" onClick={() => go('test-series')} className="text-xs font-bold text-[#0d9488] hover:underline cursor-pointer">Open ›</button>} />
+            {assessments.filter((t) => t.myScore === null).slice(0, 3).map((t) => (
+              <div key={t.id} className="py-2 border-b border-slate-100 last:border-0 flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-slate-800 truncate">{t.name}</span>
+                <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full flex-shrink-0">{t.date ? fmtDate(t.date) : 'Open'}</span>
+              </div>
+            ))}
+            {assessments.filter((t) => t.myScore === null).length === 0 && <p className="text-xs text-slate-500">All assigned exams completed. Practise more in Test Series.</p>}
+          </Card>
+
+          <Card className="!p-5">
+            <CardTitle icon="💼" title="Latest Job Opportunities" right={<button type="button" onClick={() => go('certification')} className="text-xs font-bold text-[#0d9488] hover:underline cursor-pointer">View ›</button>} />
+            {placements.slice(0, 3).map((p) => (
+              <div key={p._id} className="py-2 border-b border-slate-100 last:border-0 flex items-center justify-between gap-2 text-xs">
+                <div className="min-w-0"><div className="font-semibold text-slate-800 truncate">{p.company}</div><div className="text-[10px] text-slate-500 truncate">{p.role}</div></div>
+                <Pill tone={statusTone(p.status)}>{p.status}</Pill>
+              </div>
+            ))}
+            {placements.length === 0 && <p className="text-xs text-slate-500">Job drives & Talentera sync appear once your placement prep is cleared.</p>}
+          </Card>
+
+          <Card className="!p-5">
+            <CardTitle icon="🏆" title="All-India Certifications" right={<button type="button" onClick={() => go('rankings')} className="text-xs font-bold text-[#0d9488] hover:underline cursor-pointer">Success Wall ›</button>} />
+            {(explore?.successWall || []).slice(0, 3).map((w, idx) => (
+              <div key={idx} className="py-2 border-b border-slate-100 last:border-0 flex items-center justify-between gap-2 text-xs">
+                <div className="min-w-0"><div className="font-semibold text-slate-800 truncate">{w.name}</div><div className="text-[10px] text-slate-500 truncate">{w.branch || w.location}</div></div>
+                <Pill tone="green">{w.certified}</Pill>
+              </div>
+            ))}
+            {(!explore?.successWall || explore.successWall.length === 0) && <p className="text-xs text-slate-500">Recent AAPC/CCS passes across ThoughtFlows branches appear here.</p>}
+          </Card>
+        </div>
       </div>
     );
   };
@@ -1535,9 +1598,52 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
   // ==========================================================================
   // PROGRESS
   // ==========================================================================
-  const renderProgress = () => (
+  const renderProgress = () => {
+    const SRS_SUBJECTS = [
+      'Launchpad', 'Anatomy', 'CPT', 'ICD', 'HCPCS',
+      'Medical Billing and RCM', 'Live Chart Coding', 'Auditing and Quality Assurance', 'Interview Excellence'
+    ];
+    const codSum = codivia?.summary || {};
+    const codAcc = codSum.totalWorked ? (codSum.overallAvg || 0) : null;
+    const rank = explore?.rankings;
+    const subjectStatus = (subj) => {
+      const idx = displaySylModules.findIndex((m) => String(m.name || m).toLowerCase().includes(subj.toLowerCase().split(' ')[0]));
+      const mod = idx >= 0 ? displaySylModules[idx] : null;
+      const done = mod ? Boolean(mod.done || sylDone[mod.name]) : false;
+      const matchedTest = assessments.find((t) => String(t.topic || t.name || '').toLowerCase().includes(subj.toLowerCase().split(' ')[0]) && t.myScore !== null);
+      if (done && matchedTest?.passed) return { label: 'Mastered', tone: 'green', pct: 100 };
+      if (matchedTest) return { label: 'Practised', tone: 'indigo', pct: 75 };
+      if (done) return { label: 'Attended', tone: 'green', pct: 60 };
+      if (mod) return { label: 'Delivered', tone: 'amber', pct: 35 };
+      if (subj === 'Live Chart Coding' && (codSum.totalWorked || 0) > 0) return { label: 'Practised', tone: 'indigo', pct: 75 };
+      if (subj === 'Interview Excellence' && d.openMock) return { label: 'Scheduled', tone: 'amber', pct: 25 };
+      return { label: 'Scheduled', tone: 'slate', pct: 0 };
+    };
+    return (
     <div className="space-y-6 pb-12">
-      <PageHeader title="My Progress" sub="Attendance, test scores and readiness — as recorded by your trainer" right={<HeaderStat label="Readiness" value={d.readiness !== null ? `${d.readiness}/100` : 'Not scored'} />} />
+      <PageHeader title="Academic Progress & Performance" sub="9-subject tracker, attendance history, chart coding accuracy, and rankings" right={<HeaderStat label="Readiness" value={d.readiness !== null ? `${d.readiness}/100` : 'Not scored'} />} />
+
+      {/* 9-Subject Academic Progress & Statuses (SRS Section 6) */}
+      <Card>
+        <CardTitle icon="📚" title="Subject-Wise Progress & Competency" sub="Statuses: Scheduled → Delivered → Attended → Practised → Mastered" right={<Pill tone="indigo">{d.effectiveSylPct}% Syllabus</Pill>} />
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {SRS_SUBJECTS.map((subj) => {
+            const stInfo = subjectStatus(subj);
+            return (
+              <div key={subj} className="p-3.5 rounded-2xl border border-slate-200/80 bg-slate-50/50 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-900 truncate">{subj}</span>
+                  <Pill tone={stInfo.tone}>{stInfo.label}</Pill>
+                </div>
+                <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                  <div className="h-full rounded-full bg-[#0d9488]" style={{ width: `${stInfo.pct}%` }} />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-7 space-y-6">
           <Card>
@@ -1604,10 +1710,22 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
               </div>
             )}
           </Card>
+
+          <Card>
+            <CardTitle icon="📈" title="Comparisons & Chart Accuracy" right={<button type="button" onClick={() => go('rankings')} className="text-xs font-bold text-[#0d9488] hover:underline cursor-pointer">Full Rankings ›</button>} />
+            <div className="divide-y divide-slate-100 text-xs">
+              <Row label="Batch Rank" value={rank?.batch?.myRank ? `#${rank.batch.myRank} of ${rank.batch.total}` : 'Take a mock to rank'} />
+              <Row label="Branch Rank" value={rank?.branch?.myRank ? `#${rank.branch.myRank} of ${rank.branch.total}` : 'Take a mock to rank'} />
+              <Row label="All India Rank" value={rank?.all?.myRank ? `#${rank.all.myRank} of ${rank.all.total}` : 'Take a mock to rank'} />
+              <Row label="Codivia Chart Accuracy" value={codAcc !== null ? `${codAcc}% (${codSum.totalWorked} charts, ${codSum.audited || 0} audited)` : 'No Codivia charts yet'} />
+              <Row label="Weekly Star Rating" value={Number(weeklyRating.stars || 0) > 0 ? `${Number(weeklyRating.stars).toFixed(1)} / 5.0 (${weeklyRating.tier})` : 'Pending evaluations'} />
+            </div>
+          </Card>
         </div>
       </div>
     </div>
-  );
+    );
+  };
 
   // ==========================================================================
   // CLASSES
@@ -1747,35 +1865,108 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
   // MATERIALS, TESTS & SUBMISSIONS
   // ==========================================================================
   const renderLms = () => {
-    const byModule = materials.reduce((acc, m) => { const k = m.module || m.category || 'General'; (acc[k] = acc[k] || []).push(m); return acc; }, {});
+    const FOUNDATION_RESOURCES = [
+      { id: 'f-icd', title: 'ICD-10-CM Official Coding Guidelines (Sections I–IV)', module: 'Foundation & Guidelines', fileFormat: 'Guideline PDF', note: 'Available immediately after onboarding · updated annually' },
+      { id: 'f-cpt', title: 'CPT Evaluation & Management (E/M) & Modifiers Reference', module: 'Foundation & Guidelines', fileFormat: 'Approved Presentation', note: 'Documentation-based examples & MDM table' },
+      { id: 'f-case', title: 'Outpatient & Operative Chart Case Studies', module: 'Case Studies & Examples', fileFormat: 'Case Study', note: 'De-identified chart coding walkthroughs' },
+      { id: 'f-upd', title: 'Annual Medical Coding Updates & Errata', module: 'Annual Coding Updates', fileFormat: 'Update Brief', note: 'Latest ICD-10-CM / CPT code changes' }
+    ];
+    const allMats = [...materials, ...FOUNDATION_RESOURCES.map((f) => ({ ...f, isFoundation: true }))];
+    const toggleBm = (id) => {
+      const next = { ...lmsBookmarks, [id]: !lmsBookmarks[id] };
+      if (!next[id]) delete next[id];
+      setLmsBookmarks(next);
+      try { localStorage.setItem('tf-lms-bookmarks', JSON.stringify(next)); } catch (_) {}
+    };
+    const markViewed = (m) => {
+      const next = [{ id: m.id, title: m.title, at: new Date().toISOString() }, ...lmsRecent.filter((x) => x.id !== m.id)].slice(0, 6);
+      setLmsRecent(next);
+      try { localStorage.setItem('tf-lms-recent', JSON.stringify(next)); } catch (_) {}
+    };
+    const addSticky = (e) => {
+      e.preventDefault();
+      const text = stickyDraft.trim();
+      if (!text) return;
+      const next = [{ id: Date.now(), text }, ...stickyNotes].slice(0, 8);
+      setStickyNotes(next);
+      setStickyDraft('');
+      try { localStorage.setItem('tf-lms-sticky', JSON.stringify(next)); } catch (_) {}
+    };
+    const rmSticky = (id) => {
+      const next = stickyNotes.filter((n) => n.id !== id);
+      setStickyNotes(next);
+      try { localStorage.setItem('tf-lms-sticky', JSON.stringify(next)); } catch (_) {}
+    };
+
+    const filteredMats = allMats
+      .filter((m) => {
+        if (lmsFilter === 'Bookmarked') return Boolean(lmsBookmarks[m.id]);
+        if (lmsFilter === 'Recently Viewed') return lmsRecent.some((x) => x.id === m.id);
+        if (lmsFilter === 'Foundation') return Boolean(m.isFoundation);
+        if (lmsFilter === 'Batch Assigned') return !m.isFoundation;
+        return true;
+      })
+      .filter((m) => !lmsQuery.trim() || `${m.title} ${m.module || ''} ${m.category || ''} ${m.note || ''}`.toLowerCase().includes(lmsQuery.trim().toLowerCase()));
+
+    const byModule = filteredMats.reduce((acc, m) => { const k = m.module || m.category || 'General'; (acc[k] = acc[k] || []).push(m); return acc; }, {});
     const workSubs = submissions.filter((s) => s.type === 'assignment' || s.type === 'improvement_task');
     return (
       <div className="space-y-6 pb-12">
-        <PageHeader title="Materials & Tests" sub="Files your trainer assigned to your batch, and the work you've sent back" right={<HeaderStat label="Materials" value={materials.length} />} />
+        <PageHeader title="My Learning — Library & Tests" sub="Course-wise materials, coding guidelines, case studies, bookmarks, and sticky notes" right={<HeaderStat label="Resources" value={allMats.length} />} />
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="search"
+            value={lmsQuery}
+            onChange={(e) => setLmsQuery(e.target.value)}
+            placeholder="Search materials, guidelines, case studies..."
+            aria-label="Search learning library"
+            className={`${inputCls} w-64`}
+          />
+          {['All', 'Batch Assigned', 'Foundation', 'Bookmarked', 'Recently Viewed'].map((f) => (
+            <button
+              key={f}
+              type="button"
+              onClick={() => setLmsFilter(f)}
+              className={`px-3 py-1.5 rounded-full text-xs font-bold border cursor-pointer ${lmsFilter === f ? 'bg-[#221f3f] text-white border-[#221f3f]' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
+            >
+              {f}{f === 'Bookmarked' && Object.keys(lmsBookmarks).length ? ` (${Object.keys(lmsBookmarks).length})` : ''}
+            </button>
+          ))}
+        </div>
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <Card className="lg:col-span-7">
-            <CardTitle icon="📚" title="Assigned Materials" sub={d.batch} />
-            {materials.length === 0 ? <Empty icon="📂" title="Nothing assigned yet" text="Your trainer assigns notes, guidelines and practice sets from the library." /> : (
+            <CardTitle icon="📚" title="Learning Library" sub={`${d.batch || st.course} · Foundation & trainer-assigned resources`} />
+            {filteredMats.length === 0 ? <Empty icon="📂" title="No matching resources" text="Try clearing your search or switching the filter tab." /> : (
               <div className="space-y-5">
                 {Object.entries(byModule).map(([mod, list]) => (
                   <div key={mod}>
                     <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-2">{mod}</div>
                     <div className="space-y-2">
                       {list.map((m) => {
-                        const sub = submissions.find((s) => s.materialId === m.id);
+                        const sub = !m.isFoundation && submissions.find((s) => s.materialId === m.id);
                         return (
-                          <div key={m.id} className="p-3.5 rounded-2xl border border-slate-200/70 flex items-center justify-between gap-3">
-                            <div className="min-w-0">
+                          <div key={m.id} className="p-3.5 rounded-2xl border border-slate-200/70 flex items-center justify-between gap-3 flex-wrap">
+                            <div className="min-w-0 flex-1">
                               <div className="text-sm font-bold text-slate-900 truncate">{m.title}</div>
                               <div className="text-[11px] text-slate-400 truncate">{[m.fileFormat, fmtSize(m.fileSize), m.assignedBy || m.uploadedBy, fmtDate(m.assignedAt)].filter(Boolean).join(' · ')}</div>
                               {m.note && <div className="text-[11px] text-slate-600 mt-1">📌 {m.note}</div>}
                             </div>
                             <div className="flex items-center gap-2 flex-shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => toggleBm(m.id)}
+                                title={lmsBookmarks[m.id] ? 'Remove bookmark' : 'Bookmark'}
+                                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${lmsBookmarks[m.id] ? 'bg-amber-50 text-amber-700 border-amber-300' : 'bg-white text-slate-500 border-slate-200'}`}
+                              >
+                                {lmsBookmarks[m.id] ? '★ Saved' : '☆ Save'}
+                              </button>
                               {sub && <Pill tone={statusTone(sub.status)}>{sub.status}</Pill>}
-                              {m.inClassOnly
+                              {m.isFoundation ? (
+                                <button type="button" onClick={() => { markViewed(m); showToast(`Opened ${m.title}`); }} className="px-3 py-1.5 rounded-xl bg-[#0d9488] text-white text-xs font-bold cursor-pointer">View</button>
+                              ) : m.inClassOnly
                                 ? <span className="px-3 py-1.5 rounded-xl bg-violet-50 text-violet-700 border border-violet-200 text-xs font-bold" title="Your trainer presents this in the live class">Shown in class</span>
-                                : <a href={trainingMaterialFileUrl(m.id)} target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded-xl bg-[#483ec7] text-white text-xs font-bold flex items-center gap-1"><ExternalLink className="w-3 h-3" />Open</a>}
-                              <button onClick={() => openModal('submit', {}, { type: 'assignment', title: `Answers — ${m.title}`, materialId: m.id })} className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer">{sub ? 'Resubmit' : 'Submit'}</button>
+                                : <a href={trainingMaterialFileUrl(m.id)} onClick={() => markViewed(m)} target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded-xl bg-[#483ec7] text-white text-xs font-bold flex items-center gap-1"><ExternalLink className="w-3 h-3" />Open</a>}
+                              {!m.isFoundation && <button onClick={() => openModal('submit', {}, { type: 'assignment', title: `Answers — ${m.title}`, materialId: m.id })} className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer">{sub ? 'Resubmit' : 'Submit'}</button>}
                             </div>
                           </div>
                         );
@@ -1787,6 +1978,23 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
             )}
           </Card>
           <div className="lg:col-span-5 space-y-6">
+            <Card>
+              <CardTitle icon="🗒️" title="Digital Sticky Notes & Goals" sub="Quick reminders and study goals saved in your browser" />
+              <form onSubmit={addSticky} className="flex gap-2 mb-3">
+                <input value={stickyDraft} onChange={(e) => setStickyDraft(e.target.value)} placeholder="Add a quick note or learning goal..." className={`${inputCls} flex-1`} />
+                <Btn type="submit" tone="teal">Add</Btn>
+              </form>
+              {stickyNotes.length === 0 ? <p className="text-xs text-slate-400">No sticky notes yet.</p> : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {stickyNotes.map((n) => (
+                    <div key={n.id} className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 flex items-start justify-between gap-2">
+                      <span className="leading-snug">{n.text}</span>
+                      <button type="button" onClick={() => rmSticky(n.id)} className="text-amber-700 hover:text-rose-600 font-bold cursor-pointer">×</button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
             <Card>
               <CardTitle icon="📤" title="My Submissions" right={<Btn tone="light" onClick={() => openModal('submit', {}, { type: 'assignment' })}><Upload className="w-3.5 h-3.5" />New</Btn>} />
               {workSubs.length === 0 ? <Empty icon="📤" title="No submissions yet" /> : (
@@ -1836,23 +2044,44 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
   // ==========================================================================
   const renderTrainers = () => {
     const consults = requests.filter((r) => r.type === 'consultation');
+    const roleMap = [
+      ['Primary Trainer', trainer?.trainerName || st.trainerName || 'Pending allocation', trainer?.expertCourse || st.course, trainer?.shift || st.batchTiming || 'Regular batch'],
+      ['Secondary Trainer', st.secondaryTrainerName || portal?.batchInfo?.secondaryTrainerName || 'Academic Support Backup', 'Doubt & backup coverage', 'Daily support'],
+      ['Tertiary Trainer', st.tertiaryTrainerName || portal?.batchInfo?.tertiaryTrainerName || 'Regional Faculty Pool', 'Cross-batch cover', 'On schedule'],
+      ['Responsible Trainer', st.responsibleTrainerName || trainer?.trainerName || 'Head of Training', 'Syllabus & progress sign-off', 'Weekly review'],
+      ['Subject Trainer', st.subjectTrainerName || trainer?.trainerName || 'Course Faculty', trainer?.specialization || st.course, trainer?.workingDays || 'Mon–Sat'],
+      ['Practical Trainer', st.practicalTrainerName || trainer?.trainerName || 'Codivia & Lab Faculty', 'Live Chart Coding', 'Lab & Codivia'],
+      ['Revision Trainer', st.revisionTrainerName || 'Revision Desk', 'CPC & Topic Recovery', 'Monthly & alternate'],
+      ['Mock Interview Expert', st.mockExpertName || 'CCCP Interview Panel', 'Communication & Technical', 'Weekend calendar'],
+      ['Career Coordinator', st.hrName || 'CCCP Career Team', 'Placement & Talentera', 'Mon–Sat']
+    ];
+    const allocHistory = Array.isArray(st.trainerHistory) && st.trainerHistory.length
+      ? st.trainerHistory
+      : [
+          ...(trainer ? [{ date: st.batchDate || st.createdAt, label: `${trainer.trainerName} assigned as Primary Trainer (${st.course})` }] : []),
+          { date: st.createdAt, label: `${st.hrName || 'CCCP Career Team'} mapped as Career Coordinator` }
+        ];
     return (
       <div className="space-y-6 pb-12">
-        <PageHeader title="My Trainer" sub="Your allocated trainer, doubts and 1-on-1 requests" right={<HeaderStat label="Doubts answered" value={`${answeredDoubts.length}/${doubts.length}`} />} />
+        <PageHeader title="My Trainers & Academic Support" sub="Your 9-role academic & career team, doubts, 1-on-1 guidance, and escalations" right={<HeaderStat label="Doubts answered" value={`${answeredDoubts.length}/${doubts.length}`} />} />
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <div className="lg:col-span-5 space-y-6">
             <Card>
               {trainer ? (
                 <>
                   <div className="flex items-center gap-4">
-                    <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#4338ca] to-[#312e81] text-white text-xl font-black flex items-center justify-center">{trainer.trainerName[0]}</div>
-                    <div><h3 className="text-lg font-black text-slate-900">{trainer.trainerName}</h3><p className="text-xs font-semibold text-[#483ec7]">{trainer.specialization || trainer.expertCourse || trainer.role || 'Trainer'}</p></div>
+                    {trainer.photoUrl ? (
+                      <img src={trainer.photoUrl} alt={trainer.trainerName} className="w-14 h-14 rounded-2xl object-cover border border-slate-200" />
+                    ) : (
+                      <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#4338ca] to-[#312e81] text-white text-xl font-black flex items-center justify-center">{trainer.trainerName[0]}</div>
+                    )}
+                    <div><h3 className="text-lg font-black text-slate-900">{trainer.trainerName}</h3><p className="text-xs font-semibold text-[#483ec7]">{trainer.specialization || trainer.expertCourse || trainer.role || 'Primary Trainer'}</p></div>
                   </div>
                   <div className="divide-y divide-slate-100 mt-4">
                     <Row label="Course" value={trainer.expertCourse} />
                     <Row label="Branch" value={trainer.branchName} />
                     <Row label="Working days" value={trainer.workingDays} />
-                    <Row label="Shift" value={trainer.shift} />
+                    <Row label="Shift / Availability" value={trainer.shift} />
                     <Row label="Languages" value={(trainer.languages || []).join(', ')} />
                     {(trainer.certifications || []).length > 0 && <Row label="Certifications" value={trainer.certifications.join(', ')} />}
                   </div>
@@ -1860,8 +2089,42 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                     <Btn onClick={() => openModal('doubt')}><MessageSquare className="w-4 h-4" />Ask Doubt</Btn>
                     <Btn tone="light" onClick={() => openModal('request', { reqType: 'consultation', title: `Request 1-on-1 with ${trainer.trainerName}` })}>📅 Request 1-on-1</Btn>
                   </div>
+                  <div className="flex items-center justify-between gap-2 mt-3 pt-3 border-t border-slate-100">
+                    <button type="button" onClick={() => openModal('request', { reqType: 'general', title: 'Trainer Reassignment Request' })} className="text-[11px] font-bold text-slate-600 hover:text-[#483ec7] cursor-pointer">Request reassignment</button>
+                    <button type="button" onClick={() => openModal('request', { reqType: 'general', title: 'Academic Escalation' })} className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer">Academic escalation</button>
+                  </div>
                 </>
-              ) : <Empty icon="⏳" title="Trainer not allocated yet" text="The Head of Trainer allocates your trainer after handover. Doubts you post now will be routed once allocated." />}
+              ) : (
+                <div className="space-y-4">
+                  <Empty icon="⏳" title="Primary trainer not allocated yet" text="Doubts you submit now automatically route to the designated Academic Support Team." />
+                  <Btn className="w-full" onClick={() => openModal('doubt')}><MessageSquare className="w-4 h-4" />Ask Academic Support Team</Btn>
+                </div>
+              )}
+            </Card>
+            <Card>
+              <CardTitle icon="👥" title="Assigned Trainer & Support Roles" sub="Synchronised with the Trainer Portal" right={<button type="button" onClick={() => go('classes')} className="text-xs font-bold text-[#0d9488] hover:underline cursor-pointer">Sessions ›</button>} />
+              <div className="divide-y divide-slate-100">
+                {roleMap.map(([roleName, person, subj, avail]) => (
+                  <div key={roleName} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-900">{roleName}</div>
+                      <div className="text-[11px] text-slate-500 truncate">{subj} · {avail}</div>
+                    </div>
+                    <span className="font-semibold text-[#0d9488] text-right flex-shrink-0">{person}</span>
+                  </div>
+                ))}
+              </div>
+            </Card>
+            <Card>
+              <CardTitle icon="📜" title="Trainer Allocation History" />
+              <div className="divide-y divide-slate-100 text-xs">
+                {allocHistory.map((h, i) => (
+                  <div key={i} className="py-2 flex items-center justify-between gap-2">
+                    <span className="text-slate-700 font-medium">{h.label}</span>
+                    <span className="text-[10px] text-slate-400 flex-shrink-0">{h.date ? fmtDate(h.date) : ''}</span>
+                  </div>
+                ))}
+              </div>
             </Card>
             {trainer && (
               <Card>
@@ -2307,10 +2570,39 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
               )}
 
               {examReqs.length > 0 && <div className="mt-3 space-y-2">{examReqs.map((r) => <RequestRow key={r._id} r={r} />)}</div>}
+              <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+                <span>Book your verified slot on the official AAPC portal:</span>
+                <a href="https://www.aapc.com" target="_blank" rel="noopener noreferrer" className="font-bold text-[#0d9488] hover:underline inline-flex items-center gap-1">
+                  aapc.com <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
             </Card>
             <Card>
               <CardTitle icon="📍" title="Preferred Work Locations" right={<Btn tone="light" onClick={() => openModal('locations', {}, { locations: st.preferredLocations || [] })}>Edit</Btn>} />
               {(st.preferredLocations || []).length ? <div className="flex flex-wrap gap-2">{st.preferredLocations.map((l) => <span key={l} className="px-3 py-1 rounded-full bg-teal-50 border border-teal-200 text-teal-800 text-xs font-semibold">{l}</span>)}</div> : <Empty icon="📍" title="Not set" text="Tell the placement cell where you'd like to work." />}
+            </Card>
+            <Card>
+              <CardTitle icon="🎓" title="Certification Renewal & Next Steps" sub="Upgrade your credentials as your career grows" right={<button type="button" onClick={() => go('store')} className="text-xs font-bold text-[#0d9488] hover:underline cursor-pointer">Course Store ›</button>} />
+              <div className="divide-y divide-slate-100 text-xs">
+                <div className="py-2 flex items-center justify-between gap-2">
+                  <span className="text-slate-600">Current Certification</span>
+                  <span className="font-bold text-slate-900">{st.certified || 'Preparing'}</span>
+                </div>
+                <div className="py-2 flex items-center justify-between gap-2">
+                  <span className="text-slate-600">CEU / Renewal Reminder</span>
+                  <span className="font-semibold text-amber-700">{st.examDate ? `Track CEUs from ${fmtDate(st.examDate)}` : 'Starts after passing AAPC exam'}</span>
+                </div>
+                <div className="py-2">
+                  <div className="text-slate-600 mb-1.5 font-semibold">Recommended Next Certifications</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {['CPMA (Auditing)', 'CRC (Risk Adjustment)', 'CCS (Inpatient)', 'CPPM (Management)'].map((rec) => (
+                      <button key={rec} type="button" onClick={() => go('store')} className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-[#483ec7] font-bold text-[11px] cursor-pointer transition">
+                        {rec}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
             </Card>
             {partners.length > 0 && (
               <div className="bg-[#1e1b4b] rounded-3xl p-6 text-white">
@@ -2437,6 +2729,26 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
     return (
       <div className="space-y-6 pb-12">
         <PageHeader title="Help & Support" sub="Academic doubts go to your trainer; official requests and operations to the branch team" right={<HeaderStat label="Open tickets" value={tickets.filter((t) => !['resolved', 'closed'].includes(t.status)).length} />} />
+
+        {/* Weekly Grievance Forum & Fortnightly Student–Founder Interaction (SRS Section 23) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 flex items-center justify-between gap-3">
+            <div>
+              <div className="text-[10px] font-bold uppercase text-[#0d9488]">Weekly Forum</div>
+              <div className="text-sm font-extrabold text-slate-900 mt-0.5">Department-Head Grievance Meeting</div>
+              <div className="text-[11px] text-slate-500 mt-0.5">Raise unresolved academic, HR, fee or placement concerns</div>
+            </div>
+            <Btn tone="light" onClick={() => openModal('request', { reqType: 'general', title: 'Register: Weekly Grievance Meeting' })}>Register</Btn>
+          </div>
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 flex items-center justify-between gap-3">
+            <div>
+              <div className="text-[10px] font-bold uppercase text-indigo-700">Fortnightly Interaction</div>
+              <div className="text-sm font-extrabold text-slate-900 mt-0.5">Student–Founder Interaction</div>
+              <div className="text-[11px] text-slate-500 mt-0.5">Share feedback &amp; career ideas directly with leadership</div>
+            </div>
+            <Btn tone="light" onClick={() => openModal('request', { reqType: 'general', title: 'Register: Student–Founder Interaction' })}>Register</Btn>
+          </div>
+        </div>
 
         {/* ------------------------------------------------------------------ */}
         {/* STUDENT BREAK REQUEST AND PRIOR APPROVAL                           */}
@@ -3413,26 +3725,40 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
             <div className="w-10 h-10 rounded-xl bg-white text-[#0d9488] font-black flex items-center justify-center flex-shrink-0">{d.initials}</div>
             <div className="min-w-0"><div className="text-sm font-bold truncate">{d.name}</div><div className="text-[10px] font-mono text-teal-100 truncate">{st.studentId}</div></div>
           </div>
-          <nav className="space-y-5">
-            {navItems.map((group) => (
-              <div key={group.category}>
-                <div className="px-3 pb-1.5 text-[10px] font-bold tracking-wider text-teal-100/80">{group.category}</div>
-                <div className="space-y-1">
-                  {group.items.map((item) => {
-                    const Icon = item.icon;
-                    const active = activeNav === item.id;
-                    return (
-                      <button key={item.id} onClick={() => go(item.id)}
-                        className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs sm:text-sm transition-all cursor-pointer ${active ? 'bg-white text-[#0d9488] shadow-sm font-bold' : 'text-white/90 hover:text-white hover:bg-white/10 font-medium'}`}>
-                        <Icon className="w-4 h-4 flex-shrink-0" /><span className="truncate">{item.label}</span>
-                        {item.id === 'trainers' && newReplies.length > 0 && !active && <span className="ml-auto text-[10px] font-bold bg-white text-[#0d9488] rounded-full px-1.5">{newReplies.length}</span>}
-                        {item.id === 'classes' && live && !active && <span className="ml-auto w-2 h-2 rounded-full bg-emerald-300 animate-ping" />}
-                      </button>
-                    );
-                  })}
+          <nav className="space-y-4">
+            {navItems.map((group) => {
+              const hasActive = group.items.some((i) => i.id === activeNav || (i.aliases || []).includes(activeNav));
+              const isCollapsed = Boolean(collapsedGroups[group.category]) && !hasActive;
+              return (
+                <div key={group.category}>
+                  <button
+                    type="button"
+                    onClick={() => setCollapsedGroups((prev) => ({ ...prev, [group.category]: !prev[group.category] }))}
+                    className="w-full flex items-center justify-between px-3 pb-1.5 text-[10px] font-bold tracking-wider text-teal-100/80 hover:text-white cursor-pointer"
+                  >
+                    <span>{group.category}</span>
+                    {isCollapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                  </button>
+                  {!isCollapsed && (
+                    <div className="space-y-1">
+                      {group.items.map((item) => {
+                        const Icon = item.icon;
+                        const active = activeNav === item.id || (item.aliases || []).includes(activeNav);
+                        return (
+                          <button key={item.id} onClick={() => go(item.id)}
+                            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs sm:text-sm transition-all cursor-pointer ${active ? 'bg-white text-[#0d9488] shadow-sm font-bold' : 'text-white/90 hover:text-white hover:bg-white/10 font-medium'}`}>
+                            <Icon className="w-4 h-4 flex-shrink-0" /><span className="truncate">{item.label}</span>
+                            {item.id === 'trainers' && newReplies.length > 0 && !active && <span className="ml-auto text-[10px] font-bold bg-white text-[#0d9488] rounded-full px-1.5">{newReplies.length}</span>}
+                            {item.id === 'connect' && dmUnread > 0 && !active && <span className="ml-auto text-[10px] font-bold bg-white text-[#0d9488] rounded-full px-1.5">{dmUnread}</span>}
+                            {item.id === 'classes' && live && !active && <span className="ml-auto w-2 h-2 rounded-full bg-emerald-300 animate-ping" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </nav>
         </div>
         <button onClick={onLogout || onClose} className="mt-6 w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold cursor-pointer"><LogOut className="w-4 h-4" /><span>Logout</span></button>
@@ -3456,46 +3782,127 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
 
         <div className="flex-1 overflow-y-auto p-3 sm:p-7">
           {loadError && <div className="mb-4 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5">⚠ {loadError} — showing the last loaded data.</div>}
-          {activeNav === 'dashboard' && renderDashboard()}
-          {activeNav === 'membership' && renderMembership()}
+          {activeNav === 'dashboard' && (
+            <>
+              {renderDashboard()}
+              <div className="-mt-6 pb-12"><ExploreGrid explore={explore} go={go} onBookDemo={() => setShowDemoModal(true)} /></div>
+            </>
+          )}
+          {activeNav === 'membership' && (
+            <>
+              {renderMembership()}
+              <div className="-mt-6 pb-12"><RewardsStore explore={explore} st={st} requests={requests} sendRequest={sendExploreRequest} busy={busy} /></div>
+            </>
+          )}
+          {activeNav === 'store' && <CourseStore explore={explore} st={st} requests={requests} sendRequest={sendExploreRequest} busy={busy} onBookDemo={() => setShowDemoModal(true)} />}
+          {activeNav === 'rankings' && <Rankings explore={explore} />}
+          {activeNav === 'community' && <Community explore={explore} st={st} requests={requests} sendRequest={sendExploreRequest} busy={busy} reloadExplore={loadExplore} showToast={showToast} go={go} onMessage={(id) => { setDmPeer(id); go('messages'); }} />}
+          {activeNav === 'messages' && (
+            <div className="space-y-5">
+              <SubTabs items={[['connect', 'Study & Batch Groups', 0], ['messages', 'Personal Messages', dmUnread]]} />
+              <PageHeader title="Messages" sub="Private chats with your batchmates. Phone numbers stay hidden; block or report anyone who bothers you." />
+              <StudentMessages initialPeer={dmPeer} onConsumePeer={clearDmPeer} onUnreadChange={setDmUnread} showToast={showToast} />
+            </div>
+          )}
+          {activeNav === 'convocation' && <Convocation explore={explore} st={st} requests={requests} sendRequest={sendExploreRequest} busy={busy} go={go} />}
+          {activeNav === 'grow' && <GrowWithTf explore={explore} st={st} requests={requests} sendRequest={sendExploreRequest} busy={busy} />}
+          {activeNav === 'franchise' && <GrowWithTf explore={explore} st={st} requests={requests} sendRequest={sendExploreRequest} busy={busy} />}
+          {activeNav === 'codivia' && <CodiviaLiveCharts codivia={codivia} loading={codiviaLoading} reload={loadCodivia} st={st} showToast={showToast} />}
           {activeNav === 'progress' && renderProgress()}
-          {activeNav === 'schedule' && <StudentSchedule onJoinBatchClass={handleOpenLiveClass} />}
-          {activeNav === 'mock-interviews' && <StudentMockInterviews showToast={showToast} />}
+          {activeNav === 'schedule' && (
+            <>
+              <SubTabs items={[['classes', 'My Classes & Recordings', 0], ['schedule', 'My Schedule', 0], ['course-calendar', 'All India Calendar', 0]]} />
+              <StudentSchedule onJoinBatchClass={handleOpenLiveClass} />
+            </>
+          )}
+          {activeNav === 'mock-interviews' && (
+            <>
+              <SubTabs items={[['certification', 'Certificate & Placement', 0], ['placement-prep', 'Placement Prep', 0], ['mock-interviews', 'Mock Interviews', 0]]} />
+              <StudentMockInterviews showToast={showToast} />
+            </>
+          )}
           {activeNav === 'connect' && (
             <div className="space-y-5">
+              <SubTabs items={[['connect', 'Study & Batch Groups', 0], ['messages', 'Personal Messages', dmUnread]]} />
               <PageHeader title="TF Connect" sub="Your batch group and study groups — ask doubts, see answers your trainer verified" />
               <TfConnect asStudent />
             </div>
           )}
           {activeNav === 'revision' && (
             <div className="space-y-5">
+              <SubTabs items={[['lms', 'Materials & Tests', 0], ['test-series', 'Test Series', 0], ['revision', 'Topics & Revision', 0]]} />
               <PageHeader title="My Topics & Revision" sub="Which topics you covered or missed, your revision classes and recovery plan" />
               <MyTopicMap />
               <MyRevision />
             </div>
           )}
-          {activeNav === 'course-calendar' && <CourseCalendar student={st} onJoinOwnClass={handleOpenLiveClass} showToast={showToast} />}
-          {activeNav === 'classes' && renderClasses()}
-          {activeNav === 'lms' && renderLms()}
+          {activeNav === 'course-calendar' && (
+            <>
+              <SubTabs items={[['classes', 'My Classes & Recordings', 0], ['schedule', 'My Schedule', 0], ['course-calendar', 'All India Calendar', 0]]} />
+              <CourseCalendar student={st} onJoinOwnClass={handleOpenLiveClass} showToast={showToast} />
+            </>
+          )}
+          {activeNav === 'classes' && (
+            <>
+              <SubTabs items={[['classes', 'My Classes & Recordings', 0], ['schedule', 'My Schedule', 0], ['course-calendar', 'All India Calendar', 0]]} />
+              {renderClasses()}
+              <div className="-mt-6"><ClassesExtras explore={explore} st={st} attendance={attendance} recordings={recordings} go={go} showToast={showToast} /></div>
+            </>
+          )}
+          {activeNav === 'lms' && (
+            <>
+              <SubTabs items={[['lms', 'Materials & Tests', 0], ['test-series', 'Test Series', 0], ['revision', 'Topics & Revision', 0]]} />
+              {renderLms()}
+            </>
+          )}
           {activeNav === 'test-series' && (
             <div className="space-y-5">
+              <SubTabs items={[['lms', 'Materials & Tests', 0], ['test-series', 'Test Series', 0], ['revision', 'Topics & Revision', 0]]} />
               <PageHeader title="Test Series" sub="Mock & practice tests for your course — take them any time and retake to improve" />
               <StudentTestSeries onOpenTest={setTestId} refreshKey={testId ? 'open' : 'closed'} />
             </div>
           )}
           {activeNav === 'trainers' && renderTrainers()}
-          {activeNav === 'placement-prep' && renderPlacementPrep()}
-          {activeNav === 'certification' && renderCertification()}
-          {activeNav === 'payments' && renderPayments()}
-          {activeNav === 'admission' && renderAdmission()}
+          {activeNav === 'placement-prep' && (
+            <>
+              <SubTabs items={[['certification', 'Certificate & Placement', 0], ['placement-prep', 'Placement Prep', 0], ['mock-interviews', 'Mock Interviews', 0]]} />
+              {renderPlacementPrep()}
+            </>
+          )}
+          {activeNav === 'certification' && (
+            <>
+              <SubTabs items={[['certification', 'Certificate & Placement', 0], ['placement-prep', 'Placement Prep', 0], ['mock-interviews', 'Mock Interviews', 0]]} />
+              {renderCertification()}
+              <div className="-mt-6"><EmploymentHistory requests={requests} sendRequest={sendExploreRequest} busy={busy} /></div>
+            </>
+          )}
+          {activeNav === 'payments' && (
+            <>
+              {renderPayments()}
+              <div className="-mt-6"><FeeReminders explore={explore} st={st} showToast={showToast} /><FeePolicy /></div>
+            </>
+          )}
+          {activeNav === 'admission' && (
+            <>
+              <SubTabs items={[['profile', 'My Profile', 0], ['admission', 'Admission Details', 0], ['documents', 'My Documents', 0]]} />
+              {renderAdmission()}
+            </>
+          )}
           {activeNav === 'documents' && (
             <div className="space-y-5">
+              <SubTabs items={[['profile', 'My Profile', 0], ['admission', 'Admission Details', 0], ['documents', 'My Documents', 0]]} />
               <PageHeader title="My Documents" sub="Upload your ID, photo and certificates — your HR verifies each one" />
               <StudentDocuments studentId={st.studentId} mode="student" />
             </div>
           )}
           {activeNav === 'help' && renderHelp()}
-          {activeNav === 'profile' && renderProfile()}
+          {activeNav === 'profile' && (
+            <>
+              <SubTabs items={[['profile', 'My Profile', 0], ['admission', 'Admission Details', 0], ['documents', 'My Documents', 0]]} />
+              {renderProfile()}
+              <div className="-mt-6"><ProfileExtras explore={explore} st={st} requests={requests} reloadExplore={loadExplore} showToast={showToast} go={go} /></div>
+            </>
+          )}
         </div>
       </main>
 

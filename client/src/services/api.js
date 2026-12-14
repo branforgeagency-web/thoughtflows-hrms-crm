@@ -2289,6 +2289,46 @@ export const respondStudentRequest = async (id, data) => {
 
 export const studentRequestDocumentUrl = (id) => `${apiBase}/api/student-portal/requests/${id}/document`;
 
+// ---- Student Portal Explore: course store, rankings, community, convocation, Grow with TF ----
+export const getStudentExplore = async (params) => {
+  const res = await api.get('/student-portal/explore', { params });
+  return res.data;
+};
+export const updateStudentPortalPrefs = async (studentId, data) => {
+  const res = await api.put(`/student-portal/${encodeURIComponent(studentId)}/prefs`, data);
+  return res.data;
+};
+export const toggleCommunityRsvp = async (postId) => {
+  const res = await api.post(`/student-portal/community/${encodeURIComponent(postId)}/rsvp`);
+  return res.data;
+};
+// Staff (HR / CCCP / Training) publish events, convocation dates and Grow with TF openings
+export const getCommunityPosts = async (params) => {
+  const res = await api.get('/community-posts', { params });
+  return res.data;
+};
+export const createCommunityPost = async (data) => {
+  const res = await api.post('/community-posts', data);
+  return res.data;
+};
+export const updateCommunityPost = async (id, data) => {
+  const res = await api.put(`/community-posts/${encodeURIComponent(id)}`, data);
+  return res.data;
+};
+// ---- Student ⇄ student private messages ----
+export const getDmContacts = async () => (await api.get('/student-portal/dm/contacts')).data;
+export const getDmThreads = async () => (await api.get('/student-portal/dm/threads')).data;
+export const getDmUnread = async () => (await api.get('/student-portal/dm/unread')).data;
+export const getDmMessages = async (peerId) => (await api.get(`/student-portal/dm/with/${encodeURIComponent(peerId)}`)).data;
+export const sendDm = async (peerId, text) => (await api.post(`/student-portal/dm/with/${encodeURIComponent(peerId)}`, { text })).data;
+export const toggleDmBlock = async (peerId) => (await api.post(`/student-portal/dm/with/${encodeURIComponent(peerId)}/block`)).data;
+export const reportDm = async (messageId, note) => (await api.post(`/student-portal/dm/messages/${encodeURIComponent(messageId)}/report`, { note })).data;
+
+export const deleteCommunityPost = async (id) => {
+  const res = await api.delete(`/community-posts/${encodeURIComponent(id)}`);
+  return res.data;
+};
+
 export const getLiveClasses = async (params) => {
   const res = await api.get('/trainer/live-class', { params });
   return res.data;
@@ -2891,7 +2931,7 @@ export const postConnectMessage = (data, asStudent = false) => t360('post', asSt
 export const escalateConnectMessage = (id, note = '', asStudent = false) => t360('put', `${asStudent ? '/student-portal' : '/trainer360'}/connect/messages/${enc(id)}/escalate`, { note });
 export const verifyConnectMessage = (id, verified = true) => t360('put', `/trainer360/connect/messages/${enc(id)}/verify`, { verified });
 export const deleteConnectMessage = (id) => t360('delete', `/trainer360/connect/messages/${enc(id)}`);
-export const createConnectGroup = (data) => t360('post', '/trainer360/connect/groups', data, 'connect');
+export const createConnectGroup = (data, asStudent) => t360('post', asStudent ? '/student-portal/connect/groups' : '/trainer360/connect/groups', data, 'connect');
 export const updateConnectGroup = (id, data) => t360('put', `/trainer360/connect/groups/${enc(id)}`, data, 'connect');
 export const getConnectEscalations = () => t360('get', '/trainer360/connect/escalations');
 // Revision & Recovery
@@ -2963,3 +3003,13 @@ export const uploadTrainerDocument = async (file, { docType, title }) => {
   if (!put.ok) throw new Error(`Upload failed (${put.status})`);
   return t360b('post', '/trainer360/documents', { docType, title, storageKey, fileName: file.name, mimeType: file.type, fileSize: file.size }, 'trainer_documents');
 };
+
+// ---- Codivia (live chart coding, linked server to server) ----
+export const openCodiviaSso = async () => (await api.post('/codivia/sso')).data; // { url }
+export const fetchMyCodiviaProgress = async (fresh = false) => (await api.get('/codivia/me/progress', { params: fresh ? { fresh: 1 } : {} })).data;
+export const fetchCodiviaBatchProgress = async (ids) => (await api.post('/codivia/students/progress', { ids })).data;
+export const fetchCodiviaStudentProgress = async (id, fresh = false) => (await api.get(`/codivia/students/${encodeURIComponent(id)}/progress`, { params: fresh ? { fresh: 1 } : {} })).data;
+export const fetchCodiviaAllocations = async (id) => (await api.get(`/codivia/students/${encodeURIComponent(id)}/allocations`)).data;
+export const saveCodiviaAllocations = async (id, depts) => (await api.put(`/codivia/students/${encodeURIComponent(id)}/allocations`, { depts })).data;
+export const fetchMyCodiviaAccount = async () => (await api.get('/codivia/me/account')).data; // { appUrl, embedId, email, codiviaId }
+export const setMyCodiviaPassword = async (password) => (await api.put('/codivia/me/password', { password })).data;

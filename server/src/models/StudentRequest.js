@@ -4,7 +4,15 @@ import mongoose from 'mongoose';
 // trainer consultation) go to the allocated trainer; admin ones (fee query,
 // payment link, profile edit, points redemption) go to the student's HR.
 export const TRAINER_REQUEST_TYPES = ['mock_interview', 'consultation'];
-export const HR_REQUEST_TYPES = ['fee_query', 'payment_link', 'profile_edit', 'redeem_points', 'exam_booking', 'break_request'];
+export const HR_REQUEST_TYPES = ['fee_query', 'payment_link', 'profile_edit', 'redeem_points', 'exam_booking', 'break_request',
+  // Student Portal "Explore" sections — each lands on the student's HR desk
+  'course_enrollment', 'redeem_reward', 'convocation_registration', 'employment_verification',
+  'success_story', 'alumni_connect', 'expert_application', 'franchise_application',
+  // A student reported a private chat message (Messages)
+  'chat_report'];
+// Requests that spend reward points (held while open, deducted when resolved)
+// (redeem_reward spends merit points, which are derived from the academic record — see computeMerit)
+export const POINT_REQUEST_TYPES = ['redeem_points'];
 
 const studentRequestSchema = new mongoose.Schema(
   {

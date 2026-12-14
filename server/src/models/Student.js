@@ -473,6 +473,27 @@ const studentSchema = new mongoose.Schema({
     type: Number,
     default: 0
   },
+  // Student Portal preferences the student sets themselves (My Profile / Payments / Classes):
+  // privacy { wall, rank, dir, alumni, offers }, feeReminders { whatsapp, email, app }, notebook (text)
+  portalPrefs: {
+    type: Object,
+    default: {}
+  },
+  // Student agreements accepted in the portal (text kept as signed)
+  agreements: {
+    type: [{ version: String, title: String, text: String, acceptedAt: Date, ip: String }],
+    default: []
+  },
+  // Chapter-wise practice from the question bank: { "<subject>::<topic>": { done, correct } }
+  practiceStats: {
+    type: Object,
+    default: {}
+  },
+  // Automatic fee reminders already sent (one entry per due date + stage) — see utils/feeReminders.js
+  feeReminderLog: {
+    type: [{ key: String, due: String, stage: Number, balance: Number, at: Date, channels: [String] }],
+    default: []
+  },
   interviews: {
     type: [Object],
     default: []

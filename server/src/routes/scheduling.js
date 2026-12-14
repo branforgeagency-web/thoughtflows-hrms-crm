@@ -310,10 +310,10 @@ export function registerSchedulingRoutes(router, deps) {
       const course = st.course || '';
       if (!course) return res.json({ course: '', myBatch, from, to, events: [], requests: [] });
 
-      const batches = (await Batch.find({}).select('batchName course trainerId trainerName scheduledTime days startDate endDate createdAt status mode branch').lean())
+      const batches = (await Batch.find({}).select('batchName course trainerId trainerName scheduledTime days startDate endDate createdAt status mode branch language').lean())
         .filter((b) => RUNNING.includes(norm(b.status)) && sameCourse(b.course, course));
       const trainerIds = [...new Set(batches.map((b) => b.trainerId).filter(Boolean))];
-      const trainers = trainerIds.length ? await Trainer.find({ trainerId: { $in: trainerIds } }).select('trainerId trainerName branchName leaves').lean() : [];
+      const trainers = trainerIds.length ? await Trainer.find({ trainerId: { $in: trainerIds } }).select('trainerId trainerName branchName leaves languages').lean() : [];
       const tById = new Map(trainers.map((t) => [t.trainerId, t]));
       const names = batches.map((b) => b.batchName);
       const [held, myReqs] = await Promise.all([
@@ -350,7 +350,10 @@ export function registerSchedulingRoutes(router, deps) {
           events.push({
             id: `${A.batchKey(b.batchName)}-${o.date}`,
             batch: b.batchName, course: b.course, trainerId: b.trainerId, trainerName: b.trainerName || t.trainerName || '',
-            branch: b.branch || t.branchName || '', mode: b.mode || '', date: o.date, startMin: o.startMin, endMin: o.endMin,
+            branch: b.branch || t.branchName || '', mode: b.mode || '',
+            // Teaching language: the batch's own, else the languages its trainer teaches in
+            languages: b.language ? [String(b.language)] : (Array.isArray(t.languages) ? t.languages.map(String) : []),
+            date: o.date, startMin: o.startMin, endMin: o.endMin,
             slot: A.fmtSlot(o.startMin, o.endMin), status, topic: (liveSess || doneSess)?.topic || '',
             isMine: mine,
             request: r ? { id: String(r._id), status: r.status, reply: r.reply || '', message: r.message || '' } : null,

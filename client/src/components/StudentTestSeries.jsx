@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ListChecks, Clock, FileQuestion, Trophy, PlayCircle, RotateCcw, RefreshCw, AlertCircle, CheckCircle2, Lock } from 'lucide-react';
+import { ListChecks, Clock, FileQuestion, Trophy, PlayCircle, RotateCcw, RefreshCw, AlertCircle, CheckCircle2, Lock, Flame, Target } from 'lucide-react';
 import { getMyTestSeries } from '../services/api';
 
 // Student Portal → Test Series. Published series for the student's course;
@@ -39,9 +39,39 @@ export default function StudentTestSeries({ onOpenTest, refreshKey = 0 }) {
   }
 
   const active = series.find((s) => s.id === activeId) || series[0];
+  const allTests = series.flatMap((s) => s.tests || []);
+  const scoredTests = allTests.filter((t) => t.bestScore != null && t.totalMarks > 0);
+  const avgPct = scoredTests.length
+    ? Math.round(scoredTests.reduce((sum, t) => sum + (t.bestScore / t.totalMarks) * 100, 0) / scoredTests.length)
+    : 0;
+  const totalDone = series.reduce((sum, s) => sum + (s.done || 0), 0);
+  const highScores = scoredTests.filter((t) => (t.bestScore / t.totalMarks) * 100 >= 85).length;
 
   return (
     <div className="space-y-4">
+      {/* Practice Streak & Merit Eligibility Strip (SRS Section 5) */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="bg-white border border-slate-200 rounded-2xl p-3.5">
+          <div className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1"><Flame className="w-3.5 h-3.5 text-amber-500" />Tests Completed</div>
+          <div className="text-xl font-black text-slate-900 mt-1">{totalDone}</div>
+          <div className="text-[10px] text-slate-500">Keep daily practice active</div>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-2xl p-3.5">
+          <div className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1"><Target className="w-3.5 h-3.5 text-[#0d9488]" />Overall Accuracy</div>
+          <div className="text-xl font-black text-[#0d9488] mt-1">{scoredTests.length ? `${avgPct}%` : '—'}</div>
+          <div className="text-[10px] text-slate-500">Target 70%+ to pass</div>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-2xl p-3.5">
+          <div className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1"><Trophy className="w-3.5 h-3.5 text-indigo-600" />Merit Eligible (85%+)</div>
+          <div className="text-xl font-black text-indigo-700 mt-1">{highScores}</div>
+          <div className="text-[10px] text-slate-500">Earns bonus TF Points</div>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-2xl p-3.5">
+          <div className="text-[10px] font-bold uppercase text-slate-400">Weak Topics</div>
+          <div className="text-xl font-black text-amber-600 mt-1">{scoredTests.filter((t) => (t.bestScore / t.totalMarks) * 100 < 70).length}</div>
+          <div className="text-[10px] text-slate-500">Below 70% pass mark</div>
+        </div>
+      </div>
       {series.length > 1 && (
         <div className="flex gap-2 overflow-x-auto pb-1">
           {series.map((s) => (
@@ -127,6 +157,32 @@ export default function StudentTestSeries({ onOpenTest, refreshKey = 0 }) {
           );
         })}
       </div>
+
+      {/* Weak-Topic Identification & Accuracy Breakdown (SRS Section 5) */}
+      {scoredTests.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div>
+              <h3 className="text-sm font-extrabold text-slate-900">Accuracy by Exam & Topic</h3>
+              <p className="text-[11px] text-slate-500">Amber bars are below the 70% pass target — revise and retake those first.</p>
+            </div>
+          </div>
+          <div className="space-y-2.5">
+            {scoredTests
+              .map((t) => ({ name: t.topic || t.name, pct: Math.round((t.bestScore / t.totalMarks) * 100) }))
+              .sort((a, b) => a.pct - b.pct)
+              .map((row, idx) => (
+                <div key={idx} className="grid grid-cols-12 items-center gap-3 text-xs">
+                  <span className="col-span-5 sm:col-span-4 font-semibold text-slate-700 truncate">{row.name}</span>
+                  <div className="col-span-5 sm:col-span-6 h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                    <div className={`h-full rounded-full ${row.pct < 70 ? 'bg-amber-500' : 'bg-[#0d9488]'}`} style={{ width: `${row.pct}%` }} />
+                  </div>
+                  <span className={`col-span-2 text-right font-extrabold ${row.pct < 70 ? 'text-amber-700' : 'text-emerald-700'}`}>{row.pct}%</span>
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

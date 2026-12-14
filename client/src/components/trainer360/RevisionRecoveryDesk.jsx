@@ -348,7 +348,25 @@ export function MyRevision() {
   if (!d) return <Empty>Loading…</Empty>;
   const today = todayYmd();
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="bg-white border border-slate-200 rounded-2xl p-3.5">
+          <div className="text-[10px] font-bold uppercase text-[#0d9488]">Monthly CPC Revision</div>
+          <div className="text-xs font-extrabold text-slate-900 mt-1">Monthly Exam Prep Programme</div>
+          <div className="text-[11px] text-slate-500 mt-0.5">Online &amp; offline subject-wise revision</div>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-2xl p-3.5">
+          <div className="text-[10px] font-bold uppercase text-indigo-700">Alternate Months</div>
+          <div className="text-xs font-extrabold text-slate-900 mt-1">Interview Excellence Programme</div>
+          <div className="text-[11px] text-slate-500 mt-0.5">Communication, confidence &amp; technical prep</div>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-2xl p-3.5">
+          <div className="text-[10px] font-bold uppercase text-amber-700">Personalised Recommendations</div>
+          <div className="text-xs font-extrabold text-slate-900 mt-1">{d.plans.length ? `${d.plans.length} active recovery plan(s)` : 'On track · No weak-topic backlog'}</div>
+          <div className="text-[11px] text-slate-500 mt-0.5">Eligibility &amp; validity per course policy</div>
+        </div>
+      </div>
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
       <Card title="My revision & recovery sessions" sub="Sessions your trainer invited you to">
         {d.sessions.length ? d.sessions.map((s) => {
           const t = TYPES[s.type] || TYPES.cpc_revision;
@@ -371,6 +389,7 @@ export function MyRevision() {
           </div>
         )) : <Empty>No recovery plan — keep it up!</Empty>}
       </Card>
+      </div>
     </div>
   );
 }

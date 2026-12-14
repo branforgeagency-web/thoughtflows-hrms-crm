@@ -59,6 +59,24 @@ export default function StudentMockInterviews({ showToast }) {
         <button onClick={load} className="p-2 rounded-xl border border-slate-200 bg-white text-slate-500 hover:bg-slate-50" title="Refresh"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /></button>
       </div>
 
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="bg-white border border-slate-200 rounded-2xl p-3.5">
+          <div className="text-[10px] font-bold uppercase text-violet-700">Weekend Calendar</div>
+          <div className="text-xs font-extrabold text-slate-900 mt-1">Sat &amp; Sun All-India Experts</div>
+          <div className="text-[11px] text-slate-500 mt-0.5">Cross-trainer panel across branches</div>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-2xl p-3.5">
+          <div className="text-[10px] font-bold uppercase text-[#0d9488]">Assessment Pillars</div>
+          <div className="text-xs font-extrabold text-slate-900 mt-1">Communication · Technical · Confidence</div>
+          <div className="text-[11px] text-slate-500 mt-0.5">Rubric scores &amp; improvement tasks</div>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-2xl p-3.5">
+          <div className="text-[10px] font-bold uppercase text-amber-700">Attempt Policy</div>
+          <div className="text-xs font-extrabold text-slate-900 mt-1">{results.length} Completed · {upcoming.length} Upcoming</div>
+          <div className="text-[11px] text-slate-500 mt-0.5">Additional practice available on request</div>
+        </div>
+      </div>
+
       <section className="space-y-2">
         <h3 className="text-xs font-black text-slate-500 uppercase tracking-wide">Upcoming</h3>
         {upcoming.length === 0 && <div className="bg-white rounded-2xl border border-slate-200 p-6 text-center text-xs text-slate-400">{loading ? 'Loading…' : 'No mock interview booked. Your trainer books one for you — you can also request it from Placement Prep.'}</div>}

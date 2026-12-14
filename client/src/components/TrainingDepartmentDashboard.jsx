@@ -129,6 +129,7 @@ import StudentSyllabusMap from './trainer360/StudentSyllabusMap';
 import TfConnect from './trainer360/TfConnect';
 import RevisionRecoveryDesk from './trainer360/RevisionRecoveryDesk';
 import TrainerEodPanel from './trainer360/TrainerEodPanel';
+import TrainerCodiviaPanel from './trainer360/TrainerCodiviaPanel';
 import MyLearning from './trainer360/MyLearning';
 import MaterialApprovalQueue from './trainer360/MaterialApprovalQueue';
 import TrainerRequestsDesk from './trainer360/TrainerRequestsDesk';
@@ -148,6 +149,7 @@ const T360_NAV = [
   { id: 'syllabus_map', label: 'Student Syllabus Map', title: 'Student Syllabus Map', sub: 'Each student × each module · covered, missed, other trainer, revision' },
   { id: 'tf_connect', label: 'TF Connect', title: 'TF Connect · Batch & Study Groups', sub: 'Group chat · questions · verified answers · escalation' },
   { id: 'revision', label: 'Revision & Recovery', title: 'Revision, Recovery & Interview Excellence', sub: 'Weak students · missed-topic classes · recovery plans' },
+  { id: 'codivia', label: 'Codivia', title: 'Codivia · Live Chart Coding', sub: 'Assigned charts · accuracy · audit feedback · bonus charts · practical assignments' },
   { id: 'trainer_eod', label: 'Daily EOD', title: 'Daily EOD', sub: 'Counted automatically from your work today · you write only Other work' },
   { id: 'my_learning', label: 'My Learning', title: 'My Learning', sub: 'Induction · internal assessments · certifications · development plan' },
   { id: 'ppt_approval', label: 'Submit PPT for Approval', title: 'PPT & Material Approval', sub: 'Submit your PPTs · Head / Manager approve before students see them' },
@@ -2499,6 +2501,7 @@ export default function TrainingDepartmentDashboard({
           {activeNav === 'syllabus_map' && <StudentSyllabusMap isLeader={false} />}
           {activeNav === 'tf_connect' && <TfConnect myStudents={myStudents} />}
           {activeNav === 'revision' && <RevisionRecoveryDesk myStudents={myStudents} />}
+          {activeNav === 'codivia' && <TrainerCodiviaPanel myStudents={myStudents} />}
           {activeNav === 'trainer_eod' && <TrainerEodPanel />}
           {activeNav === 'my_learning' && <MyLearning />}
           {activeNav === 'ppt_approval' && <MaterialApprovalQueue currentUser={{ name: trainerName, branch: trainerBranch }} />}

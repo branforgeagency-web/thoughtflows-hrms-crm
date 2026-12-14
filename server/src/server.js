@@ -8,6 +8,7 @@ import fs from 'fs';
 import { connectDB } from './config/db.js';
 import apiRoutes from './routes/api.js';
 import { startCallAnalysisWorker } from './utils/callAnalysis.js';
+import { startFeeReminderWorker } from './utils/feeReminders.js';
 import { requireStaffToken } from './middleware/auth.js';
 import { compressResponses } from './middleware/compress.js';
 import { requestTiming } from './middleware/timing.js';
@@ -30,6 +31,8 @@ const PORT = process.env.PORT || 5001;
 connectDB();
 // AI analysis of new call recordings (needs GEMINI_API_KEY)
 startCallAnalysisWorker();
+// Automatic fee reminders (7 / 3 / 1 day before, due date, overdue) on each student's chosen channels
+startFeeReminderWorker();
 
 // Middleware
 // Enable CORS for all frontends (Vercel, Render, Thoughtflows domains, local dev, or specified via CLIENT_URL)

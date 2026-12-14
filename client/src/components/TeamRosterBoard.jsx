@@ -25,6 +25,8 @@ import { getCurrentWeekScheduleDays, localDateKey, getMonthDays, getMonthWeeks, 
 // "1 Dec" for a roster day — from the day number or the YYYY-MM-DD date (saved
 // rosters only carry fullDate)
 const ROSTER_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const PART_TIME_DURATIONS = ['2 hrs/day', '3 hrs/day', '4 hrs/day', '5 hrs/day', '9–1', '10–2', '2–6', '6–9'];
+const isPartTimeMember = (m) => /part.?time/i.test(String(m?.role || ''));
 const rosterDateLabel = (item = {}) => {
   const m = String(item.fullDate || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (m) return `${Number(m[3])} ${ROSTER_MONTHS[Number(m[2]) - 1]}`;
@@ -98,6 +100,8 @@ export default function TeamRosterBoard({
   const [bulkShift, setBulkShift] = useState('10–7');
   const [bulkOffDays, setBulkOffDays] = useState(['SUN']);
   const [isSaving, setIsSaving] = useState(false);
+  const [partTimeDrafts, setPartTimeDrafts] = useState({});
+  const [dayDurationDrafts, setDayDurationDrafts] = useState({});
 
   const showToast = (msg) => {
     setToastMessage(msg);
@@ -353,6 +357,26 @@ export default function TeamRosterBoard({
     setModalMonth(nextM);
     setSelectedWeekIdx(0);
     setEditingMonthDays(initMonthDaysForMember(scheduleModalMember, nextY, nextM));
+  };
+
+  const handlePartTimeDurationUpdate = async (m) => {
+    if (readOnly) return;
+    const raw = (partTimeDrafts[m.id] ?? m.shift ?? '').trim();
+    if (!raw) {
+      showToast('Please enter or select a duration');
+      return;
+    }
+    try {
+      setIsSaving(true);
+      await setTeamMemberShift(m.id, { shift: raw });
+      setMembers(prev => prev.map(x => (x.id === m.id ? { ...x, shift: raw } : x)));
+      if (onRosterChange) onRosterChange();
+      showToast(`✓ Updated ${m.name}'s duration to "${raw}"`);
+    } catch (e) {
+      showToast('Failed to update duration: ' + e.message);
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleMonthDayTimingChange = (fullDate, newTiming) => {
@@ -826,7 +850,7 @@ export default function TeamRosterBoard({
                         return (
                           <span
                             key={dIdx}
-                            className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border ${
+                            className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border whitespace-nowrap ${
                               isTodayChip
                                 ? 'bg-teal-600 text-white border-teal-700 ring-1 ring-teal-400 shadow-2xs'
                                 : isOff
@@ -840,11 +864,46 @@ export default function TeamRosterBoard({
                         );
                       })}
                     </div>
+
+                    {!readOnly && isPartTimeMember(m) && (
+                      <div className="mt-2.5 inline-flex items-center gap-1.5 flex-wrap bg-teal-50/80 border border-teal-200 rounded-xl px-2.5 py-1.5">
+                        <span className="text-[10px] font-extrabold uppercase tracking-wide text-teal-800 mr-0.5">Duration:</span>
+                        <select
+                          value={PART_TIME_DURATIONS.includes(partTimeDrafts[m.id] ?? m.shift) ? (partTimeDrafts[m.id] ?? m.shift) : ''}
+                          onChange={(e) => {
+                            if (e.target.value) setPartTimeDrafts(prev => ({ ...prev, [m.id]: e.target.value }));
+                          }}
+                          aria-label={`Select duration for ${m.name}`}
+                          className="text-[11px] bg-white border border-teal-200 rounded-lg px-2 py-1 font-bold text-slate-700 outline-none focus:border-teal-500"
+                        >
+                          <option value="">Select duration</option>
+                          {PART_TIME_DURATIONS.map(d => (
+                            <option key={d} value={d}>{d}</option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          value={partTimeDrafts[m.id] ?? (m.shift === 'General Shift' ? '' : m.shift || '')}
+                          onChange={(e) => setPartTimeDrafts(prev => ({ ...prev, [m.id]: e.target.value }))}
+                          placeholder="Type duration (e.g. 4 hrs, 9–1)"
+                          aria-label={`Type duration for ${m.name}`}
+                          className="w-40 text-[11px] bg-white border border-teal-200 rounded-lg px-2 py-1 font-semibold text-slate-800 outline-none focus:border-teal-500"
+                        />
+                        <button
+                          type="button"
+                          disabled={isSaving}
+                          onClick={() => handlePartTimeDurationUpdate(m)}
+                          className="px-3 py-1 bg-[#0d9488] hover:bg-[#0f766e] text-white rounded-lg text-[11px] font-extrabold cursor-pointer disabled:opacity-50 transition-all"
+                        >
+                          Update
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
 
                 {/* Right Side Actions */}
-                <div className="flex items-center gap-2.5 w-full sm:w-auto pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 flex-wrap justify-end">
+                <div className="flex items-center gap-2.5 w-full sm:w-auto pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 flex-wrap justify-end flex-shrink-0">
                   {readOnly ? (
                     /* Read-Only: View Schedule Modal */
                     <button
@@ -1054,8 +1113,8 @@ export default function TeamRosterBoard({
                           </div>
 
                           {!readOnly ? (
-                            <div className="flex items-center gap-1">
-                              {SHIFT_OPTIONS.map((o) => o.val).map((sh) => (
+                            <div className="flex items-center gap-1 flex-wrap justify-end">
+                              {(isPartTimeMember(scheduleModalMember) ? PART_TIME_DURATIONS.slice(0, 4) : SHIFT_OPTIONS.map((o) => o.val)).map((sh) => (
                                 <button
                                   key={sh}
                                   type="button"
@@ -1069,6 +1128,27 @@ export default function TeamRosterBoard({
                                   {sh}
                                 </button>
                               ))}
+                              {isPartTimeMember(scheduleModalMember) && (
+                                <div className="flex items-center gap-1">
+                                  <input
+                                    type="text"
+                                    value={dayDurationDrafts[item.fullDate] ?? ''}
+                                    onChange={(e) => setDayDurationDrafts(prev => ({ ...prev, [item.fullDate]: e.target.value }))}
+                                    placeholder="Custom"
+                                    className="w-16 px-1.5 py-0.5 text-[10px] bg-white border border-slate-200 rounded font-semibold"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const v = (dayDurationDrafts[item.fullDate] || '').trim();
+                                      if (v) handleMonthDayTimingChange(item.fullDate, v);
+                                    }}
+                                    className="px-1.5 py-0.5 bg-teal-600 text-white rounded text-[10px] font-extrabold cursor-pointer"
+                                  >
+                                    Set
+                                  </button>
+                                </div>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => handleMonthDayTimingChange(item.fullDate, 'Week Off')}
@@ -1144,8 +1224,8 @@ export default function TeamRosterBoard({
                           </div>
 
                           {!readOnly ? (
-                            <div className="flex items-center gap-1 flex-wrap">
-                              {SHIFT_OPTIONS.map((o) => o.val).map((sh) => (
+                            <div className="flex items-center gap-1 flex-wrap justify-end">
+                              {(isPartTimeMember(scheduleModalMember) ? PART_TIME_DURATIONS : SHIFT_OPTIONS.map((o) => o.val)).map((sh) => (
                                 <button
                                   key={sh}
                                   type="button"
@@ -1159,6 +1239,27 @@ export default function TeamRosterBoard({
                                   {sh}
                                 </button>
                               ))}
+                              {isPartTimeMember(scheduleModalMember) && (
+                                <div className="flex items-center gap-1">
+                                  <input
+                                    type="text"
+                                    value={dayDurationDrafts[item.fullDate] ?? ''}
+                                    onChange={(e) => setDayDurationDrafts(prev => ({ ...prev, [item.fullDate]: e.target.value }))}
+                                    placeholder="Type duration"
+                                    className="w-24 px-2 py-1 text-[10px] bg-white border border-slate-200 rounded-lg font-semibold"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const v = (dayDurationDrafts[item.fullDate] || '').trim();
+                                      if (v) handleMonthDayTimingChange(item.fullDate, v);
+                                    }}
+                                    className="px-2 py-1 bg-teal-600 text-white rounded-lg text-[10px] font-extrabold cursor-pointer"
+                                  >
+                                    Update
+                                  </button>
+                                </div>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => handleMonthDayTimingChange(item.fullDate, 'Week Off')}
@@ -1199,9 +1300,11 @@ export default function TeamRosterBoard({
                   </p>
 
                   <div className="space-y-1.5">
-                    <label className="text-[11px] font-bold text-slate-700">1. Select Standard Work Shift:</label>
+                    <label className="text-[11px] font-bold text-slate-700">
+                      {isPartTimeMember(scheduleModalMember) ? '1. Select or Type Part-Time Duration:' : '1. Select Standard Work Shift:'}
+                    </label>
                     <div className="flex items-center gap-2 flex-wrap">
-                      {SHIFT_OPTIONS.map(s => (
+                      {(isPartTimeMember(scheduleModalMember) ? PART_TIME_DURATIONS.map(d => ({ val: d, label: d })) : SHIFT_OPTIONS).map(s => (
                         <button
                           key={s.val}
                           type="button"
@@ -1216,6 +1319,17 @@ export default function TeamRosterBoard({
                         </button>
                       ))}
                     </div>
+                    {isPartTimeMember(scheduleModalMember) && (
+                      <div className="pt-1.5 flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={bulkShift}
+                          onChange={(e) => setBulkShift(e.target.value)}
+                          placeholder="Or type custom duration / timing (e.g. 4 hrs/day, 9–1)"
+                          className="w-full max-w-sm px-3 py-1.5 rounded-xl bg-white border border-purple-200 text-xs font-semibold text-slate-800 outline-none focus:border-purple-500"
+                        />
+                      </div>
+                    )}
                   </div>
 
                   <div className="space-y-1.5">

@@ -122,6 +122,7 @@ import StudentSyllabusMap from './trainer360/StudentSyllabusMap';
 import TfConnect from './trainer360/TfConnect';
 import RevisionRecoveryDesk from './trainer360/RevisionRecoveryDesk';
 import TrainerEodPanel from './trainer360/TrainerEodPanel';
+import TrainerCodiviaPanel from './trainer360/TrainerCodiviaPanel';
 import MyLearning from './trainer360/MyLearning';
 import MaterialApprovalQueue from './trainer360/MaterialApprovalQueue';
 import { getMaterialApprovals } from '../services/api';
@@ -1914,6 +1915,7 @@ export default function TrainerHeadDashboard({
       case 'syllabus_map': return 'Student Syllabus Map';
       case 'tf_connect': return 'TF Connect · Batch & Study Groups';
       case 'revision': return 'Revision, Recovery & Interview Excellence';
+      case 'codivia': return 'Codivia · Live Chart Coding';
       case 'trainer_eod': return 'Trainer Daily EOD';
       case 'my_learning': return 'Learning & Development';
       case 'ppt_approval': return 'PPT & Material Approval Queue';
@@ -2097,6 +2099,7 @@ export default function TrainerHeadDashboard({
               { id: 'syllabus_map', label: 'Student Syllabus Map', icon: MenuSyllabusIcon, hint: 'Each student × each module · missed / other trainer / revision' },
               { id: 'tf_connect', label: 'TF Connect', icon: MenuDoubtIcon, hint: 'Batch & study groups · verified answers · escalations' },
               { id: 'revision', label: 'Revision & Recovery', icon: MenuWeakIcon, hint: 'Recovery plans · missed-topic classes · Interview Excellence' },
+              { id: 'codivia', label: 'Codivia', icon: MenuSyllabusIcon, hint: 'Assigned charts · accuracy · audit feedback · bonus charts' },
               { id: 'trainer_eod', label: 'Trainer EOD', icon: MenuUtilIcon, hint: 'Auto EOD of every trainer' },
               { id: 'my_learning', label: 'Learning & Development', icon: MenuHoursIcon, hint: 'Induction · internal assessments · certifications' },
               { id: 'ppt_approval', label: 'PPT Approvals', icon: MenuLmsIcon, alert: pendingPptCount, hint: canManageSyllabus ? 'Trainer PPTs waiting for approval' : 'Submit PPTs for approval' },
@@ -5696,6 +5699,7 @@ export default function TrainerHeadDashboard({
           {activeTab === 'syllabus_map' && <StudentSyllabusMap isLeader />}
           {activeTab === 'tf_connect' && <TfConnect isLeader myStudents={scopedStudents} />}
           {activeTab === 'revision' && <RevisionRecoveryDesk isLeader myStudents={scopedStudents} />}
+          {activeTab === 'codivia' && <TrainerCodiviaPanel isLeader myStudents={scopedStudents} />}
           {activeTab === 'trainer_eod' && <TrainerEodPanel isLeader />}
           {activeTab === 'my_learning' && <MyLearning isLeader />}
           {activeTab === 'question_approval' && <QuestionSubmissions />}

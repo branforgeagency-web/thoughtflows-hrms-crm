@@ -12,6 +12,8 @@ const connectMessageSchema = new mongoose.Schema(
     senderId: { type: String, default: '' },
     senderName: { type: String, default: '' },
     text: { type: String, required: true, maxlength: 4000 },
+    // Shared file (S3 key under chat-files/group/<groupKey>/)
+    attachment: { type: { key: String, name: String, mime: String, size: Number }, default: null },
     isQuestion: { type: Boolean, default: false },
     replyTo: { type: String, default: '' }, // message id this answers
     verified: { type: Boolean, default: false }, // trainer-verified answer

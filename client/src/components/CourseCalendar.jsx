@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, RefreshCw, Video, X, Clock, MapPin, User, Send } from 'lucide-react';
+import { ChevronLeft, ChevronRight, RefreshCw, Video, X, Clock, MapPin, User, Send, Bell, Search } from 'lucide-react';
 import LiveClassroom from './LiveClassroom';
 import { getCourseCalendar, requestToJoinClass, cancelClassRequest, joinStudentLiveClass, onDataUpdate } from '../services/api';
 
@@ -35,6 +35,13 @@ export default function CourseCalendar({ student, onJoinOwnClass, showToast }) {
   const [error, setError] = useState('');
   const [day, setDay] = useState(today);
   const [filter, setFilter] = useState('all'); // all | live | others | mine | requested
+  const [branchF, setBranchF] = useState('All'); // All India Classes: branch filter
+  const [langF, setLangF] = useState('All'); // … and teaching-language filter
+  const [trainerF, setTrainerF] = useState('All');
+  const [modeF, setModeF] = useState('All');
+  const [queryF, setQueryF] = useState('');
+  const remKey = `tf-class-reminders-${student?.studentId || 'me'}`;
+  const [reminders, setReminders] = useState(() => { try { return JSON.parse(localStorage.getItem(remKey) || '{}'); } catch (_) { return {}; } });
   const [requestFor, setRequestFor] = useState(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -78,7 +85,27 @@ export default function CourseCalendar({ student, onJoinOwnClass, showToast }) {
       if (filter === 'mine') return e.isMine;
       if (filter === 'requested') return Boolean(e.request);
       return true;
-    });
+    })
+    .filter((e) => (branchF === 'All' || e.branch === branchF) && (langF === 'All' || (e.languages || []).includes(langF)))
+    .filter((e) => trainerF === 'All' || (e.trainerName || 'Trainer') === trainerF)
+    .filter((e) => modeF === 'All' || (modeF === 'Classroom' ? e.mode === 'Classroom' : e.mode !== 'Classroom'))
+    .filter((e) => !queryF.trim() || `${e.topic || ''} ${e.batch || ''} ${e.course || ''} ${e.trainerName || ''}`.toLowerCase().includes(queryF.trim().toLowerCase()));
+  const branchOpts = [...new Set(events.map((e) => e.branch).filter(Boolean))].sort();
+  const langOpts = [...new Set(events.flatMap((e) => e.languages || []).filter(Boolean))].sort();
+  const trainerOpts = [...new Set(events.map((e) => e.trainerName).filter(Boolean))].sort();
+
+  const toggleReminder = (e) => {
+    const next = { ...reminders };
+    if (next[e.id]) {
+      delete next[e.id];
+      toast('Class reminder removed');
+    } else {
+      next[e.id] = { date: e.date, slot: e.slot, batch: e.batch };
+      toast(`🔔 Reminder set for ${dayLabel(e.date)} · ${e.slot}`);
+    }
+    setReminders(next);
+    try { localStorage.setItem(remKey, JSON.stringify(next)); } catch (_) {}
+  };
 
   const sendRequest = async () => {
     if (!requestFor) return;
@@ -139,6 +166,7 @@ export default function CourseCalendar({ student, onJoinOwnClass, showToast }) {
               <span className="flex items-center gap-1 font-semibold text-slate-700"><Clock className="w-3 h-3" />{filter === 'live' ? `${dayLabel(e.date)} · ` : ''}{e.slot}</span>
               <span className="flex items-center gap-1"><User className="w-3 h-3" />{e.trainerName || 'Trainer'}</span>
               {e.branch && <span className="flex items-center gap-1"><MapPin className="w-3 h-3" />{e.branch}</span>}
+              {(e.languages || []).length > 0 && <span>🗣 {e.languages.join(' / ')}</span>}
               {e.mode && <span>{e.mode === 'Classroom' ? '🏫 Classroom' : '💻 Online'}</span>}
             </div>
             {e.topic && <div className="text-[11px] text-slate-600 mt-1">Topic: {e.topic}</div>}
@@ -150,6 +178,20 @@ export default function CourseCalendar({ student, onJoinOwnClass, showToast }) {
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {e.status === 'scheduled' && (
+              <button
+                type="button"
+                onClick={() => toggleReminder(e)}
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border inline-flex items-center gap-1 cursor-pointer transition ${
+                  reminders[e.id]
+                    ? 'bg-amber-50 text-amber-800 border-amber-300'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <Bell className="w-3 h-3" />
+                {reminders[e.id] ? 'Reminder set' : 'Remind me'}
+              </button>
+            )}
             {e.isMine && e.status === 'live' && (
               <button onClick={() => onJoinOwnClass?.()} className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center gap-1"><Video className="w-3.5 h-3.5" />Join</button>
             )}
@@ -211,6 +253,44 @@ export default function CourseCalendar({ student, onJoinOwnClass, showToast }) {
           ].map(([k, label]) => (
             <button key={k} onClick={() => setFilter(k)} className={`px-3 py-1.5 rounded-full text-[11px] font-bold border ${filter === k ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}>{label}</button>
           ))}
+          <select value={branchF} onChange={(e) => setBranchF(e.target.value)} aria-label="Branch" className="px-3 py-1.5 rounded-full text-[11px] font-bold border border-slate-200 bg-white text-slate-600">
+            <option value="All">All branches</option>{branchOpts.map((b) => <option key={b} value={b}>{b}</option>)}
+          </select>
+          <select value={langF} onChange={(e) => setLangF(e.target.value)} aria-label="Language" className="px-3 py-1.5 rounded-full text-[11px] font-bold border border-slate-200 bg-white text-slate-600">
+            <option value="All">All languages</option>{langOpts.map((l) => <option key={l} value={l}>{l}</option>)}
+          </select>
+          <select value={trainerF} onChange={(e) => setTrainerF(e.target.value)} aria-label="Trainer" className="px-3 py-1.5 rounded-full text-[11px] font-bold border border-slate-200 bg-white text-slate-600">
+            <option value="All">All trainers</option>{trainerOpts.map((t) => <option key={t} value={t}>{t}</option>)}
+          </select>
+          <select value={modeF} onChange={(e) => setModeF(e.target.value)} aria-label="Mode" className="px-3 py-1.5 rounded-full text-[11px] font-bold border border-slate-200 bg-white text-slate-600">
+            <option value="All">All modes</option>
+            <option value="Online">Online</option>
+            <option value="Classroom">Classroom</option>
+          </select>
+          <input
+            type="date"
+            value={day}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (!v) return;
+              setDay(v);
+              if (v < from || v > to) setFrom(v);
+              if (filter === 'live') setFilter('all');
+            }}
+            aria-label="Jump to date"
+            className="px-3 py-1 rounded-full text-[11px] font-bold border border-slate-200 bg-white text-slate-600"
+          />
+          <div className="relative">
+            <Search className="w-3 h-3 absolute left-2.5 top-2.5 text-slate-400" />
+            <input
+              type="search"
+              value={queryF}
+              onChange={(e) => setQueryF(e.target.value)}
+              placeholder="Subject / topic..."
+              aria-label="Filter by subject or topic"
+              className="pl-7 pr-3 py-1.5 rounded-full text-[11px] font-semibold border border-slate-200 bg-white text-slate-700 w-40"
+            />
+          </div>
         </div>
       </div>
 

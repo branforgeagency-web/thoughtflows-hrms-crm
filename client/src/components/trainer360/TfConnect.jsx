@@ -25,6 +25,8 @@ export default function TfConnect({ asStudent = false, isLeader = false, myStude
   const [editGroup, setEditGroup] = useState(null);
   const [escalations, setEscalations] = useState([]);
   const [filter, setFilter] = useState('');
+  const [msgQ, setMsgQ] = useState('');
+  const [muted, setMuted] = useState(() => { try { return JSON.parse(localStorage.getItem('tf-connect-muted') || '{}'); } catch (_) { return {}; } });
   const [sending, setSending] = useState(false);
   const [flash, flashNode] = useFlash();
   const endRef = useRef(null);
@@ -68,19 +70,27 @@ export default function TfConnect({ asStudent = false, isLeader = false, myStude
   const act = async (fn, ok) => { try { await fn(); if (ok) flash(ok); loadMsgs(); loadGroups(); } catch (e) { flash(errOf(e), 'err'); } };
 
   const shown = groups.filter((g) => !filter || g.name.toLowerCase().includes(filter.toLowerCase()));
+  const shownMsgs = msgs.filter((m) => !msgQ.trim() || `${m.senderName || ''} ${m.text || ''}`.toLowerCase().includes(msgQ.trim().toLowerCase()));
+  const toggleMute = (key) => {
+    const next = { ...muted, [key]: !muted[key] };
+    if (!next[key]) delete next[key];
+    setMuted(next);
+    try { localStorage.setItem('tf-connect-muted', JSON.stringify(next)); } catch (_) {}
+    flash(next[key] ? 'Group notifications muted' : 'Group notifications unmuted');
+  };
 
   return (
     <div className="space-y-4">
       {flashNode}
-      {!asStudent && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {!asStudent ? (
           <Tabs value={view} onChange={setView} tabs={[
             { id: 'chat', label: 'Groups & chat' },
             ...(isLeader ? [{ id: 'escalations', label: 'Escalations' }] : [])
           ]} />
-          <Btn tone="teal" onClick={() => setShowNew(true)}><Plus className="w-3.5 h-3.5" />New study group</Btn>
-        </div>
-      )}
+        ) : <div className="text-xs font-semibold text-slate-500">Batch groups, study groups & verified academic discussions</div>}
+        <Btn tone="teal" onClick={() => setShowNew(true)}><Plus className="w-3.5 h-3.5" />New study group</Btn>
+      </div>
 
       {view === 'escalations' ? (
         <Card title="Escalated questions" sub="Questions students or trainers escalated to the Head of Trainer">
@@ -119,10 +129,20 @@ export default function TfConnect({ asStudent = false, isLeader = false, myStude
                 <div className="text-sm font-extrabold text-slate-900">{group?.name || 'Pick a group'}</div>
                 <div className="text-[10.5px] text-slate-500">{group ? `${group.type === 'batch' ? 'Batch group' : 'Study group'}${group.members ? ` · ${group.members} students` : ''}` : ''}</div>
               </div>
-              {group?.type === 'study' && group.canEdit && <Btn tone="light" onClick={() => setEditGroup(group)}>Members</Btn>}
+              <div className="flex items-center gap-2">
+                {group && (
+                  <>
+                    <input value={msgQ} onChange={(e) => setMsgQ(e.target.value)} placeholder="Search messages..." aria-label="Search group messages" className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs w-36" />
+                    <button type="button" onClick={() => toggleMute(group.key)} className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${muted[group.key] ? 'bg-amber-50 text-amber-800 border-amber-300' : 'bg-white text-slate-600 border-slate-200'}`}>
+                      {muted[group.key] ? 'Muted' : 'Mute'}
+                    </button>
+                  </>
+                )}
+                {group?.type === 'study' && group.canEdit && <Btn tone="light" onClick={() => setEditGroup(group)}>Members</Btn>}
+              </div>
             </div>
             <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2.5 max-h-[55vh]">
-              {msgs.length ? msgs.map((m) => {
+              {shownMsgs.length ? shownMsgs.map((m) => {
                 const mine = !asStudent && m.senderType === 'trainer';
                 const parent = m.replyTo ? byId.get(m.replyTo) : null;
                 return (
@@ -140,7 +160,7 @@ export default function TfConnect({ asStudent = false, isLeader = false, myStude
                       <p className={`text-xs mt-1 whitespace-pre-wrap ${m.deleted ? 'italic text-slate-400' : 'text-slate-800'}`}>{m.deleted ? 'Message removed' : m.text}</p>
                       {!m.deleted && (
                         <div className="flex flex-wrap gap-2 mt-1.5 text-[10.5px] font-bold">
-                          {!asStudent && m.isQuestion && <button type="button" className="text-sky-700 hover:underline cursor-pointer" onClick={() => { setReplyTo(m); setIsQuestion(false); }}>Answer</button>}
+                          {m.isQuestion && <button type="button" className="text-sky-700 hover:underline cursor-pointer" onClick={() => { setReplyTo(m); setIsQuestion(false); }}>Answer</button>}
                           {!asStudent && !m.isQuestion && m.senderType === 'trainer' && (
                             <button type="button" className="text-emerald-700 hover:underline cursor-pointer" onClick={() => act(() => verifyConnectMessage(m.id, !m.verified), m.verified ? 'Unpinned' : 'Marked verified')}>{m.verified ? 'Unverify' : 'Mark verified answer'}</button>
                           )}
@@ -199,7 +219,7 @@ export default function TfConnect({ asStudent = false, isLeader = false, myStude
 
       {showNew && (
         <GroupForm title="New study group" students={myStudents} onClose={() => setShowNew(false)}
-          onSave={async (d) => { try { const g = await createConnectGroup(d); setShowNew(false); flash('Study group created'); await loadGroups(); setActive(`study:${g._id}`); } catch (e) { flash(errOf(e), 'err'); } }} />
+          onSave={async (d) => { try { const g = await createConnectGroup(d, asStudent); setShowNew(false); flash('Study group created'); await loadGroups(); setActive(`study:${g._id}`); } catch (e) { flash(errOf(e), 'err'); } }} />
       )}
       {editGroup && (
         <GroupForm title={`Members · ${editGroup.name}`} students={myStudents} initial={editGroup} onClose={() => setEditGroup(null)}

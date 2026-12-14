@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Inbox, Ticket, X, RefreshCw } from 'lucide-react';
+import { Inbox, Ticket, X, RefreshCw, Megaphone } from 'lucide-react';
 import { getStudentRequests, respondStudentRequest, getStudentTickets, respondStudentTicket, onDataUpdate, studentRequestDocumentUrl } from '../services/api';
 import StudentTimeline from './StudentTimeline';
+import CommunityPostsManager from './CommunityPostsManager';
 
 // HR side of the Student Portal: admin requests (fee query, payment link,
 // profile edit, points redemption, student break requests) and branch support tickets.
@@ -11,7 +12,39 @@ const REQ_LABEL = {
   profile_edit: 'Profile edit',
   redeem_points: 'Redeem points',
   exam_booking: 'AAPC exam slot',
-  break_request: 'Student Break Request'
+  break_request: 'Student Break Request',
+  course_enrollment: 'Course store enrolment',
+  redeem_reward: 'Rewards store',
+  convocation_registration: 'Convocation registration',
+  employment_verification: 'Employment verification',
+  success_story: 'Success story',
+  alumni_connect: 'Alumni introduction',
+  expert_application: 'Grow with TF · expert',
+  franchise_application: 'Grow with TF · partnership',
+  chat_report: 'Reported chat message'
+};
+// What "Resolved" means for the Student Portal Explore requests (shown on the card)
+const RESOLVE_HINT = {
+  course_enrollment: 'Scheduled = fee being collected · Resolved = enrolled (admit the new course as usual)',
+  redeem_reward: 'Resolving deducts the points from the student\'s balance',
+  convocation_registration: 'Resolved = registration confirmed; send the invitation',
+  employment_verification: 'Resolved = employment verified (CCCP / placement checked it)',
+  success_story: 'Resolved = published on the student community wall — edit spelling in your reply if needed',
+  alumni_connect: 'Introduce the student to the alum with the alum\'s consent, then resolve',
+  expert_application: 'Forward to the Head of Training · Resolved = approved and allocated',
+  franchise_application: 'Forward to the expansion team · Scheduled = consultation call · Resolved = approved',
+  chat_report: 'Resolved = message removed from the chat · Declined = message stays'
+};
+const detailLine = (r) => {
+  const d = r.details || {};
+  if (r.type === 'course_enrollment') return `${(d.courses || []).map((c) => `${c.name} (₹${Number(c.fee || 0).toLocaleString('en-IN')})`).join(', ')}${d.coupon ? ` · coupon ${d.coupon}` : ''}${d.mode ? ` · ${d.mode}` : ''}${d.timing ? ` · ${d.timing} batch` : ''}${d.callbackRequested ? ' · Call/discussion requested' : ''}`;
+  if (r.type === 'redeem_reward') return `${d.rewardTitle || ''} · ${d.points || 0} points`;
+  if (r.type === 'employment_verification') return `${d.role || ''} at ${d.company || ''}${d.from ? ` · from ${d.from}` : ''}`;
+  if (r.type === 'alumni_connect') return `Wants guidance from ${d.alumniName || ''}${d.role || d.company ? ` (${[d.role, d.company].filter(Boolean).join(' at ')})` : ''}`;
+  if (r.type === 'franchise_application') return `${d.model || ''} · ${d.city || ''} · ${d.investment || ''}`;
+  if (r.type === 'convocation_registration' && d.date) return `Ceremony on ${d.date}`;
+  if (r.type === 'chat_report') return `${d.fromName || ''} (${d.fromId || ''}) wrote: "${d.text || ''}"`;
+  return '';
 };
 const REQ_TONE = { Open: 'bg-amber-100 text-amber-700', Scheduled: 'bg-sky-100 text-sky-700', Resolved: 'bg-emerald-100 text-emerald-700', Declined: 'bg-slate-200 text-slate-600' };
 const TICKET_TONE = { open: 'bg-amber-100 text-amber-700', 'in-progress': 'bg-sky-100 text-sky-700', resolved: 'bg-emerald-100 text-emerald-700', closed: 'bg-slate-200 text-slate-600' };
@@ -104,6 +137,7 @@ export default function HrStudentRequestsDesk({ currentUser, onCountChange }) {
         <div className="flex flex-wrap gap-2">
           <Chip on={view === 'requests'} onClick={() => setView('requests')}><Inbox className="w-3.5 h-3.5 inline mr-1" />Requests ({requests.filter((r) => mine(r.hrName) && r.status === 'Open').length})</Chip>
           <Chip on={view === 'tickets'} onClick={() => setView('tickets')}><Ticket className="w-3.5 h-3.5 inline mr-1" />Support tickets ({tickets.filter((t) => mine(t.hrName) && t.status === 'open').length})</Chip>
+          <Chip on={view === 'community'} onClick={() => setView('community')}><Megaphone className="w-3.5 h-3.5 inline mr-1" />Community & events</Chip>
         </div>
         <div className="flex flex-wrap gap-2 items-center">
           <Chip on={scope === 'mine'} onClick={() => setScope('mine')}>My students</Chip>
@@ -115,7 +149,9 @@ export default function HrStudentRequestsDesk({ currentUser, onCountChange }) {
         </div>
       </div>
 
-      {loading ? (
+      {view === 'community' ? (
+        <CommunityPostsManager />
+      ) : loading ? (
         <div className="text-sm text-slate-500 p-6 text-center">Loading…</div>
       ) : view === 'requests' ? (
         reqList.length === 0 ? <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">No {statusFilter === 'open' ? 'open ' : ''}student requests.</div> : (
@@ -154,6 +190,8 @@ export default function HrStudentRequestsDesk({ currentUser, onCountChange }) {
                     </div>
                   </div>
                 )}
+                {detailLine(r) && <p className="text-xs text-slate-800 mt-2 font-semibold">{detailLine(r)}</p>}
+                {RESOLVE_HINT[r.type] && <p className="text-[11px] text-teal-700 mt-1">{RESOLVE_HINT[r.type]}</p>}
                 {r.type === 'redeem_points' && r.details?.points ? <p className="text-xs text-amber-700 mt-1 font-semibold">{r.details.points} points · resolving deducts them from the student's balance</p> : null}
                 {r.response && <p className="text-xs text-slate-600 mt-2 bg-slate-50 rounded-lg px-2 py-1.5">↩ {r.response}{r.respondedBy ? ` — ${r.respondedBy}` : ''}</p>}
                 <div className="flex items-center justify-between mt-3">

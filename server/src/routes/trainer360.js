@@ -20,6 +20,7 @@ import SyllabusMapMark from '../models/SyllabusMapMark.js';
 import TrainerLearning from '../models/TrainerLearning.js';
 import TrainerEodNote from '../models/TrainerEodNote.js';
 import { loadAcademicPolicy } from '../utils/trainerAcademicPolicy.js';
+import { chatUploadUrl, cleanAttachment, attachmentView } from '../utils/chatFiles.js';
 
 // ============================================================================
 // TRAINER 360 — sections added from the Trainer 360 concept
@@ -412,9 +413,10 @@ export function registerTrainer360Routes(router, deps) {
     throw httpErr(400, 'Unknown group');
   }
 
+  const groupFilePrefix = (key) => `chat-files/group/${String(key || '').replace(/[^a-zA-Z0-9_-]/g, '_')}/`;
   const msgView = (m) => ({
     id: String(m._id), groupKey: m.groupKey, senderType: m.senderType, senderId: m.senderId, senderName: m.senderName,
-    text: m.deleted ? '' : m.text, deleted: m.deleted, isQuestion: m.isQuestion, replyTo: m.replyTo, verified: m.verified,
+    text: m.deleted ? '' : m.text, file: m.deleted ? null : attachmentView(m.attachment), deleted: m.deleted, isQuestion: m.isQuestion, replyTo: m.replyTo, verified: m.verified,
     verifiedBy: m.verifiedBy, answered: m.answered, escalated: m.escalated, escalationNote: m.escalationNote, at: m.createdAt
   });
 
@@ -433,7 +435,8 @@ export function registerTrainer360Routes(router, deps) {
   async function postMessage(req, res) {
     try {
       const { group, text, isQuestion, replyTo } = req.body || {};
-      const body = clean(text, 4000);
+      const attachment = cleanAttachment(req.body?.attachment, groupFilePrefix(group));
+      const body = clean(text, 4000) || (attachment ? `📎 ${attachment.name}` : '');
       if (!body) throw httpErr(400, 'Write a message');
       const access = await groupAccess(req, group);
       const student = isStudent(req);
@@ -443,7 +446,7 @@ export function registerTrainer360Routes(router, deps) {
         senderType: student ? 'student' : 'trainer',
         senderId: student ? studentKey(st) : myTid(req),
         senderName: student ? st.name : myName(req),
-        text: body, isQuestion: Boolean(isQuestion) && student,
+        text: body, attachment, isQuestion: Boolean(isQuestion) && student,
         replyTo: mongoose.isValidObjectId(replyTo) ? String(replyTo) : ''
       });
       // A trainer reply answers the question
@@ -460,6 +463,16 @@ export function registerTrainer360Routes(router, deps) {
   router.get('/trainer360/connect/groups', async (req, res) => {
     try { if (isStudent(req)) throw httpErr(403, 'Not allowed'); res.json(await trainerGroups(req)); } catch (e) { fail(res, e); }
   });
+  // Signed S3 link to share a file in a group (members only)
+  async function groupUploadUrl(req, res) {
+    try {
+      const group = String(req.body?.group || '');
+      await groupAccess(req, group);
+      res.json(chatUploadUrl(groupFilePrefix(group), req.body || {}));
+    } catch (e) { fail(res, e); }
+  }
+  router.post('/trainer360/connect/upload-url', groupUploadUrl);
+  router.post('/student-portal/connect/upload-url', groupUploadUrl);
   router.get('/trainer360/connect/messages', listMessages);
   router.post('/trainer360/connect/messages', postMessage);
   router.get('/student-portal/connect/messages', listMessages);
@@ -494,6 +507,27 @@ export function registerTrainer360Routes(router, deps) {
         createdBy: myName(req), createdById: myTid(req)
       });
       ids.forEach((sid) => notifyStudent(sid, { type: 'connect', title: `Added to study group "${g.name}"`, message: `${myName(req)} added you to a TF Connect study group.`, link: 'connect' }).catch(() => {}));
+      res.status(201).json(g);
+    } catch (e) { fail(res, e); }
+  });
+
+  // Allow students to create their own study groups (SRS Section 8.2)
+  router.post('/student-portal/connect/groups', async (req, res) => {
+    try {
+      const st = await portalStudent(req);
+      const { name, course, description, studentIds = [] } = req.body || {};
+      if (!clean(name, 80)) throw httpErr(400, 'Give the group a name');
+      const meKey = studentKey(st);
+      const ids = [...new Set([meKey, ...(Array.isArray(studentIds) ? studentIds : []).map(String)])].slice(0, 100);
+      const g = await ConnectGroup.create({
+        name: clean(name, 80),
+        course: clean(course || st.course, 80),
+        description: clean(description, 300),
+        memberIds: ids,
+        trainerIds: st.trainerId ? [String(st.trainerId)] : [],
+        createdBy: st.name || 'Student',
+        createdById: meKey
+      });
       res.status(201).json(g);
     } catch (e) { fail(res, e); }
   });

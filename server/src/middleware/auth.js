@@ -120,6 +120,7 @@ const PUBLIC_ROUTES = [
 // Staff routes limited to Admin / Leadership
 const ADMIN_ROUTES = [
   ['*', /^\/admin\/users(\/|$)/],
+  ['*', /^\/admin\/student-portal(\/|$)/],
   ['PUT', /^\/admin\/slabs$/],
   ['PUT', /^\/settings\/incentive_policy$/],
   ['POST', /^\/notifications\/remind$/],
@@ -191,6 +192,10 @@ const STAFF_RULES = [
   ['*', /^\/trainer\/leader-leaves(\/|$)/, ['training']], // Manager/TL apply, Head decides — checks in the route
   // Student requests: trainer answers academic ones, HR the admin ones
   ['PUT', /^\/student-portal\/requests\/[^/]+$/, ['training', 'hr']],
+  // Course Store: HR records the payment → the course is admitted automatically
+  ['POST', /^\/student-portal\/requests\/[^/]+\/enrol$/, ['hr']],
+  // Student Portal Explore content: events, convocation dates, Grow with TF openings
+  ['*', /^\/community-posts(\/|$)/, ['hr', 'cccp', 'training']],
   // WiseApp Academy LMS, Tests, Questions, Schedules, Packages & Onboarding Sync
   ['*', /^\/wiseapp(\/|$)/, ['wiseapp', 'training', 'hr']],
   // Head of Trainer scheduling (Head-only checks are in the routes)
@@ -201,6 +206,8 @@ const STAFF_RULES = [
   // Trainer 360 (Syllabus Map, TF Connect, Revision & Recovery, EOD, My Learning) — own-data checks are in the routes
   ['*', /^\/trainer360(\/|$)/, ['training']],
   ['*', /^\/training\/materials\/[^/]+\/(approval|submission)$/, ['training']],
+  // Codivia: trainers give chart access / read scores (own-student checks are in routes/codivia.js)
+  ['*', /^\/codivia(\/|$)/, ['training']],
   // Placement & marketing
   ['*', /^\/cccp\//, ['cccp']],
   ['*', /^\/marketing\/(campaigns|creatives|content)/, ['marketing']],
@@ -263,6 +270,17 @@ const STUDENT_RULES = [
   ['GET', /^\/students\/next-id$/],
   ['GET', /^\/student-portal\/me$/, (req, u) => { req.query.studentId = u.studentId || ''; req.query.email = u.email || ''; }],
   ['PUT', /^\/student-portal\/([^/]+)\/profile$/, 'own'],
+  // Explore (course store, rankings, community, convocation, Grow with TF) — routes pin them to the signed-in student
+  ['GET', /^\/student-portal\/explore$/],
+  ['POST', /^\/student-portal\/agreements\/accept$/],
+  ['GET', /^\/student-portal\/agreements\/[^/]+$/],
+  ['GET', /^\/student-portal\/practice\/(topics|questions)$/],
+  ['POST', /^\/student-portal\/practice\/check$/],
+  ['PUT', /^\/student-portal\/([^/]+)\/prefs$/, 'own'],
+  ['POST', /^\/student-portal\/community\/[^/]+\/rsvp$/],
+  // Messages — student ⇄ student chat (routes pin everything to the signed-in student)
+  ['GET', /^\/student-portal\/dm\/(contacts|threads|unread|with\/[^/]+)$/],
+  ['POST', /^\/student-portal\/dm\/(with\/[^/]+(\/(block|upload-url))?|messages\/[^/]+\/report)$/],
   // My Documents — own record only
   ['GET', /^\/student-portal\/([^/]+)\/documents$/, 'own'],
   ['POST', /^\/student-portal\/([^/]+)\/documents(\/upload-url)?$/, 'own'],
@@ -307,8 +325,13 @@ const STUDENT_RULES = [
   // Trainer 360: TF Connect groups, Revision & Recovery, own Syllabus Map (routes pin them to the signed-in student)
   ['GET', /^\/student-portal\/connect\/(groups|messages)$/],
   ['POST', /^\/student-portal\/connect\/messages$/],
+  ['POST', /^\/student-portal\/connect\/upload-url$/],
   ['PUT', /^\/student-portal\/connect\/messages\/[^/]+\/escalate$/],
   ['GET', /^\/student-portal\/(revision|syllabus-map)$/],
+  // Codivia live chart coding: own scores + one-click sign-in (routes pin them to the signed-in student)
+  ['GET', /^\/codivia\/(status|me\/progress|me\/account)$/],
+  ['PUT', /^\/codivia\/me\/password$/],
+  ['POST', /^\/codivia\/sso$/],
   ['POST', /^\/student-portal\/mock-interviews\/[^/]+\/join$/],
   ['POST', /^\/student-portal\/live-class\/join$/, (req, u) => { req.body = { ...(req.body || {}), studentId: u.studentId || req.body?.studentId, email: u.email || req.body?.email }; }],
   ['GET', /^\/wiseapp\/(questions|videos|packages|resources|feedback)$/],
