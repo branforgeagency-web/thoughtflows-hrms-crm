@@ -1583,6 +1583,17 @@ export const markNotificationsRead = async (ids) => {
   return res.data;
 };
 
+export const getAvailableHrForCall = async (params = {}) => {
+  const res = await api.get('/hr/call-allocate/available', { params, skipCache: true });
+  return res.data;
+};
+
+export const allocateHrCall = async (payload) => {
+  const res = await api.post('/hr/call-allocate', payload);
+  notifyDataUpdate('notifications');
+  return res.data;
+};
+
 // Training library & materials
 export const getTrainingMaterials = async (params) => {
   const res = await api.get('/training/materials', { params });
@@ -2329,7 +2340,13 @@ export const getDmUnread = async () => (await api.get('/student-portal/dm/unread
 export const getDmMessages = async (peerId) => (await api.get(`/student-portal/dm/with/${encodeURIComponent(peerId)}`)).data;
 export const sendDm = async (peerId, text) => (await api.post(`/student-portal/dm/with/${encodeURIComponent(peerId)}`, { text })).data;
 export const toggleDmBlock = async (peerId) => (await api.post(`/student-portal/dm/with/${encodeURIComponent(peerId)}/block`)).data;
-export const reportDm = async (messageId, note) => (await api.post(`/student-portal/dm/messages/${encodeURIComponent(messageId)}/report`, { note })).data;
+export const reportDm = async (messageId, note, reason = '') => (await api.post(`/student-portal/dm/messages/${encodeURIComponent(messageId)}/report`, { note, reason })).data;
+export const reportDmStudent = async (peerId, reason, note = '') => (await api.post(`/student-portal/dm/with/${encodeURIComponent(peerId)}/report`, { reason, note })).data;
+export const searchDmStudents = async (q) => (await api.get('/student-portal/dm/search', { params: { q }, skipCache: true })).data;
+export const getDmStatus = async () => (await api.get('/student-portal/dm/status', { skipCache: true })).data;
+// Management → student chat reports
+export const getChatReports = async (status = 'open') => (await api.get('/admin/chat-reports', { params: { status }, skipCache: true })).data;
+export const chatReportAction = async (id, body) => (await api.post(`/admin/chat-reports/${encodeURIComponent(id)}/action`, body)).data;
 
 export const deleteCommunityPost = async (id) => {
   const res = await api.delete(`/community-posts/${encodeURIComponent(id)}`);
@@ -2950,6 +2967,35 @@ export const deleteConnectMessage = (id) => t360('delete', `/trainer360/connect/
 export const createConnectGroup = (data, asStudent) => t360('post', asStudent ? '/student-portal/connect/groups' : '/trainer360/connect/groups', data, 'connect');
 export const updateConnectGroup = (id, data) => t360('put', `/trainer360/connect/groups/${enc(id)}`, data, 'connect');
 export const getConnectEscalations = () => t360('get', '/trainer360/connect/escalations');
+export const reportConnectMessage = (id, reason = '', asStudent = false) => t360('post', `${asStudent ? '/student-portal' : '/trainer360'}/connect/messages/${enc(id)}/report`, { reason });
+// Upload a file / voice note to a TF Connect group → attachment for postConnectMessage
+export const uploadConnectFile = async (group, file, asStudent = false) => {
+  const mimeType = (file.type || 'application/octet-stream').split(';')[0];
+  const { uploadUrl, storageKey } = await t360('post', asStudent ? '/student-portal/connect/upload-url' : '/trainer360/connect/upload-url', { group, fileName: file.name || 'file', mimeType, fileSize: file.size });
+  const put = await fetch(uploadUrl, { method: 'PUT', body: file, headers: { 'Content-Type': mimeType } });
+  if (!put.ok) throw new Error('Upload failed — please try again.');
+  return { key: storageKey, name: file.name || 'file', mime: mimeType, size: file.size };
+};
+// Student Portal hub (missing items of the 8 student sections)
+export const getStudentToday = () => t360('get', '/student-portal/hub/today', {});
+export const getStudentAttendanceHub = (params = {}) => t360('get', '/student-portal/hub/attendance', params);
+export const getStudentProgressHub = () => t360('get', '/student-portal/hub/progress', {});
+export const getStudentExamsHub = () => t360('get', '/student-portal/hub/exams', {});
+export const toggleQuestionBookmark = (assessmentId, qIndex) => t360('post', '/student-portal/hub/bookmarks', { assessmentId, qIndex });
+export const getStudentExtraTrainers = () => t360('get', '/student-portal/hub/trainers', {});
+export const getRevisionProgrammes = () => t360('get', '/student-portal/hub/revision-programmes', {});
+export const registerRevisionProgramme = (id) => t360('post', `/student-portal/hub/revision-programmes/${enc(id)}/register`, {}, 'revision');
+export const getStudentCareerHub = () => t360('get', '/student-portal/hub/career', {});
+// Student sections 25–27: agreements & policies, notification settings, connected departments
+export const getStudentPolicies = () => t360('get', '/student-portal/hub/policies', {});
+export const acceptStudentAgreement = (version) => t360('post', '/student-portal/agreements/accept', { version }, 'student-agreement');
+export const getAcceptedAgreement = (version) => t360('get', `/student-portal/agreements/${enc(version)}`, {});
+export const getStudentNotifyPrefs = () => t360('get', '/student-portal/hub/notify-prefs', {});
+export const saveStudentNotifyPrefs = (prefs) => t360('put', '/student-portal/hub/notify-prefs', prefs);
+export const getStudentConnected = () => t360('get', '/student-portal/hub/connected', {});
+export const getAdminStudentPolicies = () => t360('get', '/admin/student-policies', {});
+export const saveAdminStudentPolicies = (policies) => t360('put', '/admin/student-policies', { policies }, 'student-policies');
+export const saveAdminStudentAgreement = (agreement) => t360('put', '/admin/student-portal', { agreement }, 'student-policies');
 // Revision & Recovery
 export const getRevisionSessions = (params = {}) => t360('get', '/trainer360/revision', params);
 export const createRevisionSession = (data) => t360('post', '/trainer360/revision', data, 'revision');

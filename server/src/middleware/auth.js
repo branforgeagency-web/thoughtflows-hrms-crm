@@ -121,6 +121,7 @@ const PUBLIC_ROUTES = [
 const ADMIN_ROUTES = [
   ['*', /^\/admin\/users(\/|$)/],
   ['*', /^\/admin\/student-portal(\/|$)/],
+  ['*', /^\/admin\/chat-reports(\/|$)/],
   ['PUT', /^\/admin\/slabs$/],
   ['PUT', /^\/settings\/incentive_policy$/],
   ['POST', /^\/notifications\/remind$/],
@@ -279,8 +280,8 @@ const STUDENT_RULES = [
   ['PUT', /^\/student-portal\/([^/]+)\/prefs$/, 'own'],
   ['POST', /^\/student-portal\/community\/[^/]+\/rsvp$/],
   // Messages — student ⇄ student chat (routes pin everything to the signed-in student)
-  ['GET', /^\/student-portal\/dm\/(contacts|threads|unread|with\/[^/]+)$/],
-  ['POST', /^\/student-portal\/dm\/(with\/[^/]+(\/(block|upload-url))?|messages\/[^/]+\/report)$/],
+  ['GET', /^\/student-portal\/dm\/(contacts|threads|unread|search|status|with\/[^/]+)$/],
+  ['POST', /^\/student-portal\/dm\/(with\/[^/]+(\/(block|upload-url|report))?|messages\/[^/]+\/report)$/],
   // My Documents — own record only
   ['GET', /^\/student-portal\/([^/]+)\/documents$/, 'own'],
   ['POST', /^\/student-portal\/([^/]+)\/documents(\/upload-url)?$/, 'own'],
@@ -336,7 +337,18 @@ const STUDENT_RULES = [
   ['POST', /^\/student-portal\/live-class\/join$/, (req, u) => { req.body = { ...(req.body || {}), studentId: u.studentId || req.body?.studentId, email: u.email || req.body?.email }; }],
   ['GET', /^\/wiseapp\/(questions|videos|packages|resources|feedback)$/],
   ['POST', /^\/wiseapp\/questions\/[^/]+\/report$/],
-  ['POST', /^\/wiseapp\/feedback$/]
+  ['POST', /^\/wiseapp\/feedback$/],
+  // Student hub (sections 1–16 & 25–27): every route pins itself to the signed-in student
+  ['GET', /^\/student-portal\/hub\/(today|attendance|progress|exams|trainers|revision-programmes|career|policies|notify-prefs|connected)$/],
+  ['POST', /^\/student-portal\/hub\/(bookmarks|revision-programmes\/[^/]+\/register)$/],
+  ['PUT', /^\/student-portal\/hub\/notify-prefs$/],
+  // Corner pop-up notifications (route pins the query to the student's own id / batch)
+  ['GET', /^\/notifications\/popups$/],
+  // Report a wrong test question / a TF Connect message (routes pin them to the signed-in student)
+  ['POST', /^\/student-portal\/tests\/[^/]+\/report$/],
+  ['POST', /^\/student-portal\/connect\/messages\/[^/]+\/report$/],
+  // Book a new demo from the Course Store: which trainers are free in each slot
+  ['POST', /^\/demos\/trainer-availability$/]
 ];
 
 function allowStudent(req, user) {

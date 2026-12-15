@@ -45,6 +45,10 @@ import StudentSchedule from './scheduling/StudentSchedule';
 import CourseCalendar from './CourseCalendar';
 import StudentMockInterviews from './StudentMockInterviews';
 import TfConnect from './trainer360/TfConnect';
+import { RevisionProgrammes, MockSlotBooking, CertificationCenter, CodiviaExtras, PlacementHub, StoreExtras, FeeExtras, ReferralExtras } from './StudentCareerHub';
+import { StudentPolicies, NotificationSettings, ConnectedPortals } from './StudentPolicies';
+import { Bell as NotifyBellIcon, ShieldCheck as PolicyIcon } from 'lucide-react';
+import { TodayHub, AttendanceHub, ProgressHub, ExamsHub, ExtraTrainers, LEARNING_CATEGORIES, matchLearningCategory } from './StudentHub';
 import { MyRevision } from './trainer360/RevisionRecoveryDesk';
 import { MyTopicMap } from './trainer360/StudentSyllabusMap';
 import StudentOnlineTest from './StudentOnlineTest';
@@ -81,6 +85,7 @@ import NotificationBell from './NotificationBell';
 import MyClassNotes, { LiveClassNotesPanel } from './StudentClassNotes';
 import { COURSE_CATEGORIES } from '../constants/courses';
 import { isAmplifyStorageConfigured, uploadStudentSubmissionFile, uploadResumeFile } from '../services/amplifyStorage';
+import '../styles/studentTheme.css';
 
 // ----------------------------------------------------------------------------
 // Program rules (not student data)
@@ -157,7 +162,7 @@ const statusTone = (s = '') => {
 // Small presentational pieces
 // ----------------------------------------------------------------------------
 const Card = ({ children, className = '' }) => (
-  <div className={`bg-[#f9fcfc] border border-teal-100/90 rounded-3xl p-6 sm:p-7 shadow-[0_2px_16px_rgba(13,148,136,0.04)] ${className}`}>{children}</div>
+  <div className={`st-card rounded-2xl p-5 sm:p-6 ${className}`}>{children}</div>
 );
 const CardTitle = ({ icon, title, right, sub }) => (
   <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-100 mb-4">
@@ -186,10 +191,10 @@ const Empty = ({ icon = '📭', title, text }) => (
   </div>
 );
 const PageHeader = ({ title, sub, right }) => (
-  <div className="bg-gradient-to-r from-teal-50/90 via-white to-indigo-50/60 border border-slate-200/80 rounded-3xl p-6 sm:p-7 text-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-[0_2px_16px_rgba(0,0,0,0.03)]">
+  <div className="st-card rounded-2xl p-5 sm:p-6 text-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
     <div>
-      <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900">{title}</h2>
-      {sub && <p className="text-xs sm:text-sm text-slate-600 mt-1 max-w-2xl">{sub}</p>}
+      <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900">{title}</h2>
+      {sub && <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-2xl">{sub}</p>}
     </div>
     {right}
   </div>
@@ -202,10 +207,10 @@ const HeaderStat = ({ label, value }) => (
 );
 const Btn = ({ children, onClick, tone = 'dark', type = 'button', disabled, className = '' }) => {
   const tones = {
-    dark: 'bg-[#221f3f] hover:bg-slate-900 text-white',
-    teal: 'bg-[#0d9488] hover:bg-[#0f766e] text-white',
-    light: 'bg-white hover:bg-slate-50 border border-slate-200 text-slate-800',
-    indigo: 'bg-[#483ec7] hover:bg-[#3b32a8] text-white'
+    dark: 'bg-slate-900 hover:bg-slate-800 text-white shadow-xs',
+    teal: 'bg-[#0d9488] hover:bg-[#0f766e] text-white shadow-xs',
+    light: 'bg-white hover:bg-slate-50 border border-slate-200 text-slate-700',
+    indigo: 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs'
   };
   return (
     <button type={type} onClick={onClick} disabled={disabled}
@@ -260,7 +265,7 @@ const TRAINER_CRITERIA = [
   { k: 'engagement', label: 'Kept the class engaging' }
 ];
 // Notification type → portal section
-const NOTIF_NAV = { dm: 'messages', request_course_enrollment: 'store', module: 'dashboard', announcement: 'dashboard', recording: 'classes', exam: 'certification', payment: 'payments', doubt: 'trainers', handover: 'trainers', assessment: 'lms', score: 'lms', material: 'lms', submission: 'lms', live: 'classes', attendance: 'classes', class_request: 'course-calendar', feedback_request: 'classes', mock_interview: 'mock-interviews', mock_interview_result: 'mock-interviews', ticket: 'help', syllabus: 'placement-prep', recommendation: 'placement-prep', referral: 'membership', request: 'dashboard' };
+const NOTIF_NAV = { dm: 'messages', request_course_enrollment: 'store', module: 'dashboard', announcement: 'dashboard', recording: 'classes', exam: 'certification', payment: 'payments', doubt: 'trainers', handover: 'trainers', assessment: 'lms', score: 'lms', material: 'lms', submission: 'lms', live: 'classes', attendance: 'classes', class_request: 'course-calendar', feedback_request: 'classes', mock_interview: 'mock-interviews', mock_interview_result: 'mock-interviews', ticket: 'help', syllabus: 'placement-prep', recommendation: 'placement-prep', referral: 'membership', request: 'dashboard', placement: 'certification', job: 'certification', connect: 'connect', convocation: 'convocation', offer: 'store', agreement: 'agreements' };
 
 // ============================================================================
 export default function StudentPortalDashboard({ onClose, currentUser, onLogout }) {
@@ -277,9 +282,12 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
   const [collapsedGroups, setCollapsedGroups] = useState({}); // expandable sidebar categories
   const [lmsQuery, setLmsQuery] = useState('');
   const [lmsFilter, setLmsFilter] = useState('All');
-  const [lmsBookmarks, setLmsBookmarks] = useState(() => { try { return JSON.parse(localStorage.getItem('tf-lms-bookmarks') || '{}'); } catch (_) { return {}; } });
-  const [lmsRecent, setLmsRecent] = useState(() => { try { return JSON.parse(localStorage.getItem('tf-lms-recent') || '[]'); } catch (_) { return []; } });
-  const [stickyNotes, setStickyNotes] = useState(() => { try { return JSON.parse(localStorage.getItem('tf-lms-sticky') || '[]'); } catch (_) { return []; } });
+  const [lmsCat, setLmsCat] = useState('All');
+  // Private learning data is saved per student, so the next student on a shared branch computer never sees it
+  const lsKey = (k) => `${k}:${currentUser?.studentId || currentUser?.email || 'me'}`;
+  const [lmsBookmarks, setLmsBookmarks] = useState(() => { try { return JSON.parse(localStorage.getItem(lsKey('tf-lms-bookmarks')) || '{}'); } catch (_) { return {}; } });
+  const [lmsRecent, setLmsRecent] = useState(() => { try { return JSON.parse(localStorage.getItem(lsKey('tf-lms-recent')) || '[]'); } catch (_) { return []; } });
+  const [stickyNotes, setStickyNotes] = useState(() => { try { return JSON.parse(localStorage.getItem(lsKey('tf-lms-sticky')) || '[]'); } catch (_) { return []; } });
   const [stickyDraft, setStickyDraft] = useState('');
   const [testId, setTestId] = useState(null); // online test being taken
   const [followText, setFollowText] = useState({}); // doubt id → follow-up draft
@@ -780,6 +788,8 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
     ] },
     { category: 'ACCOUNT', items: [
       { id: 'help', label: 'Help & Support', icon: HelpCircle },
+      { id: 'agreements', label: 'Agreements & Policies', icon: PolicyIcon },
+      { id: 'notifications', label: 'Notifications & Reminders', icon: NotifyBellIcon },
       { id: 'profile', label: 'My Account', icon: User, aliases: ['admission', 'documents'] }
     ] }
   ];
@@ -802,8 +812,8 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
           onClick={() => go(id)}
           className={`px-4 py-2 rounded-full text-xs font-bold border transition cursor-pointer inline-flex items-center gap-1.5 ${
             activeNav === id
-              ? 'bg-[#221f3f] text-white border-[#221f3f] shadow-sm'
-              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50 hover:text-slate-900'
           }`}
         >
           <span>{label}</span>
@@ -834,7 +844,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
     const workKey = (s) => s.materialId || `${s.type}:${s.title}`;
     const revision = submissions.find((s) => s.status === 'Needs Revision' && submissions.find((x) => workKey(x) === workKey(s)) === s);
     if (revision) actions.push({ title: `Resubmit: ${revision.title}`, sub: revision.feedback || 'Trainer asked for a revision', btn: 'Upload', tone: 'light', go: () => setActiveNav('lms') });
-    if (dmUnread > 0) actions.push({ title: `${dmUnread} unread message${dmUnread === 1 ? '' : 's'}`, sub: 'Study groups and batchmates', btn: 'Open chat', tone: 'light', go: () => go('messages') });
+    if (dmUnread > 0) actions.push({ title: `${dmUnread} unread message${dmUnread === 1 ? '' : 's'}`, sub: 'Study groups and student chats', btn: 'Open chat', tone: 'light', go: () => go('messages') });
     if (newReplies.length) actions.push({ title: `${newReplies.length} doubt${newReplies.length > 1 ? 's' : ''} answered`, sub: newReplies[0].topic, btn: 'View', tone: 'light', go: () => setActiveNav('trainers') });
 
     const nextMod = displaySylModules.find((m) => !m.done)?.name || st.syllabusModule || '';
@@ -854,29 +864,32 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
         <StudentDemoNotice email={st.email || currentUser?.email} name={d.name} />
 
         {/* 1. Top Class / Live Status Strip */}
-        <div className="bg-gradient-to-r from-[#d5efec] via-[#e3f5f3] to-[#daf2ee] border border-teal-300/80 rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-slate-900 shadow-2xs">
+        {explore?.agreement?.needsAcceptance && (
+          <button type="button" onClick={() => go('agreements')} className="w-full text-left rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 text-[12px] font-bold text-amber-900 cursor-pointer hover:bg-amber-100">📝 A new student agreement is waiting for your acceptance — tap to read and accept.</button>
+        )}
+        <div className="st-hero-strip st-hero-dots bg-slate-900 rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-white">
           <div className="flex items-center gap-3.5 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-teal-100/80 border border-teal-200 flex items-center justify-center flex-shrink-0">
-              <Video className="w-5 h-5 text-[#0d9488]" />
+            <div className="w-10 h-10 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center flex-shrink-0">
+              <Video className="w-5 h-5 text-teal-300" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 {live ? (
-                  <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded-md flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />LIVE NOW
+                  <span className="text-[10px] font-black uppercase tracking-wider text-emerald-950 bg-emerald-300 px-2 py-0.5 rounded-md flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-700 animate-ping" />LIVE NOW
                   </span>
                 ) : (
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-teal-100 text-[#0d9488] border border-teal-200">
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-teal-400/20 text-teal-200 border border-teal-300/30">
                     {trainer ? 'Allocated' : 'Awaiting allocation'}
                   </span>
                 )}
-                <span className="text-sm sm:text-base font-bold text-slate-900 truncate">
+                <span className="text-sm sm:text-base font-bold text-white truncate">
                   {live
                     ? `${live.topic || d.batch || st.course}`
                     : [shortCourse(st.course), d.batch].filter(Boolean).join(', ') || st.course}
                 </span>
               </div>
-              <p className="text-xs text-slate-600 mt-0.5 truncate">
+              <p className="text-xs text-slate-300 mt-0.5 truncate">
                 {live
                   ? `Trainer ${live.trainerName} · Started ${new Date(live.startedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`
                   : trainer
@@ -887,11 +900,14 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
           </div>
           <button
             onClick={handleOpenLiveClass}
-            className="px-5 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer flex-shrink-0 transition bg-[#0d9488] hover:bg-[#0f766e] text-white shadow-2xs"
+            className="px-5 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer flex-shrink-0 transition bg-white hover:bg-teal-50 text-slate-900 shadow-sm"
           >
             {live ? 'Join live class' : (st.batchTiming ? `Join ${st.batchTiming.split(/[-–]/)[0].trim()} class` : 'Classroom status')}
           </button>
         </div>
+
+        {/* Today's classes, schedule, tasks, announcements, exams & quick access */}
+        <TodayHub go={go} />
 
         {/* Break Status Banner (only shown when active/pending) */}
         {st?.breakStatus === 'approved' && (
@@ -914,23 +930,23 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
         )}
 
         {/* 2. Weekly Star Rating */}
-        <div className="bg-gradient-to-br from-[#dff3f0] via-[#ebf8f6] to-[#e3f4f1] rounded-3xl p-5 sm:p-6 text-slate-900 border border-teal-300/70 shadow-[0_2px_16px_rgba(13,148,136,0.06)] space-y-5">
+        <div className="st-card rounded-2xl p-5 sm:p-6 text-slate-900 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-amber-100 border border-amber-200 text-amber-700 font-black text-lg flex items-center justify-center flex-shrink-0">🏅</div>
+              <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200/80 text-amber-700 font-black text-lg flex items-center justify-center flex-shrink-0">🏅</div>
               <div>
                 <h3 className="text-base font-bold text-slate-900">Weekly star rating</h3>
                 <p className="text-xs text-slate-500">Attendance, assessments, practice, syllabus &amp; participation</p>
               </div>
             </div>
             <div className="flex items-center gap-2 self-start sm:self-auto">
-              <span className="px-3 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-200">
+              <span className="px-3 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200/80">
                 {weeklyRating.weekNumber ? `Week ${weeklyRating.weekNumber}` : weeklyRating.weekLabel}
               </span>
               {weeklyRating.history?.length > 0 && (
                 <button
                   onClick={() => openModal('ratingHistory')}
-                  className="text-xs font-bold text-slate-700 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200 px-3 py-1 rounded-full transition cursor-pointer flex items-center gap-1"
+                  className="text-xs font-bold text-slate-700 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 border border-slate-200 px-3 py-1 rounded-full transition cursor-pointer flex items-center gap-1"
                 >
                   Trend <ChevronRight className="w-3.5 h-3.5" />
                 </button>
@@ -940,7 +956,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
 
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="flex items-center gap-4">
-              <div className="flex items-baseline gap-1">
+              <div className="flex items-baseline gap-1 st-tabular">
                 <span className="text-4xl font-black text-slate-900">
                   {Number(weeklyRating.stars || 0) > 0 ? Number(weeklyRating.stars).toFixed(1) : '—'}
                 </span>
@@ -952,9 +968,9 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                 ))}
               </div>
             </div>
-            <div className="bg-amber-50/80 border border-amber-200 rounded-2xl px-4 py-3 lg:max-w-md">
-              <div className="text-xs font-bold text-amber-800">This week&apos;s guidance</div>
-              <p className="text-xs text-amber-950/90 mt-0.5 leading-relaxed">{weeklyRating.feedback}</p>
+            <div className="bg-amber-50/70 border border-amber-200/80 rounded-2xl px-4 py-3 lg:max-w-md">
+              <div className="text-xs font-bold text-amber-900">This week&apos;s guidance</div>
+              <p className="text-xs text-amber-900/80 mt-0.5 leading-relaxed">{weeklyRating.feedback}</p>
             </div>
           </div>
 
@@ -963,12 +979,12 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
               const sc = Number(p.score || 0);
               const wPct = sc > 0 ? Math.min(100, Math.max(8, (sc / 5) * 100)) : 0;
               return (
-                <div key={p.label} className="bg-white/85 border border-teal-200/80 rounded-2xl p-3 flex flex-col justify-between gap-2">
+                <div key={p.label} className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-3 flex flex-col justify-between gap-2">
                   <div className="flex items-center justify-between gap-1 text-xs">
-                    <span className="font-semibold text-slate-700 truncate">{p.label}</span>
-                    <span className="font-bold text-slate-900 flex-shrink-0">{sc > 0 ? `${sc.toFixed(1)} ★` : '—'}</span>
+                    <span className="font-semibold text-slate-600 truncate">{p.label}</span>
+                    <span className="font-bold text-slate-900 flex-shrink-0 st-tabular">{sc > 0 ? `${sc.toFixed(1)} ★` : '—'}</span>
                   </div>
-                  <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                  <div className="w-full bg-slate-200/70 rounded-full h-1.5 overflow-hidden">
                     <div className={`h-full rounded-full ${sc >= 3.5 ? 'bg-[#0d9488]' : 'bg-amber-400'}`} style={{ width: `${wPct}%` }} />
                   </div>
                   <div className="text-[11px] text-slate-500 truncate">{p.detail}</div>
@@ -993,20 +1009,20 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div className="bg-emerald-50/70 border border-emerald-100 rounded-2xl p-4 space-y-2.5">
+                <div className="bg-slate-50/90 border border-slate-200/80 rounded-2xl p-4 space-y-2.5">
                   <div className="text-[11px] font-semibold text-slate-500">Today&apos;s class</div>
                   <div className="text-sm font-bold text-slate-900 truncate" title={todayTopic}>{todayTopic}</div>
-                  <div className="grid grid-cols-3 gap-2 pt-1">
+                  <div className="grid grid-cols-3 gap-2 pt-1 st-tabular">
                     <div>
-                      <div className="text-lg font-black text-slate-900">{d.attended}</div>
+                      <div className="text-lg font-black text-emerald-700">{d.attended}</div>
                       <div className="text-[10px] text-slate-500">Present</div>
                     </div>
                     <div>
-                      <div className="text-lg font-black text-slate-900">{d.late}</div>
+                      <div className="text-lg font-black text-amber-600">{d.late}</div>
                       <div className="text-[10px] text-slate-500">Late</div>
                     </div>
                     <div>
-                      <div className="text-lg font-black text-slate-900">{d.absent}</div>
+                      <div className="text-lg font-black text-rose-600">{d.absent}</div>
                       <div className="text-[10px] text-slate-500">Absent</div>
                     </div>
                   </div>
@@ -1015,10 +1031,10 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                   </div>
                 </div>
 
-                <div className="bg-emerald-50/70 border border-emerald-100 rounded-2xl p-4 flex flex-col justify-between space-y-2.5">
+                <div className="bg-slate-50/90 border border-slate-200/80 rounded-2xl p-4 flex flex-col justify-between space-y-2.5">
                   <div className="text-[11px] font-semibold text-slate-500">Syllabus completion</div>
-                  <div className="text-3xl font-black text-slate-900">{d.effectiveSylPct}%</div>
-                  <div className="w-full bg-emerald-100 rounded-full h-1.5 overflow-hidden">
+                  <div className="text-3xl font-black text-slate-900 st-tabular">{d.effectiveSylPct}%</div>
+                  <div className="w-full bg-slate-200/80 rounded-full h-1.5 overflow-hidden">
                     <div className="h-full rounded-full bg-[#0d9488]" style={{ width: bar(d.effectiveSylPct) }} />
                   </div>
                   <div className="text-[11px] text-slate-600 truncate">Current: {currentMod}</div>
@@ -1030,14 +1046,14 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
               <button
                 type="button"
                 onClick={() => go('classes')}
-                className="px-4 py-2 rounded-xl bg-[#111827] hover:bg-slate-800 text-white text-xs font-bold cursor-pointer truncate max-w-[240px]"
+                className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer truncate max-w-[240px]"
               >
                 {nextMod ? `Continue: ${nextMod}` : 'View classes'}
               </button>
               <button
                 type="button"
                 onClick={() => go('progress')}
-                className="px-4 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 text-xs font-bold cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
               >
                 Attendance log
               </button>
@@ -1069,14 +1085,14 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
         {/* 4. 4-Column KPI Strip */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           {[
-            { label: 'Attendance', value: pct(d.attendancePct) },
-            { label: 'Test average', value: pct(d.testAvg) },
-            { label: 'Readiness score', value: d.readiness !== null ? `${d.readiness}%` : '—' },
-            { label: 'Reward points', value: Number(st.rewardPoints || 0).toLocaleString('en-IN') }
+            { label: 'Attendance', value: pct(d.attendancePct), accent: 'border-t-emerald-500' },
+            { label: 'Test average', value: pct(d.testAvg), accent: 'border-t-indigo-500' },
+            { label: 'Readiness score', value: d.readiness !== null ? `${d.readiness}%` : '—', accent: 'border-t-teal-500' },
+            { label: 'Reward points', value: Number(st.rewardPoints || 0).toLocaleString('en-IN'), accent: 'border-t-amber-500' }
           ].map((k) => (
-            <div key={k.label} className="bg-[#f6fbfa] border border-teal-100/90 rounded-2xl p-4 sm:p-5 shadow-[0_2px_12px_rgba(13,148,136,0.03)]">
-              <div className="text-xs font-medium text-slate-500">{k.label}</div>
-              <div className="text-2xl sm:text-3xl font-black text-slate-900 mt-1">{k.value}</div>
+            <div key={k.label} className={`st-card border-t-2 ${k.accent} rounded-2xl p-4 sm:p-5`}>
+              <div className="text-xs font-semibold text-slate-500">{k.label}</div>
+              <div className="text-2xl sm:text-3xl font-black text-slate-900 mt-1 st-tabular">{k.value}</div>
             </div>
           ))}
         </div>
@@ -1085,15 +1101,15 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
         <ExploreGrid explore={explore} go={go} />
 
         {/* 6. Book a 1-on-1 course demo */}
-        <div className="bg-gradient-to-r from-[#e3f3f1] to-[#eaedf9] border border-teal-200/80 rounded-2xl px-6 py-5 text-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="st-card rounded-2xl px-6 py-5 text-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-gradient-to-r from-white via-slate-50/70 to-indigo-50/50">
           <div>
             <h3 className="text-base font-bold text-slate-900">Book a 1-on-1 course demo</h3>
-            <p className="text-xs text-slate-600 mt-0.5">Thinking about CPC, CCS, CPMA or RCM next? Book a free demo with a counsellor.</p>
+            <p className="text-xs text-slate-500 mt-0.5">Thinking about CPC, CCS, CPMA or RCM next? Book a free demo with a counsellor.</p>
           </div>
           <button
             type="button"
             onClick={() => setShowDemoModal(true)}
-            className="px-5 py-2.5 rounded-xl bg-[#0d9488] hover:bg-[#0f766e] text-white font-bold text-xs cursor-pointer flex-shrink-0"
+            className="px-5 py-2.5 rounded-xl bg-[#0d9488] hover:bg-[#0f766e] text-white font-bold text-xs cursor-pointer flex-shrink-0 shadow-xs transition"
           >
             Book course demo
           </button>
@@ -1477,12 +1493,12 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
       const next = { ...lmsBookmarks, [id]: !lmsBookmarks[id] };
       if (!next[id]) delete next[id];
       setLmsBookmarks(next);
-      try { localStorage.setItem('tf-lms-bookmarks', JSON.stringify(next)); } catch (_) {}
+      try { localStorage.setItem(lsKey('tf-lms-bookmarks'), JSON.stringify(next)); } catch (_) {}
     };
     const markViewed = (m) => {
       const next = [{ id: m.id, title: m.title, at: new Date().toISOString() }, ...lmsRecent.filter((x) => x.id !== m.id)].slice(0, 6);
       setLmsRecent(next);
-      try { localStorage.setItem('tf-lms-recent', JSON.stringify(next)); } catch (_) {}
+      try { localStorage.setItem(lsKey('tf-lms-recent'), JSON.stringify(next)); } catch (_) {}
     };
     const addSticky = (e) => {
       e.preventDefault();
@@ -1491,12 +1507,12 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
       const next = [{ id: Date.now(), text }, ...stickyNotes].slice(0, 8);
       setStickyNotes(next);
       setStickyDraft('');
-      try { localStorage.setItem('tf-lms-sticky', JSON.stringify(next)); } catch (_) {}
+      try { localStorage.setItem(lsKey('tf-lms-sticky'), JSON.stringify(next)); } catch (_) {}
     };
     const rmSticky = (id) => {
       const next = stickyNotes.filter((n) => n.id !== id);
       setStickyNotes(next);
-      try { localStorage.setItem('tf-lms-sticky', JSON.stringify(next)); } catch (_) {}
+      try { localStorage.setItem(lsKey('tf-lms-sticky'), JSON.stringify(next)); } catch (_) {}
     };
 
     const filteredMats = allMats
@@ -1507,6 +1523,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
         if (lmsFilter === 'Batch Assigned') return !m.isFoundation;
         return true;
       })
+      .filter((m) => matchLearningCategory(m, lmsCat))
       .filter((m) => !lmsQuery.trim() || `${m.title} ${m.module || ''} ${m.category || ''} ${m.note || ''}`.toLowerCase().includes(lmsQuery.trim().toLowerCase()));
 
     const byModule = filteredMats.reduce((acc, m) => { const k = m.module || m.category || 'General'; (acc[k] = acc[k] || []).push(m); return acc; }, {});
@@ -1533,6 +1550,17 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
               {f}{f === 'Bookmarked' && Object.keys(lmsBookmarks).length ? ` (${Object.keys(lmsBookmarks).length})` : ''}
             </button>
           ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400 mr-1">Subjects</span>
+          {LEARNING_CATEGORIES.map(([c]) => (
+            <button key={c} type="button" onClick={() => setLmsCat(c)}
+              className={`px-3 py-1.5 rounded-full text-[11px] font-bold border cursor-pointer ${lmsCat === c ? 'bg-[#0d9488] text-white border-[#0d9488]' : 'bg-white text-slate-600 border-slate-200 hover:bg-teal-50'}`}>
+              {c}{c !== 'All' ? ` (${allMats.filter((m) => matchLearningCategory(m, c)).length})` : ''}
+            </button>
+          ))}
+          {lmsCat === 'Live Chart Coding' && <button type="button" onClick={() => go('codivia')} className="px-3 py-1.5 rounded-full text-[11px] font-bold bg-indigo-600 text-white cursor-pointer">Open Codivia live charts →</button>}
+          {lmsCat === 'Recorded classes' && <button type="button" onClick={() => go('classes')} className="px-3 py-1.5 rounded-full text-[11px] font-bold bg-indigo-600 text-white cursor-pointer">Open class recordings →</button>}
         </div>
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <Card className="lg:col-span-7">
@@ -3338,16 +3366,16 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
   // LAYOUT
   // ==========================================================================
   return (
-    <div className="fixed inset-0 z-50 flex bg-[#eef5f4] overflow-hidden text-slate-800 font-sans animate-fadeIn">
+    <div className="student-theme fixed inset-0 z-50 flex bg-[#f5f7fb] overflow-hidden text-slate-900 font-sans animate-fadeIn">
       {navOpen && <div className="fixed inset-0 z-[54] bg-slate-900/50 lg:hidden" onClick={() => setNavOpen(false)} />}
-      <aside className={`fixed lg:static inset-y-0 left-0 z-[55] w-72 bg-gradient-to-b from-[#e4f3f1] via-[#edf7f6] to-[#e2f1ef] border-r border-teal-200/80 text-slate-700 flex flex-col justify-between p-4 sm:p-5 flex-shrink-0 h-full overflow-y-auto shadow-sm transition-transform duration-200 ${navOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0`}>
+      <aside className={`fixed lg:static inset-y-0 left-0 z-[55] w-72 bg-white border-r border-slate-200/90 text-slate-700 flex flex-col justify-between p-4 sm:p-5 flex-shrink-0 h-full overflow-y-auto shadow-[1px_0_0_rgba(15,23,42,0.04)] transition-transform duration-200 ${navOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0`}>
         <div className="space-y-6">
           <div className="flex items-center gap-3 px-1 pt-1">
-            <div className="h-10 px-2.5 py-1 rounded-xl bg-white/90 border border-teal-200/70 flex items-center justify-center flex-shrink-0"><img src="/thoughtflows-logo.png" alt="ThoughtFlows" className="h-7 w-auto object-contain" /></div>
+            <div className="h-10 px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-center flex-shrink-0"><img src="/thoughtflows-logo.png" alt="ThoughtFlows" className="h-7 w-auto object-contain" /></div>
             <div><div className="text-sm font-black tracking-tight text-slate-900">ThoughtFlows</div><div className="text-[10px] text-[#0d9488] font-bold uppercase tracking-wider">Student 360°</div></div>
           </div>
-          <div className="bg-white/75 border border-teal-200/80 rounded-2xl p-3 flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#0d9488] text-white font-black flex items-center justify-center flex-shrink-0">{d.initials}</div>
+          <div className="bg-slate-50/90 border border-slate-200/80 rounded-2xl p-3 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#0d9488] to-[#0f766e] text-white font-black flex items-center justify-center flex-shrink-0 shadow-xs">{d.initials}</div>
             <div className="min-w-0"><div className="text-sm font-bold text-slate-900 truncate">{d.name}</div><div className="text-[10px] font-mono text-[#0d9488] font-semibold truncate">{st.studentId}</div></div>
           </div>
           <nav className="space-y-4">
@@ -3359,7 +3387,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                   <button
                     type="button"
                     onClick={() => setCollapsedGroups((prev) => ({ ...prev, [group.category]: !prev[group.category] }))}
-                    className="w-full flex items-center justify-between px-3 pb-1.5 text-[10px] font-bold tracking-wider text-teal-800/60 hover:text-teal-950 cursor-pointer"
+                    className="w-full flex items-center justify-between px-3 pb-1.5 text-[10px] font-bold tracking-wider text-slate-400 hover:text-slate-700 cursor-pointer"
                   >
                     <span>{group.category}</span>
                     {isCollapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -3371,7 +3399,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                         const active = activeNav === item.id || (item.aliases || []).includes(activeNav);
                         return (
                           <button key={item.id} onClick={() => go(item.id)}
-                            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs sm:text-sm transition-all cursor-pointer ${active ? 'bg-white/95 text-[#0d9488] border border-teal-200/80 shadow-2xs font-bold' : 'text-slate-700 hover:text-slate-950 hover:bg-white/55 font-medium'}`}>
+                            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs sm:text-sm transition-all cursor-pointer border ${active ? 'st-nav-active font-bold' : 'border-transparent text-slate-600 hover:text-slate-950 hover:bg-slate-100/80 font-medium'}`}>
                             <Icon className="w-4 h-4 flex-shrink-0" /><span className="truncate">{item.label}</span>
                             {item.id === 'trainers' && newReplies.length > 0 && !active && <span className="ml-auto text-[10px] font-bold bg-[#0d9488] text-white rounded-full px-1.5">{newReplies.length}</span>}
                             {item.id === 'connect' && dmUnread > 0 && !active && <span className="ml-auto text-[10px] font-bold bg-[#0d9488] text-white rounded-full px-1.5">{dmUnread}</span>}
@@ -3386,22 +3414,22 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
             })}
           </nav>
         </div>
-        <button onClick={onLogout || onClose} className="mt-6 w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-white/75 hover:bg-white border border-teal-200/70 text-slate-700 text-xs font-bold cursor-pointer"><LogOut className="w-4 h-4" /><span>Logout</span></button>
+        <button onClick={onLogout || onClose} className="mt-6 w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-slate-50 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 border border-slate-200 text-slate-600 text-xs font-bold transition cursor-pointer"><LogOut className="w-4 h-4" /><span>Logout</span></button>
       </aside>
 
       <main className="flex-1 min-w-0 flex flex-col h-full overflow-hidden">
-        <header className="h-16 px-3 sm:px-7 bg-[#f3f9f8]/90 backdrop-blur-xl border-b border-teal-200/70 flex items-center justify-between flex-shrink-0">
+        <header className="h-16 px-3 sm:px-7 bg-white/90 backdrop-blur-xl border-b border-slate-200/80 flex items-center justify-between flex-shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <button onClick={() => setNavOpen(true)} className="lg:hidden p-2 -ml-2 rounded-xl text-slate-600 hover:bg-slate-100 cursor-pointer" aria-label="Open menu"><Menu className="w-5 h-5" /></button>
             <span className="hidden sm:block w-2 h-2 rounded-full bg-emerald-500" />
             <h2 className="text-sm sm:text-base font-extrabold text-slate-900 truncate">{navTitle}</h2>
-            {d.batch && <span className="hidden sm:inline text-[10px] font-bold text-[#0d9488] bg-teal-50 border border-teal-200/80 px-2.5 py-0.5 rounded-full truncate max-w-[220px]">{d.batch}</span>}
+            {d.batch && <span className="hidden sm:inline text-[10px] font-bold text-[#0f766e] bg-teal-50 border border-teal-200/80 px-2.5 py-0.5 rounded-full truncate max-w-[220px]">{d.batch}</span>}
           </div>
           <div className="flex items-center gap-2">
-            {st.location && <span className="hidden md:flex items-center gap-1 text-xs font-semibold text-slate-600"><MapPin className="w-3.5 h-3.5" />{st.location}</span>}
+            {st.location && <span className="hidden md:flex items-center gap-1 text-xs font-semibold text-slate-500"><MapPin className="w-3.5 h-3.5" />{st.location}</span>}
             {st?.studentId && <NotificationBell audience="student" recipientId={st.studentId} onNew={() => load(true)} onOpenItem={(n) => { go(NOTIF_NAV[n.type] || 'dashboard'); load(true); }} />}
-            <button onClick={() => load(true)} title="Refresh" className="p-2 rounded-xl text-slate-500 hover:bg-slate-100 cursor-pointer"><RefreshCw className="w-4 h-4" /></button>
-            <button onClick={onLogout || onClose} className="px-3 py-2 rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-100 flex items-center gap-1.5 cursor-pointer"><LogOut className="w-4 h-4" /><span className="hidden sm:inline">Logout</span></button>
+            <button onClick={() => load(true)} title="Refresh" className="p-2 rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition cursor-pointer"><RefreshCw className="w-4 h-4" /></button>
+            <button onClick={onLogout || onClose} className="px-3 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-rose-50 hover:text-rose-600 transition flex items-center gap-1.5 cursor-pointer"><LogOut className="w-4 h-4" /><span className="hidden sm:inline">Logout</span></button>
           </div>
         </header>
 
@@ -3411,24 +3439,24 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
           {activeNav === 'membership' && (
             <>
               {renderMembership()}
-              <div className="-mt-6 pb-12"><RewardsStore explore={explore} st={st} requests={requests} sendRequest={sendExploreRequest} busy={busy} /></div>
+              <div className="-mt-6 pb-12 space-y-5"><ReferralExtras sendRequest={sendExploreRequest} busy={busy} showToast={showToast} /><RewardsStore explore={explore} st={st} requests={requests} sendRequest={sendExploreRequest} busy={busy} /></div>
             </>
           )}
-          {activeNav === 'store' && <CourseStore explore={explore} st={st} requests={requests} sendRequest={sendExploreRequest} busy={busy} onBookDemo={() => setShowDemoModal(true)} />}
+          {activeNav === 'store' && (<><CourseStore explore={explore} st={st} requests={requests} sendRequest={sendExploreRequest} busy={busy} onBookDemo={() => setShowDemoModal(true)} /><div className="mt-5 pb-12"><StoreExtras /></div></>)}
           {activeNav === 'rankings' && <Rankings explore={explore} />}
           {activeNav === 'community' && <Community explore={explore} st={st} requests={requests} sendRequest={sendExploreRequest} busy={busy} reloadExplore={loadExplore} showToast={showToast} go={go} onMessage={(id) => { setDmPeer(id); go('messages'); }} />}
           {activeNav === 'messages' && (
             <div className="space-y-5">
               <SubTabs items={[['connect', 'Study & Batch Groups', 0], ['messages', 'Personal Messages', dmUnread]]} />
-              <PageHeader title="Messages" sub="Private chats with your batchmates. Phone numbers stay hidden; block or report anyone who bothers you." />
+              <PageHeader title="Messages" sub="Private chats with any ThoughtFlows student across all batches. Phone numbers stay hidden; block or report anyone who bothers you." />
               <StudentMessages initialPeer={dmPeer} onConsumePeer={clearDmPeer} onUnreadChange={setDmUnread} showToast={showToast} />
             </div>
           )}
           {activeNav === 'convocation' && <Convocation explore={explore} st={st} requests={requests} sendRequest={sendExploreRequest} busy={busy} go={go} />}
           {activeNav === 'grow' && <GrowWithTf explore={explore} st={st} requests={requests} sendRequest={sendExploreRequest} busy={busy} />}
           {activeNav === 'franchise' && <GrowWithTf explore={explore} st={st} requests={requests} sendRequest={sendExploreRequest} busy={busy} />}
-          {activeNav === 'codivia' && <CodiviaLiveCharts codivia={codivia} loading={codiviaLoading} reload={loadCodivia} st={st} showToast={showToast} />}
-          {activeNav === 'progress' && renderProgress()}
+          {activeNav === 'codivia' && (<><CodiviaLiveCharts codivia={codivia} loading={codiviaLoading} reload={loadCodivia} st={st} showToast={showToast} /><CodiviaExtras codivia={codivia} /></>)}
+          {activeNav === 'progress' && (<>{renderProgress()}<div className="-mt-6"><AttendanceHub /></div></>)}
           {activeNav === 'schedule' && (
             <>
               <SubTabs items={[['classes', 'My Classes & Recordings', 0], ['schedule', 'My Schedule', 0], ['course-calendar', 'All India Calendar', 0]]} />
@@ -3439,6 +3467,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
             <>
               <SubTabs items={[['certification', 'Certificate & Placement', 0], ['placement-prep', 'Placement Prep', 0], ['mock-interviews', 'Mock Interviews', 0]]} />
               <StudentMockInterviews showToast={showToast} />
+              <div className="mt-5"><MockSlotBooking sendRequest={sendExploreRequest} busy={busy} /></div>
             </>
           )}
           {activeNav === 'connect' && (
@@ -3453,6 +3482,8 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
               <SubTabs items={[['lms', 'Materials & Tests', 0], ['test-series', 'Test Series', 0], ['revision', 'Topics & Revision', 0]]} />
               <PageHeader title="My Topics & Revision" sub="Which topics you covered or missed, your revision classes and recovery plan" />
               <MyTopicMap />
+              <ProgressHub go={go} />
+              <RevisionProgrammes showToast={showToast} />
               <MyRevision />
             </div>
           )}
@@ -3480,9 +3511,10 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
               <SubTabs items={[['lms', 'Materials & Tests', 0], ['test-series', 'Test Series', 0], ['revision', 'Topics & Revision', 0]]} />
               <PageHeader title="Test Series" sub="Mock & practice tests for your course — take them any time and retake to improve" />
               <StudentTestSeries onOpenTest={setTestId} refreshKey={testId ? 'open' : 'closed'} />
+              <ExamsHub key={testId ? 'open' : 'closed'} />
             </div>
           )}
-          {activeNav === 'trainers' && renderTrainers()}
+          {activeNav === 'trainers' && (<>{renderTrainers()}<div className="-mt-6"><ExtraTrainers /></div></>)}
           {activeNav === 'placement-prep' && (
             <>
               <SubTabs items={[['certification', 'Certificate & Placement', 0], ['placement-prep', 'Placement Prep', 0], ['mock-interviews', 'Mock Interviews', 0]]} />
@@ -3494,12 +3526,16 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
               <SubTabs items={[['certification', 'Certificate & Placement', 0], ['placement-prep', 'Placement Prep', 0], ['mock-interviews', 'Mock Interviews', 0]]} />
               {renderCertification()}
               <div className="-mt-6"><EmploymentHistory requests={requests} sendRequest={sendExploreRequest} busy={busy} /></div>
+              <div className="mt-6 space-y-5 pb-12">
+                <CertificationCenter sendRequest={sendExploreRequest} busy={busy} go={go} />
+                <PlacementHub sendRequest={sendExploreRequest} busy={busy} go={go} />
+              </div>
             </>
           )}
           {activeNav === 'payments' && (
             <>
               {renderPayments()}
-              <div className="-mt-6"><FeeReminders explore={explore} st={st} showToast={showToast} /><FeePolicy /></div>
+              <div className="-mt-6 space-y-5"><FeeExtras sendRequest={sendExploreRequest} busy={busy} /><FeeReminders explore={explore} st={st} showToast={showToast} /><FeePolicy /></div>
             </>
           )}
           {activeNav === 'admission' && (
@@ -3515,7 +3551,19 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
               <StudentDocuments studentId={st.studentId} mode="student" />
             </div>
           )}
-          {activeNav === 'help' && renderHelp()}
+          {activeNav === 'help' && (<>{renderHelp()}<div className="-mt-6"><ConnectedPortals go={go} /></div></>)}
+          {activeNav === 'agreements' && (
+            <div className="space-y-5">
+              <PageHeader title="Agreements & Policies" sub="Your digital agreement, course terms and the academy’s policies in one place" />
+              <StudentPolicies showToast={showToast} />
+            </div>
+          )}
+          {activeNav === 'notifications' && (
+            <div className="space-y-5">
+              <PageHeader title="Notifications & Reminders" sub="Choose which reminders and updates you get" />
+              <NotificationSettings showToast={showToast} />
+            </div>
+          )}
           {activeNav === 'profile' && (
             <>
               <SubTabs items={[['profile', 'My Profile', 0], ['admission', 'Admission Details', 0], ['documents', 'My Documents', 0]]} />

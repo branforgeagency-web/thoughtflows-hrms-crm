@@ -74,6 +74,7 @@ import { Inbox as InboxIcon } from 'lucide-react';
 import LeadCallModal from './LeadCallModal';
 import BookNewDemoModal from './BookNewDemoModal';
 import AddLeadModal from './AddLeadModal';
+import CallAllocateModal from './CallAllocateModal';
 import CompleteRegistrationModal from './CompleteRegistrationModal';
 import HrBranchWiseReport from './HrBranchWiseReport';
 import { getStudents, getLeads, getHrLeadCounts, createLead, updateLead, updateStudent, getDemos, createDemo, createStudent, getRecordings, getTodayClosure, saveDailyClosure, onDataUpdate, getNotifications, markNotificationRead, markNotificationsRead, getStudentRequests, getStudentTickets, getMyAttendance, setMyAttendance, startMyWork, closeMyWork, updateMyAttendanceLocation, logCall, getTodayCallLog, getHrTargets, setAdminViewAsTl, setAdminViewAsBranch, getHrMonthSummary, getMyProfile } from '../services/api';
@@ -557,6 +558,10 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
   // "HR is on break" alerts for Branch Head / Business Lead / Department Head
   const [breakAlerts, setBreakAlerts] = useState([]);
   const shownBreakIds = React.useRef(new Set());
+  // Call allocation popups sent to this HR's dashboard
+  const [callAlerts, setCallAlerts] = useState([]);
+  const shownCallIds = React.useRef(new Set());
+  const [showCallAllocateModal, setShowCallAllocateModal] = useState(false);
   const loadHrNotifications = async () => {
     try {
       const list = await getNotifications({ audience: 'hr', recipientName: currentUser?.name || currentUser?.userName || '' });
@@ -571,6 +576,13 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
         fresh.forEach(n => shownBreakIds.current.add(n._id));
         setBreakAlerts(prev => [...fresh, ...prev].slice(0, 4));
       }
+      // Pop up unread call allocation alerts from the last 30 minutes, once each
+      const freshCalls = arr.filter(n => n.type === 'call_allocate' && !n.read && !shownCallIds.current.has(n._id)
+        && Date.now() - new Date(n.createdAt).getTime() < 30 * 60000);
+      if (freshCalls.length) {
+        freshCalls.forEach(n => shownCallIds.current.add(n._id));
+        setCallAlerts(prev => [...freshCalls, ...prev].slice(0, 4));
+      }
       seenHrNotifIds.current = new Set(ids);
       if (hasNew && reloadDataRef.current) reloadDataRef.current();
     } catch (_) {}
@@ -582,7 +594,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
     });
     const poll = setInterval(() => {
       if (typeof document === 'undefined' || !document.hidden) loadHrNotifications();
-    }, 60000);
+    }, 15000);
     return () => { unsub(); clearInterval(poll); };
   }, [currentUser?.name]);
   const unreadHrNotifs = hrNotifications.filter(n => !n.read);
@@ -1981,6 +1993,25 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             <span>Bulk Upload</span>
           </button>
 
+          <button
+            type="button"
+            onClick={() => setShowCallAllocateModal(true)}
+            title="Allocate a call to a present HR"
+            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold transition-all flex-shrink-0 active:scale-95 cursor-pointer ${
+            barTheme === 'clay'
+              ? 'clay-btn clay-btn-secondary text-[#073734]'
+              : barTheme === 'turquoise'
+                ? 'rounded-xl bg-white/90 hover:bg-white text-[#08363e] border border-white/60 shadow-xs font-bold'
+                : barTheme === 'slate'
+                  ? 'rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-teal-300'
+                  : barTheme === 'teal'
+                    ? 'rounded-xl bg-teal-800/80 hover:bg-teal-800 text-white border border-teal-600'
+                    : 'rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700'
+          }`}>
+            <PhoneCall className="w-3.5 h-3.5 stroke-[2.2] text-[#0d9488]" />
+            <span>Call Allocate</span>
+          </button>
+
           <div className="relative flex-shrink-0">
           <button onClick={() => setShowHrNotifs(v => !v)} title="Updates from Training" className={`p-2 rounded-xl transition-colors relative flex-shrink-0 ${
             barTheme === 'clay'
@@ -2165,6 +2196,35 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
                   className="text-[11px] font-bold text-amber-800 hover:text-amber-950 px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 shrink-0 cursor-pointer"
                 >
                   OK
+                </button>
+              </div>
+            ))}
+          </div>
+)}
+{callAlerts.length > 0 && (
+          <div className="fixed top-20 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-4 z-[75] w-[350px] max-w-[calc(100vw-2rem)] space-y-2">
+            {callAlerts.map(n => (
+              <div key={n._id} className="bg-white border-2 border-[#0d9488] shadow-2xl rounded-2xl p-4 flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-teal-50 border border-teal-200 text-[#0d9488] flex items-center justify-center shrink-0">
+                  <PhoneCall className="w-4 h-4" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-[13px] font-extrabold text-slate-900">{n.title}</div>
+                  <div className="text-[11.5px] text-slate-700 mt-0.5 break-words">{n.message}</div>
+                  {n.createdBy && (
+                    <div className="text-[10px] font-semibold text-slate-400 mt-1">Allocated by {n.createdBy}</div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setCallAlerts(prev => prev.filter(x => x._id !== n._id));
+                    try { await markNotificationRead(n._id); } catch (_) {}
+                    setHrNotifications(prev => prev.map(x => x._id === n._id ? { ...x, read: true } : x));
+                  }}
+                  className="text-[11px] font-bold text-white px-2.5 py-1.5 rounded-lg bg-[#0d9488] hover:bg-[#0f766e] shrink-0 cursor-pointer"
+                >
+                  Got it
                 </button>
               </div>
             ))}
@@ -3525,6 +3585,13 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
           });
           setShowBookDemoModal(true);
         }}
+      />
+
+      <CallAllocateModal
+        isOpen={showCallAllocateModal}
+        onClose={() => setShowCallAllocateModal(false)}
+        defaultBranch={currentUser?.branch || ''}
+        onAllocated={({ phone, hr }) => showToast(`📞 Call ${phone} allocated to ${hr.name}`)}
       />
 
       {/* 1. Start Work Confirmation Modal: "Are you ready to start today’s work?" (not on the Head of HR desk) */}

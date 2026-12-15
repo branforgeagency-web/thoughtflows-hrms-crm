@@ -355,8 +355,19 @@ export function registerTrainer360Routes(router, deps) {
       batchMap.set(k, cur);
     }
     const study = await ConnectGroup.find(isLead ? { active: true } : { active: true, $or: [{ trainerIds: tid }, { createdById: tid }] }).lean();
+    // Branch groups and All India course communities
+    const me = await Trainer.findOne({ trainerId: tid }).select('branchName').lean();
+    const branchMap = new Map();
+    const courseMap = new Map();
+    for (const s of isLead ? await Student.find({ batchName: { $nin: ['', null] } }).select('branch course').lean() : students) {
+      if (s.branch && (isLead || norm(s.branch) === norm(me?.branchName))) branchMap.set(norm(s.branch), { key: `branch:${norm(s.branch)}`, type: 'branch', name: `${s.branch} — branch group`, course: '' });
+      if (courseFamily(s.course)) courseMap.set(courseFamily(s.course), { key: `course:${courseFamily(s.course)}`, type: 'course', name: `${s.course} — All India community`, course: s.course });
+    }
+    if (me?.branchName && !branchMap.has(norm(me.branchName))) branchMap.set(norm(me.branchName), { key: `branch:${norm(me.branchName)}`, type: 'branch', name: `${me.branchName} — branch group`, course: '' });
     const groups = [
       ...batchMap.values(),
+      ...branchMap.values(),
+      ...courseMap.values(),
       ...study.map((g) => ({ key: `study:${g._id}`, type: 'study', name: g.name, course: g.course, description: g.description, members: g.memberIds.length, memberIds: g.memberIds, createdBy: g.createdBy, canEdit: isLead || g.createdById === tid }))
     ];
     return withActivity(groups);
@@ -384,8 +395,21 @@ export function registerTrainer360Routes(router, deps) {
   }
 
   // Can this request read / post in the group? Returns { name, studentIds? }
+  const courseFamily = (c = '') => norm(String(c).replace(/\b(beginner|intermediate|advanced|basic|foundation|online|classroom|offline)\b/ig, '').replace(/\(.*?\)/g, ''));
   async function groupAccess(req, key) {
     const [type, id] = String(key || '').split(':');
+    if ((type === 'branch' || type === 'course') && id) {
+      if (isStudent(req)) {
+        const st = await portalStudent(req);
+        const mine = type === 'branch' ? norm(st.branch) : courseFamily(st.course);
+        if (mine !== id) throw httpErr(403, 'You can open only your own branch / course community.');
+        return { name: type === 'branch' ? `${st.branch} — branch group` : `${st.course} — All India community`, student: st };
+      }
+      if (leader(req)) return { name: id };
+      const t = await Trainer.findOne({ trainerId: myTid(req) }).select('branchName').lean();
+      if (type === 'branch' && norm(t?.branchName) !== id) throw httpErr(403, 'This is not your branch group.');
+      return { name: id };
+    }
     if (type === 'batch' && id) {
       if (isStudent(req)) {
         const st = await portalStudent(req);
@@ -417,7 +441,9 @@ export function registerTrainer360Routes(router, deps) {
   const msgView = (m) => ({
     id: String(m._id), groupKey: m.groupKey, senderType: m.senderType, senderId: m.senderId, senderName: m.senderName,
     text: m.deleted ? '' : m.text, file: m.deleted ? null : attachmentView(m.attachment), deleted: m.deleted, isQuestion: m.isQuestion, replyTo: m.replyTo, verified: m.verified,
-    verifiedBy: m.verifiedBy, answered: m.answered, escalated: m.escalated, escalationNote: m.escalationNote, at: m.createdAt
+    verifiedBy: m.verifiedBy, answered: m.answered, escalated: m.escalated, escalationNote: m.escalationNote, at: m.createdAt,
+    studySession: m.studySession?.title ? { title: m.studySession.title, at: m.studySession.at, link: m.studySession.link || '' } : null,
+    reports: (m.reports || []).length
   });
 
   async function listMessages(req, res) {
@@ -436,7 +462,13 @@ export function registerTrainer360Routes(router, deps) {
     try {
       const { group, text, isQuestion, replyTo } = req.body || {};
       const attachment = cleanAttachment(req.body?.attachment, groupFilePrefix(group));
-      const body = clean(text, 4000) || (attachment ? `📎 ${attachment.name}` : '');
+      const ss = req.body?.studySession;
+      const studySession = ss && clean(ss.title, 120) ? {
+        title: clean(ss.title, 120),
+        at: ss.at && !Number.isNaN(new Date(ss.at).getTime()) ? new Date(ss.at) : null,
+        link: /^https:\/\/\S+$/i.test(String(ss.link || '').trim()) ? String(ss.link).trim().slice(0, 500) : ''
+      } : null;
+      const body = clean(text, 4000) || (studySession ? `📚 Group study: ${studySession.title}` : '') || (attachment ? (/^audio\//.test(attachment.mime || '') ? '🎤 Voice message' : `📎 ${attachment.name}`) : '');
       if (!body) throw httpErr(400, 'Write a message');
       const access = await groupAccess(req, group);
       const student = isStudent(req);
@@ -446,7 +478,7 @@ export function registerTrainer360Routes(router, deps) {
         senderType: student ? 'student' : 'trainer',
         senderId: student ? studentKey(st) : myTid(req),
         senderName: student ? st.name : myName(req),
-        text: body, attachment, isQuestion: Boolean(isQuestion) && student,
+        text: body, attachment, isQuestion: Boolean(isQuestion) && student && !studySession, ...(studySession ? { studySession } : {}),
         replyTo: mongoose.isValidObjectId(replyTo) ? String(replyTo) : ''
       });
       // A trainer reply answers the question
@@ -484,6 +516,8 @@ export function registerTrainer360Routes(router, deps) {
       const groups = [];
       const name = studentBatchOf(st);
       if (batchMatchKey(name)) groups.push({ key: `batch:${batchMatchKey(name)}`, type: 'batch', name, course: st.course || '' });
+      if (norm(st.branch)) groups.push({ key: `branch:${norm(st.branch)}`, type: 'branch', name: `${st.branch} — branch group`, course: st.course || '' });
+      if (courseFamily(st.course)) groups.push({ key: `course:${courseFamily(st.course)}`, type: 'course', name: `${st.course} — All India community`, course: st.course || '' });
       const study = await ConnectGroup.find({ active: true, memberIds: studentKey(st) }).lean();
       study.forEach((g) => groups.push({ key: `study:${g._id}`, type: 'study', name: g.name, course: g.course, description: g.description, members: g.memberIds.length }));
       res.json(await withActivity(groups));
@@ -601,6 +635,24 @@ export function registerTrainer360Routes(router, deps) {
       res.json(msgView(m));
     } catch (e) { fail(res, e); }
   }
+  // Report a message (any member) → trainers / Head of Trainer review it and can remove it
+  async function reportMessage(req, res) {
+    try {
+      const m = mongoose.isValidObjectId(req.params.id) ? await ConnectMessage.findById(req.params.id) : null;
+      if (!m || m.deleted) throw httpErr(404, 'Message not found');
+      const access = await groupAccess(req, m.groupKey);
+      const by = isStudent(req) ? studentKey(access.student) : myTid(req);
+      const byName = isStudent(req) ? access.student?.name : myName(req);
+      if ((m.reports || []).some((r) => r.by === by)) return res.json({ success: true, already: true });
+      m.reports.push({ by, byName, reason: clean(req.body?.reason, 300) });
+      await m.save();
+      notifyTrainingLeaders({ type: 'connect', title: `Message reported in ${m.groupName || 'TF Connect'}`, message: `${byName} reported a message from ${m.senderName}: "${String(m.text).slice(0, 120)}"${req.body?.reason ? ` — ${clean(req.body.reason, 120)}` : ''}`, createdBy: byName }).catch(() => {});
+      res.json({ success: true });
+    } catch (e) { fail(res, e); }
+  }
+  router.post('/student-portal/connect/messages/:id/report', reportMessage);
+  router.post('/trainer360/connect/messages/:id/report', reportMessage);
+
   router.put('/trainer360/connect/messages/:id/escalate', escalate);
   router.put('/student-portal/connect/messages/:id/escalate', escalate);
 

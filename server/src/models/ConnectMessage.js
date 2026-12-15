@@ -24,7 +24,11 @@ const connectMessageSchema = new mongoose.Schema(
     escalatedBy: { type: String, default: '' },
     escalatedAt: { type: Date, default: null },
     escalationNote: { type: String, default: '' },
-    deleted: { type: Boolean, default: false }
+    deleted: { type: Boolean, default: false },
+    // Group study session announced in the group (title, time, optional meeting link)
+    studySession: { title: { type: String, default: '' }, at: { type: Date, default: null }, link: { type: String, default: '' } },
+    // Moderation: members can report a message; trainers / leaders review it
+    reports: { type: [{ by: String, byName: String, reason: String, at: { type: Date, default: Date.now } }], default: [] }
   },
   { timestamps: true }
 );

@@ -60,6 +60,8 @@ import { COURSE_CATEGORIES, ALL_COURSES, TRAINER_COURSES } from '../constants/co
 import TrainerScheduleEditor from './TrainerScheduleEditor';
 import AdminDashboardViewer from './AdminDashboardViewer';
 import SpeedMonitor from './SpeedMonitor';
+import { AdminStudentPolicies } from './StudentPolicies';
+import ChatReportsDesk from './ChatReportsDesk';
 
 // Exact Academy Roles matching User screenshot
 const ACADEMY_ROLES = [
@@ -1100,9 +1102,33 @@ export default function AdminManagementDashboard({
           >
             ⏱ Speed Monitor
           </button>
+
+          <button
+            onClick={() => setActiveModule('student-policies')}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
+              activeModule === 'student-policies'
+                ? 'bg-slate-700 text-white shadow-sm'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            📝 Student Agreement & Policies
+          </button>
+
+          <button
+            onClick={() => setActiveModule('chat-reports')}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
+              activeModule === 'chat-reports'
+                ? 'bg-slate-700 text-white shadow-sm'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            🚩 Student Chat Reports
+          </button>
         </nav>
 
         {activeModule === 'speed' && <SpeedMonitor />}
+        {activeModule === 'student-policies' && <AdminStudentPolicies />}
+        {activeModule === 'chat-reports' && <ChatReportsDesk />}
 
         {/* ========================================================================= */}
         {/* 1. OVERVIEW HUB - EXACT MATCH TO USER'S SCREENSHOT CONTAINER */}

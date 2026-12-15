@@ -58,7 +58,7 @@ function learningStatus(s) {
   const att = typeof s.attendancePct === 'number' ? s.attendancePct : null;
   const asm = typeof s.assessmentScore === 'number' ? s.assessmentScore : (typeof s.trainerApprovalVerification?.assessmentAverage === 'number' ? s.trainerApprovalVerification.assessmentAverage : null);
   if (/placed/i.test(s.placementStatus || '') || s.statusGroup === 'placed') return 'Placed';
-  if (s.certified === true || /certif|cleared|passed/i.test(s.examStatus || '')) return 'Certified';
+  if (s.certified === true || (/certified/i.test(String(s.certified || '')) && !/non[\s-]?certified/i.test(String(s.certified || ''))) || /^(certified|cleared|passed)/i.test(s.examStatus || '')) return 'Certified';
   if (s.syllabusCompleted || s.courseCompletionStatus === 'approved' || s.courseCompletionStatus === 'completed' || (syl !== null && syl >= 100)) return 'Course completed';
   if (s.statusGroup === 'on_hold' || (s.breakStatus && !/none|ended|completed/i.test(s.breakStatus))) return 'On break';
   if (!syl && !att && asm === null) return 'Not started';

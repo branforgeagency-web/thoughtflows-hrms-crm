@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Send, ArrowLeft, Search, ShieldOff, Flag, X } from 'lucide-react';
-import { getDmContacts, getDmThreads, getDmMessages, sendDm, toggleDmBlock, reportDm } from '../services/api';
+import { Send, ArrowLeft, Search, ShieldOff, Flag, X, ShieldAlert, Info } from 'lucide-react';
+import { getDmContacts, getDmThreads, getDmMessages, sendDm, toggleDmBlock, reportDm, reportDmStudent, searchDmStudents, getDmStatus } from '../services/api';
 
-// Student Portal → Messages: private one-to-one chat with batchmates.
-// Phone numbers stay private; either side can block; a reported message goes
-// to the reporter's HR, who can remove it.
+// Student Portal → Messages: private one-to-one chat with any ThoughtFlows student.
+// Phone numbers stay private; either side can block; a reported message or
+// student goes to ThoughtFlows management (and the reporter's HR), who can
+// remove the message, warn the student or pause their messaging.
 
 const POLL_MS = 6000;
 const errMsg = (e, f) => e?.response?.data?.error || e?.message || f;
@@ -28,6 +29,11 @@ export default function StudentMessages({ initialPeer, onConsumePeer, onUnreadCh
   const [report, setReport] = useState(null);
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
+  const [reason, setReason] = useState('');
+  const [status, setStatus] = useState(null);
+  const [found, setFound] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [showRules, setShowRules] = useState(false);
   const endRef = useRef(null);
   const lastCount = useRef(0);
 
@@ -51,7 +57,14 @@ export default function StudentMessages({ initialPeer, onConsumePeer, onUnreadCh
     } catch (e) { showToast?.(`⚠ ${errMsg(e, 'Could not open the chat')}`); setPeerId(''); }
   }, [peerId, showToast]);
 
-  useEffect(() => { loadThreads(); getDmContacts().then(setContacts).catch(() => {}); }, [loadThreads]);
+  useEffect(() => { loadThreads(); getDmContacts().then(setContacts).catch(() => {}); getDmStatus().then(setStatus).catch(() => {}); }, [loadThreads]);
+  // New chat: search every ThoughtFlows student (2+ letters); batchmates show when the box is empty
+  useEffect(() => {
+    if (!picking || q.trim().length < 2) { setFound([]); return undefined; }
+    setSearching(true);
+    const t = setTimeout(() => { searchDmStudents(q.trim()).then((r) => setFound(r || [])).catch(() => setFound([])).finally(() => setSearching(false)); }, 300);
+    return () => clearTimeout(t);
+  }, [picking, q]);
   useEffect(() => { if (initialPeer) { setPeerId(initialPeer); onConsumePeer?.(); } }, [initialPeer, onConsumePeer]);
   useEffect(() => {
     lastCount.current = 0;
@@ -87,26 +100,37 @@ export default function StudentMessages({ initialPeer, onConsumePeer, onUnreadCh
     } catch (e) { showToast?.(`⚠ ${errMsg(e, 'Could not update')}`); }
   };
   const sendReport = async () => {
+    if (!reason) { showToast?.('⚠ Choose what went wrong'); return; }
     try {
-      await reportDm(report.id, note);
-      showToast?.('✓ Reported to your HR');
-      setReport(null); setNote(''); loadChat();
+      if (report.kind === 'student') await reportDmStudent(peerId, reason, note);
+      else await reportDm(report.id, note, reason);
+      showToast?.('✓ Reported to ThoughtFlows management');
+      setReport(null); setNote(''); setReason(''); loadChat();
     } catch (e) { showToast?.(`⚠ ${errMsg(e, 'Could not report')}`); }
   };
+  const reasons = status?.reasons || { harassment: 'Harassment or bullying', abusive: 'Abusive or offensive language', sexual: 'Sexual or inappropriate content', spam: 'Spam, ads or repeated messages', fraud: 'Asking for money, fraud or fake jobs', other: 'Something else' };
+  const canReportStudent = Boolean(chat?.messages?.some((m) => !m.mine));
 
   const list = threads.filter((t) => t.name.toLowerCase().includes(q.toLowerCase()));
-  const newPeople = contacts.filter((c) => !threads.some((t) => t.peerId === c.id) && c.name.toLowerCase().includes(q.toLowerCase()));
+  const newPeople = q.trim().length >= 2
+    ? found.filter((c) => !c.blocked)
+    : contacts.filter((c) => !threads.some((t) => t.peerId === c.id) && !c.blocked);
 
   return (
     <div className="bg-white border border-slate-200/80 rounded-3xl overflow-hidden grid grid-cols-1 md:grid-cols-[300px_1fr] h-[calc(100vh-220px)] min-h-[480px]">
       {/* Conversations */}
       <div className={`border-r border-slate-100 flex flex-col min-h-0 ${peerId ? 'hidden md:flex' : 'flex'}`}>
         <div className="p-3 border-b border-slate-100 space-y-2">
-          <div className="relative"><Search className="w-3.5 h-3.5 absolute left-3 top-3 text-slate-400" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search chats" className="w-full pl-8 p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:outline-none focus:border-[#483ec7]" /></div>
-          <button type="button" onClick={() => setPicking((v) => !v)} className="w-full text-xs font-bold py-2 rounded-xl bg-[#0d9488] text-white cursor-pointer">{picking ? 'Back to chats' : '+ New chat with a batchmate'}</button>
+          {status?.paused && (
+            <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-[11px] font-bold text-rose-800 flex gap-1.5"><ShieldAlert className="w-4 h-4 shrink-0" />Your messaging is paused by management until {new Date(status.pausedUntil).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}{status.pauseReason ? ` (${status.pauseReason})` : ''}. You can still read chats.</div>
+          )}
+          <div className="relative"><Search className="w-3.5 h-3.5 absolute left-3 top-3 text-slate-400" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder={picking ? 'Name, student ID, batch, branch or course' : 'Search chats'} aria-label={picking ? 'Find a student' : 'Search chats'} className="w-full pl-8 p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:outline-none focus:border-[#483ec7]" /></div>
+          <button type="button" onClick={() => { setPicking((v) => !v); setQ(''); }} className="w-full text-xs font-bold py-2 rounded-xl bg-[#0d9488] text-white cursor-pointer">{picking ? 'Back to chats' : '+ New chat with any ThoughtFlows student'}</button>
+          <button type="button" onClick={() => setShowRules(true)} className="w-full text-[10.5px] font-bold text-slate-500 hover:text-slate-800 flex items-center justify-center gap-1 cursor-pointer"><Info className="w-3 h-3" />Chat rules & reporting</button>
         </div>
         <div className="flex-1 overflow-y-auto">
-          {(picking ? newPeople.map((c) => ({ peerId: c.id, name: c.name, branch: c.branch, last: null, unread: 0 })) : list).map((t) => (
+          {picking && <p className="px-3 pt-2 text-[10.5px] font-bold text-slate-400 uppercase tracking-wide">{q.trim().length >= 2 ? (searching ? 'Searching…' : 'All ThoughtFlows students') : 'All ThoughtFlows students — any batch'}</p>}
+          {(picking ? newPeople.map((c) => ({ peerId: c.id, name: c.name, branch: [c.course, c.batchmate ? 'Batchmate' : c.batch, c.branch].filter(Boolean).join(' · '), last: null, unread: 0 })) : list).map((t) => (
             <button key={t.peerId} type="button" onClick={() => { setPeerId(t.peerId); setPicking(false); }}
               className={`w-full flex items-center gap-3 px-3 py-3 border-b border-slate-50 text-left cursor-pointer ${t.peerId === peerId ? 'bg-indigo-50' : 'hover:bg-slate-50'}`}>
               <span className="w-10 h-10 rounded-full bg-indigo-50 text-[#483ec7] font-black text-xs flex items-center justify-center flex-shrink-0">{initials(t.name)}</span>
@@ -117,15 +141,15 @@ export default function StudentMessages({ initialPeer, onConsumePeer, onUnreadCh
               {t.unread > 0 && <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#0d9488] text-white text-[10px] font-black flex items-center justify-center">{t.unread}</span>}
             </button>
           ))}
-          {!picking && list.length === 0 && <p className="text-xs text-slate-500 p-6 text-center">No chats yet. Start one with a batchmate.</p>}
-          {picking && newPeople.length === 0 && <p className="text-xs text-slate-500 p-6 text-center">No more batchmates available to message.</p>}
+          {!picking && list.length === 0 && <p className="text-xs text-slate-500 p-6 text-center">No chats yet. Start one with any ThoughtFlows student.</p>}
+          {picking && !searching && newPeople.length === 0 && <p className="text-xs text-slate-500 p-6 text-center">{q.trim().length >= 2 ? 'No student found. Some students hide themselves from search.' : 'Type a name, student ID, branch or course to find a student.'}</p>}
         </div>
       </div>
 
       {/* Chat */}
       <div className={`flex flex-col min-h-0 ${peerId ? 'flex' : 'hidden md:flex'}`}>
         {!peerId ? (
-          <div className="m-auto text-center p-6"><div className="text-3xl">💬</div><p className="text-sm font-bold text-slate-700 mt-2">Pick a chat</p><p className="text-xs text-slate-500">Message your batchmates privately. Phone numbers stay hidden.</p></div>
+          <div className="m-auto text-center p-6"><div className="text-3xl">💬</div><p className="text-sm font-bold text-slate-700 mt-2">Pick a chat</p><p className="text-xs text-slate-500">Message any ThoughtFlows student privately. Phone numbers stay hidden.</p><p className="text-[11px] text-slate-400 mt-1">Someone breaking the chat rules? Use Report — management reviews every report.</p></div>
         ) : !chat ? <div className="m-auto text-xs text-slate-500">Loading…</div> : (
           <>
             <div className="flex items-center gap-3 px-4 py-3 border-b border-slate-100">
@@ -133,6 +157,7 @@ export default function StudentMessages({ initialPeer, onConsumePeer, onUnreadCh
               <span className="w-9 h-9 rounded-full bg-indigo-50 text-[#483ec7] font-black text-xs flex items-center justify-center">{initials(chat.peer.name)}</span>
               <div className="flex-1 min-w-0"><div className="text-sm font-bold truncate">{chat.peer.name}</div><div className="text-[11px] text-slate-500 truncate">{[chat.peer.batch, chat.peer.branch].filter(Boolean).join(' · ')}</div></div>
               <input value={msgQ} onChange={(e) => setMsgQ(e.target.value)} placeholder="Search chat..." aria-label="Search messages" className="hidden sm:block w-36 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs" />
+              {canReportStudent && <button type="button" onClick={() => { setReason(''); setReport({ kind: 'student', name: chat.peer.name }); }} className="text-[11px] font-bold text-rose-600 px-2.5 py-1.5 rounded-lg border border-rose-200 hover:bg-rose-50 flex items-center gap-1 cursor-pointer"><Flag className="w-3.5 h-3.5" />Report</button>}
               <button type="button" onClick={block} className="text-[11px] font-bold text-slate-600 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 flex items-center gap-1 cursor-pointer"><ShieldOff className="w-3.5 h-3.5" />{chat.iBlocked ? 'Unblock' : 'Block'}</button>
             </div>
             <div className="flex-1 overflow-y-auto p-4 space-y-2 bg-[#f4f6fb]">
@@ -157,7 +182,7 @@ export default function StudentMessages({ initialPeer, onConsumePeer, onUnreadCh
                         </button>
                       ))}
                     </span>
-                    {!m.mine && !m.reported && <button type="button" onClick={() => setReport(m)} className="underline cursor-pointer flex items-center gap-0.5"><Flag className="w-2.5 h-2.5" />Report</button>}
+                    {!m.mine && !m.reported && <button type="button" onClick={() => { setReason(''); setReport({ ...m, kind: 'message' }); }} className="underline cursor-pointer flex items-center gap-0.5"><Flag className="w-2.5 h-2.5" />Report</button>}
                     {m.reported && <span className="text-rose-500">Reported</span>}
                     <span>{when(m.at)}{m.mine ? (m.read ? ' · Seen' : ' · Sent') : ''}</span>
                   </div>
@@ -179,11 +204,31 @@ export default function StudentMessages({ initialPeer, onConsumePeer, onUnreadCh
         <div className="fixed inset-0 z-[60] bg-slate-900/60 flex items-center justify-center p-4" onClick={() => setReport(null)}>
           <div className="bg-white rounded-3xl w-full max-w-md p-6 relative space-y-3" onClick={(e) => e.stopPropagation()}>
             <button type="button" onClick={() => setReport(null)} aria-label="Close" className="absolute top-4 right-4 p-1.5 rounded-lg text-slate-400 hover:bg-slate-100"><X className="w-5 h-5" /></button>
-            <h3 className="text-base font-bold">Report this message</h3>
-            <p className="text-xs text-slate-600 bg-slate-50 rounded-xl p-3">“{report.text}”</p>
-            <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} placeholder="What's wrong? (optional)" className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs" />
-            <p className="text-[11px] text-slate-500">Your HR sees the message and can remove it. You can also block the sender.</p>
-            <button type="button" onClick={sendReport} className="w-full py-2.5 rounded-xl text-xs font-bold bg-rose-600 text-white cursor-pointer">Report to HR</button>
+            <h3 className="text-base font-bold">{report.kind === 'student' ? `Report ${report.name}` : 'Report this message'}</h3>
+            {report.kind === 'student'
+              ? <p className="text-xs text-slate-600 bg-slate-50 rounded-xl p-3">Management will see your recent conversation with this student.</p>
+              : <p className="text-xs text-slate-600 bg-slate-50 rounded-xl p-3">“{report.text}”</p>}
+            <select value={reason} onChange={(e) => setReason(e.target.value)} aria-label="Reason" className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs">
+              <option value="">What went wrong?</option>
+              {Object.entries(reasons).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+            <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} placeholder="Anything else management should know? (optional)" className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs" />
+            <p className="text-[11px] text-slate-500">ThoughtFlows management and your HR review it and can remove messages, warn the student or pause their messaging. The other student is not told who reported. You can also block them right away.</p>
+            <button type="button" onClick={sendReport} disabled={!reason} className="w-full py-2.5 rounded-xl text-xs font-bold bg-rose-600 text-white cursor-pointer disabled:opacity-50">Report to management</button>
+          </div>
+        </div>
+      )}
+
+      {showRules && (
+        <div className="fixed inset-0 z-[60] bg-slate-900/60 flex items-center justify-center p-4" onClick={() => setShowRules(false)}>
+          <div className="bg-white rounded-3xl w-full max-w-md p-6 relative space-y-3" onClick={(e) => e.stopPropagation()}>
+            <button type="button" onClick={() => setShowRules(false)} aria-label="Close" className="absolute top-4 right-4 p-1.5 rounded-lg text-slate-400 hover:bg-slate-100"><X className="w-5 h-5" /></button>
+            <h3 className="text-base font-bold">Chat rules</h3>
+            <ul className="space-y-1.5 text-xs text-slate-700 list-disc pl-4">
+              {(status?.rules || ['Be respectful — no abusive, offensive or sexual messages.', 'No harassment, threats or hate speech.', 'Never ask for or send money.']).map((r) => <li key={r}>{r}</li>)}
+            </ul>
+            <p className="text-[11px] text-slate-500">If someone breaks these rules, tap <b>Report</b> on their message or in the chat header. Management can remove messages, warn the student or pause their messaging. Use <b>Block</b> to stop them messaging you at once.</p>
+            <p className="text-[11px] text-slate-500">You can hide yourself from search or stop new chats any time in My Account → Privacy.</p>
           </div>
         </div>
       )}

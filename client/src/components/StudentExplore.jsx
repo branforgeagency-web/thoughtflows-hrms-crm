@@ -29,7 +29,7 @@ const PILL = {
   slate: 'bg-slate-50 text-slate-600 border-slate-200'
 };
 export const Card = ({ children, className = '' }) => (
-  <div className={`bg-[#f9fcfc] border border-teal-100/90 rounded-3xl p-6 sm:p-7 shadow-[0_2px_16px_rgba(13,148,136,0.04)] ${className}`}>{children}</div>
+  <div className={`st-card rounded-2xl p-5 sm:p-6 ${className}`}>{children}</div>
 );
 const CardTitle = ({ icon, title, right, sub }) => (
   <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-100 mb-4 flex-wrap">
@@ -51,10 +51,10 @@ const Empty = ({ icon = '📭', title, text }) => (
   </div>
 );
 const PageHeader = ({ title, sub, right }) => (
-  <div className="bg-gradient-to-r from-teal-50/90 via-white to-indigo-50/60 border border-slate-200/80 rounded-3xl p-6 sm:p-7 text-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-[0_2px_16px_rgba(0,0,0,0.03)]">
+  <div className="st-card rounded-2xl p-5 sm:p-6 text-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
     <div>
-      <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900">{title}</h2>
-      {sub && <p className="text-xs sm:text-sm text-slate-600 mt-1 max-w-2xl">{sub}</p>}
+      <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900">{title}</h2>
+      {sub && <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-2xl">{sub}</p>}
     </div>
     {right}
   </div>
@@ -67,10 +67,10 @@ const HeaderStat = ({ label, value }) => (
 );
 const Btn = ({ children, onClick, tone = 'dark', type = 'button', disabled, className = '' }) => {
   const tones = {
-    dark: 'bg-[#221f3f] hover:bg-slate-900 text-white',
-    teal: 'bg-[#0d9488] hover:bg-[#0f766e] text-white',
-    light: 'bg-white hover:bg-slate-50 border border-slate-200 text-slate-800',
-    indigo: 'bg-[#483ec7] hover:bg-[#3b32a8] text-white'
+    dark: 'bg-slate-900 hover:bg-slate-800 text-white shadow-xs',
+    teal: 'bg-[#0d9488] hover:bg-[#0f766e] text-white shadow-xs',
+    light: 'bg-white hover:bg-slate-50 border border-slate-200 text-slate-700',
+    indigo: 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs'
   };
   return (
     <button type={type} onClick={onClick} disabled={disabled}
@@ -854,9 +854,9 @@ export function FeePolicy() {
 const PRIVACY = [
   ['wall', 'Show my verified result on the success wall'],
   ['rank', 'Show me on leaderboards'],
-  ['dir', 'Show me in the batchmate network'],
+  ['dir', 'Show me in the batchmate network and in student search'],
   ['alumni', 'Show me in the alumni directory after placement'],
-  ['dm', 'Let batchmates send me private messages'],
+  ['dm', 'Let ThoughtFlows students send me private messages'],
   ['offers', 'Send me course offers on WhatsApp']
 ];
 export function ProfileExtras({ explore, st, requests, reloadExplore, showToast, go }) {

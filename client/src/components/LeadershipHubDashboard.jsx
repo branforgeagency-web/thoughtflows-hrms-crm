@@ -67,6 +67,7 @@ import BranchManagerDashboard from './BranchManagerDashboard';
 import BranchLoginModal from './BranchLoginModal';
 import DashboardNavSwitcher from './DashboardNavSwitcher';
 import DepartmentCoordinationBoard from './DepartmentCoordinationBoard';
+import ChatReportsDesk from './ChatReportsDesk';
 import {
   getBranches,
   getDepartments,
@@ -177,6 +178,7 @@ const OP_TABS = [
   { key: 'training', label: 'Training Progress', icon: GraduationCap, iconColor: 'text-slate-700' },
   { key: 'placement', label: 'Placement Readiness', icon: Briefcase, iconColor: 'text-amber-800' },
   { key: 'staff', label: 'Staff & Attendance', icon: Clock, iconColor: 'text-purple-600' },
+  { key: 'chatreports', label: 'Student Chat Reports', icon: AlertTriangle, iconColor: 'text-rose-500' },
   { key: 'reports', label: 'Reports & Summary', icon: ClipboardList, iconColor: 'text-slate-400' }
 ];
 
@@ -2290,6 +2292,7 @@ function OperationalView({ totals, departments, branches, regions, summary, curr
       {tab === 'placement' && <PlacementReadinessSection students={students} />}
 
       {tab === 'staff' && <StaffAttendancePanel />}
+      {tab === 'chatreports' && <ChatReportsDesk />}
 
       {tab === 'reports' && (
         <div className="p-4 rounded-xl bg-white border border-slate-200">

@@ -1,0 +1,133 @@
+/* ============================================================================
+   Student 360° — Modern Editorial Light Theme
+   Scoped via className="student-theme" on StudentPortalDashboard.
+   Replaces the washed-out monochromatic mint palette with a crisp neutral
+   canvas, elevated white surfaces, deep slate-indigo hierarchy, and vibrant
+   teal/emerald accents.
+   ========================================================================== */
+
+:root {
+  --in-oklab: ;
+}
+
+@supports (background: linear-gradient(in oklab, white, black)) {
+  :root {
+    --in-oklab: in oklab;
+  }
+}
+
+.student-theme {
+  --st-page: #f5f7fb;
+  --st-surface: #ffffff;
+  --st-surface-soft: #f8fafc;
+  --st-border: #e2e8f0;
+  --st-border-strong: #cbd5e1;
+  --st-text: #0f172a;
+  --st-text-2: #334155;
+  --st-muted: #64748b;
+  --st-primary: #0d9488;
+  --st-primary-dark: #0f766e;
+  --st-primary-soft: #f0fdfa;
+  --st-indigo: #4f46e5;
+  --st-ink: #0f172a;
+  --st-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -6px rgba(15, 23, 42, 0.06);
+  --st-shadow-elevated: 0 4px 12px rgba(15, 23, 42, 0.06), 0 16px 32px -8px rgba(15, 23, 42, 0.08);
+
+  color-scheme: light;
+  font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
+  letter-spacing: -0.005em;
+  color: var(--st-text);
+  background-color: var(--st-page);
+}
+
+.student-theme h1,
+.student-theme h2,
+.student-theme h3 {
+  letter-spacing: -0.02em;
+}
+
+/* Tabular numbers for KPIs, scores, and schedules */
+.student-theme .st-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Elevated card surface */
+.student-theme .st-card {
+  background-color: var(--st-surface);
+  border: 1px solid var(--st-border);
+  box-shadow: var(--st-shadow-card);
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.student-theme .st-card:hover {
+  border-color: var(--st-border-strong);
+}
+
+/* Hero live-class strip: deep slate-to-teal gradient with high-contrast text */
+.student-theme .st-hero-strip {
+  background-color: #0f172a;
+  background-image: linear-gradient(115deg, #0f172a 0%, #134e4a 60%, #115e59 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: var(--st-shadow-elevated);
+}
+
+/* Subtle dot-grid accent layered over hero gradient */
+.student-theme .st-hero-dots {
+  background-image:
+    radial-gradient(circle, rgba(255, 255, 255, 0.09) 1px, transparent 1px),
+    linear-gradient(115deg, #0f172a 0%, #134e4a 60%, #115e59 100%);
+  background-size: 18px 18px, 100% 100%;
+}
+
+@supports (background: linear-gradient(in oklab, white, black)) {
+  .student-theme .st-hero-strip {
+    background-image: linear-gradient(115deg in oklab, #0f172a 0%, #134e4a 60%, #115e59 100%);
+  }
+  .student-theme .st-hero-dots {
+    background-image:
+      radial-gradient(circle, rgba(255, 255, 255, 0.09) 1px, transparent 1px),
+      linear-gradient(115deg in oklab, #0f172a 0%, #134e4a 60%, #115e59 100%);
+  }
+}
+
+/* Active sidebar item indicator */
+.student-theme aside .st-nav-active {
+  background: linear-gradient(135deg var(--in-oklab), #0f172a 0%, #1e293b 100%);
+  color: #ffffff;
+  border-color: #0f172a;
+  box-shadow: 0 6px 16px -6px rgba(15, 23, 42, 0.45);
+}
+
+/* Custom slim scrollbar inside student theme */
+.student-theme ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.student-theme ::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+
+.student-theme ::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* Windows High Contrast / Forced Colors Mode support */
+@media (forced-colors: active) {
+  .student-theme .st-card,
+  .student-theme .st-hero-strip,
+  .student-theme aside,
+  .student-theme header {
+    border: 1px solid CanvasText;
+    background-image: none;
+    box-shadow: none;
+  }
+
+  .student-theme aside .st-nav-active {
+    background-image: none;
+    background-color: Highlight;
+    color: HighlightText;
+    outline: 2px solid Highlight;
+  }
+}

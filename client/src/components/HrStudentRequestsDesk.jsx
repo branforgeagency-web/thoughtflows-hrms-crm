@@ -21,7 +21,8 @@ const REQ_LABEL = {
   alumni_connect: 'Alumni introduction',
   expert_application: 'Grow with TF · expert',
   franchise_application: 'Grow with TF · partnership',
-  chat_report: 'Reported chat message'
+  chat_report: 'Reported chat message',
+  job_application: 'Job application'
 };
 // What "Resolved" means for the Student Portal Explore requests (shown on the card)
 const RESOLVE_HINT = {
@@ -33,7 +34,8 @@ const RESOLVE_HINT = {
   alumni_connect: 'Introduce the student to the alum with the alum\'s consent, then resolve',
   expert_application: 'Forward to the Head of Training · Resolved = approved and allocated',
   franchise_application: 'Forward to the expansion team · Scheduled = consultation call · Resolved = approved',
-  chat_report: 'Resolved = message removed from the chat · Declined = message stays'
+  chat_report: 'Resolved = message removed from the chat · Declined = message stays',
+  job_application: 'Share the profile with the company (CCCP) · Scheduled = interview fixed · Resolved = outcome recorded'
 };
 const detailLine = (r) => {
   const d = r.details || {};
@@ -43,7 +45,7 @@ const detailLine = (r) => {
   if (r.type === 'alumni_connect') return `Wants guidance from ${d.alumniName || ''}${d.role || d.company ? ` (${[d.role, d.company].filter(Boolean).join(' at ')})` : ''}`;
   if (r.type === 'franchise_application') return `${d.model || ''} · ${d.city || ''} · ${d.investment || ''}`;
   if (r.type === 'convocation_registration' && d.date) return `Ceremony on ${d.date}`;
-  if (r.type === 'chat_report') return `${d.fromName || ''} (${d.fromId || ''}) wrote: "${d.text || ''}"`;
+  if (r.type === 'chat_report') return `${d.reasonLabel ? `[${d.reasonLabel}] ` : ''}${d.text ? `${d.fromName || ''} (${d.fromId || ''}) wrote: "${d.text}"` : `Reported student: ${d.fromName || ''} (${d.fromId || ''})`} · also sent to management`;
   return '';
 };
 const REQ_TONE = { Open: 'bg-amber-100 text-amber-700', Scheduled: 'bg-sky-100 text-sky-700', Resolved: 'bg-emerald-100 text-emerald-700', Declined: 'bg-slate-200 text-slate-600' };

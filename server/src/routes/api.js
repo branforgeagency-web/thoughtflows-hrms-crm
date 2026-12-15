@@ -94,6 +94,7 @@ import TopicClassPlan from '../models/TopicClassPlan.js';
 import { registerTrainingModuleRoutes } from './trainingModules.js';
 import { registerNationalCalendarRoutes } from './nationalCalendar.js';
 import { registerTrainingAlertRoutes } from './trainingAlerts.js';
+import { registerStudentHubRoutes } from './studentHub.js';
 import { registerDailyTargetRoutes } from './dailyTargets.js';
 import { isS3Configured, copyRemoteRecordingToS3, putRecordingBuffer, streamS3Object, signedUrlForStoredFile, streamS3File, getObjectBuffer, deleteObjectIn, s3Bucket, presignPutUrl, headObject, checkObject, streamRecording, checkRecordingObject } from '../utils/s3Storage.js';
 import { listLivekitParticipants } from '../utils/livekit.js';
@@ -12828,8 +12829,15 @@ async function pushNotification(payload) {
 }
 
 // Student Portal bell: one student (by studentId) or every student of a batch
+// Optional student notification types honour the student's Notification settings (portalPrefs.notify)
+const OPTIONAL_STUDENT_NOTIFY = { connect: 'connect', dm: 'connect', offer: 'offers', offers: 'offers', referral: 'referral', reward: 'referral', convocation: 'convocation', job: 'jobs', placement_job: 'jobs' };
 async function notifyStudent(studentId, payload) {
   if (!studentId) return null;
+  const optKind = OPTIONAL_STUDENT_NOTIFY[payload?.type];
+  if (optKind) {
+    const prefs = await Student.findOne({ studentId: String(studentId) }).select('portalPrefs.notify').lean().catch(() => null);
+    if (prefs?.portalPrefs?.notify?.[optKind] === false) return null;
+  }
   return pushNotification({ audience: 'student', ...payload, recipientId: String(studentId), studentId: String(studentId) });
 }
 async function notifyBatch(batch, payload) {
@@ -16893,6 +16901,142 @@ router.put('/notifications/:id/read', async (req, res) => {
     const [n] = await markNotificationsRead([req.params.id], req);
     if (!n) return res.status(404).json({ error: 'Notification not found' });
     res.json(withReadState(n, readerKey(req)));
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+// ==========================================
+// HR CALL ALLOCATION (Present HRs only + Dashboard Popup)
+// ==========================================
+router.get('/hr/call-allocate/available', async (req, res) => {
+  try {
+    const today = todayStr();
+    const branchParam = String(req.query.branch || '').trim();
+    const branchFilterKey = branchParam && branchParam.toLowerCase() !== 'all' ? branchShort(branchParam).toLowerCase() : '';
+    const langParam = String(req.query.language || '').trim().toLowerCase();
+
+    const [hrUsers, teamDocs, rosterSchedules, attDocs, deskLeaves, approvalLeaves] = await Promise.all([
+      User.find({ $and: [HR_STAFF, ACTIVE_USER] }).select('name role branch email profile.languages').lean(),
+      TeamMember.find(deptCodeQuery('DEP-HR-001')).select('name role branchName available unavailableOn weeklySchedule monthlySchedule').lean(),
+      loadRosterSchedules(normName),
+      Attendance.find({ date: today }).select('employeeName branchName status sessionStatus workStartTime workEndTime').lean(),
+      LeaveRequest.find({ status: 'approved', from: { $lte: today }, to: { $gte: today } }).select('employeeName email').lean(),
+      Approval.find({ status: 'approved', leaveFrom: { $lte: today }, leaveTo: { $gte: today } }).select('requestedBy').lean()
+    ]);
+
+    const teamMap = new Map();
+    teamDocs.forEach((m) => {
+      const k = normName(m.name);
+      if (k) teamMap.set(k, m);
+    });
+
+    const attMap = new Map();
+    attDocs.forEach((a) => {
+      const k = normName(a.employeeName);
+      if (k) attMap.set(k, a);
+    });
+
+    const onLeaveSet = new Set();
+    deskLeaves.forEach((l) => { if (l.employeeName) onLeaveSet.add(normName(l.employeeName)); });
+    approvalLeaves.forEach((l) => { if (l.requestedBy) onLeaveSet.add(normName(l.requestedBy)); });
+
+    const presentHrs = [];
+    for (const u of hrUsers) {
+      const key = normName(u.name);
+      if (!key) continue;
+      const tm = teamMap.get(key);
+      const sched = rosterSchedules.get(key) || tm;
+      const att = attMap.get(key);
+
+      // Exclude anyone on leave or week off
+      if (onLeaveSet.has(key)) continue;
+      if (tm && isUnavailableToday(tm)) continue;
+      const rKind = sched ? rosterDay(sched, today).kind : '';
+      if (rKind === 'On Leave') continue;
+
+      // Must be actively clocked in / present right now (not on break, not logged out, not absent)
+      if (!att) continue;
+      if (att.status === 'break' || att.status === 'out' || att.status === 'absent') continue;
+      const ss = String(att.sessionStatus || '');
+      const isWorking = att.status === 'in' || ss === 'In Progress' || ss === 'in_progress' || (Boolean(att.workStartTime) && !att.workEndTime);
+      if (!isWorking) continue;
+      if (rKind === 'Week Off' && att.status !== 'in' && ss !== 'In Progress' && ss !== 'in_progress') continue;
+
+      const hrBranch = u.branch || tm?.branchName || att.branchName || '';
+      const languagesRaw = String(u.profile?.languages || '').trim();
+      const languageList = languagesRaw ? languagesRaw.split(/[,/|]+/).map((s) => s.trim()).filter(Boolean) : [];
+      const languageMatch = Boolean(langParam && languageList.some((l) => l.toLowerCase().includes(langParam)));
+
+      presentHrs.push({
+        id: String(u._id),
+        name: u.name,
+        role: u.role || 'HR',
+        branch: hrBranch,
+        branchShort: branchShort(hrBranch),
+        languages: languagesRaw,
+        languageList,
+        languageMatch
+      });
+    }
+
+    presentHrs.sort((a, b) => Number(b.languageMatch) - Number(a.languageMatch) || a.name.localeCompare(b.name));
+
+    const matchesBranch = (hr) => {
+      if (!branchFilterKey) return true;
+      const bKey = (hr.branchShort || hr.branch || '').toLowerCase();
+      return Boolean(bKey && (bKey === branchFilterKey || bKey.includes(branchFilterKey) || branchFilterKey.includes(bKey)));
+    };
+
+    const branchAvailable = presentHrs.filter(matchesBranch);
+    const otherSuggestions = branchFilterKey
+      ? presentHrs.filter((hr) => !matchesBranch(hr))
+      : [];
+
+    res.json({
+      date: today,
+      branch: branchParam,
+      language: req.query.language || '',
+      available: branchAvailable,
+      suggestions: otherSuggestions
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.post('/hr/call-allocate', async (req, res) => {
+  try {
+    const { phone, branch, targetHrName, targetHrId, language, notes } = req.body || {};
+    const cleanPhone = String(phone || '').trim();
+    const cleanBranch = String(branch || '').trim();
+    const cleanTarget = String(targetHrName || '').trim();
+    if (!cleanPhone) return res.status(400).json({ error: 'Phone number is required' });
+    if (!cleanTarget) return res.status(400).json({ error: 'Please select an available HR to allocate' });
+
+    const targetUser = await User.findOne({ $and: [HR_STAFF, ACTIVE_USER, { name: exactNameRx(cleanTarget) }] })
+      .select('_id name branch')
+      .lean();
+
+    const parts = [
+      `Phone: ${cleanPhone}`,
+      cleanBranch ? `Branch: ${cleanBranch}` : '',
+      language ? `Language: ${String(language).trim()}` : '',
+      notes ? `Note: ${String(notes).trim().slice(0, 200)}` : ''
+    ].filter(Boolean);
+
+    const created = await pushNotification({
+      audience: 'hr',
+      recipientId: String(targetUser?._id || targetHrId || ''),
+      recipientName: targetUser?.name || cleanTarget,
+      type: 'call_allocate',
+      title: `📞 Call Allocated — ${cleanPhone}`,
+      message: parts.join(' · '),
+      createdBy: req.user?.name || 'HR'
+    });
+
+    if (!created) return res.status(500).json({ error: 'Could not send call allocation popup' });
+    res.status(201).json({ success: true, notification: created });
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
@@ -23944,6 +24088,8 @@ registerTrainer360Routes(router, {
 registerTrainingModuleRoutes(router, { trainerScope, batchMatchKey, isTrainerLeader });
 // National Academic Calendar — national visibility · regional allocation · offline / online / guided practice
 registerNationalCalendarRoutes(router, { trainerScope, batchMatchKey, isStrictTrainingHead, trainingLeaderRole, pushNotification });
+// Student Portal — today, attendance, progress, exams review/bookmarks, subject & revision trainers
+registerStudentHubRoutes(router, { findPortalStudent, studentBatchOf, batchMatchKey, seriesForStudent, pushNotification, notifyStudent, canEditPolicies: (req) => isStrictTrainingHead(req) || ['hr'].includes(req.user?.department) && /admin|head|leader|manager/i.test(String(req.user?.role || '')) });
 // Automatic alerts & decision rules (recommend only — never auto-cancel a class)
 registerTrainingAlertRoutes(router, {
   trainerScope, batchMatchKey, notifyStudent, notifyTrainingLeaders,

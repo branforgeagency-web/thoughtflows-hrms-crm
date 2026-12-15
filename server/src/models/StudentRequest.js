@@ -8,6 +8,8 @@ export const HR_REQUEST_TYPES = ['fee_query', 'payment_link', 'profile_edit', 'r
   // Student Portal "Explore" sections — each lands on the student's HR desk
   'course_enrollment', 'redeem_reward', 'convocation_registration', 'employment_verification',
   'success_story', 'alumni_connect', 'expert_application', 'franchise_application',
+  // Career section: student applies to a hiring partner's opening
+  'job_application',
   // A student reported a private chat message (Messages)
   'chat_report'];
 // Requests that spend reward points (held while open, deducted when resolved)
