@@ -1925,7 +1925,6 @@ export default function TrainerHeadDashboard({
       case 'allocation': return 'Student Handover & Trainer Allocation Desk';
       case 'branches': return 'Branch-Wise Student Details';
       case 'batches': return 'Batch-Wise Details & Performance';
-      case 'weak_students': return 'Weak Students Report & Intervention Desk';
       case 'syllabus': return 'Syllabus Completion Report';
       case 'meetings': return 'Meetings';
       case 'mock_interviews': return 'Cross-Trainer Mock Interviews';
@@ -2118,7 +2117,6 @@ export default function TrainerHeadDashboard({
             { id: 'students', title: 'Students & learning', items: [
               { id: 'branches', label: 'Students by Branch', icon: MenuBranchIcon, count: scopedStudents.length },
               { id: 'batches', label: 'Batches', icon: MenuBatchIcon, count: scopedBatches.length },
-              { id: 'weak_students', label: 'Weak Students', icon: MenuWeakIcon, alert: allWeakStudents.length, alertTone: 'rose' },
               { id: 'syllabus', label: 'Syllabus Progress', icon: MenuSyllabusIcon, count: `${syllabusReport.completionRate}%` },
               { id: 'lms_library', label: 'LMS Library', icon: MenuLmsIcon, count: materials.length, hint: 'PPTs & materials' },
               { id: 'class_recordings', label: 'Class Recordings', icon: MenuBatchIcon, hint: 'Classes recorded with the Record button · watch only' },
@@ -2560,12 +2558,12 @@ export default function TrainerHeadDashboard({
                 </div>
 
                 <div
-                  onClick={() => setActiveTab('weak_students')}
+                  onClick={() => setActiveTab('revision')}
                   className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-2xs hover:shadow-md transition-all cursor-pointer group"
                 >
                   <div className="flex items-center justify-between mb-2">
                     <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                      Weak Students
+                      Revision &amp; Recovery
                     </span>
                     <AlertTriangle className="w-5 h-5 text-rose-500 group-hover:scale-110 transition-transform" />
                   </div>
@@ -4032,171 +4030,6 @@ export default function TrainerHeadDashboard({
                       No active batches found.
                     </div>
                   )}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* ================= SECTION 3: WEAK STUDENTS REPORT ================= */}
-          {activeTab === 'weak_students' && (
-            <div className="space-y-6">
-              <div className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-xs space-y-4">
-                <div className="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-slate-100">
-                  <div>
-                    <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
-                      <AlertTriangle className="w-5 h-5 text-rose-500" />
-                      <span>Weak Students Report ({filteredWeakStudents.length} of {allWeakStudents.length})</span>
-                    </h3>
-                    <p className="text-xs text-slate-400">
-                      Students in your batches requiring additional attention due to attendance &lt; 75% or test scores below target.
-                    </p>
-                  </div>
-                </div>
-
-                {/* Column Filters for Weak Students */}
-                <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80 space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2.5">
-                    <div>
-                      <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">Branch</label>
-                      <select
-                        value={weakBranchFilter}
-                        onChange={(e) => setWeakBranchFilter(e.target.value)}
-                        className="w-full text-xs bg-white border border-slate-200 rounded-lg px-2 py-1.5 font-bold text-slate-700 outline-none focus:border-teal-500"
-                      >
-                        <option value="all">All Branches</option>
-                        {weakUniqueBranches.map((b) => (
-                          <option key={b} value={b}>{b}</option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">Batch</label>
-                      <select
-                        value={weakBatchFilter}
-                        onChange={(e) => setWeakBatchFilter(e.target.value)}
-                        className="w-full text-xs bg-white border border-slate-200 rounded-lg px-2 py-1.5 font-bold text-slate-700 outline-none focus:border-teal-500"
-                      >
-                        <option value="all">All Batches</option>
-                        {weakUniqueBatches.map((b) => (
-                          <option key={b} value={b}>{b}</option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">Faculty</label>
-                      <select
-                        value={weakFacultyFilter}
-                        onChange={(e) => setWeakFacultyFilter(e.target.value)}
-                        className="w-full text-xs bg-white border border-slate-200 rounded-lg px-2 py-1.5 font-bold text-slate-700 outline-none focus:border-teal-500"
-                      >
-                        <option value="all">All Faculty</option>
-                        {weakUniqueFaculty.map((f) => (
-                          <option key={f} value={f}>{f}</option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">Reason</label>
-                      <select
-                        value={weakReasonFilter}
-                        onChange={(e) => setWeakReasonFilter(e.target.value)}
-                        className="w-full text-xs bg-white border border-slate-200 rounded-lg px-2 py-1.5 font-bold text-slate-700 outline-none focus:border-teal-500"
-                      >
-                        <option value="all">All Reasons</option>
-                        <option value="assessment">Low assessment (&lt;{WEAK_PASS}%)</option>
-                        <option value="mock">Low mock interview (&lt;{WEAK_PASS}%)</option>
-                        <option value="critical">Critical only</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">Search Student</label>
-                      <div className="relative">
-                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
-                          value={weakSearch}
-                          onChange={(e) => setWeakSearch(e.target.value)}
-                          placeholder="Name, ID, branch, batch..."
-                          className="w-full text-xs bg-white border border-slate-200 rounded-lg pl-8 pr-3 py-1.5 text-slate-800 placeholder-slate-400 outline-none focus:border-teal-500"
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  {(weakBranchFilter !== 'all' || weakBatchFilter !== 'all' || weakFacultyFilter !== 'all' || weakReasonFilter !== 'all' || weakSearch) && (
-                    <div className="flex justify-end pt-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setWeakBranchFilter('all');
-                          setWeakBatchFilter('all');
-                          setWeakFacultyFilter('all');
-                          setWeakReasonFilter('all');
-                          setWeakSearch('');
-                        }}
-                        className="px-2.5 py-1 rounded-lg text-xs font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-all cursor-pointer"
-                      >
-                        ✕ Reset Filters
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
-                      <tr>
-                        <th className="py-3 px-3">Student Name</th>
-                        <th className="py-3 px-3">Student ID</th>
-                        <th className="py-3 px-3">Branch</th>
-                        <th className="py-3 px-3">Batch</th>
-                        <th className="py-3 px-3">Assigned Faculty</th>
-                        <th className="py-3 px-3">Assessment</th>
-                        <th className="py-3 px-3">Mock interview</th>
-                        <th className="py-3 px-3">Attention Reason</th>
-                        <th className="py-3 px-3 text-right">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-slate-700">
-                      {filteredWeakStudents.map((st) => (
-                        <tr key={st.studentId || st._id} className="hover:bg-slate-50">
-                          <td className="py-3 px-3 font-extrabold text-slate-900">{st.name}</td>
-                          <td className="py-3 px-3 font-mono text-slate-500">{st.studentId || 'ID-N/A'}</td>
-                          <td className="py-3 px-3">{st.branch || st.location || st.leadBranch || '—'}</td>
-                          <td className="py-3 px-3 font-semibold text-teal-700">{st.batch || 'Batch'}</td>
-                          <td className="py-3 px-3 font-medium text-slate-900">{st.trainer || st.faculty || 'Faculty'}</td>
-                          <td className={`py-3 px-3 font-black ${st.weak?.lowAssessment ? 'text-rose-600' : 'text-slate-700'}`}>{st.assessmentPct == null ? '—' : `${st.assessmentPct}%`}</td>
-                          <td className={`py-3 px-3 font-black ${st.weak?.lowMock ? 'text-rose-600' : 'text-slate-700'}`}>{st.mockPct == null ? 'Not taken' : `${st.mockPct}%`}</td>
-                          <td className="py-3 px-3 text-[11px]">
-                            <span className={`inline-block mb-0.5 px-1.5 py-0.5 rounded text-[10px] font-black ${st.weakLevel === 'critical' ? 'bg-rose-600 text-white' : 'bg-amber-100 text-amber-800'}`}>{st.weak?.levelLabel}</span>
-                            <div className="text-rose-600 font-bold">{st.attentionReason}</div>
-                          </td>
-                          <td className="py-3 px-3 text-right">
-                            <button
-                              type="button"
-                              onClick={() => redirectToWhatsAppWeb(st.phone)}
-                              className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold text-xs border border-emerald-200 cursor-pointer"
-                            >
-                              WhatsApp Alert
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                      {filteredWeakStudents.length === 0 && (
-                        <tr>
-                          <td colSpan={9} className="py-8 text-center text-xs text-slate-400">
-                            {allWeakStudents.length === 0
-                              ? 'No students flagged as weak or requiring special attention!'
-                              : 'No weak students match the selected filters.'}
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
                 </div>
               </div>
             </div>

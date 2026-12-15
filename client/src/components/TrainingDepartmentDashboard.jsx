@@ -2024,18 +2024,6 @@ export default function TrainingDepartmentDashboard({
                 </button>
 
                 <button
-                  onClick={() => setActiveNav('weak_students')}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                    activeNav === 'weak_students'
-                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                  }`}
-                >
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                  <span>Weak Students</span>
-                </button>
-
-                <button
                   onClick={() => setActiveNav('assessments')}
                   className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
                     activeNav === 'assessments'
@@ -2200,7 +2188,6 @@ export default function TrainingDepartmentDashboard({
               {(activeNav === 'scorecard' || activeNav === 'incentives') && 'My Scorecard · Ranking, Class Hours & Incentive'}
               {activeNav === 'batches' && 'My Batches'}
               {activeNav === 'students' && 'My Students'}
-              {activeNav === 'weak_students' && 'Weak Students'}
               {activeNav === 'assessments' && 'Assessment Desk'}
               {activeNav === 'test_series' && 'Test Series · Mock & Practice Tests'}
               {activeNav === 'question_bank' && 'Question Bank · Question List'}
@@ -2227,7 +2214,6 @@ export default function TrainingDepartmentDashboard({
               {(activeNav === 'scorecard' || activeNav === 'incentives') && 'Performance score & rank · monthly class hours · extra-hour incentive'}
               {activeNav === 'batches' && `${batches.length} active batches · ${myStudents.length} students`}
               {activeNav === 'students' && 'Allocated students · module-wise'}
-              {activeNav === 'weak_students' && 'Auto-flagged: assessment average or mock interview below 60% · remediation'}
               {activeNav === 'assessments' && 'Weekly tests · mock exams · rationale'}
               {activeNav === 'test_series' && 'Course-wide mock tests for students'}
               {activeNav === 'question_bank' && 'Every test-series question · view-only for trainers'}
@@ -2237,7 +2223,7 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'profile' && `${trainerName} · ${trainerId} · ${trainerRole} · ${trainerBranch}`}
               {activeNav === 'skills' && 'L1 Assistant · L2 Regular · L3 Senior · L4 Lead. You can be allocated to a subject only at L2 or above.'}
               {activeNav === 'shift' && `${trainerShift} · Max load protection`}
-              {activeNav !== 'home' && activeNav !== 'attendance' && activeNav !== 'allocation' && activeNav !== 'session_room' && activeNav !== 'batch_desk' && activeNav !== 'demos' && activeNav !== 'doubts' && activeNav !== 'scorecard' && activeNav !== 'incentives' && activeNav !== 'batches' && activeNav !== 'students' && activeNav !== 'weak_students' && activeNav !== 'assessments' && activeNav !== 'library' && activeNav !== 'placement' && activeNav !== 'profile' && activeNav !== 'skills' && activeNav !== 'shift' && !T360_NAV.some((n) => n.id === activeNav) && `Thoughtflows Medical Coding Academy · ${trainerBranch}`}
+              {activeNav !== 'home' && activeNav !== 'attendance' && activeNav !== 'allocation' && activeNav !== 'session_room' && activeNav !== 'batch_desk' && activeNav !== 'demos' && activeNav !== 'doubts' && activeNav !== 'scorecard' && activeNav !== 'incentives' && activeNav !== 'batches' && activeNav !== 'students' && activeNav !== 'assessments' && activeNav !== 'library' && activeNav !== 'placement' && activeNav !== 'profile' && activeNav !== 'skills' && activeNav !== 'shift' && !T360_NAV.some((n) => n.id === activeNav) && `Thoughtflows Medical Coding Academy · ${trainerBranch}`}
               {T360_NAV.find((n) => n.id === activeNav)?.sub}
             </p>
           </div>
@@ -2869,11 +2855,11 @@ export default function TrainingDepartmentDashboard({
 
                   {/* Metric 3 */}
                   <div 
-                    onClick={() => setActiveNav('weak_students')}
+                    onClick={() => setActiveNav('revision')}
                     className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm cursor-pointer hover:border-teal-400 transition-all"
                   >
                     <div className="text-2xl font-black text-[#ef4444]">{weakStudents.length}</div>
-                    <div className="text-xs text-slate-600 font-medium mt-1">Weak students</div>
+                    <div className="text-xs text-slate-600 font-medium mt-1">Revision &amp; recovery</div>
                   </div>
 
                   {/* Metric 4: Job Ready Students */}
@@ -2978,14 +2964,14 @@ export default function TrainingDepartmentDashboard({
                   </div>
                 </div>
 
-                {/* 2. Weak Students Card */}
+                {/* 2. Revision & Recovery Card */}
                 <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-sm space-y-3">
                   <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                     <div className="text-xs font-bold text-slate-900 flex items-center gap-2">
-                      <span className="text-sm">⚠️</span> Weak Students
+                      <span className="text-sm">⚠️</span> Revision &amp; Recovery
                     </div>
                     <button
-                      onClick={() => setActiveNav('weak_students')}
+                      onClick={() => setActiveNav('revision')}
                       className="text-xs font-bold text-[#00897b] hover:underline"
                     >
                       All ({weakStudents.length})
@@ -2996,7 +2982,7 @@ export default function TrainingDepartmentDashboard({
                     {weakStudents.slice(0, 2).map(st => (
                       <div 
                         key={st.id}
-                        onClick={() => setActiveNav('weak_students')}
+                        onClick={() => setActiveNav('revision')}
                         className="p-3 rounded-xl border border-slate-100 hover:border-teal-300 transition-all flex items-start gap-3 cursor-pointer"
                       >
                         <span className={`w-3.5 h-3.5 rounded-full ${st.dotColor} shrink-0 mt-0.5`}></span>
@@ -4654,156 +4640,6 @@ export default function TrainingDepartmentDashboard({
                   When the full syllabus is complete, marking it here sends the student to <strong className="font-bold text-slate-800">CCCP for placement</strong> and notifies their <strong className="font-bold text-slate-800">HR</strong>.
                 </div>
               </div>
-
-            </div>
-          )}
-
-          {/* ================= TAB 9: WEAK STUDENTS ================= */}
-          {/* ================= TAB 9: WEAK STUDENTS ================= */}
-          {activeNav === 'weak_students' && (
-            <div className="space-y-4 max-w-[1280px] animate-fadeIn">
-
-              {/* Toast for action taken */}
-              {weakStudentToast && (
-                <div className="p-3.5 rounded-2xl bg-slate-900 text-white text-xs font-semibold flex items-center justify-between shadow-lg animate-fadeIn border border-slate-700">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-teal-400 animate-ping"></span>
-                    <span>{weakStudentToast}</span>
-                  </div>
-                  <button onClick={() => setWeakStudentToast(null)} className="text-slate-400 hover:text-white">✕</button>
-                </div>
-              )}
-
-              {/* Main White Card: Weak Student Tracker */}
-              <div className="bg-white rounded-3xl border border-slate-200/90 p-6 sm:p-7 shadow-sm space-y-4">
-                <div className="flex items-center justify-between pb-1">
-                  <div className="flex items-center gap-2.5">
-                    <AlertTriangle className="w-4 h-4 text-slate-900" />
-                    <h2 className="text-sm sm:text-base font-bold text-slate-900">Weak Student Tracker</h2>
-                  </div>
-                  <span className="px-3 py-0.5 rounded-full text-xs font-bold bg-[#fee2e2] text-[#dc2626] border border-red-200/80">
-                    {weakStudents.length} flagged
-                  </span>
-                </div>
-
-                {weakStudents.length === 0 ? (
-                  <div className="py-8 text-center text-xs text-slate-500 font-medium">
-                    ✓ No weak students — every student with scores is at or above {WEAK_PASS}% in assessments and mock interviews.
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {weakStudents.map((student) => (
-                      <div
-                        key={student.id}
-                        className="rounded-2xl border border-slate-200/90 p-4 sm:p-5 flex items-center justify-between hover:border-slate-300 transition-all bg-white shadow-none group"
-                      >
-                        <div className="flex items-center gap-3 sm:gap-4 min-w-0">
-                          {/* 3D Sphere Container */}
-                          <div className={`w-10 h-10 rounded-xl ${student.bgTone} flex items-center justify-center shrink-0`}>
-                            <span className={`w-4 h-4 rounded-full bg-gradient-to-br ${student.dotGradient} shadow-sm inline-block`}></span>
-                          </div>
-
-                          {/* Student Name and Issue */}
-                          <div className="min-w-0">
-                            <div className="text-sm font-bold text-slate-900 group-hover:text-teal-700 transition-colors truncate">
-                              {student.name}
-                            </div>
-                            <div className="text-xs text-slate-500 font-medium mt-0.5 truncate">
-                              {student.issue}
-                            </div>
-                            {student.lastAction && (
-                              <div className="text-[11px] text-teal-700 mt-0.5 truncate">✓ {student.lastAction.action.replace('_', ' ')} · {new Date(student.lastAction.at).toLocaleDateString('en-IN')}</div>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Right Action Button */}
-                        <div className="shrink-0 ml-3">
-                          <button
-                            onClick={() => setActiveWeakStudentModal(student)}
-                            className="px-5 py-2 rounded-xl bg-[#0c1921] hover:bg-[#152a36] text-white text-xs font-bold transition-all shadow-sm active:scale-[0.98]"
-                          >
-                            Action
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Bottom Footnote Line */}
-              <div className="text-xs text-slate-500 font-medium px-1 leading-relaxed">
-                Auto-flagged from real records: attendance &lt;80%, test average &lt;60%, or enrollment on hold. Every action you log is saved on the student and sent to their HR.
-              </div>
-
-              {/* Interactive Action Modal — every action is saved on the student and sent to their HR */}
-              {activeWeakStudentModal && (
-                <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
-                  <div className="bg-white rounded-3xl p-6 sm:p-7 max-w-md w-full shadow-2xl border border-slate-200 space-y-4 animate-scaleUp">
-                    <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                      <div className="flex items-center gap-2">
-                        <span className="text-base">⚠️</span>
-                        <h3 className="font-bold text-slate-900 text-sm">Remedial Action Plan</h3>
-                      </div>
-                      <button onClick={() => setActiveWeakStudentModal(null)} className="text-slate-400 hover:text-slate-600 font-bold text-lg">✕</button>
-                    </div>
-
-                    <div>
-                      <div className="font-bold text-slate-900 text-base">{activeWeakStudentModal.name}</div>
-                      <div className="text-xs text-slate-500">{activeWeakStudentModal.batch}</div>
-                      <div className="mt-2 p-2.5 rounded-xl bg-rose-50 text-rose-800 text-xs font-medium border border-rose-100">{activeWeakStudentModal.issue}</div>
-                      {activeWeakStudentModal.lastAction && (
-                        <div className="mt-2 text-[11px] text-slate-500">
-                          Last action: <strong>{activeWeakStudentModal.lastAction.action}</strong>{activeWeakStudentModal.lastAction.note ? ` — ${activeWeakStudentModal.lastAction.note}` : ''} ({new Date(activeWeakStudentModal.lastAction.at).toLocaleDateString('en-IN')})
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="space-y-2 text-xs">
-                      <label className="font-bold text-slate-700 block">Details (date/time, topic, what was shared):</label>
-                      <textarea
-                        rows={2}
-                        value={remedialNote}
-                        onChange={(e) => setRemedialNote(e.target.value)}
-                        placeholder="e.g. 1-on-1 on modifiers, Sat 10 AM"
-                        className="w-full p-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:border-teal-500"
-                      />
-                      <div className="font-bold text-slate-700 pt-1">Choose Remedial Intervention:</div>
-                      {[
-                        ['remedial_call', '📅 Schedule 1-on-1 Remedial Session'],
-                        ['shared_material', '📹 Share Revision Material + Practice Quiz'],
-                        ['escalate', '📞 Escalate to HR / Branch Mentor for Counselling']
-                      ].map(([action, label]) => (
-                        <button
-                          key={action}
-                          onClick={async () => {
-                            const target = activeWeakStudentModal;
-                            try {
-                              const updated = await logRemedialAction(target.realId, { action, note: remedialNote.trim() || label.replace(/^\S+\s/, ''), trainerName });
-                              setStudents(prev => prev.map(x => x._id === updated._id ? { ...x, ...updated } : x));
-                              setWeakStudentToast(`${label.replace(/^\S+\s/, '')} logged for ${target.name} · HR notified.`);
-                            } catch (e) {
-                              setWeakStudentToast(`Could not save action: ${e?.response?.data?.error || e.message}`);
-                            }
-                            setRemedialNote('');
-                            setActiveWeakStudentModal(null);
-                            setTimeout(() => setWeakStudentToast(null), 4000);
-                          }}
-                          className="w-full text-left p-3 rounded-xl border border-slate-200 hover:border-teal-500 hover:bg-teal-50/50 transition-all font-semibold text-slate-800 flex items-center justify-between group"
-                        >
-                          <span>{label}</span>
-                          <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-teal-600" />
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="pt-2">
-                      <button onClick={() => setActiveWeakStudentModal(null)} className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-all">Close</button>
-                    </div>
-                  </div>
-                </div>
-              )}
 
             </div>
           )}
