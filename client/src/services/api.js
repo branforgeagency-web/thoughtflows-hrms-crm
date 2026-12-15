@@ -1560,6 +1560,12 @@ export const logRemedialAction = async (id, data) => {
 };
 
 // Cross-department notifications (HR ⇄ Training)
+// Corner popups for every dashboard (identity from the login)
+export const getNotificationPopups = async (params = {}) => (await api.get('/notifications/popups', { params, skipCache: true })).data;
+
+// Meeting invites / live-now popups (top-left)
+export const getMeetingAlerts = async () => (await api.get('/meetings/alerts', { skipCache: true })).data;
+
 export const getNotifications = async (params) => {
   const res = await api.get('/notifications', { params });
   return res.data;
@@ -2348,6 +2354,15 @@ export const startLiveClass = async (data) => {
 };
 
 // Host join details (signature + ZAK) for the trainer's own session
+// Meeting recording (host: Record / Stop · everyone invited: watch only)
+export const getMeetingRecordState = async (id) => (await api.get(`/meetings/${id}/record`, { skipCache: true })).data;
+export const setMeetingRecording = async (id, action) => (await api.post(`/meetings/${id}/record`, { action })).data;
+export const getMeetingRecordingUrl = async (id) => (await api.get(`/meetings/${id}/recording-url`, { skipCache: true })).data;
+
+// Manual class recording (Record / Stop)
+export const getClassRecordState = async (sessionId) => (await api.get(`/trainer/live-class/${sessionId}/record`, { skipCache: true })).data;
+export const setClassRecording = async (sessionId, action) => (await api.post(`/trainer/live-class/${sessionId}/record`, { action })).data;
+
 export const getTrainerClassJoin = async (sessionId, { noHost } = {}) => {
   const q = noHost ? '?noHost=1' : '';
   const res = await api.get(`/trainer/live-class/${sessionId}/join${q}`);
@@ -2949,6 +2964,36 @@ export const getTrainerEod = (params = {}) => t360('get', '/trainer360/eod', par
 export const saveTrainerEod = (data) => t360('put', '/trainer360/eod', data, 'trainer_eod');
 export const getTrainerEodHistory = (params = {}) => t360('get', '/trainer360/eod/history', params);
 export const getTrainerEodTeam = (params = {}) => t360('get', '/trainer360/eod/team', params);
+// Operational Waste (Lean Six Sigma) — live detection of the 7 wastes
+export const getOperationalWaste = (params = {}) => t360('get', '/trainer/operational-waste', params);
+// Six Sigma DMAIC — Define · Measure · Analyse · Improve · Control
+export const getDmaic = (params = {}) => t360('get', '/trainer/dmaic', params);
+export const saveDmaicObjectives = (data) => t360('put', '/trainer/dmaic/objectives', data, 'dmaic');
+// Topic-based allocation — combined classes (one trainer, several batches)
+export const getTopicPlanner = (params = {}) => t360('get', '/trainer/topic-allocation/planner', params);
+export const createTopicClassPlan = (data) => t360('post', '/trainer/topic-allocation/plans', data, 'topic_class');
+export const getMyTopicClasses = (params = {}) => t360('get', '/trainer/topic-classes', params);
+export const getTopicClass = (id) => t360('get', `/trainer/topic-classes/${id}`, {});
+export const startTopicClass = (id) => t360('post', `/trainer/topic-classes/${id}/start`, {}, 'topic_class');
+export const endTopicClass = (id) => t360('post', `/trainer/topic-classes/${id}/end`, {}, 'topic_class');
+export const cancelTopicClass = (id, reason = '') => t360('post', `/trainer/topic-classes/${id}/cancel`, { reason }, 'topic_class');
+// Training Department — 12 essential modules
+export const getTrainingModulesSummary = (params = {}) => t360('get', '/training/modules/summary', params);
+export const getTrainerMaster = (params = {}) => t360('get', '/training/trainer-master', params);
+export const getStudentMaster = (params = {}) => t360('get', '/training/student-master', params);
+export const getStudentParticipation = (params = {}) => t360('get', '/training/student-attendance', params);
+export const getMasteryLab = (params = {}) => t360('get', '/training/mastery-lab', params);
+export const getAcademicAnalytics = (params = {}) => t360('get', '/training/academic-analytics', params);
+export const getDemoRegions = (params = {}) => t360('get', '/training/demo-regions', params);
+// National Academic Calendar
+// Automatic alerts & decision rules
+export const getTrainingAlerts = (params = {}) => t360('get', '/training/alerts', params);
+export const getLearningSchedule = (studentId) => t360('get', `/training/alerts/learning-schedule/${encodeURIComponent(studentId)}`, {});
+export const sendLearningSchedule = (studentId) => t360('post', `/training/alerts/learning-schedule/${encodeURIComponent(studentId)}`, {}, 'training_alerts');
+export const getNationalCalendar = (params = {}) => t360('get', '/training/national-calendar', params);
+export const getNationalCoverOptions = (params = {}) => t360('get', '/training/national-calendar/cover-options', params);
+export const allocateNationalCover = (data) => t360('post', '/training/national-calendar/allocate', data, 'national_calendar');
+export const markTopicAttendanceDone = (id, batch) => t360('put', `/trainer/topic-classes/${id}/attendance-done`, { batch }, 'topic_class');
 // My Learning
 export const getTrainerLearning = (params = {}) => t360('get', '/trainer360/learning', params);
 export const trainerLearningCall = (method, path, data = {}, trainerId = '') =>

@@ -88,6 +88,12 @@ import { registerSchedulingRoutes, matchDemoTrainers } from './scheduling.js';
 import { registerStaffDeskRoutes } from './staffdesk.js';
 import { registerTrainer360Routes } from './trainer360.js';
 import { registerTrainer360bRoutes } from './trainer360b.js';
+import { registerOperationalWasteRoutes } from './operationalWaste.js';
+import { registerTopicAllocationRoutes, topicPlanForBatch, topicFmtClock } from './topicAllocation.js';
+import TopicClassPlan from '../models/TopicClassPlan.js';
+import { registerTrainingModuleRoutes } from './trainingModules.js';
+import { registerNationalCalendarRoutes } from './nationalCalendar.js';
+import { registerTrainingAlertRoutes } from './trainingAlerts.js';
 import { registerDailyTargetRoutes } from './dailyTargets.js';
 import { isS3Configured, copyRemoteRecordingToS3, putRecordingBuffer, streamS3Object, signedUrlForStoredFile, streamS3File, getObjectBuffer, deleteObjectIn, s3Bucket, presignPutUrl, headObject, checkObject, streamRecording, checkRecordingObject } from '../utils/s3Storage.js';
 import { listLivekitParticipants } from '../utils/livekit.js';
@@ -5635,6 +5641,14 @@ async function applySelfAttendance(req, action, source = '') {
       }
     };
 
+    const logLocation = (kind) => {
+      const l = req.body?.location;
+      if (!l && !req.body?.address) return;
+      if (!Array.isArray(rec.locationLog)) rec.locationLog = [];
+      if (rec.locationLog.length >= 30) return;
+      rec.locationLog.push({ kind, at: now, address: (l && l.address) || req.body?.address || '', mapsUrl: (l && l.mapsUrl) || '', latitude: l?.latitude, longitude: l?.longitude });
+    };
+
     if (action === 'start_work' || action === 'start') {
       // Prevent duplicate start timestamps: do not overwrite workStartTime if already recorded
       if (!rec.workStartTime) {
@@ -5657,10 +5671,12 @@ async function applySelfAttendance(req, action, source = '') {
       rec.userEmail = req.user?.email || '';
       if (source && !rec.startSource) rec.startSource = source;
 
-      // Geolocation tracking on login / start work
-      if (req.body?.location) {
+      // Geolocation on login / start work: the FIRST login of the day keeps its
+      // location — a later re-login (after a logout) never replaces it
+      const hasLoginLoc = Boolean(rec.loginLocation && (rec.loginLocation.latitude != null || rec.loginLocation.address));
+      if (req.body?.location && !hasLoginLoc) {
         rec.loginLocation = req.body.location;
-        if (req.body.location.address) rec.loginAddress = req.body.location.address;
+        if (req.body.location.address && !rec.loginAddress) rec.loginAddress = req.body.location.address;
       }
       if (req.body?.address && !rec.loginAddress) {
         rec.loginAddress = req.body.address;
@@ -5668,6 +5684,7 @@ async function applySelfAttendance(req, action, source = '') {
       if (!rec.loginTime) {
         rec.loginTime = now;
       }
+      logLocation('login');
     } else if (action === 'close_work' || action === 'close' || action === 'out') {
       closeBreak('close');
       // Record logout time (the latest close wins — a re-opened day closes again later)
@@ -5677,15 +5694,15 @@ async function applySelfAttendance(req, action, source = '') {
       rec.status = 'out';
       if (source) rec.endSource = source;
 
-      // Geolocation tracking on logout / close work
+      // Geolocation on logout / close work — the latest logout wins; login location untouched
       if (req.body?.location) {
         rec.logoutLocation = req.body.location;
-        if (req.body.location.address) rec.logoutAddress = req.body.location.address;
-      }
-      if (req.body?.address) {
+        rec.logoutAddress = req.body.location.address || req.body.address || '';
+      } else if (req.body?.address) {
         rec.logoutAddress = req.body.address;
       }
       rec.logoutTime = now;
+      logLocation('logout');
 
       if (rec.workStartTime) {
         const diffMins = Math.max(0, Math.round((new Date(rec.workEndTime).getTime() - new Date(rec.workStartTime).getTime()) / 60000));
@@ -5697,23 +5714,16 @@ async function applySelfAttendance(req, action, source = '') {
         rec.hoursWorked = 0;
       }
     } else if (action === 'update_location') {
+      // Background fill-in only: sets a location that is still MISSING, never replaces one
       const loc = req.body?.location;
-      if (loc) {
-        const isClosed = rec.sessionStatus === 'Completed' || (rec.workEndTime && !rec.workStartTime);
-        if (isClosed) {
-          rec.logoutLocation = loc;
-          if (loc.address) rec.logoutAddress = loc.address;
-          if (!rec.logoutTime) rec.logoutTime = now;
-        } else {
-          rec.loginLocation = loc;
-          if (loc.address) rec.loginAddress = loc.address;
-          if (!rec.loginTime) rec.loginTime = now;
-        }
-      }
-      if (req.body?.address) {
-        const isClosed = rec.sessionStatus === 'Completed' || (rec.workEndTime && !rec.workStartTime);
-        if (isClosed) rec.logoutAddress = req.body.address;
-        else rec.loginAddress = req.body.address;
+      const isClosed = rec.sessionStatus === 'Completed' || (rec.workEndTime && !rec.workStartTime);
+      const has = (l) => Boolean(l && (l.latitude != null || l.address));
+      if (isClosed) {
+        if (loc && !has(rec.logoutLocation)) { rec.logoutLocation = loc; if (!rec.logoutAddress) rec.logoutAddress = loc.address || req.body?.address || ''; }
+        if (!rec.logoutTime) rec.logoutTime = now;
+      } else {
+        if (loc && !has(rec.loginLocation)) { rec.loginLocation = loc; if (!rec.loginAddress) rec.loginAddress = loc.address || req.body?.address || ''; }
+        if (!rec.loginTime) rec.loginTime = now;
       }
     } else if (action === 'in') {
       if (!rec.workStartTime) {
@@ -16748,6 +16758,47 @@ const withReadState = (n, key) => {
   return o;
 };
 
+// Corner popups — the signed-in user's own new notifications, for every dashboard
+// (HR, Training, Student Portal, CCCP, Marketing). Audience and identity come
+// from the login, never from the query string.
+const POPUP_AUDIENCE = { hr: 'hr', training: 'trainer', student: 'student', cccp: 'cccp', marketing: 'marketing' };
+router.get('/notifications/popups', async (req, res) => {
+  try {
+    const u = req.user || {};
+    const dept = String(u.department || '').toLowerCase();
+    const audience = POPUP_AUDIENCE[dept] || (u.trainerRole || u.trainerId ? 'trainer' : '');
+    if (!audience) return res.json([]);
+    const sinceMin = Math.min(24 * 60, Math.max(5, parseInt(req.query.sinceMin, 10) || 360));
+    const since = new Date(Date.now() - sinceMin * 60000);
+    let who = [];
+    if (audience === 'student') {
+      let sid = String(u.studentId || '');
+      if (!sid && u.email) {
+        const found = await Student.findOne(contactFilter(Student, { email: u.email })).select('studentId').lean();
+        sid = found?.studentId || '';
+      }
+      if (!sid) return res.json([]);
+      const st = await findStudentByAnyId(sid);
+      who = [{ recipientId: st?.studentId || sid }];
+      const batch = studentBatchOf(st);
+      if (batch) who.push({ recipientId: '', batch });
+    } else {
+      const DEMO_NOTIF_TYPES = ['demo', 'demo_assignment_pending', 'demo_no_trainer_available', 'demo_outside_timing', 'demo_missed', 'demo-assigned', 'demo-reassigned', 'demo_rescheduled'];
+      who = [{ recipientId: '', recipientName: '', type: { $nin: DEMO_NOTIF_TYPES } }];
+      const ids = [u.trainerId, u._id, u.id, u.sub].map((x) => String(x || '').trim()).filter(Boolean);
+      if (ids.length) who.push({ recipientId: { $in: [...new Set(ids)] } });
+      const name = String(u.name || u.userName || '').trim();
+      if (name) who.push({ recipientName: new RegExp(`^${escapeRegex(name)}$`, 'i') });
+    }
+    const key = readerKey(req);
+    const list = await Notification.find({ audience, createdAt: { $gte: since }, $or: who }).sort({ createdAt: -1 }).limit(15).lean();
+    res.json(list.map((n) => withReadState(n, key)).filter((n) => !n.read)
+      .map((n) => ({ id: String(n._id), type: n.type || 'info', title: n.title, message: n.message || '', from: n.createdBy || '', at: n.createdAt, audience })));
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 router.get('/notifications', async (req, res) => {
   try {
     const isStudent = req.user?.department === 'student';
@@ -21003,7 +21054,7 @@ router.get('/trainer/live-class', async (req, res) => {
     const trainerId = sessionTrainerId(req);
     const { batch } = req.query;
     if (!trainerId && !batch) return res.status(400).json({ error: 'trainerId or batch is required' });
-    const query = { isLive: true };
+    const query = { isLive: true, topicClassId: { $in: [null, ''] } };
     if (trainerId) query.trainerId = trainerId;
     if (batch) query.batch = batch;
     const list = await LiveClassSession.find(query).sort({ startedAt: -1 });
@@ -21113,8 +21164,8 @@ router.get('/trainer/class-recordings/:id/url', async (req, res) => {
       await refreshClassRecordings([s]);
       if (s.classRecording.status !== 'ready') return res.status(409).json({ error: 'The recording is still being saved — try again in a few minutes.' });
     }
-    const download = req.query.download === '1';
-    const url = signedUrlForStoredFile({ storageKey: s.classRecording.key, expiresIn: 3 * 3600, download, fileName: s.classRecording.key.split('/').pop() });
+    // Watch only — class recordings are never downloadable (no download link, inline playback)
+    const url = signedUrlForStoredFile({ storageKey: s.classRecording.key, expiresIn: 3 * 3600, download: false, fileName: s.classRecording.key.split('/').pop() });
     if (!url) return res.status(503).json({ error: 'Storage is not configured on the server.' });
     res.json({ url });
   } catch (e) {
@@ -21138,6 +21189,15 @@ router.post('/trainer/live-class/start', async (req, res) => {
     const owner = await Batch.findOne({ batchName: batch }).select('trainerId trainerName').lean();
     if (owner?.trainerId && owner.trainerId !== trainerId && !(await guestModulesFor(trainerId, batch)).length && !(await coversBatchToday(trainerId, batch))) {
       return res.status(403).json({ error: `${batch} belongs to ${owner.trainerName || 'another trainer'}. Only they can start it — you can join it as an observer from Today's Classes once it is live.` });
+    }
+
+    // Batch combined into a topic class today → its own trainer does not start it
+    {
+      const todayIst = new Date(Date.now() + IST_OFFSET_MIN * 60000).toISOString().slice(0, 10);
+      const plan = await topicPlanForBatch(batchMatchKey(batch), todayIst);
+      if (plan && plan.trainerId !== trainerId) {
+        return res.status(409).json({ code: 'TOPIC_CLASS', error: `${batch} is combined into a topic class today — "${plan.topic}" with ${plan.trainerName} at ${topicFmtClock(plan.startMin)}. Students join that class, so you don't need to start this batch.` });
+      }
     }
 
     // Already live for this batch → resume it (page reload / second device).
@@ -21216,9 +21276,8 @@ router.get('/trainer/live-class/:id/join', async (req, res) => {
       host: true,
       metadata: { sessionId: sess._id.toString(), batch: sess.batch }
     });
-    // Full-class recording starts in the background (never delays joining)
-    ensureClassRecording(sess._id).catch((e) => console.warn('[class-recording]', e.message));
-    res.json({ provider: 'livekit', serverUrl: livekitUrl(), token, roomName: sess.roomName, host: true, recording: classRecordingEnabled() && isS3Configured() });
+    // Recording is NOT automatic — the trainer clicks Record when the class must be recorded
+    res.json({ provider: 'livekit', serverUrl: livekitUrl(), token, roomName: sess.roomName, host: true, recordingAvailable: classRecordingEnabled() && isS3Configured(), recordingStatus: sess.classRecording?.status || '' });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message });
   }
@@ -21428,7 +21487,7 @@ router.post('/student-portal/live-class/join', async (req, res) => {
       if (!guestRequest) return res.status(403).json({ error: 'You need the trainer\'s approval to join this class. Send a request from Course Calendar.' });
     }
     const batch = guestRequest ? guestRequest.batch : ownBatch;
-    const sessions = batch ? await LiveClassSession.find({ batch, isLive: true }).sort({ startedAt: -1 }) : [];
+    const sessions = batch ? await LiveClassSession.find({ isLive: true, $or: [{ batch }, { combinedBatches: batch }] }).sort({ startedAt: -1 }) : [];
     const sess = guestRequest
       ? sessions.find(isSessionLive)
       : (sessions.find((s) => s.trainerId === st.trainerId && isSessionLive(s)) || sessions.find(isSessionLive));
@@ -21676,7 +21735,11 @@ async function coversBatchToday(trainerId, batch) {
   return Boolean(await ClassCover.exists({ coverTrainerId: trainerId, date: today, batchKey: String(batch).toLowerCase().replace(/[^a-z0-9]/g, '') }));
 }
 async function isGuestTrainerFor(req, batch, trainerId = myTrainerId(req)) {
-  return (await guestModulesFor(trainerId, batch)).length > 0 || coversBatchToday(trainerId, batch);
+  if ((await guestModulesFor(trainerId, batch)).length > 0 || await coversBatchToday(trainerId, batch)) return true;
+  // Trainer of a combined topic class (today / yesterday) for this batch
+  if (!trainerId || !batch) return false;
+  const since = new Date(Date.now() + IST_OFFSET_MIN * 60000 - 864e5).toISOString().slice(0, 10);
+  return Boolean(await TopicClassPlan.exists({ trainerId, 'batches.batchKey': batchMatchKey(batch), status: { $in: ['live', 'completed'] }, date: { $gte: since } }));
 }
 async function trainerBranchOf(trainerId) {
   if (!trainerId) return '';
@@ -23734,6 +23797,46 @@ router.put('/trainer/live-class/:id/remarks', async (req, res) => {
   }
 });
 
+// Manual class recording — Record / Stop button in the live classroom (trainer only)
+router.get('/trainer/live-class/:id/record', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid session' });
+    const sess = await LiveClassSession.findById(req.params.id).select('trainerId trainerName isLive classRecording').lean();
+    if (!sess) return res.status(404).json({ error: 'Session not found' });
+    if (!trainerOwnsRecord(req, sess)) return res.status(403).json(NOT_YOUR_RECORD);
+    res.json({ available: classRecordingEnabled() && isS3Configured(), status: sess.classRecording?.status || '', error: sess.classRecording?.error || '', startedAt: sess.classRecording?.startedAt || null });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+router.post('/trainer/live-class/:id/record', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid session' });
+    const sess = await LiveClassSession.findById(req.params.id);
+    if (!sess) return res.status(404).json({ error: 'Session not found' });
+    if (!trainerOwnsRecord(req, sess)) return res.status(403).json(NOT_YOUR_RECORD);
+    if (!isSessionLive(sess) || sess.meetingSource !== 'livekit') return res.status(409).json({ error: 'Recording works only while the class is live.' });
+    if (!classRecordingEnabled() || !isS3Configured()) return res.status(503).json({ error: 'Class recording is not set up on the server.' });
+    const action = String(req.body?.action || '').toLowerCase();
+    const st = sess.classRecording?.status || '';
+    if (action === 'start') {
+      if (['recording', 'starting'].includes(st)) return res.json({ status: st });
+      if (['processing', 'ready'].includes(st)) return res.status(409).json({ error: 'This class already has a recording. Only one recording per class session.' });
+      await ensureClassRecording(sess._id);
+    } else if (action === 'stop') {
+      if (['recording', 'starting'].includes(st)) await stopClassRecording(sess);
+    } else {
+      return res.status(400).json({ error: 'action must be start or stop' });
+    }
+    const fresh = await LiveClassSession.findById(sess._id).select('classRecording').lean();
+    const status = fresh?.classRecording?.status || '';
+    if (action === 'start' && status === 'failed') return res.status(502).json({ status, error: `Recording could not start: ${fresh.classRecording.error || 'recorder unavailable'}` });
+    res.json({ status });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 router.post('/trainer/live-class/:id/recording', async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid session' });
@@ -23836,6 +23939,28 @@ registerTrainer360Routes(router, {
 });
 // Trainer 360 part 2: requests desk, trainer team, incentive payouts, announcements,
 // question approval, subject pods, expert network, policy configuration, trainer documents
+// Operational Waste (Lean Six Sigma) — 7 wastes detected live for the trainer dashboards
+// Training Department — 12 essential modules (Trainer Master, Student Master, Attendance, Mastery Lab, Analytics, Demo regions)
+registerTrainingModuleRoutes(router, { trainerScope, batchMatchKey, isTrainerLeader });
+// National Academic Calendar — national visibility · regional allocation · offline / online / guided practice
+registerNationalCalendarRoutes(router, { trainerScope, batchMatchKey, isStrictTrainingHead, trainingLeaderRole, pushNotification });
+// Automatic alerts & decision rules (recommend only — never auto-cancel a class)
+registerTrainingAlertRoutes(router, {
+  trainerScope, batchMatchKey, notifyStudent, notifyTrainingLeaders,
+  loadHoursTarget: async () => (await loadTrainerHoursPolicy()).targetHours
+});
+// Topic-based allocation — one trainer per topic across batches / branches
+registerTopicAllocationRoutes(router, {
+  canPlanTopics: (req) => isStrictTrainingHead(req) || ['manager', 'tl'].includes(trainingLeaderRole(req)),
+  myTrainerId, isTrainerLeader, batchMatchKey, pushNotification, notifyBatch,
+  livekitConfigured, LIVEKIT_NOT_CONFIGURED, classRoomName, endLivekitRoom, stopClassRecording, endZoomMeeting,
+  isSessionLive, trainerSessionView
+});
+registerOperationalWasteRoutes(router, {
+  trainerScope, batchMatchKey,
+  canEditObjectives: (req) => isStrictTrainingHead(req) || trainingLeaderRole(req) === 'manager',
+  loadHoursTarget: async () => (await loadTrainerHoursPolicy()).targetHours
+});
 registerTrainer360bRoutes(router, {
   isTrainerLeader, pushNotification, notifyTrainingLeaders, canManageTrainerHours, isTrainerManagerUser,
   canManageTestSeries, cleanBankQuestion, bankChanged, studentBatchOf, batchMatchKey, perfIsCertified,
@@ -24030,6 +24155,7 @@ const meetingView = (m, req, base = '') => {
   const live = meetingIsLive(m);
   return {
     _id: m._id.toString(),
+    recordingStatus: m.recording?.status || '',
     title: m.title,
     kind: m.kind,
     agenda: m.agenda || '',
@@ -24149,6 +24275,25 @@ router.get('/meetings', async (req, res) => {
   }
 });
 
+// Meeting invites / "live now" for the signed-in staff member — shown as a popup (top-left)
+router.get('/meetings/alerts', async (req, res) => {
+  try {
+    const key = meetingKeyOf(req);
+    const name = meetingNameOf(req);
+    const who = [];
+    if (key) who.push({ recipientId: key });
+    if (req.user?.trainerId && req.user.trainerId !== key) who.push({ recipientId: String(req.user.trainerId) });
+    if (name && name !== 'Staff') who.push({ recipientName: new RegExp(`^${escapeRegex(name)}$`, 'i') });
+    if (!who.length) return res.json([]);
+    const since = new Date(Date.now() - 12 * 3600 * 1000);
+    const list = await Notification.find({ audience: 'trainer', type: 'meeting', createdAt: { $gte: since }, read: { $ne: true }, $or: who })
+      .sort({ createdAt: -1 }).limit(10).select('title message createdBy createdAt').lean();
+    res.json(list.map((n) => ({ id: String(n._id), title: n.title, message: n.message, from: n.createdBy || '', at: n.createdAt })));
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 router.post('/meetings', async (req, res) => {
   try {
     if (req.user?.department === 'student' || !meetingKeyOf(req)) return res.status(403).json({ error: 'Only staff can create meetings' });
@@ -24260,12 +24405,99 @@ router.get('/meetings/:id/join', async (req, res) => {
   }
 });
 
+// ---- Meeting recording (manual Record / Stop by the host) --------------------
+async function stopMeetingRecording(m) {
+  const st = m?.recording?.status;
+  if (!['recording', 'starting'].includes(st)) return;
+  await stopRoomRecording(m.recording.egressId);
+  await StaffMeeting.updateOne({ _id: m._id }, { $set: { 'recording.status': m.recording.key ? 'processing' : 'failed', 'recording.stoppedAt': new Date() } });
+  m.recording.status = m.recording.key ? 'processing' : 'failed';
+}
+async function refreshMeetingRecording(m) {
+  const r = m.recording || {};
+  if (!r.key || !(r.status === 'processing' || (r.status === 'recording' && !meetingIsLive(m)))) return;
+  const head = await headObject(r.key);
+  const set = {};
+  if (head && head.size > 0) Object.assign(set, { 'recording.status': 'ready', 'recording.readyAt': new Date(), 'recording.sizeBytes': head.size });
+  else if (Date.now() - new Date(r.stoppedAt || m.endedAt || r.startedAt).getTime() > 6 * 36e5) Object.assign(set, { 'recording.status': 'failed', 'recording.error': 'Recording file not found' });
+  if (Object.keys(set).length) {
+    await StaffMeeting.updateOne({ _id: m._id }, { $set: set });
+    m.recording = { ...r, status: set['recording.status'], sizeBytes: set['recording.sizeBytes'] || r.sizeBytes };
+  }
+}
+router.get('/meetings/:id/record', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid meeting' });
+    const m = await StaffMeeting.findById(req.params.id).lean();
+    if (!m) return res.status(404).json({ error: 'Meeting not found' });
+    if (!isMeetingHost(req, m) && !isMeetingInvitee(req, m)) return res.status(403).json({ error: 'Not your meeting' });
+    await refreshMeetingRecording(m);
+    res.json({ available: classRecordingEnabled() && isS3Configured(), canControl: isMeetingHost(req, m), status: m.recording?.status || '', startedAt: m.recording?.startedAt || null, error: m.recording?.error || '' });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+router.post('/meetings/:id/record', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid meeting' });
+    const m = await StaffMeeting.findById(req.params.id);
+    if (!m) return res.status(404).json({ error: 'Meeting not found' });
+    if (!isMeetingHost(req, m)) return res.status(403).json({ error: 'Only the host can record this meeting' });
+    if (!meetingIsLive(m) || !m.roomName) return res.status(409).json({ error: 'Recording works only while the meeting is live.' });
+    if (!classRecordingEnabled() || !isS3Configured()) return res.status(503).json({ error: 'Recording is not set up on the server.' });
+    const action = String(req.body?.action || '').toLowerCase();
+    const st = m.recording?.status || '';
+    if (action === 'start') {
+      if (['recording', 'starting'].includes(st)) return res.json({ status: st });
+      if (['processing', 'ready'].includes(st)) return res.status(409).json({ error: 'This meeting already has a recording. Only one recording per meeting.' });
+      const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(m.startedAt || new Date());
+      const safe = (v) => String(v || 'meeting').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 60);
+      const key = `meeting-recordings/${day}_${safe(m.title)}_${m._id}.mp4`;
+      m.recording = { status: 'starting', startedAt: new Date(), startedBy: meetingNameOf(req), key, error: '' };
+      await m.save();
+      try {
+        const { egressId } = await startRoomRecording(m.roomName, key);
+        await StaffMeeting.updateOne({ _id: m._id }, { $set: { 'recording.status': 'recording', 'recording.egressId': egressId } });
+        return res.json({ status: 'recording' });
+      } catch (err) {
+        await StaffMeeting.updateOne({ _id: m._id }, { $set: { 'recording.status': 'failed', 'recording.error': String(err.message).slice(0, 300) } });
+        return res.status(502).json({ status: 'failed', error: `Recording could not start: ${err.message}` });
+      }
+    }
+    if (action === 'stop') {
+      await stopMeetingRecording(m);
+      return res.json({ status: m.recording?.status || '' });
+    }
+    res.status(400).json({ error: 'action must be start or stop' });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+// Watch a meeting recording — host, co-hosts and invitees · watch only (no download link)
+router.get('/meetings/:id/recording-url', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid meeting' });
+    const m = await StaffMeeting.findById(req.params.id).lean();
+    if (!m) return res.status(404).json({ error: 'Meeting not found' });
+    if (!isMeetingHost(req, m) && !isMeetingInvitee(req, m)) return res.status(403).json({ error: 'Not your meeting' });
+    await refreshMeetingRecording(m);
+    if (!m.recording?.key) return res.status(404).json({ error: 'This meeting was not recorded.' });
+    if (m.recording.status !== 'ready') return res.status(409).json({ error: m.recording.status === 'failed' ? 'The recording failed.' : 'The recording is still being saved — try again in a few minutes.' });
+    const url = signedUrlForStoredFile({ storageKey: m.recording.key, expiresIn: 3 * 3600, download: false, fileName: m.recording.key.split('/').pop() });
+    if (!url) return res.status(503).json({ error: 'Storage is not configured on the server.' });
+    res.json({ url, title: m.title });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 router.post('/meetings/:id/end', async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid meeting' });
     const m = await StaffMeeting.findById(req.params.id);
     if (!m) return res.status(404).json({ error: 'Meeting not found' });
     if (!isMeetingHost(req, m)) return res.status(403).json({ error: 'Only the host can end this meeting' });
+    await stopMeetingRecording(m);
     if (m.roomName) await endLivekitRoom(m.roomName);
     m.status = 'ended';
     m.endedAt = new Date();

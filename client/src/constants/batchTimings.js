@@ -454,6 +454,18 @@ export const BATCH_SCHEDULE = [
   }
 ];
 
+// Batch timing dropdowns show only the timing (+ branch / course), never the
+// trainer's name: "9:00 AM – 11:00 AM · Trainer: Jennifer (Hopes · AMCT/CPC)"
+// → "9:00 AM – 11:00 AM (Hopes · AMCT/CPC)". Also used to display older saved
+// values that still contain a trainer name.
+export function batchTimingText(text = '') {
+  return String(text || '').replace(/\s*·\s*Trainer:\s*[^(]*?(?=\s*\(|$)/, '').trim();
+}
+BATCH_SCHEDULE.forEach((item) => {
+  item.value = batchTimingText(item.value);
+  item.label = batchTimingText(item.label);
+});
+
 // Helper to normalize branch names for matching
 export function normBranch(branchStr = '') {
   const b = String(branchStr).toLowerCase();

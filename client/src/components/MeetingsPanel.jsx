@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Video, Plus, Zap, Copy, Users, Clock, X, RefreshCw, Search, Link2, CalendarDays, StickyNote, Crown, LogOut, Minimize2, Maximize2 } from 'lucide-react';
 import LiveClassroom from './LiveClassroom';
+import ClassRecordButton from './ClassRecordButton';
+import { getMeetingRecordState, setMeetingRecording, getMeetingRecordingUrl } from '../services/api';
 import { getMyMeetings, getMeetingColleagues, createMeeting, updateMeeting, startMeeting, joinMeeting, endMeeting, onDataUpdate, getMeeting, getMeetingPeople, setMeetingHost } from '../services/api';
 
 // Meetings — a trainer's own meeting room in the ThoughtFlows Live Classroom:
@@ -38,6 +40,11 @@ export default function MeetingsPanel({ roster: trainerRoster = [], myKey = '' }
   const [meetings, setMeetings] = useState([]);
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState('');
+  const [watching, setWatching] = useState(null); // { title, url }
+  const watchRecording = async (m) => {
+    try { const r = await getMeetingRecordingUrl(m._id); setWatching({ title: m.title, url: r.url }); }
+    catch (e) { setToast(`⚠ ${e?.response?.data?.error || e.message}`); setTimeout(() => setToast(''), 6000); }
+  };
   const [formOpen, setFormOpen] = useState(false);
   const [inMeeting, setInMeeting] = useState(null); // meeting object while in the call
   const [minimized, setMinimized] = useState(false);
@@ -187,6 +194,10 @@ export default function MeetingsPanel({ roster: trainerRoster = [], myKey = '' }
               <Minimize2 className="w-3.5 h-3.5" /><span className="hidden sm:inline">Minimize</span>
             </button>
             {inMeeting.isHost && (
+              <ClassRecordButton kind="meeting" sessionId={inMeeting._id} getState={getMeetingRecordState} setRecording={setMeetingRecording}
+                onMessage={(m) => { setToast(m); setTimeout(() => setToast(''), 6000); }} />
+            )}
+            {inMeeting.isHost && (
               <button onClick={() => end(inMeeting)} className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer">End for all</button>
             )}
             <button onClick={() => { if (inMeeting.isHost) setHostPanel('leave'); else { setInMeeting(null); setMinimized(false); load(); } }} className="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"><X className="w-3.5 h-3.5" />Leave</button>
@@ -257,6 +268,9 @@ export default function MeetingsPanel({ roster: trainerRoster = [], myKey = '' }
               <button onClick={() => (m.isHost ? begin(m) : join(m))} className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold flex items-center gap-1"><Video className="w-3.5 h-3.5" />{m.isHost ? 'Rejoin' : 'Join'}</button>
             )}
             {!m.isHost && !m.isLive && m.status === 'scheduled' && <span className="text-[11px] font-semibold text-amber-700 flex items-center gap-1"><Clock className="w-3 h-3" />Waiting for host</span>}
+            {m.status === 'ended' && ['ready', 'processing', 'recording'].includes(m.recordingStatus) && (
+              <button onClick={() => watchRecording(m)} className="px-2.5 py-1.5 rounded-lg border border-rose-200 text-[11px] font-bold text-rose-700 hover:bg-rose-50 flex items-center gap-1"><Video className="w-3.5 h-3.5" />Watch recording</button>
+            )}
             {m.isHost && m.status === 'ended' && (
               <button onClick={() => setNotesFor(m)} className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-[11px] font-bold text-slate-600 hover:bg-slate-50 flex items-center gap-1"><StickyNote className="w-3.5 h-3.5" />{m.notes ? 'Edit notes' : 'Add notes'}</button>
             )}
@@ -268,6 +282,14 @@ export default function MeetingsPanel({ roster: trainerRoster = [], myKey = '' }
 
   return (
     <div className="space-y-5 max-w-[1100px]">
+      {watching && (
+        <div className="fixed inset-0 z-[140] bg-black/80 flex items-center justify-center p-4" onClick={() => setWatching(null)}>
+          <div className="w-full max-w-5xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between text-white mb-2"><span className="text-sm font-bold truncate">{watching.title} — recording</span><button onClick={() => setWatching(null)} className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"><X className="w-4 h-4" /></button></div>
+            <video src={watching.url} controls autoPlay controlsList="nodownload noremoteplayback" disablePictureInPicture onContextMenu={(e) => e.preventDefault()} className="w-full max-h-[80vh] rounded-xl bg-black" />
+          </div>
+        </div>
+      )}
       {toast && <div className="p-3 rounded-xl bg-slate-900 text-white text-xs font-semibold">{toast}</div>}
 
       <div className={`${card} flex flex-wrap items-center justify-between gap-3`}>

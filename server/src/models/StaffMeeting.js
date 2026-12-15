@@ -34,7 +34,19 @@ const staffMeetingSchema = new mongoose.Schema(
       type: [{ key: String, name: String, guest: { type: Boolean, default: false }, joinedAt: Date, lastJoinAt: Date, count: { type: Number, default: 1 } }],
       default: []
     },
-    notes: { type: String, default: '' } // host's minutes / notes after the meeting
+    notes: { type: String, default: '' }, // host's minutes / notes after the meeting
+    // Manual recording — host clicks Record (never automatic). Watch only, no download.
+    recording: {
+      status: { type: String, default: '' }, // '' | starting | recording | processing | ready | failed
+      egressId: { type: String, default: '' },
+      key: { type: String, default: '' },
+      startedAt: { type: Date, default: null },
+      stoppedAt: { type: Date, default: null },
+      readyAt: { type: Date, default: null },
+      sizeBytes: { type: Number, default: 0 },
+      startedBy: { type: String, default: '' },
+      error: { type: String, default: '' }
+    }
   },
   { timestamps: true }
 );

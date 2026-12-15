@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Video, Loader2, Download, X, RefreshCw, Search } from 'lucide-react';
+import { Video, Loader2, X, RefreshCw, Search } from 'lucide-react';
 import { getClassRecordings, getClassRecordingUrl } from '../services/api';
 
 // Full-class recordings made automatically when a trainer runs a live class.
@@ -47,12 +47,12 @@ export default function ClassRecordingsPanel({ leaderView = false }) {
     return (data?.recordings || []).filter((r) => !q || `${r.trainerName} ${r.batch} ${r.topic} ${r.course}`.toLowerCase().includes(q));
   }, [data, search]);
 
-  const open = async (rec, download = false) => {
+  // Watch only — class recordings cannot be downloaded
+  const open = async (rec) => {
     setBusyId(rec.sessionId);
     try {
-      const { url } = await getClassRecordingUrl(rec.sessionId, download);
-      if (download) window.open(url, '_blank', 'noopener');
-      else setPlaying({ rec, url });
+      const { url } = await getClassRecordingUrl(rec.sessionId);
+      setPlaying({ rec, url });
     } catch (e) {
       setError(e?.response?.data?.error || e.message);
     } finally { setBusyId(''); }
@@ -67,7 +67,7 @@ export default function ClassRecordingsPanel({ leaderView = false }) {
           <div className="w-10 h-10 rounded-xl bg-rose-600 text-white grid place-items-center"><Video className="w-5 h-5" /></div>
           <div>
             <h2 className="text-base font-extrabold text-slate-900">Class Recordings</h2>
-            <p className="text-slate-500">Every live class is recorded automatically from start to End Class{leaderView ? ' · all trainers' : ' · your classes'}</p>
+            <p className="text-slate-500">Classes the trainer chose to record (Record button in the live classroom) · watch only, no download{leaderView ? ' · all trainers' : ' · your classes'}</p>
           </div>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -106,14 +106,13 @@ export default function ClassRecordingsPanel({ leaderView = false }) {
                         <button type="button" onClick={() => open(r)} disabled={busyId === r.sessionId} className="px-2.5 py-1 rounded-lg bg-[#0e6977] hover:bg-[#0a4f5a] text-white font-bold cursor-pointer disabled:opacity-60 inline-flex items-center gap-1">
                           {busyId === r.sessionId ? <Loader2 className="w-3 h-3 animate-spin" /> : <Video className="w-3 h-3" />}Watch
                         </button>
-                        <button type="button" onClick={() => open(r, true)} className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 cursor-pointer" title="Download"><Download className="w-3.5 h-3.5" /></button>
                       </div>
                     )}
                   </td>
                 </tr>
               );
             })}
-            {!rows.length && <tr><td colSpan={leaderView ? 8 : 7} className="px-4 py-10 text-center text-slate-400">{loading ? 'Loading…' : 'No class recordings yet. Classes started from Class Session Room are recorded automatically.'}</td></tr>}
+            {!rows.length && <tr><td colSpan={leaderView ? 8 : 7} className="px-4 py-10 text-center text-slate-400">{loading ? 'Loading…' : 'No class recordings yet. Trainers click Record in the live classroom when a class must be recorded.'}</td></tr>}
           </tbody>
         </table>
       </div>
@@ -132,7 +131,7 @@ export default function ClassRecordingsPanel({ leaderView = false }) {
               <div className="font-bold text-sm">{playing.rec.batch} · {playing.rec.topic || 'Class'} · {playing.rec.trainerName} · {fmt(playing.rec.startedAt)}</div>
               <button type="button" onClick={() => setPlaying(null)} className="p-2 rounded-lg bg-white/15 hover:bg-white/25 cursor-pointer"><X className="w-5 h-5" /></button>
             </div>
-            <video src={playing.url} controls autoPlay controlsList="nodownload" className="w-full max-h-[80vh] rounded-xl bg-black" />
+            <video src={playing.url} controls autoPlay controlsList="nodownload noremoteplayback" disablePictureInPicture onContextMenu={(e) => e.preventDefault()} className="w-full max-h-[80vh] rounded-xl bg-black" />
           </div>
         </div>
       )}

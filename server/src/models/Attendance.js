@@ -55,7 +55,13 @@ const attendanceSchema = new mongoose.Schema(
       mapsUrl: String
     },
     logoutAddress: { type: String, default: '' },
-    logoutTime: { type: Date, default: null }
+    logoutTime: { type: Date, default: null },
+    // Every login / logout location of the day (re-logins after lunch etc.) — the
+    // first login location above is never overwritten
+    locationLog: {
+      type: [{ kind: String, at: Date, address: String, mapsUrl: String, latitude: Number, longitude: Number }],
+      default: []
+    }
   },
   { timestamps: true }
 );

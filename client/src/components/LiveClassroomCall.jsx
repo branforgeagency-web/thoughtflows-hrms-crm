@@ -30,6 +30,7 @@ export default function LiveClassroomCall({ serverUrl, token, isHost, startCamer
       onError={onError}
     >
       <VideoConference />
+      <RecordingBadge />
       {(isHost || studentHand) && <HandRaise isHost={Boolean(isHost)} canRaise={studentHand} />}
     </LiveKitRoom>
   );
@@ -134,6 +135,25 @@ function HandRaise({ isHost, canRaise }) {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+// Red REC sign for everyone while the trainer is recording this class
+function RecordingBadge() {
+  const room = useRoomContext();
+  const [rec, setRec] = useState(Boolean(room?.isRecording));
+  useEffect(() => {
+    if (!room) return undefined;
+    const on = (v) => setRec(Boolean(v));
+    setRec(Boolean(room.isRecording));
+    room.on(RoomEvent.RecordingStatusChanged, on);
+    return () => { room.off(RoomEvent.RecordingStatusChanged, on); };
+  }, [room]);
+  if (!rec) return null;
+  return (
+    <div style={{ position: 'absolute', top: 10, right: 10, zIndex: 30 }} className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-600/90 text-white text-[11px] font-bold shadow-lg pointer-events-none">
+      <span className="w-2 h-2 rounded-full bg-white animate-pulse" />REC
     </div>
   );
 }

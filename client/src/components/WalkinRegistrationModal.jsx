@@ -3,7 +3,7 @@ import { X, Sparkles, Check, ArrowRight, AlertTriangle } from 'lucide-react';
 import logoImg from '../assets/thoughtflows-logo.png';
 import { COURSE_CATEGORIES } from '../constants/courses';
 import { LEAD_SOURCE_GROUPS } from '../constants/leadSources';
-import { getAvailableTimingSlots, BATCH_SCHEDULE } from '../constants/batchTimings';
+import { batchTimingText, getAvailableTimingSlots, BATCH_SCHEDULE } from '../constants/batchTimings';
 
 import { getCurrentMonthYear, getCurrentMonthName } from '../utils/dateUtils';
 import { generateStudentIdDetails } from '../utils/studentIdGenerator';
@@ -551,7 +551,7 @@ function WalkinRegistrationModalContent({ isOpen, onClose, onRegister, currentUs
               >
                 <option value="">— Select timing slot —</option>
                 {preferredTimings && !availableSlots.some(s => s.label === preferredTimings || s.value === preferredTimings || s.timing === preferredTimings) && (
-                  <option value={preferredTimings}>Current: {preferredTimings}</option>
+                  <option value={preferredTimings}>Current: {batchTimingText(preferredTimings)}</option>
                 )}
                 <optgroup label={`🎯 Available for Selected Course & Branch (${availableSlots.length} Slots)`}>
                   {availableSlots.map((s, idx) => (

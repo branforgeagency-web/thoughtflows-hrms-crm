@@ -123,6 +123,12 @@ import StudentSyllabusMap from './trainer360/StudentSyllabusMap';
 import TfConnect from './trainer360/TfConnect';
 import RevisionRecoveryDesk from './trainer360/RevisionRecoveryDesk';
 import TrainerEodPanel from './trainer360/TrainerEodPanel';
+import SixSigmaDmaicPanel from './trainer360/SixSigmaDmaicPanel';
+import TopicAllocationPanel from './trainer360/TopicAllocationPanel';
+import TopicClassesPanel from './trainer360/TopicClassesPanel';
+import NationalCalendarPanel from './trainer360/NationalCalendarPanel';
+import TrainingAlertsPanel from './trainer360/TrainingAlertsPanel';
+import { TrainingModulesHome, TrainerMasterPanel, StudentMasterPanel, StudentAttendancePanel, MasteryLabPanel, AcademicAnalyticsPanel, DemoRegionsCard } from './trainer360/TrainingModules';
 import TrainerCodiviaPanel from './trainer360/TrainerCodiviaPanel';
 import MyLearning from './trainer360/MyLearning';
 import MaterialApprovalQueue from './trainer360/MaterialApprovalQueue';
@@ -158,6 +164,13 @@ export default function TrainerHeadDashboard({
       return 'overview';
     }
   });
+
+  // Corner popups (meeting invites) ask to open Meetings
+  useEffect(() => {
+    const open = (e) => { if (e?.detail === 'meetings') setActiveTab('meetings'); };
+    window.addEventListener('tf-open-section', open);
+    return () => window.removeEventListener('tf-open-section', open);
+  }, []);
 
   useEffect(() => {
     try {
@@ -1335,7 +1348,7 @@ export default function TrainerHeadDashboard({
       unassigned,
       completed,
       missed,
-      conversionRate: completed.length > 0 ? Math.round((completed.length / scopedDemos.length) * 100) : 74
+      conversionRate: scopedDemos.length > 0 ? Math.round((completed.length / scopedDemos.length) * 100) : 0
     };
   }, [scopedDemos]);
 
@@ -1921,6 +1934,16 @@ export default function TrainerHeadDashboard({
       case 'revision': return 'Revision, Recovery & Interview Excellence';
       case 'codivia': return 'Codivia · Live Chart Coding';
       case 'trainer_eod': return 'Trainer Daily EOD';
+      case 'operational_waste': return 'Six Sigma · DMAIC';
+      case 'topic_allocation': return 'Topic-based Allocation';
+      case 'training_modules': return 'Training Department — Essential Modules';
+      case 'national_calendar': return 'National Academic Calendar';
+      case 'training_alerts': return 'Automatic Alerts & Decision Rules';
+      case 'trainer_master': return 'Trainer Master';
+      case 'student_master': return 'Student Master';
+      case 'student_attendance': return 'Attendance — Student Participation';
+      case 'mastery_lab': return 'TF Mastery Lab';
+      case 'academic_analytics': return 'Academic Analytics';
       case 'my_learning': return 'Learning & Development';
       case 'ppt_approval': return 'PPT & Material Approval Queue';
       case 'question_approval': return 'Question Approval Queue';
@@ -2066,6 +2089,9 @@ export default function TrainerHeadDashboard({
           sections={[
             { id: 'home', title: 'Home', items: [
               { id: 'overview', label: 'Overview', icon: MenuOverviewIcon, hint: 'Executive overview' },
+              { id: 'training_modules', label: 'Training Modules', icon: MenuOverviewIcon, hint: 'The 12 essential modules · live figures' },
+              { id: 'training_alerts', label: 'Alerts & Decisions', icon: MenuWeakIcon, hint: 'Automatic alerts · decision rules · recommendations' },
+              { id: 'national_calendar', label: 'National Calendar', icon: MenuCalendarIcon, hint: 'Every class across India · regional allocation' },
               { id: 'session_room', label: 'Live Classes', icon: MenuLiveIcon, hint: "Today's classes · observe live · your own classes" },
               { id: 'sched_calendar', label: 'Calendar', icon: MenuCalendarIcon, hidden: !isHeadRole },
               { id: 'meetings', label: 'Meetings', icon: Users, hint: 'Team, personal & 1:1 meetings · share a link' },
@@ -2095,16 +2121,23 @@ export default function TrainerHeadDashboard({
               { id: 'weak_students', label: 'Weak Students', icon: MenuWeakIcon, alert: allWeakStudents.length, alertTone: 'rose' },
               { id: 'syllabus', label: 'Syllabus Progress', icon: MenuSyllabusIcon, count: `${syllabusReport.completionRate}%` },
               { id: 'lms_library', label: 'LMS Library', icon: MenuLmsIcon, count: materials.length, hint: 'PPTs & materials' },
-              { id: 'class_recordings', label: 'Class Recordings', icon: MenuBatchIcon, hint: 'Full recording of every live class' },
+              { id: 'class_recordings', label: 'Class Recordings', icon: MenuBatchIcon, hint: 'Classes recorded with the Record button · watch only' },
               { id: 'test_series', label: 'Test Series', icon: MenuSeriesIcon, hidden: roleType === 'tl', hint: 'Course-wide mock & practice tests' },
               { id: 'question_bank', label: 'Question Bank', icon: MenuSeriesIcon, hint: 'All test-series questions · upload & edit' }
             ] },
             { id: 'trainer360', title: 'Trainer 360', items: [
+              { id: 'trainer_master', label: 'Trainer Master', icon: MenuManagersIcon, hint: 'Expertise, languages and availability' },
+              { id: 'student_master', label: 'Student Master', icon: MenuSyllabusIcon, hint: 'Joining date and learning status' },
+              { id: 'student_attendance', label: 'Student Participation', icon: MenuAttendanceIcon, hint: 'Actual student attendance' },
+              { id: 'mastery_lab', label: 'TF Mastery Lab', icon: MenuSeriesIcon, hint: 'Practice and assessment progress' },
+              { id: 'academic_analytics', label: 'Academic Analytics', icon: MenuUtilIcon, hint: 'Quality and learning outcomes' },
               { id: 'syllabus_map', label: 'Student Syllabus Map', icon: MenuSyllabusIcon, hint: 'Each student × each module · missed / other trainer / revision' },
               { id: 'tf_connect', label: 'TF Connect', icon: MenuDoubtIcon, hint: 'Batch & study groups · verified answers · escalations' },
               { id: 'revision', label: 'Revision & Recovery', icon: MenuWeakIcon, hint: 'Recovery plans · missed-topic classes · Interview Excellence' },
               { id: 'codivia', label: 'Codivia', icon: MenuSyllabusIcon, hint: 'Assigned charts · accuracy · audit feedback · bonus charts' },
               { id: 'trainer_eod', label: 'Trainer EOD', icon: MenuUtilIcon, hint: 'Auto EOD of every trainer' },
+              { id: 'topic_allocation', label: 'Topic Allocation', icon: MenuMappingIcon, hint: 'Combine batches on the same topic under one trainer' },
+              { id: 'operational_waste', label: 'Six Sigma · DMAIC', icon: MenuUtilIcon, hint: 'Define · Measure · Analyse (7 wastes) · Improve · Control' },
               { id: 'my_learning', label: 'Learning & Development', icon: MenuHoursIcon, hint: 'Induction · internal assessments · certifications' },
               { id: 'ppt_approval', label: 'PPT Approvals', icon: MenuLmsIcon, alert: pendingPptCount, hint: canManageSyllabus ? 'Trainer PPTs waiting for approval' : 'Submit PPTs for approval' },
               { id: 'question_approval', label: 'Question Approvals', icon: MenuSeriesIcon, hint: 'Questions trainers proposed for the Question Bank' },
@@ -5094,6 +5127,7 @@ export default function TrainerHeadDashboard({
           {/* ================= SECTION 7: DEMO DETAILS & TAKE DEMOS ================= */}
           {activeTab === 'demos' && (
             <div className="space-y-6">
+              <DemoRegionsCard />
               {/* Demo KPI Summary Cards */}
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
                 <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs">
@@ -5716,6 +5750,22 @@ export default function TrainerHeadDashboard({
           {activeTab === 'revision' && <RevisionRecoveryDesk isLeader myStudents={scopedStudents} />}
           {activeTab === 'codivia' && <TrainerCodiviaPanel isLeader myStudents={scopedStudents} />}
           {activeTab === 'trainer_eod' && <TrainerEodPanel isLeader />}
+          {activeTab === 'operational_waste' && <SixSigmaDmaicPanel isLeader />}
+          {activeTab === 'training_modules' && (
+            <TrainingModulesHome isLeader onOpen={setActiveTab} routes={{
+              trainer_master: 'trainer_master', academic_calendar: 'national_calendar', syllabus_tracker: 'syllabus_map',
+              student_master: 'student_master', batch_management: 'batches', smart_allocation: 'topic_allocation', trainer_utilisation: 'utilization',
+              attendance: 'student_attendance', mastery_lab: 'mastery_lab', pending_syllabus: 'revision', demo_management: 'demos', academic_analytics: 'academic_analytics'
+            }} />
+          )}
+          {activeTab === 'national_calendar' && <NationalCalendarPanel />}
+          {activeTab === 'training_alerts' && <TrainingAlertsPanel onOpen={setActiveTab} />}
+          {activeTab === 'trainer_master' && <TrainerMasterPanel />}
+          {activeTab === 'student_master' && <StudentMasterPanel />}
+          {activeTab === 'student_attendance' && <StudentAttendancePanel />}
+          {activeTab === 'mastery_lab' && <MasteryLabPanel />}
+          {activeTab === 'academic_analytics' && <AcademicAnalyticsPanel isLeader />}
+          {activeTab === 'topic_allocation' && <div className="space-y-6"><TopicAllocationPanel /><TopicClassesPanel /></div>}
           {activeTab === 'my_learning' && <MyLearning isLeader />}
           {activeTab === 'question_approval' && <QuestionSubmissions />}
           {activeTab === 'trainer_requests' && <TrainerRequestsDesk isLeader />}

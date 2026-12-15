@@ -3,7 +3,7 @@ import { X, Sparkles, ArrowRight, Check, ShieldCheck, Copy, RotateCcw, AlertTria
 import { COURSE_CATEGORIES } from '../constants/courses';
 import { QUALIFICATION_GROUPS } from '../constants/qualifications';
 import { LEAD_SOURCE_GROUPS } from '../constants/leadSources';
-import { getAvailableTimingSlots, BATCH_SCHEDULE, CANONICAL_TIMING_OPTIONS } from '../constants/batchTimings';
+import { batchTimingText, getAvailableTimingSlots, BATCH_SCHEDULE, CANONICAL_TIMING_OPTIONS } from '../constants/batchTimings';
 import { ALL_BRANCH_OPTIONS } from '../constants/branches';
 import SearchableSelect from './SearchableSelect';
 import logoImg from '../assets/thoughtflows-logo.png';
@@ -834,7 +834,7 @@ function CompleteRegistrationModalContent({
                   <option value="">— Select timing slot —</option>
                   <option value="Not Mentioned">Not Mentioned</option>
                   {batchTiming && !hasExactBatchTimingOption && (
-                    <option value={batchTiming}>Current: {batchTiming}</option>
+                    <option value={batchTiming}>Current: {batchTimingText(batchTiming)}</option>
                   )}
                   <optgroup label={`🎯 Available for Selected Course & Branch (${availableSlots.filter((s) => s.label !== 'Not Mentioned').length} Slots)`}>
                     {availableSlots.filter((s) => s.label !== 'Not Mentioned').map((s, idx) => (

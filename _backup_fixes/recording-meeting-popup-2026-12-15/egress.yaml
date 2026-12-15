@@ -1,0 +1,7 @@
+# Class recordings. The app sends the S3 bucket + keys with each recording request.
+api_key: API2oLoctE2lL0n
+api_secret: gJmL4dY8hHzETdecK0kWZCv3Q3Yu7PqterSQ6HinTosKN8vQ
+ws_url: ws://localhost:7880
+redis:
+  address: localhost:6379
+health_port: 8080

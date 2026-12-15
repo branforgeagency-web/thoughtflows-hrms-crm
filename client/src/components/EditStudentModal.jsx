@@ -6,7 +6,7 @@ import { NEW_YEAR_2027_OFFER, isOfferActive } from '../constants/feeOffers';
 import { COURSE_CATEGORIES } from '../constants/courses';
 import { QUALIFICATION_GROUPS } from '../constants/qualifications';
 import { LEAD_SOURCE_GROUPS } from '../constants/leadSources';
-import { getAvailableTimingSlots, BATCH_SCHEDULE, CANONICAL_TIMING_OPTIONS } from '../constants/batchTimings';
+import { batchTimingText, getAvailableTimingSlots, BATCH_SCHEDULE, CANONICAL_TIMING_OPTIONS } from '../constants/batchTimings';
 import SearchableSelect from './SearchableSelect';
 
 export const BRANCH_OPTIONS = [
@@ -527,7 +527,7 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
                   <option value="Not Mentioned">Not Mentioned</option>
                   {/* Preserve existing custom/legacy value if not matched */}
                   {batchTiming && batchTiming !== 'Not Mentioned' && !availableSlots.some(s => s.label === batchTiming || s.value === batchTiming || s.timing === batchTiming) && (
-                    <option value={batchTiming}>Current: {batchTiming}</option>
+                    <option value={batchTiming}>Current: {batchTimingText(batchTiming)}</option>
                   )}
                   <optgroup label={`🎯 Available for Selected Course & Branch (${availableSlots.filter(s => s.label !== 'Not Mentioned').length} Slots)`}>
                     {availableSlots.filter(s => s.label !== 'Not Mentioned').map((s, idx) => (

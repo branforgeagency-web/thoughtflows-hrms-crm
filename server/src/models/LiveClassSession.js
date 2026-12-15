@@ -11,6 +11,9 @@ const liveClassSessionSchema = new mongoose.Schema(
     batch: { type: String, required: true },
     course: { type: String, default: '' },
     topic: { type: String, default: '' },
+    // Topic-based allocation: one combined class for several batches
+    combinedBatches: { type: [String], default: [] },
+    topicClassId: { type: String, default: '' },
     // Zoom meeting created for this session (or the trainer's fixed class link)
     zoomMeetingId: { type: String, default: '' },
     zoomHostEmail: { type: String, default: '' },

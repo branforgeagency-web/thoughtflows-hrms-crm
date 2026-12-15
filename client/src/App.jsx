@@ -15,6 +15,7 @@ import GlobalApiLoader from './components/GlobalApiLoader';
 import { Eye, ArrowLeft } from 'lucide-react';
 import axios from 'axios';
 import { recordTrainingLogout, prewarmCommonData } from './services/api';
+import NotificationPopups from './components/NotificationPopups';
 
 export default function App() {
   const [isRegistrationRoute, setIsRegistrationRoute] = useState(() => {
@@ -503,6 +504,11 @@ export default function App() {
             <ArrowLeft className="w-3.5 h-3.5" /> Back to Admin
           </button>
         </div>
+      )}
+
+      {/* 🔔 Corner popups for every new notification — HR, Training, Student Portal, CCCP, Marketing */}
+      {currentUser && isDashboardOpen && !adminView && (
+        <NotificationPopups key={currentUser.email || currentUser.name || 'me'} userKey={String(currentUser.email || currentUser.name || '').toLowerCase()} />
       )}
 
       {/* 🏆 Topper of the Day popup — every HR dashboard (HR, TL, Branch Head, Business Lead, HR Head), once per topper per day */}

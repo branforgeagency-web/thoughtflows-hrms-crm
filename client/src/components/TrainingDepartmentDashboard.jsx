@@ -130,6 +130,16 @@ import StudentSyllabusMap from './trainer360/StudentSyllabusMap';
 import TfConnect from './trainer360/TfConnect';
 import RevisionRecoveryDesk from './trainer360/RevisionRecoveryDesk';
 import TrainerEodPanel from './trainer360/TrainerEodPanel';
+import SixSigmaDmaicPanel from './trainer360/SixSigmaDmaicPanel';
+import TopicClassesPanel from './trainer360/TopicClassesPanel';
+import NationalCalendarPanel from './trainer360/NationalCalendarPanel';
+import TrainingAlertsPanel from './trainer360/TrainingAlertsPanel';
+import { TrainingModulesHome, TrainerMasterPanel, StudentMasterPanel, StudentAttendancePanel, MasteryLabPanel, AcademicAnalyticsPanel, DemoRegionsCard } from './trainer360/TrainingModules';
+const TRAINER_MODULE_ROUTES = {
+  trainer_master: 'trainer_master', academic_calendar: 'national_calendar', syllabus_tracker: 'syllabus_map', student_master: 'student_master',
+  batch_management: 'batches', smart_allocation: 'topic_classes', trainer_utilisation: 'utilization', attendance: 'student_attendance',
+  mastery_lab: 'mastery_lab', pending_syllabus: 'revision', demo_management: 'demos', academic_analytics: 'academic_analytics'
+};
 import TrainerCodiviaPanel from './trainer360/TrainerCodiviaPanel';
 import MyLearning from './trainer360/MyLearning';
 import MaterialApprovalQueue from './trainer360/MaterialApprovalQueue';
@@ -147,11 +157,21 @@ import { setWeakPass } from '../utils/weakStudents';
 
 // Trainer 360 sections (see components/trainer360)
 const T360_NAV = [
+  { id: 'training_modules', label: 'Training Modules', title: 'Training Modules', sub: 'The 12 essential modules of the Training Department · your own figures' },
+  { id: 'training_alerts', label: 'Alerts & Decisions', title: 'Automatic Alerts & Decision Rules', sub: 'What needs attention in your classes · recommendations only' },
+  { id: 'national_calendar', label: 'National Academic Calendar', title: 'National Academic Calendar', sub: 'Every class across India · by region · offline, online and guided practice' },
+  { id: 'trainer_master', label: 'Trainer Master', title: 'Trainer Master', sub: 'Expertise, languages and availability' },
+  { id: 'student_master', label: 'Student Master', title: 'Student Master', sub: 'Joining date and learning status of your students' },
+  { id: 'student_attendance', label: 'Student Participation', title: 'Attendance — Student Participation', sub: 'Actual participation in your classes' },
+  { id: 'mastery_lab', label: 'TF Mastery Lab', title: 'TF Mastery Lab', sub: 'Practice and assessment progress' },
+  { id: 'academic_analytics', label: 'Academic Analytics', title: 'Academic Analytics', sub: 'Quality and learning outcomes' },
   { id: 'syllabus_map', label: 'Student Syllabus Map', title: 'Student Syllabus Map', sub: 'Each student × each module · covered, missed, other trainer, revision' },
   { id: 'tf_connect', label: 'TF Connect', title: 'TF Connect · Batch & Study Groups', sub: 'Group chat · questions · verified answers · escalation' },
   { id: 'revision', label: 'Revision & Recovery', title: 'Revision, Recovery & Interview Excellence', sub: 'Weak students · missed-topic classes · recovery plans' },
   { id: 'codivia', label: 'Codivia', title: 'Codivia · Live Chart Coding', sub: 'Assigned charts · accuracy · audit feedback · bonus charts · practical assignments' },
   { id: 'trainer_eod', label: 'Daily EOD', title: 'Daily EOD', sub: 'Counted automatically from your work today · you write only Other work' },
+  { id: 'topic_classes', label: 'Topic Classes', title: 'Topic Classes', sub: 'Combined classes you teach for several batches at once' },
+  { id: 'operational_waste', label: 'Six Sigma · DMAIC', title: 'Six Sigma · DMAIC', sub: 'Define · Measure · Analyse (operational waste) · Improve · Control' },
   { id: 'my_learning', label: 'My Learning', title: 'My Learning', sub: 'Induction · internal assessments · certifications · development plan' },
   { id: 'ppt_approval', label: 'Submit PPT for Approval', title: 'PPT & Material Approval', sub: 'Submit your PPTs · Head / Manager approve before students see them' },
   { id: 'question_submit', label: 'Propose Questions', title: 'Propose Questions for the Question Bank', sub: 'Head / Manager approve them into the Question Bank' },
@@ -281,6 +301,13 @@ export default function TrainingDepartmentDashboard({
       return 'home';
     }
   });
+
+  // Corner popups (meeting invites) ask to open Meetings
+  useEffect(() => {
+    const open = (e) => { if (e?.detail === 'meetings') setActiveNav('meetings'); };
+    window.addEventListener('tf-open-section', open);
+    return () => window.removeEventListener('tf-open-section', open);
+  }, []);
 
   useEffect(() => {
     try {
@@ -2192,7 +2219,7 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'my_calendar' && 'Your classes, demos and 1:1 sessions'}
               {activeNav === 'meetings' && 'Personal, team and 1:1 meetings · share a link with anyone'}
               {activeNav === 'mock_interviews' && 'Send your students to another trainer for a mock interview · interview students other trainers send you'}
-              {activeNav === 'class_recordings' && 'Full recordings of your live classes'}
+              {activeNav === 'class_recordings' && 'Classes you recorded with the Record button · watch only'}
               {activeNav === 'batch_desk' && 'Syllabus tracker · batch announcements · class recordings'}
               {activeNav === 'attendance' && `My login attendance & my students' daily attendance · ${trainerBranch}`}
               {activeNav === 'demos' && 'HR–allocated demos'}
@@ -2534,6 +2561,16 @@ export default function TrainingDepartmentDashboard({
           {activeNav === 'revision' && <RevisionRecoveryDesk myStudents={myStudents} />}
           {activeNav === 'codivia' && <TrainerCodiviaPanel myStudents={myStudents} />}
           {activeNav === 'trainer_eod' && <TrainerEodPanel />}
+          {activeNav === 'operational_waste' && <SixSigmaDmaicPanel />}
+          {activeNav === 'topic_classes' && <TopicClassesPanel />}
+          {activeNav === 'training_modules' && <TrainingModulesHome onOpen={setActiveNav} routes={TRAINER_MODULE_ROUTES} />}
+          {activeNav === 'national_calendar' && <NationalCalendarPanel />}
+          {activeNav === 'training_alerts' && <TrainingAlertsPanel onOpen={setActiveNav} routeMap={{ topic_allocation: 'topic_classes', trainer_master: 'trainer_master' }} />}
+          {activeNav === 'trainer_master' && <TrainerMasterPanel />}
+          {activeNav === 'student_master' && <StudentMasterPanel />}
+          {activeNav === 'student_attendance' && <StudentAttendancePanel />}
+          {activeNav === 'mastery_lab' && <MasteryLabPanel />}
+          {activeNav === 'academic_analytics' && <AcademicAnalyticsPanel />}
           {activeNav === 'my_learning' && <MyLearning />}
           {activeNav === 'ppt_approval' && <MaterialApprovalQueue currentUser={{ name: trainerName, branch: trainerBranch }} />}
           {activeNav === 'question_submit' && <QuestionSubmissions />}
@@ -3593,6 +3630,7 @@ export default function TrainingDepartmentDashboard({
           {/* ================= TAB 4: DEMOS (SUBJECT MATTER EXPERT AUTO-ROUTING) ================= */}
           {activeNav === 'demos' && (
             <div className="space-y-6 max-w-[1280px]">
+              <DemoRegionsCard />
               
               {/* Top Banner: Demo Sessions & Expert Routing Policy */}
               <div className="bg-[#0f212d] rounded-2xl p-6 sm:p-7 text-white border border-[#1b3446] shadow-sm flex flex-col md:flex-row md:items-start justify-between gap-4">

@@ -3,6 +3,7 @@ import useFileToken from '../hooks/useFileToken';
 import { localDateKey } from '../utils/dateUtils';
 import { Play, Clock, CheckSquare, Users, MessageSquare, Send, Copy, X, RefreshCw, ExternalLink, Maximize2, Minimize2, BookOpen } from 'lucide-react';
 import LiveClassroom from './LiveClassroom';
+import ClassRecordButton from './ClassRecordButton';
 import LmsMaterialViewer from './LmsMaterialViewer';
 import ClassroomProjectorMode, { isClassroomBatch } from './ClassroomProjectorMode';
 import SessionRemarksForm, { emptyRemarks, hasRemarks } from './SessionRemarksForm';
@@ -433,6 +434,8 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
                     <span>Exit Full View</span>
                   </button>
 
+                  <ClassRecordButton sessionId={live.sessionId} onMessage={(m) => flash(m, 5000)} />
+
                   <button
                     onClick={handleEnd}
                     className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer transition-all shadow-md"
@@ -554,6 +557,7 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
                 className="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold flex items-center gap-1.5"><Copy className="w-4 h-4" />Copy invite</button>
               <button onClick={() => window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(inviteText())}`, '_blank')}
                 className="px-3 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-xs font-bold flex items-center gap-1.5"><Send className="w-4 h-4" />WhatsApp batch</button>
+              <ClassRecordButton sessionId={live.sessionId} onMessage={(m) => flash(m, 5000)} />
               <button onClick={handleEnd} className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-xs font-bold">End Class</button>
             </div>
           </div>
