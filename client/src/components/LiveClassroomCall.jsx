@@ -7,15 +7,22 @@ import '@livekit/components-styles';
 // chat, mic/camera/leave controls) plus Wise-style "raise hand". Loaded lazily
 // by LiveClassroom.jsx so the video libraries are only downloaded when someone
 // opens a class.
-export default function LiveClassroomCall({ serverUrl, token, isHost, canRaiseHand, onDisconnected, onError }) {
+// Many classes run at the same time on one LiveKit server, so every room
+// only sends each viewer the video size they actually display (adaptiveStream)
+// and stops sending video layers nobody is watching (dynacast).
+const ROOM_OPTIONS = { adaptiveStream: true, dynacast: true };
+
+export default function LiveClassroomCall({ serverUrl, token, isHost, startCamera, canRaiseHand, onDisconnected, onError }) {
   const studentHand = canRaiseHand ?? !isHost;
+  const cameraOn = Boolean(isHost) && startCamera !== false;
   return (
     <LiveKitRoom
       serverUrl={serverUrl}
       token={token}
       connect
-      // Trainer comes in with camera + mic on; students join muted and can turn them on
-      video={Boolean(isHost)}
+      options={ROOM_OPTIONS}
+      // Host comes in with mic on (camera too, except live classes: screen share only); students join muted
+      video={cameraOn}
       audio={Boolean(isHost)}
       data-lk-theme="default"
       style={{ height: '100%', width: '100%', position: 'relative' }}

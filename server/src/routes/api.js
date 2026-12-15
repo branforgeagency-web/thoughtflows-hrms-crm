@@ -21302,9 +21302,12 @@ router.post('/trainer/live-class/end', async (req, res) => {
         list = [single];
       }
     } else {
+      // Without a sessionId, only ever end the caller's own class(es) — with 10+
+      // trainers live at once, End Class must never close other trainers' rooms.
+      if (!trainerId && !batch) return res.status(400).json({ error: 'sessionId is required to end a class' });
       const query = { isLive: true };
       if (batch) query.batch = batch;
-      if (!isTrainerLeader(req) && trainerId) query.trainerId = trainerId;
+      if (trainerId && !(isTrainerLeader(req) && batch)) query.trainerId = trainerId;
       list = await LiveClassSession.find(query);
     }
 

@@ -17,6 +17,8 @@ export default function LiveClassroom({
   // Observers pass false.
   canRaiseHand,
   height = '100%',
+  // Host starts with the camera on? Live classes pass false (screen share only).
+  startCamera,
   // Called when the person leaves, or the trainer ends the class for everyone
   onLeft
 }) {
@@ -71,6 +73,7 @@ export default function LiveClassroom({
             serverUrl={details.serverUrl}
             token={details.token}
             isHost={isHost}
+            startCamera={startCamera}
             canRaiseHand={canRaiseHand}
             onDisconnected={handleDisconnected}
             onError={handleError}

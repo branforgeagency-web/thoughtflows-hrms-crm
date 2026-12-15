@@ -580,6 +580,7 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
                     getJoinDetails={joinDetails}
                     height="100%"
                     isHost
+                    startCamera={false}
                     onLeft={() => flash('You left the classroom. The class is still live — rejoin anytime, or click "End Class" when you\'re done.', 6000)}
                   />
                 </div>
