@@ -152,7 +152,6 @@ import SubjectPods from './trainer360/SubjectPods';
 import ExpertNetwork from './trainer360/ExpertNetwork';
 import PolicyConfig from './trainer360/PolicyConfig';
 import TrainerDocuments from './trainer360/TrainerDocuments';
-import TrainerHomeGlance from './trainer360/TrainerHomeGlance';
 import { getTrainer360Policy } from '../services/api';
 import { setWeakPass } from '../utils/weakStudents';
 
@@ -184,37 +183,33 @@ const T360_NAV = [
   { id: 'my_documents', label: 'My Documents', title: 'My Documents', sub: 'Certificates · education · ID proof · resume' }
 ];
 
-// Trainer sidebar (merged 2026-12-16): ~47 entries → grouped areas; extra sections open as tabs.
+// Trainer sidebar (2026-12-16): Home + the 20 agreed sections, in this order.
+// Sections that used to be separate open as tabs inside their section (tabs: [id, label, chiefOnly?]).
 // Removed from the menu: Training Modules hub, Trainer Master, Student Master,
-// Student Participation (Attendance covers it) and Academic Analytics (Scorecard covers it).
+// Student Participation and Academic Analytics.
 const TRAINER_NAV_GROUPS = [
-  { group: 'Classes', items: [
+  { group: '', items: [
     { id: 'home', label: 'Home', icon: Home },
+    { id: 'utilization', label: 'Work Plan & Utilization', icon: Clock, tabs: [['utilization', 'Hourly Utilization'], ['trainer_eod', 'Daily EOD'], ['training_alerts', 'Alerts & Decisions'], ['operational_waste', 'Six Sigma · DMAIC']] },
+    { id: 'my_calendar', label: 'All India Classes & Calendar', icon: MyCalendarIcon, tabs: [['my_calendar', 'My Calendar'], ['national_calendar', 'All India Classes']] },
     { id: 'session_room', label: 'Class Session Room', icon: PlayCircle, tabs: [['session_room', "Today's Classes"], ['topic_classes', 'Topic Classes'], ['class_recordings', 'Class Recordings']] },
-    { id: 'my_calendar', label: 'My Calendar', icon: MyCalendarIcon, tabs: [['my_calendar', 'My Calendar'], ['national_calendar', 'National Academic Calendar']] },
-    { id: 'meetings', label: 'Meetings', icon: Users },
-    { id: 'demos', label: 'Demos', icon: Star },
-    { id: 'mock_interviews', label: 'Mock Interviews', icon: Mic }
-  ] },
-  { group: 'Students', items: [
-    { id: 'allocation', label: 'Student Allocation', icon: UserPlus, chiefOnly: true },
-    { id: 'students', label: 'My Students', icon: GraduationCap, tabs: [['students', 'My Students'], ['syllabus_map', 'Syllabus Map'], ['revision', 'Revision & Recovery'], ['trainer_team', 'Trainer Team']] },
+    { id: 'batches', label: 'Student Allocation & Batches', icon: LayoutGrid, tabs: [['batches', 'My Batches'], ['students', 'My Students'], ['allocation', 'Student Allocation', true], ['trainer_team', 'Trainer Team']] },
+    { id: 'syllabus_map', label: 'Student Syllabus Map', icon: Layers, tabs: [['syllabus_map', 'Syllabus Map'], ['batch_desk', 'Syllabus & Announcements']] },
     { id: 'attendance', label: 'Attendance', icon: CheckSquare },
-    { id: 'batches', label: 'My Batches', icon: LayoutGrid, tabs: [['batches', 'My Batches'], ['batch_desk', 'Syllabus & Announcements']] },
-    { id: 'doubts', label: 'Doubt Box', icon: MessageSquare },
-    { id: 'student_desk', label: 'Submissions & Requests', icon: FileCheck },
-    { id: 'placement', label: 'Job-Ready Status', icon: Target }
-  ] },
-  { group: 'Teaching', items: [
-    { id: 'library', label: 'LMS · PPT & Materials', icon: BookOpen, tabs: [['library', 'Materials'], ['ppt_approval', 'Submit PPT for Approval']] },
-    { id: 'question_bank', label: 'Question Bank', icon: HelpCircle, tabs: [['question_bank', 'Question List'], ['question_submit', 'Propose Questions']] },
-    { id: 'assessments', label: 'Assessments & Tests', icon: ListChecks, tabs: [['assessments', 'Assessments'], ['test_series', 'Test Series'], ['mastery_lab', 'TF Mastery Lab']] },
-    { id: 'codivia', label: 'Codivia', icon: Layers },
-    { id: 'tf_connect', label: 'TF Connect', icon: Send }
-  ] },
-  { group: 'My Work', items: [
-    { id: 'scorecard', label: 'My Scorecard', icon: Award, also: ['incentives'], tabs: [['scorecard', 'Hours & Incentive'], ['utilization', 'Hourly Utilization'], ['trainer_eod', 'Daily EOD'], ['training_alerts', 'Alerts & Decisions'], ['operational_waste', 'Six Sigma · DMAIC']] },
-    { id: 'profile', label: 'My Profile', icon: User, tabs: [['profile', 'Profile'], ['my_documents', 'Documents'], ['skills', 'Skills & Courses'], ['shift', 'Shift & Availability'], ['my_learning', 'My Learning'], ['trainer_requests', 'My Requests'], ['announcements', 'Announcements'], ['my_pod', 'Subject Pod'], ['experts', 'Expert Network']] }
+    { id: 'library', label: 'LMS – PPT & Materials', icon: BookOpen, tabs: [['library', 'Materials'], ['ppt_approval', 'Submit PPT for Approval']] },
+    { id: 'assessments', label: 'Assessments & Question Bank', icon: ListChecks, tabs: [['assessments', 'Assessments'], ['test_series', 'Test Series'], ['question_bank', 'Question Bank'], ['question_submit', 'Propose Questions']] },
+    { id: 'placement', label: 'Student Performance', icon: TrendingUp, tabs: [['placement', 'Job-Ready Status'], ['mastery_lab', 'TF Mastery Lab'], ['student_desk', 'Submissions & Requests']] },
+    { id: 'tf_connect', label: 'TF Connect & Doubts', icon: MessageSquare, tabs: [['tf_connect', 'TF Connect'], ['doubts', 'Doubt Box']] },
+    { id: 'revision', label: 'Revision & Interview Excellence', icon: GraduationCap },
+    { id: 'mock_interviews', label: 'Mock Interviews', icon: Mic },
+    { id: 'demos', label: 'Demo Desk', icon: Star },
+    { id: 'codivia', label: 'Codivia', icon: Sparkles },
+    { id: 'my_learning', label: 'My Learning', icon: Award, tabs: [['my_learning', 'My Learning'], ['skills', 'Skills & Courses'], ['my_pod', 'Subject Pod'], ['experts', 'Expert Network']] },
+    { id: 'scorecard', label: 'Scorecard & Rankings', icon: Target },
+    { id: 'incentives', label: 'Hours & Incentives', icon: DollarSign },
+    { id: 'meetings', label: 'Meetings & Announcements', icon: Users, tabs: [['meetings', 'Meetings'], ['announcements', 'Announcements']] },
+    { id: 'trainer_requests', label: 'Requests & Leave', icon: Send, tabs: [['trainer_requests', 'My Requests'], ['shift', 'Leave & Shift']] },
+    { id: 'profile', label: 'My Profile', icon: User, tabs: [['profile', 'Profile'], ['my_documents', 'My Documents']] }
   ] }
 ];
 const navIdsOf = (it) => [it.id, ...(it.tabs || []).map(([id]) => id), ...(it.also || [])];
@@ -340,7 +335,7 @@ export default function TrainingDepartmentDashboard({
     }
   });
   // Sidebar → one item per area; merged sections open as tabs (TRAINER_NAV_GROUPS)
-  const openNav = (id) => { setActiveNav(id); if (id === 'scorecard') setGrowthTab('all'); };
+  const openNav = (id) => { setActiveNav(id); if (id === 'scorecard') { setGrowthTab('all'); setScorecardTab('ranking'); } if (id === 'incentives') setScorecardTab('hours'); };
   const currentNavItem = TRAINER_NAV_GROUPS.flatMap((g) => g.items).find((it) => navIdsOf(it).includes(activeNav)) || null;
 
   // Corner popups (meeting invites) ask to open Meetings
@@ -1829,7 +1824,7 @@ export default function TrainingDepartmentDashboard({
               if (!items.length) return null;
               return (
                 <div key={group.group}>
-                  <div className="px-3 pb-1 text-[10px] font-bold tracking-wider uppercase text-[#476b74]">{group.group}</div>
+                  {group.group && <div className="px-3 pb-1 text-[10px] font-bold tracking-wider uppercase text-[#476b74]">{group.group}</div>}
                   <div className="space-y-1">
                     {items.map((it) => {
                       const Icon = it.icon;
@@ -1888,7 +1883,7 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'attendance' && 'Attendance'}
               {activeNav === 'demos' && 'Demos'}
               {activeNav === 'doubts' && 'Student Doubt Box'}
-              {(activeNav === 'scorecard' || activeNav === 'incentives') && 'My Scorecard · Ranking, Class Hours & Incentive'}
+              {activeNav === 'scorecard' && 'Scorecard & Rankings'}{activeNav === 'incentives' && 'Hours & Incentives'}
               {activeNav === 'batches' && 'My Batches'}
               {activeNav === 'students' && 'My Students'}
               {activeNav === 'assessments' && 'Assessment Desk'}
@@ -1914,7 +1909,7 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'attendance' && `My login attendance & my students' daily attendance · ${trainerBranch}`}
               {activeNav === 'demos' && 'HR–allocated demos'}
               {activeNav === 'doubts' && 'SLA–tracked'}
-              {(activeNav === 'scorecard' || activeNav === 'incentives') && 'Performance score & rank · monthly class hours · extra-hour incentive'}
+              {activeNav === 'scorecard' && 'Performance score & rank'}{activeNav === 'incentives' && 'Monthly class hours vs target · extra-hour incentive'}
               {activeNav === 'batches' && `${batches.length} active batches · ${myStudents.length} students`}
               {activeNav === 'students' && 'Allocated students · module-wise'}
               {activeNav === 'assessments' && 'Weekly tests · mock exams · rationale'}
@@ -2014,12 +2009,12 @@ export default function TrainingDepartmentDashboard({
         </header>
 
         {/* Merged sections: one sidebar item, several tabs */}
-        {currentNavItem && (currentNavItem.tabs || []).length > 1 && (
+        {currentNavItem && (currentNavItem.tabs || []).filter(([, , chiefOnly]) => !chiefOnly || isChiefFaculty).length > 1 && (
           <div className="px-3 sm:px-6 pt-4 flex flex-wrap gap-2">
-            {currentNavItem.tabs.map(([id, label]) => (
+            {currentNavItem.tabs.filter(([, , chiefOnly]) => !chiefOnly || isChiefFaculty).map(([id, label]) => (
               <button key={id} type="button" onClick={() => openNav(id)}
                 className={`px-4 py-2 rounded-full text-xs font-bold border transition cursor-pointer ${
-                  activeNav === id || (id === 'scorecard' && activeNav === 'incentives') ? 'bg-[#0f242d] text-white border-[#0f242d]' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                  activeNav === id ? 'bg-[#0f242d] text-white border-[#0f242d]' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
                 }`}>{label}</button>
             ))}
           </div>
@@ -2394,16 +2389,6 @@ export default function TrainingDepartmentDashboard({
                     </div>
                   </div>
                 </div>
-
-                {/* Today at a glance — 9 tiles + today's schedule (live data) */}
-                <TrainerHomeGlance
-                  trainerId={trainerId}
-                  students={myStudents.length}
-                  pendingDoubts={myDoubts.filter(d => d.status !== 'Replied').length}
-                  weakStudents={weakStudents.length}
-                  pendingAssessments={assessmentTests.filter(t => !Object.keys(assessmentScores[t.id] || {}).length && t.date < todayKey).length}
-                  onOpen={(nav) => openNav(nav)}
-                />
 
                 {hasSignedInUser && (
                   <WorkSessionCard
@@ -3941,15 +3926,7 @@ export default function TrainingDepartmentDashboard({
           {/* ================= MY SCORECARD: class hours vs 90 h target → incentive ================= */}
           {(activeNav === 'scorecard' || activeNav === 'incentives') && (
             <div className="max-w-[1280px] animate-fadeIn space-y-4">
-              <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
-                {[['ranking', '🏆 Performance Ranking'], ['hours', '⏱ Class Hours & Incentive']].map(([k, label]) => (
-                  <button key={k} type="button" onClick={() => setScorecardTab(k)}
-                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${scorecardTab === k ? 'bg-teal-700 text-white shadow-sm' : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'}`}>
-                    {label}
-                  </button>
-                ))}
-              </div>
-              {scorecardTab === 'ranking' ? <TrainerPerformanceRanking /> : (<><TrainerHoursScorecard /><IncentivePayouts /></>)}
+              {activeNav === 'scorecard' ? <TrainerPerformanceRanking /> : (<><TrainerHoursScorecard /><IncentivePayouts /></>)}
             </div>
           )}
 
