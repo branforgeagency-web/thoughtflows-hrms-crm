@@ -3,6 +3,8 @@ import TestAttempt from '../models/TestAttempt.js';
 import StudentRequest from '../models/StudentRequest.js';
 import CourseFeeRate from '../models/CourseFeeRate.js';
 import CommunityPost from '../models/CommunityPost.js';
+import crypto from 'crypto';
+import { isS3Configured, putObjectBuffer, signedUrlForStoredFile } from '../utils/s3Storage.js';
 import { reminderChannels, DEFAULT_FEE_REMINDERS } from '../utils/feeReminders.js';
 import AppSetting from '../models/AppSetting.js';
 import Branch from '../models/Branch.js';
@@ -139,11 +141,22 @@ const balanceOf = (st) => {
   return Math.max(0, Number(st?.courseFee || 0) - Number(st?.paidAmount || 0));
 };
 const firstName = (n = '') => String(n).trim().split(/\s+/).slice(0, 2).join(' ');
-const forStudent = (post, st) => {
+const forStudent = (post, st, isCertified) => {
   const okCourse = !post.course || courseKey(post.course) === courseKey(st?.course);
   const okBranch = !post.branch || post.branch.toLowerCase() === branchOf(st).toLowerCase();
-  return okCourse && okBranch;
+  const okCert = !post.certifiedOnly || (isCertified ? isCertified(st) : false);
+  return okCourse && okBranch && okCert;
 };
+const posterUrlOf = (p) => (p?.poster?.key ? signedUrlForStoredFile({ storageKey: p.poster.key, expiresIn: 6 * 3600 }) : '');
+// What every dashboard shows about an event (popup, events lists, announcement boards)
+const eventView = (p, st) => ({
+  id: String(p._id), kind: p.kind, category: p.category || 'event', title: p.title, date: p.date, time: p.time, venue: p.venue,
+  details: p.details, company: p.company || '', salary: p.salary || '', contact: p.contact || '', eligibility: p.eligibility || '',
+  certifiedOnly: Boolean(p.certifiedOnly), showPopup: p.showPopup !== false, poster: posterUrlOf(p),
+  course: p.course || '', branch: p.branch || '',
+  going: st ? (p.rsvps || []).some((r) => r.studentId === st.studentId) : false,
+  rsvpCount: (p.rsvps || []).length
+});
 
 export function registerStudentExploreRoutes(router, deps) {
   const { findPortalStudent, findStudentByAnyId, perfIsCertified, perfIsPlaced, perfExamWritten, escapeRegex } = deps;
@@ -300,18 +313,10 @@ export function registerStudentExploreRoutes(router, deps) {
         }));
       const storyList = stories.map((r) => ({ id: String(r._id), name: firstName(r.studentName), course: courseKey(r.course), text: r.message, at: r.respondedAt, me: r.studentId === st.studentId }));
 
-      const mine = posts.filter((p) => forStudent(p, st)).map((p) => ({
-        id: String(p._id),
-        kind: p.kind,
-        title: p.title,
-        date: p.date,
-        time: p.time,
-        venue: p.venue,
-        details: p.details,
+      const mine = posts.filter((p) => forStudent(p, st, perfIsCertified)).map((p) => ({
+        ...eventView(p, st),
         hours: p.hours,
-        pay: p.pay,
-        going: (p.rsvps || []).some((r) => r.studentId === st.studentId),
-        rsvpCount: (p.rsvps || []).length
+        pay: p.pay
       }));
 
       // ---- Convocation eligibility (same records HR / trainers maintain) ----
@@ -606,7 +611,15 @@ export function registerStudentExploreRoutes(router, deps) {
     branch: clean(b.branch, 80),
     hours: clean(b.hours, 80),
     pay: clean(b.pay, 80),
-    active: b.active !== false
+    active: b.active !== false,
+    category: ['event', 'placement_drive', 'webinar', 'workshop'].includes(b.category) ? b.category : 'event',
+    company: clean(b.company, 120),
+    salary: clean(b.salary, 60),
+    contact: clean(b.contact, 40),
+    eligibility: clean(b.eligibility, 160),
+    certifiedOnly: Boolean(b.certifiedOnly),
+    showPopup: b.showPopup !== false,
+    showToStaff: b.showToStaff !== false
   });
   router.get('/community-posts', async (req, res) => {
     if (!staffOnly(req, res)) return;
@@ -636,6 +649,44 @@ export function registerStudentExploreRoutes(router, deps) {
       res.json(post);
     } catch (e) { res.status(400).json({ error: e.message }); }
   });
+  // Poster image for an event (JPG / PNG / WebP, sent as a data URL, max 5 MB)
+  router.post('/community-posts/:id/poster', async (req, res) => {
+    if (!staffOnly(req, res)) return;
+    try {
+      const post = await CommunityPost.findById(req.params.id).catch(() => null);
+      if (!post) return res.status(404).json({ error: 'Not found' });
+      if (!isS3Configured()) return res.status(503).json({ error: 'File storage is not set up on the server.' });
+      const m = /^data:(image\/(jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(req.body?.dataUrl || ''));
+      if (!m) return res.status(400).json({ error: 'Upload a JPG, PNG or WebP poster.' });
+      const buf = Buffer.from(m[3], 'base64');
+      if (!buf.length || buf.length > 5 * 1024 * 1024) return res.status(413).json({ error: 'The poster must be under 5 MB.' });
+      const ok = (buf[0] === 0xff && buf[1] === 0xd8) || buf.slice(1, 4).toString('ascii') === 'PNG' || (buf.slice(0, 4).toString('ascii') === 'RIFF' && buf.slice(8, 12).toString('ascii') === 'WEBP');
+      if (!ok) return res.status(400).json({ error: 'That file is not a valid image.' });
+      const key = `event-posters/${post._id}/${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${m[2] === 'jpeg' ? 'jpg' : m[2]}`;
+      await putObjectBuffer(key, buf, m[1]);
+      post.poster = { key, mime: m[1] };
+      await post.save();
+      res.json({ ok: true, poster: posterUrlOf(post) });
+    } catch (e) { res.status(400).json({ error: e.message }); }
+  });
+
+  // Upcoming events for whoever is signed in — the popup and the events / announcement boards.
+  // Students: events for their course / branch (certified-only events only if certified).
+  // Staff: every active event marked "show to staff".
+  router.get('/events/feed', async (req, res) => {
+    try {
+      const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+      const posts = await CommunityPost.find({ kind: 'event', active: true, date: { $gte: today } }).sort({ date: 1, time: 1 }).limit(30).lean();
+      if (isStudent(req)) {
+        const st = await findPortalStudent({ studentId: req.user?.studentId, email: req.user?.email });
+        if (!st) return res.json({ events: [] });
+        return res.json({ events: posts.filter((p) => forStudent(p, st, perfIsCertified)).map((p) => eventView(p, st)) });
+      }
+      if (!req.user) return res.status(401).json({ error: 'Please sign in' });
+      res.json({ events: posts.filter((p) => p.showToStaff !== false).map((p) => eventView(p, null)) });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
   router.delete('/community-posts/:id', async (req, res) => {
     if (!staffOnly(req, res)) return;
     try {

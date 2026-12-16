@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, ShoppingCart, Trophy, Users, GraduationCap, Sprout, Search, ChevronRight, ExternalLink } from 'lucide-react';
 import { toggleCommunityRsvp, updateStudentPortalPrefs } from '../services/api';
+import { UpcomingEventsCard } from './events/EventsWidgets';
 
 // ============================================================================
 // Student Portal — Explore sections and the extras that sit inside existing
@@ -490,7 +491,8 @@ export function Community({ explore, st, requests, sendRequest, busy, reloadExpl
         </Card>
       )}
 
-      {tab === 'events' && (
+      {tab === 'events' && <UpcomingEventsCard isStudent title="Events, webinars & placement drives" />}
+      {tab === 'events' && false && (
         <Card>
           <CardTitle icon="📅" title="Events and webinars" sub="Alumni meets, webinars and resume clinics" />
           {explore.events.length === 0 ? <Empty icon="📅" title="No upcoming events" text="New events posted by the academy appear here." /> : (

@@ -17,6 +17,7 @@ import axios from 'axios';
 import { recordTrainingLogout, prewarmCommonData } from './services/api';
 import NotificationPopups from './components/NotificationPopups';
 import StaffChatWidget from './components/staffchat/StaffChatWidget';
+import { EventsPopup } from './components/events/EventsWidgets';
 
 export default function App() {
   const [isRegistrationRoute, setIsRegistrationRoute] = useState(() => {
@@ -510,6 +511,15 @@ export default function App() {
       {/* 🔔 Corner popups for every new notification — HR, Training, Student Portal, CCCP, Marketing */}
       {currentUser && isDashboardOpen && !adminView && (
         <NotificationPopups key={currentUser.email || currentUser.name || 'me'} userKey={String(currentUser.email || currentUser.name || '').toLowerCase()} />
+      )}
+
+      {/* 📅 Events & placement drives — each new upcoming event pops up once (students and staff) */}
+      {currentUser && isDashboardOpen && !adminView && (
+        <EventsPopup
+          key={`events-${currentUser.email || currentUser.name || 'me'}`}
+          userKey={String(currentUser.email || currentUser.studentId || currentUser.name || '').toLowerCase()}
+          isStudent={String(currentUser.department || '').toLowerCase() === 'student'}
+        />
       )}
 
       {/* 💬 Team Chat — founders ⇄ employees, on every staff dashboard (never for students) */}

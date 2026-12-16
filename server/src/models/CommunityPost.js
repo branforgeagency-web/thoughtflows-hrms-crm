@@ -18,6 +18,16 @@ const communityPostSchema = new mongoose.Schema(
     hours: { type: String, default: '' }, // opportunity: time commitment
     pay: { type: String, default: '' }, // opportunity: Paid / Voluntary
     active: { type: Boolean, default: true },
+    // Events / placement drives: poster, who may attend, and where it shows
+    category: { type: String, default: 'event' }, // event | placement_drive | webinar | workshop
+    company: { type: String, default: '' },       // e.g. "CareCode Pro" (placement drive partner)
+    salary: { type: String, default: '' },        // e.g. "21K CTC"
+    contact: { type: String, default: '' },       // phone to call
+    eligibility: { type: String, default: '' },   // shown text, e.g. "Certified freshers"
+    certifiedOnly: { type: Boolean, default: false }, // only certified students see it
+    showPopup: { type: Boolean, default: true },      // pop up once on every dashboard
+    showToStaff: { type: Boolean, default: true },    // HR, trainers, CCCP… see it too
+    poster: { key: { type: String, default: '' }, mime: { type: String, default: '' } },
     rsvps: {
       type: [{ studentId: String, name: String, branch: String, at: { type: Date, default: Date.now } }],
       default: []

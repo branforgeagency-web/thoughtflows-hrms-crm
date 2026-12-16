@@ -61,6 +61,7 @@ import { ExploreGrid, CourseStore, Rankings, Community, Convocation, GrowWithTf,
 import CodiviaLiveCharts from './CodiviaLiveCharts';
 import StudentMessages from './StudentMessages';
 import StudentNetwork from './tfconnect/StudentNetwork';
+import { UpcomingEventsCard } from './events/EventsWidgets';
 import { getSocialMe } from '../services/api';
 import {
   getStudentPortal,
@@ -922,6 +923,9 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
 
         {/* Today's classes, schedule, tasks, announcements, exams & quick access */}
         <TodayHub go={go} />
+
+        {/* Upcoming events & placement drives (hidden when there are none) */}
+        <UpcomingEventsCard isStudent compact title="Upcoming events & placement drives" />
 
         {/* Break Status Banner (only shown when active/pending) */}
         {st?.breakStatus === 'approved' && (

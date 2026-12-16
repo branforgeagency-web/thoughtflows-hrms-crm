@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { getTrainerHomeSummary, getTrainerPerformanceRanking, getSchedulingCalendar, onDataUpdate } from '../../services/api';
 import { localDateKey } from '../../utils/dateUtils';
+import { UpcomingEventsCard } from '../events/EventsWidgets';
 
 // Trainer Home — every number is the trainer's own live data (GET /trainer/home-summary,
 // performance ranking for the scorecard, the scheduling calendar for today's classes).
@@ -133,6 +134,9 @@ export default function TrainerHomeOverview({ trainerId, trainerName, onOpen, to
       </div>
 
       {topSlot}
+
+      {/* Upcoming events & placement drives (hidden when there are none) */}
+      <UpcomingEventsCard compact title="Upcoming events & placement drives" />
 
       {/* Period */}
       <div className="flex flex-wrap items-center gap-2">

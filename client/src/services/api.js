@@ -2336,6 +2336,9 @@ export const updateCommunityPost = async (id, data) => {
   const res = await api.put(`/community-posts/${encodeURIComponent(id)}`, data);
   return res.data;
 };
+// Event poster (data URL) and the upcoming-events feed every dashboard shows (popup + events boards)
+export const uploadCommunityPoster = async (id, dataUrl) => (await api.post(`/community-posts/${encodeURIComponent(id)}/poster`, { dataUrl })).data;
+export const getEventsFeed = async () => (await api.get('/events/feed', { skipCache: true })).data;
 // ---- Student ⇄ student private messages ----
 export const getDmContacts = async () => (await api.get('/student-portal/dm/contacts')).data;
 export const getDmThreads = async () => (await api.get('/student-portal/dm/threads')).data;

@@ -279,6 +279,8 @@ const STUDENT_RULES = [
   ['POST', /^\/student-portal\/practice\/check$/],
   ['PUT', /^\/student-portal\/([^/]+)\/prefs$/, 'own'],
   ['POST', /^\/student-portal\/community\/[^/]+\/rsvp$/],
+  // Upcoming events (popup + events boards) — the route filters by the student's course, branch and certification
+  ['GET', /^\/events\/feed$/],
   // Messages — student ⇄ student chat (routes pin everything to the signed-in student)
   ['GET', /^\/student-portal\/dm\/(contacts|threads|unread|search|status|with\/[^/]+)$/],
   ['POST', /^\/student-portal\/dm\/(with\/[^/]+(\/(block|upload-url|report))?|messages\/[^/]+\/report)$/],

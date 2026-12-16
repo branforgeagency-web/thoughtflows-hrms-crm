@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Megaphone, BookOpen, ScrollText, Pin, Trash2, Plus, ExternalLink } from 'lucide-react';
 import { getStaffAnnouncements, createStaffAnnouncement, readStaffAnnouncement, pinStaffAnnouncement, deleteStaffAnnouncement, getSubjectPods } from '../../services/api';
+import { UpcomingEventsCard } from '../events/EventsWidgets';
 import { Card, Btn, Pill, Empty, Tabs, Reload, Modal, useFlash, errOf, fmtDate, fmtWhen, inputCls, labelCls } from './ui';
 
 // Announcements for trainers: management announcements, academic updates and
@@ -34,6 +35,7 @@ export default function AnnouncementsBoard({ isLeader = false }) {
   return (
     <div className="space-y-4">
       {flashNode}
+      <UpcomingEventsCard title="Upcoming events & placement drives" />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Tabs value={cat} onChange={setCat} tabs={[{ id: '', label: 'All', count: unread || undefined }, ...Object.entries(CAT).map(([k, v]) => ({ id: k, label: v.label }))]} />
         <div className="flex gap-2"><Reload onClick={load} loading={loading} />{isLeader && <Btn tone="teal" onClick={() => setForm({ category: cat || 'academic', title: '', body: '', pinned: false })}><Plus className="w-3.5 h-3.5" />Post</Btn>}</div>

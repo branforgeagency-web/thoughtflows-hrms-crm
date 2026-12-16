@@ -1,11 +1,25 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Plus, Trash2, RefreshCw } from 'lucide-react';
-import { getCommunityPosts, createCommunityPost, updateCommunityPost, deleteCommunityPost } from '../services/api';
+import { getCommunityPosts, createCommunityPost, updateCommunityPost, deleteCommunityPost, uploadCommunityPoster } from '../services/api';
 
 // HR / CCCP / Training publish what students see in the Student Portal Explore
 // sections: Community events, the next Convocation and Grow with TF openings.
 const KIND = { event: 'Community event', convocation: 'Convocation', opportunity: 'Grow with TF opening' };
-const EMPTY = { kind: 'event', title: '', date: '', time: '', venue: '', details: '', course: '', branch: '', hours: '', pay: '' };
+const EMPTY = { kind: 'event', title: '', date: '', time: '', venue: '', details: '', course: '', branch: '', hours: '', pay: '', category: 'event', company: '', salary: '', contact: '', eligibility: '', certifiedOnly: false, showPopup: true, showToStaff: true };
+const CATEGORIES = { event: 'Event', placement_drive: 'Placement drive', webinar: 'Webinar', workshop: 'Workshop' };
+// Shrink a poster in the browser (max 1600 px, JPEG) so it uploads fast
+async function posterDataUrl(file) {
+  if (!/^image\/(jpeg|png|webp)$/i.test(file.type)) throw new Error('Choose a JPG, PNG or WebP poster');
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => bad(new Error('Could not read that image')); i.src = url; });
+    const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * scale); c.height = Math.round(img.naturalHeight * scale);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.88);
+  } finally { URL.revokeObjectURL(url); }
+}
 const inp = 'w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:border-[#0e6977]';
 const fmt = (d) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Ongoing');
 
@@ -26,7 +40,8 @@ export default function CommunityPostsManager() {
   const save = async () => {
     setSaving(true); setError('');
     try {
-      if (form._id) await updateCommunityPost(form._id, form); else await createCommunityPost(form);
+      const saved = form._id ? await updateCommunityPost(form._id, form) : await createCommunityPost(form);
+      if (form._posterFile && (saved?._id || form._id)) await uploadCommunityPoster(saved?._id || form._id, await posterDataUrl(form._posterFile));
       setForm(null); await load();
     } catch (e) { setError(e?.response?.data?.error || e.message); } finally { setSaving(false); }
   };
@@ -55,7 +70,7 @@ export default function CommunityPostsManager() {
             <div key={p._id} className={`bg-white rounded-2xl border p-4 ${p.active ? 'border-slate-200' : 'border-dashed border-slate-300 opacity-70'}`}>
               <div className="flex justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="text-[11px] font-bold uppercase tracking-wide text-slate-400">{KIND[p.kind]}{p.active ? '' : ' · hidden'}</div>
+                  <div className="text-[11px] font-bold uppercase tracking-wide text-slate-400">{p.kind === 'event' ? (CATEGORIES[p.category] || 'Event') : KIND[p.kind]}{p.active ? '' : ' · hidden'}{p.kind === 'event' && p.showPopup !== false ? ' · popup' : ''}{p.kind === 'event' && p.certifiedOnly ? ' · certified only' : ''}{p.poster?.key ? ' · 🖼 poster' : ''}</div>
                   <div className="font-bold text-slate-800 text-sm">{p.title}</div>
                   <div className="text-xs text-slate-500">{fmt(p.date)}{p.time ? ` · ${p.time}` : ''}{p.venue ? ` · ${p.venue}` : ''}</div>
                   <div className="text-[11px] text-slate-400">{p.course || 'All courses'} · {p.branch || 'All branches'}{p.hours ? ` · ${p.hours}` : ''}{p.pay ? ` · ${p.pay}` : ''}</div>
@@ -103,6 +118,26 @@ export default function CommunityPostsManager() {
               <label className="block text-xs font-semibold text-slate-600">Course (blank = all)<input value={form.course} onChange={set('course')} className={inp} placeholder="CPC" /></label>
               <label className="block text-xs font-semibold text-slate-600">Branch (blank = all)<input value={form.branch} onChange={set('branch')} className={inp} placeholder="Gandhipuram" /></label>
             </div>
+            {form.kind === 'event' && (
+              <div className="space-y-3 rounded-xl border border-sky-100 bg-sky-50/40 p-3">
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block text-xs font-semibold text-slate-600">Event type<select value={form.category || 'event'} onChange={set('category')} className={inp}>{Object.entries(CATEGORIES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+                  <label className="block text-xs font-semibold text-slate-600">Company / partner<input value={form.company || ''} onChange={set('company')} className={inp} placeholder="CareCode Pro" /></label>
+                  <label className="block text-xs font-semibold text-slate-600">Salary<input value={form.salary || ''} onChange={set('salary')} className={inp} placeholder="21K CTC" /></label>
+                  <label className="block text-xs font-semibold text-slate-600">Contact number<input value={form.contact || ''} onChange={set('contact')} className={inp} placeholder="8790751742" /></label>
+                </div>
+                <label className="block text-xs font-semibold text-slate-600">Eligibility (shown)<input value={form.eligibility || ''} onChange={set('eligibility')} className={inp} placeholder="Certified freshers · 2-round interview" /></label>
+                <label className="block text-xs font-semibold text-slate-600">Poster image
+                  <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setForm((f) => ({ ...f, _posterFile: e.target.files?.[0] || null }))} className="block mt-1 text-xs" />
+                  <span className="text-[10.5px] font-normal text-slate-400">{form._posterFile ? form._posterFile.name : form.poster?.key ? 'A poster is already uploaded — choose a file to replace it' : 'Optional — shown in the popup and event cards'}</span>
+                </label>
+                <div className="space-y-1.5">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-700"><input type="checkbox" checked={Boolean(form.certifiedOnly)} onChange={(e) => setForm((f) => ({ ...f, certifiedOnly: e.target.checked }))} />Only certified students can see it</label>
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-700"><input type="checkbox" checked={form.showPopup !== false} onChange={(e) => setForm((f) => ({ ...f, showPopup: e.target.checked }))} />Pop up once on every dashboard</label>
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-700"><input type="checkbox" checked={form.showToStaff !== false} onChange={(e) => setForm((f) => ({ ...f, showToStaff: e.target.checked }))} />Show to staff too (HR, trainers, CCCP, leaders)</label>
+                </div>
+              </div>
+            )}
             <label className="block text-xs font-semibold text-slate-600">Details<textarea value={form.details} onChange={set('details')} rows={4} className={inp} placeholder={form.kind === 'convocation' ? 'Dress code, guests allowed, reporting time…' : ''} /></label>
             {error && <div className="text-xs text-rose-700">{error}</div>}
             <div className="flex gap-2 justify-end">
