@@ -152,6 +152,7 @@ import SubjectPods from './trainer360/SubjectPods';
 import ExpertNetwork from './trainer360/ExpertNetwork';
 import PolicyConfig from './trainer360/PolicyConfig';
 import TrainerDocuments from './trainer360/TrainerDocuments';
+import TrainerHomeGlance from './trainer360/TrainerHomeGlance';
 import { getTrainer360Policy } from '../services/api';
 import { setWeakPass } from '../utils/weakStudents';
 
@@ -2393,6 +2394,16 @@ export default function TrainingDepartmentDashboard({
                     </div>
                   </div>
                 </div>
+
+                {/* Today at a glance — 9 tiles + today's schedule (live data) */}
+                <TrainerHomeGlance
+                  trainerId={trainerId}
+                  students={myStudents.length}
+                  pendingDoubts={myDoubts.filter(d => d.status !== 'Replied').length}
+                  weakStudents={weakStudents.length}
+                  pendingAssessments={assessmentTests.filter(t => !Object.keys(assessmentScores[t.id] || {}).length && t.date < todayKey).length}
+                  onOpen={(nav) => openNav(nav)}
+                />
 
                 {hasSignedInUser && (
                   <WorkSessionCard
