@@ -182,6 +182,41 @@ const T360_NAV = [
   { id: 'experts', label: 'Expert Network', title: 'Freelancer & Expert Network', sub: 'Subject experts available for sessions' },
   { id: 'my_documents', label: 'My Documents', title: 'My Documents', sub: 'Certificates · education · ID proof · resume' }
 ];
+
+// Trainer sidebar (merged 2026-12-16): ~47 entries → grouped areas; extra sections open as tabs.
+// Removed from the menu: Training Modules hub, Trainer Master, Student Master,
+// Student Participation (Attendance covers it) and Academic Analytics (Scorecard covers it).
+const TRAINER_NAV_GROUPS = [
+  { group: 'Classes', items: [
+    { id: 'home', label: 'Home', icon: Home },
+    { id: 'session_room', label: 'Class Session Room', icon: PlayCircle, tabs: [['session_room', "Today's Classes"], ['topic_classes', 'Topic Classes'], ['class_recordings', 'Class Recordings']] },
+    { id: 'my_calendar', label: 'My Calendar', icon: MyCalendarIcon, tabs: [['my_calendar', 'My Calendar'], ['national_calendar', 'National Academic Calendar']] },
+    { id: 'meetings', label: 'Meetings', icon: Users },
+    { id: 'demos', label: 'Demos', icon: Star },
+    { id: 'mock_interviews', label: 'Mock Interviews', icon: Mic }
+  ] },
+  { group: 'Students', items: [
+    { id: 'allocation', label: 'Student Allocation', icon: UserPlus, chiefOnly: true },
+    { id: 'students', label: 'My Students', icon: GraduationCap, tabs: [['students', 'My Students'], ['syllabus_map', 'Syllabus Map'], ['revision', 'Revision & Recovery'], ['trainer_team', 'Trainer Team']] },
+    { id: 'attendance', label: 'Attendance', icon: CheckSquare },
+    { id: 'batches', label: 'My Batches', icon: LayoutGrid, tabs: [['batches', 'My Batches'], ['batch_desk', 'Syllabus & Announcements']] },
+    { id: 'doubts', label: 'Doubt Box', icon: MessageSquare },
+    { id: 'student_desk', label: 'Submissions & Requests', icon: FileCheck },
+    { id: 'placement', label: 'Job-Ready Status', icon: Target }
+  ] },
+  { group: 'Teaching', items: [
+    { id: 'library', label: 'LMS · PPT & Materials', icon: BookOpen, tabs: [['library', 'Materials'], ['ppt_approval', 'Submit PPT for Approval']] },
+    { id: 'question_bank', label: 'Question Bank', icon: HelpCircle, tabs: [['question_bank', 'Question List'], ['question_submit', 'Propose Questions']] },
+    { id: 'assessments', label: 'Assessments & Tests', icon: ListChecks, tabs: [['assessments', 'Assessments'], ['test_series', 'Test Series'], ['mastery_lab', 'TF Mastery Lab']] },
+    { id: 'codivia', label: 'Codivia', icon: Layers },
+    { id: 'tf_connect', label: 'TF Connect', icon: Send }
+  ] },
+  { group: 'My Work', items: [
+    { id: 'scorecard', label: 'My Scorecard', icon: Award, also: ['incentives'], tabs: [['scorecard', 'Hours & Incentive'], ['utilization', 'Hourly Utilization'], ['trainer_eod', 'Daily EOD'], ['training_alerts', 'Alerts & Decisions'], ['operational_waste', 'Six Sigma · DMAIC']] },
+    { id: 'profile', label: 'My Profile', icon: User, tabs: [['profile', 'Profile'], ['my_documents', 'Documents'], ['skills', 'Skills & Courses'], ['shift', 'Shift & Availability'], ['my_learning', 'My Learning'], ['trainer_requests', 'My Requests'], ['announcements', 'Announcements'], ['my_pod', 'Subject Pod'], ['experts', 'Expert Network']] }
+  ] }
+];
+const navIdsOf = (it) => [it.id, ...(it.tabs || []).map(([id]) => id), ...(it.also || [])];
 import { countStudentsByMode, isClassroomStudent } from '../constants/studentMode';
 const MyProfileModal = React.lazy(() => import('./staffdesk/MyProfileModal'));
 
@@ -296,11 +331,16 @@ export default function TrainingDepartmentDashboard({
 
   const [activeNav, setActiveNav] = useState(() => {
     try {
-      return sessionStorage.getItem('thoughtflows_trainer_faculty_nav') || 'home';
+      const saved = sessionStorage.getItem('thoughtflows_trainer_faculty_nav') || 'home';
+      // Sections removed from the menu open Home instead
+      return ['training_modules', 'trainer_master', 'student_master', 'student_attendance', 'academic_analytics'].includes(saved) ? 'home' : saved;
     } catch (_) {
       return 'home';
     }
   });
+  // Sidebar → one item per area; merged sections open as tabs (TRAINER_NAV_GROUPS)
+  const openNav = (id) => { setActiveNav(id); if (id === 'scorecard') setGrowthTab('all'); };
+  const currentNavItem = TRAINER_NAV_GROUPS.flatMap((g) => g.items).find((it) => navIdsOf(it).includes(activeNav)) || null;
 
   // Corner popups (meeting invites) ask to open Meetings
   useEffect(() => {
@@ -1783,372 +1823,34 @@ export default function TrainingDepartmentDashboard({
 
           {/* Navigation Items */}
           <nav className="px-3 py-2 space-y-4 text-xs">
-            
-            {/* DAILY SECTION */}
-            <div>
-              <div className="px-3 pb-1 text-[10px] font-bold tracking-wider uppercase text-[#476b74]">
-                DAILY
-              </div>
-              <div className="space-y-1">
-                <button
-                  onClick={() => setActiveNav('home')}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                    activeNav === 'home'
-                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                  }`}
-                >
-                  <Home className="w-4 h-4 shrink-0" />
-                  <span>Home</span>
-                </button>
-
-                <button
-                  onClick={() => setActiveNav('utilization')}
-                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                    activeNav === 'utilization'
-                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    <Clock className="w-4 h-4 shrink-0 text-teal-400" />
-                    <span>Hourly Utilization</span>
+            {TRAINER_NAV_GROUPS.map((group) => {
+              const items = group.items.filter((it) => !it.chiefOnly || isChiefFaculty);
+              if (!items.length) return null;
+              return (
+                <div key={group.group}>
+                  <div className="px-3 pb-1 text-[10px] font-bold tracking-wider uppercase text-[#476b74]">{group.group}</div>
+                  <div className="space-y-1">
+                    {items.map((it) => {
+                      const Icon = it.icon;
+                      const active = navIdsOf(it).includes(activeNav);
+                      const badge = it.id === 'allocation' ? pendingAllocationStudents.length : 0;
+                      return (
+                        <button
+                          key={it.id}
+                          onClick={() => openNav(it.id)}
+                          className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
+                            active ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30' : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
+                          }`}
+                        >
+                          <span className="flex items-center gap-3 min-w-0"><Icon className="w-4 h-4 shrink-0" /><span className="truncate">{it.label}</span></span>
+                          {badge > 0 && <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500 text-slate-900">{badge}</span>}
+                        </button>
+                      );
+                    })}
                   </div>
-                  <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-teal-500/20 text-teal-300">
-                    8h
-                  </span>
-                </button>
-
-                <button
-                  onClick={() => setActiveNav('session_room')}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                    activeNav === 'session_room'
-                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                  }`}
-                >
-                  <PlayCircle className="w-4 h-4 shrink-0" />
-                  <span>Class Session Room</span>
-                </button>
-
-                <button
-                  onClick={() => setActiveNav('class_recordings')}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                    activeNav === 'class_recordings'
-                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                  }`}
-                >
-                  <PlayCircle className="w-4 h-4 shrink-0" />
-                  <span>Class Recordings</span>
-                </button>
-
-                <button
-                  onClick={() => setActiveNav('my_calendar')}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                    activeNav === 'my_calendar'
-                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                  }`}
-                >
-                  <MyCalendarIcon className="w-4 h-4 shrink-0" />
-                  <span>My Calendar</span>
-                </button>
-
-                <button
-                  onClick={() => setActiveNav('meetings')}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                    activeNav === 'meetings'
-                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                  }`}
-                >
-                  <Users className="w-4 h-4 shrink-0" />
-                  <span>Meetings</span>
-                </button>
-
-                <button
-                  onClick={() => setActiveNav('mock_interviews')}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                    activeNav === 'mock_interviews'
-                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                  }`}
-                >
-                  <MessageSquare className="w-4 h-4 shrink-0" />
-                  <span>Mock Interviews</span>
-                </button>
-
-                <button
-                  onClick={() => setActiveNav('batch_desk')}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                    activeNav === 'batch_desk'
-                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                  }`}
-                >
-                  <ListChecks className="w-4 h-4 shrink-0" />
-                  <span>Syllabus & Announcements</span>
-                </button>
-
-                <button
-                  onClick={() => setActiveNav('attendance')}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                    activeNav === 'attendance'
-                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                  }`}
-                >
-                  <CheckSquare className="w-4 h-4 shrink-0" />
-                  <span>Attendance</span>
-                </button>
-
-                <button
-                  onClick={() => setActiveNav('demos')}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                    activeNav === 'demos'
-                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                  }`}
-                >
-                  <AtSign className="w-4 h-4 shrink-0" />
-                  <span>Demos</span>
-                </button>
-
-                <button
-                  onClick={() => setActiveNav('doubts')}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                    activeNav === 'doubts'
-                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                  }`}
-                >
-                  <MessageSquare className="w-4 h-4 shrink-0" />
-                  <span>Doubt Box</span>
-                </button>
-              </div>
-            </div>
-
-            {/* TRAINER 360 SECTION */}
-            <div>
-              <div className="px-3 pb-1 text-[10px] font-bold tracking-wider uppercase text-[#476b74]">
-                TRAINER 360
-              </div>
-              <div className="space-y-1">
-                {T360_NAV.map((n) => (
-                  <button
-                    key={n.id}
-                    onClick={() => setActiveNav(n.id)}
-                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                      activeNav === n.id
-                        ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                        : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                    }`}
-                  >
-                    <BookOpen className="w-4 h-4 shrink-0" />
-                    <span>{n.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* GROWTH SECTION */}
-            <div>
-              <div className="px-3 pb-1 text-[10px] font-bold tracking-wider uppercase text-[#476b74]">
-                GROWTH
-              </div>
-              <div className="space-y-1">
-                <button
-                  onClick={() => { setActiveNav('scorecard'); setGrowthTab('all'); }}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                    activeNav === 'scorecard' || activeNav === 'incentives'
-                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                  }`}
-                >
-                  <Award className="w-4 h-4 shrink-0" />
-                  <span>My Scorecard · Hours &amp; Incentive</span>
-                </button>
-              </div>
-            </div>
-
-            {/* ACADEMIC SECTION */}
-            <div>
-              <div className="px-3 pb-1 text-[10px] font-bold tracking-wider uppercase text-[#476b74]">
-                ACADEMIC
-              </div>
-              <div className="space-y-1">
-                {isChiefFaculty && (
-                  <button
-                    onClick={() => setActiveNav('allocation')}
-                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                      activeNav === 'allocation'
-                        ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                        : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <UserPlus className="w-4 h-4 shrink-0" />
-                      <span>Student Allocation</span>
-                    </div>
-                    {pendingAllocationStudents.length > 0 && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500 text-slate-900">
-                        {pendingAllocationStudents.length}
-                      </span>
-                    )}
-                  </button>
-                )}
-
-                <button
-                  onClick={() => setActiveNav('batches')}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                    activeNav === 'batches'
-                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                  }`}
-                >
-                  <LayoutGrid className="w-4 h-4 shrink-0" />
-                  <span>My Batches</span>
-                </button>
-
-                <button
-                  onClick={() => { setMyStudentModeFilter('all'); setActiveNav('students'); }}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                    activeNav === 'students'
-                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                  }`}
-                >
-                  <Users className="w-4 h-4 shrink-0" />
-                  <span>My Students</span>
-                </button>
-
-                <button
-                  onClick={() => setActiveNav('assessments')}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                    activeNav === 'assessments'
-                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                  }`}
-                >
-                  <FileCheck className="w-4 h-4 shrink-0" />
-                  <span>Assessments</span>
-                </button>
-
-                <button
-                  onClick={() => setActiveNav('test_series')}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                    activeNav === 'test_series'
-                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                  }`}
-                >
-                  <ListChecks className="w-4 h-4 shrink-0" />
-                  <span>Test Series</span>
-                </button>
-
-                <button
-                  onClick={() => setActiveNav('question_bank')}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                    activeNav === 'question_bank'
-                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                  }`}
-                >
-                  <FileCheck className="w-4 h-4 shrink-0" />
-                  <span>Question Bank</span>
-                </button>
-
-                <button
-                  onClick={() => setActiveNav('library')}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                    activeNav === 'library'
-                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                  }`}
-                >
-                  <BookOpen className="w-4 h-4 shrink-0" />
-                  <span>LMS · PPT &amp; Materials</span>
-                </button>
-
-                <button
-                  onClick={() => setActiveNav('student_desk')}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                    activeNav === 'student_desk'
-                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                  }`}
-                >
-                  <FileCheck className="w-4 h-4 shrink-0" />
-                  <span>Submissions & Requests</span>
-                </button>
-              </div>
-            </div>
-
-            {/* PLACEMENT SECTION */}
-            <div>
-              <div className="px-3 pb-1 text-[10px] font-bold tracking-wider uppercase text-[#476b74]">
-                PLACEMENT
-              </div>
-              <div className="space-y-1">
-                <button
-                  onClick={() => setActiveNav('placement')}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                    activeNav === 'placement'
-                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                  }`}
-                >
-                  <Target className="w-4 h-4 shrink-0" />
-                  <span>Job-Ready Status</span>
-                </button>
-              </div>
-            </div>
-
-            {/* ME SECTION */}
-            <div>
-              <div className="px-3 pb-1 text-[10px] font-bold tracking-wider uppercase text-[#476b74]">
-                ME
-              </div>
-              <div className="space-y-1">
-                <button
-                  onClick={() => setActiveNav('profile')}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                    activeNav === 'profile'
-                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                  }`}
-                >
-                  <User className="w-4 h-4 shrink-0" />
-                  <span>My Profile</span>
-                </button>
-
-                <button
-                  onClick={() => setActiveNav('skills')}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                    activeNav === 'skills'
-                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                  }`}
-                >
-                  <Layers className="w-4 h-4 shrink-0" />
-                  <span>Skills & Courses</span>
-                </button>
-
-                <button
-                  onClick={() => setActiveNav('shift')}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                    activeNav === 'shift'
-                      ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30'
-                      : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                  }`}
-                >
-                  <Clock className="w-4 h-4 shrink-0" />
-                  <span>Shift & Availability</span>
-                </button>
-              </div>
-            </div>
-
+                </div>
+              );
+            })}
           </nav>
         </div>
 
@@ -2309,6 +2011,18 @@ export default function TrainingDepartmentDashboard({
             </button>
           </div>
         </header>
+
+        {/* Merged sections: one sidebar item, several tabs */}
+        {currentNavItem && (currentNavItem.tabs || []).length > 1 && (
+          <div className="px-3 sm:px-6 pt-4 flex flex-wrap gap-2">
+            {currentNavItem.tabs.map(([id, label]) => (
+              <button key={id} type="button" onClick={() => openNav(id)}
+                className={`px-4 py-2 rounded-full text-xs font-bold border transition cursor-pointer ${
+                  activeNav === id || (id === 'scorecard' && activeNav === 'incentives') ? 'bg-[#0f242d] text-white border-[#0f242d]' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                }`}>{label}</button>
+            ))}
+          </div>
+        )}
 
         {profileError && (
           <div className="mx-6 mt-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-medium">

@@ -60,6 +60,8 @@ import StudentDemoNotice from './StudentDemoNotice';
 import { ExploreGrid, CourseStore, Rankings, Community, Convocation, GrowWithTf, RewardsStore, ClassesExtras, FeePolicy, FeeReminders, ProfileExtras, EmploymentHistory } from './StudentExplore';
 import CodiviaLiveCharts from './CodiviaLiveCharts';
 import StudentMessages from './StudentMessages';
+import StudentNetwork from './tfconnect/StudentNetwork';
+import { getSocialMe } from '../services/api';
 import {
   getStudentPortal,
   updateStudentPortalProfile,
@@ -266,7 +268,7 @@ const TRAINER_CRITERIA = [
   { k: 'engagement', label: 'Kept the class engaging' }
 ];
 // Notification type → portal section
-const NOTIF_NAV = { dm: 'messages', request_course_enrollment: 'store', module: 'dashboard', announcement: 'dashboard', recording: 'classes', exam: 'certification', payment: 'payments', doubt: 'trainers', handover: 'trainers', assessment: 'lms', score: 'lms', material: 'lms', submission: 'lms', live: 'classes', attendance: 'classes', class_request: 'course-calendar', feedback_request: 'classes', mock_interview: 'mock-interviews', mock_interview_result: 'mock-interviews', ticket: 'help', syllabus: 'placement-prep', recommendation: 'placement-prep', referral: 'membership', request: 'dashboard', placement: 'certification', job: 'certification', connect: 'connect', convocation: 'convocation', offer: 'store', agreement: 'agreements' };
+const NOTIF_NAV = { social: 'network', dm: 'messages', request_course_enrollment: 'store', module: 'dashboard', announcement: 'dashboard', recording: 'classes', exam: 'certification', payment: 'payments', doubt: 'trainers', handover: 'trainers', assessment: 'lms', score: 'lms', material: 'lms', submission: 'lms', live: 'classes', attendance: 'classes', class_request: 'course-calendar', feedback_request: 'classes', mock_interview: 'mock-interviews', mock_interview_result: 'mock-interviews', ticket: 'help', syllabus: 'placement-prep', recommendation: 'placement-prep', referral: 'membership', request: 'dashboard', placement: 'certification', job: 'certification', connect: 'connect', convocation: 'convocation', offer: 'store', agreement: 'agreements' };
 
 // ============================================================================
 export default function StudentPortalDashboard({ onClose, currentUser, onLogout }) {
@@ -431,6 +433,16 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
   // Messages: unread badge + chat to open (from TF Community "Message")
   const [dmUnread, setDmUnread] = useState(0);
   const [dmPeer, setDmPeer] = useState('');
+  // TF Connect: pending follow requests badge
+  const [socialRequests, setSocialRequests] = useState(0);
+  const onSocialCounts = useCallback((c) => setSocialRequests(c?.requestsIn || 0), []);
+  useEffect(() => {
+    if (!portal?.student?.studentId) return undefined;
+    const poll = () => { if (document.visibilityState !== 'hidden') getSocialMe().then((r) => setSocialRequests(r?.counts?.requestsIn || 0)).catch(() => {}); };
+    poll();
+    const t = setInterval(poll, 60000);
+    return () => clearInterval(t);
+  }, [portal?.student?.studentId]);
   useEffect(() => {
     if (!portal?.student?.studentId) return undefined;
     const poll = () => { if (document.visibilityState !== 'hidden') getDmUnread().then((r) => setDmUnread(r?.unread || 0)).catch(() => {}); };
@@ -770,7 +782,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
       { id: 'progress', label: 'Academic Performance', icon: TrendingUp }
     ] },
     { category: 'CONNECT & SUPPORT', items: [
-      { id: 'connect', label: 'TF Connect', icon: MessageSquare, aliases: ['messages'] },
+      { id: 'network', label: 'TF Connect', icon: MessageSquare, aliases: ['messages', 'connect'] },
       { id: 'trainers', label: 'My Trainers', icon: Users }
     ] },
     { category: 'CAREER & CODIVIA', items: [
@@ -798,7 +810,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
   const SUB_VIEW_TITLES = {
     schedule: 'My Schedule', 'course-calendar': 'All India Course Calendar',
     'test-series': 'Test Series', revision: 'My Topics & Revision',
-    messages: 'Personal Messages', 'placement-prep': 'Placement Prep',
+    messages: 'Personal Messages', network: 'TF Connect — Network', 'placement-prep': 'Placement Prep',
     'mock-interviews': 'Mock Interviews', admission: 'Admission Details',
     documents: 'My Documents'
   };
@@ -845,6 +857,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
     const workKey = (s) => s.materialId || `${s.type}:${s.title}`;
     const revision = submissions.find((s) => s.status === 'Needs Revision' && submissions.find((x) => workKey(x) === workKey(s)) === s);
     if (revision) actions.push({ title: `Resubmit: ${revision.title}`, sub: revision.feedback || 'Trainer asked for a revision', btn: 'Upload', tone: 'light', go: () => setActiveNav('lms') });
+    if (socialRequests > 0) actions.push({ title: `${socialRequests} follow request${socialRequests === 1 ? '' : 's'}`, sub: 'TF Connect — accept or reject', btn: 'Open requests', tone: 'light', go: () => go('network') });
     if (dmUnread > 0) actions.push({ title: `${dmUnread} unread message${dmUnread === 1 ? '' : 's'}`, sub: 'Study groups and student chats', btn: 'Open chat', tone: 'light', go: () => go('messages') });
     if (newReplies.length) actions.push({ title: `${newReplies.length} doubt${newReplies.length > 1 ? 's' : ''} answered`, sub: newReplies[0].topic, btn: 'View', tone: 'light', go: () => setActiveNav('trainers') });
 
@@ -3403,7 +3416,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                             className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs sm:text-sm transition-all cursor-pointer border ${active ? 'st-nav-active font-bold' : 'border-transparent text-slate-600 hover:text-slate-950 hover:bg-slate-100/80 font-medium'}`}>
                             <Icon className="w-4 h-4 flex-shrink-0" /><span className="truncate">{item.label}</span>
                             {item.id === 'trainers' && newReplies.length > 0 && !active && <span className="ml-auto text-[10px] font-bold bg-[#0d9488] text-white rounded-full px-1.5">{newReplies.length}</span>}
-                            {item.id === 'connect' && dmUnread > 0 && !active && <span className="ml-auto text-[10px] font-bold bg-[#0d9488] text-white rounded-full px-1.5">{dmUnread}</span>}
+                            {item.id === 'network' && (dmUnread + socialRequests) > 0 && !active && <span className="ml-auto text-[10px] font-bold bg-[#0d9488] text-white rounded-full px-1.5">{dmUnread + socialRequests}</span>}
                             {item.id === 'classes' && live && !active && <span className="ml-auto w-2 h-2 rounded-full bg-emerald-500 animate-ping" />}
                           </button>
                         );
@@ -3448,9 +3461,16 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
           {activeNav === 'community' && <Community explore={explore} st={st} requests={requests} sendRequest={sendExploreRequest} busy={busy} reloadExplore={loadExplore} showToast={showToast} go={go} onMessage={(id) => { setDmPeer(id); go('messages'); }} />}
           {activeNav === 'messages' && (
             <div className="space-y-5">
-              <SubTabs items={[['connect', 'Study & Batch Groups', 0], ['messages', 'Personal Messages', dmUnread]]} />
-              <PageHeader title="Messages" sub="Private chats with any ThoughtFlows student across all batches. Phone numbers stay hidden; block or report anyone who bothers you." />
+              <SubTabs items={[['network', 'Network', socialRequests], ['messages', 'Personal Messages', dmUnread], ['connect', 'Study & Batch Groups', 0]]} />
+              <PageHeader title="Messages" sub="Private chats with students you're connected with on TF Connect. Phone numbers stay hidden; block or report anyone who bothers you." />
               <StudentMessages initialPeer={dmPeer} onConsumePeer={clearDmPeer} onUnreadChange={setDmUnread} showToast={showToast} />
+            </div>
+          )}
+          {activeNav === 'network' && (
+            <div className="space-y-5">
+              <SubTabs items={[['network', 'Network', socialRequests], ['messages', 'Personal Messages', dmUnread], ['connect', 'Study & Batch Groups', 0]]} />
+              <PageHeader title="TF Connect" sub="Find and follow ThoughtFlows students across every branch. Once a follow request is accepted you can message each other." />
+              <StudentNetwork showToast={showToast} onMessage={(id) => { setDmPeer(id); go('messages'); }} onCountsChange={onSocialCounts} />
             </div>
           )}
           {activeNav === 'convocation' && <Convocation explore={explore} st={st} requests={requests} sendRequest={sendExploreRequest} busy={busy} go={go} />}
@@ -3473,7 +3493,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
           )}
           {activeNav === 'connect' && (
             <div className="space-y-5">
-              <SubTabs items={[['connect', 'Study & Batch Groups', 0], ['messages', 'Personal Messages', dmUnread]]} />
+              <SubTabs items={[['network', 'Network', socialRequests], ['messages', 'Personal Messages', dmUnread], ['connect', 'Study & Batch Groups', 0]]} />
               <PageHeader title="TF Connect" sub="Your batch group and study groups — ask doubts, see answers your trainer verified" />
               <TfConnect asStudent />
             </div>

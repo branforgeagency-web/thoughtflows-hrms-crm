@@ -2344,6 +2344,27 @@ export const reportDm = async (messageId, note, reason = '') => (await api.post(
 export const reportDmStudent = async (peerId, reason, note = '') => (await api.post(`/student-portal/dm/with/${encodeURIComponent(peerId)}/report`, { reason, note })).data;
 export const searchDmStudents = async (q) => (await api.get('/student-portal/dm/search', { params: { q }, skipCache: true })).data;
 export const getDmStatus = async () => (await api.get('/student-portal/dm/status', { skipCache: true })).data;
+// ---- Founder ⇄ employee chat (Founders Hub → Team Chat · Messages button on staff dashboards) ----
+export const getStaffChatMe = async () => (await api.get('/staff-chat/me', { skipCache: true })).data;
+export const getStaffChatDirectory = async (q = '') => (await api.get('/staff-chat/directory', { params: { q }, skipCache: true })).data;
+export const getStaffChatThreads = async () => (await api.get('/staff-chat/threads', { skipCache: true })).data;
+export const getStaffChatUnread = async () => (await api.get('/staff-chat/unread', { skipCache: true })).data;
+export const getStaffChat = async (userId) => (await api.get(`/staff-chat/with/${encodeURIComponent(userId)}`, { skipCache: true })).data;
+export const sendStaffChat = async (userId, text) => (await api.post(`/staff-chat/with/${encodeURIComponent(userId)}`, { text })).data;
+// ---- TF Connect social network (follow requests, followers / following, profile photo) ----
+const socialId = (id) => encodeURIComponent(id);
+export const getSocialMe = async () => (await api.get('/student-portal/social/me', { skipCache: true })).data;
+export const searchSocialStudents = async (q = '') => (await api.get('/student-portal/social/search', { params: { q }, skipCache: true })).data;
+export const getSocialProfile = async (id) => (await api.get(`/student-portal/social/profile/${socialId(id)}`, { skipCache: true })).data;
+export const followStudent = async (id) => { const r = (await api.post(`/student-portal/social/follow/${socialId(id)}`)).data; notifyDataUpdate('social'); return r; };
+export const unfollowStudent = async (id) => { const r = (await api.delete(`/student-portal/social/follow/${socialId(id)}`)).data; notifyDataUpdate('social'); return r; };
+export const getSocialRequests = async () => (await api.get('/student-portal/social/requests', { skipCache: true })).data;
+export const respondFollowRequest = async (id, action) => { const r = (await api.post(`/student-portal/social/requests/${socialId(id)}/${action}`)).data; notifyDataUpdate('social'); return r; };
+export const removeFollower = async (id) => { const r = (await api.delete(`/student-portal/social/followers/${socialId(id)}`)).data; notifyDataUpdate('social'); return r; };
+export const getSocialList = async (id, kind) => (await api.get(`/student-portal/social/${socialId(id)}/${kind}`, { skipCache: true })).data;
+export const updateSocialProfile = async (data) => { const r = (await api.put('/student-portal/social/profile', data)).data; notifyDataUpdate('social'); return r; };
+export const removeSocialPhoto = async () => { const r = (await api.delete('/student-portal/social/photo')).data; notifyDataUpdate('social'); return r; };
+export const uploadSocialPhoto = async (dataUrl) => { const r = (await api.post('/student-portal/social/photo', { dataUrl })).data; notifyDataUpdate('social'); return r; };
 // Management → student chat reports
 export const getChatReports = async (status = 'open') => (await api.get('/admin/chat-reports', { params: { status }, skipCache: true })).data;
 export const chatReportAction = async (id, body) => (await api.post(`/admin/chat-reports/${encodeURIComponent(id)}/action`, body)).data;

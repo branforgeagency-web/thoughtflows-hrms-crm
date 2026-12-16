@@ -16,6 +16,7 @@ import { Eye, ArrowLeft } from 'lucide-react';
 import axios from 'axios';
 import { recordTrainingLogout, prewarmCommonData } from './services/api';
 import NotificationPopups from './components/NotificationPopups';
+import StaffChatWidget from './components/staffchat/StaffChatWidget';
 
 export default function App() {
   const [isRegistrationRoute, setIsRegistrationRoute] = useState(() => {
@@ -509,6 +510,11 @@ export default function App() {
       {/* 🔔 Corner popups for every new notification — HR, Training, Student Portal, CCCP, Marketing */}
       {currentUser && isDashboardOpen && !adminView && (
         <NotificationPopups key={currentUser.email || currentUser.name || 'me'} userKey={String(currentUser.email || currentUser.name || '').toLowerCase()} />
+      )}
+
+      {/* 💬 Team Chat — founders ⇄ employees, on every staff dashboard (never for students) */}
+      {currentUser && isDashboardOpen && !adminView && String(currentUser.department || '').toLowerCase() !== 'student' && !currentUser.studentId && (
+        <StaffChatWidget key={`chat-${currentUser.email || currentUser.name || 'me'}`} />
       )}
 
       {/* 🏆 Topper of the Day popup — every HR dashboard (HR, TL, Branch Head, Business Lead, HR Head), once per topper per day */}

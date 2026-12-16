@@ -5,6 +5,8 @@ import {
   BookOpen, Activity
 } from 'lucide-react';
 import { getFoundersHub, onDataUpdate } from '../services/api';
+import StaffChatPanel from './staffchat/StaffChatPanel';
+import { MessageCircle } from 'lucide-react';
 
 // Founders Hub — the business at a glance. Every number comes from the live data of the
 // HR, Admin (fees), Training, CCCP, Marketing and Student dashboards (GET /leadership/founders).
@@ -177,6 +179,10 @@ export default function FoundersHubView() {
 
       {/* ---- Trend + money ---- */}
       <div className="grid grid-cols-1 xl:grid-cols-[1.6fr_1fr] gap-6">
+        <Panel title="Team Chat" sub="Message any employee directly — HR, trainers, CCCP, marketing, admin. Students are not included." icon={MessageCircle} color="#0F766E">
+          <StaffChatPanel height={520} />
+        </Panel>
+
         <Panel title="Six-month trend" sub="Fees collected per month, with admissions and enquiries" icon={Activity}>
           <TrendChart trend={trend} />
         </Panel>

@@ -282,6 +282,12 @@ const STUDENT_RULES = [
   // Messages — student ⇄ student chat (routes pin everything to the signed-in student)
   ['GET', /^\/student-portal\/dm\/(contacts|threads|unread|search|status|with\/[^/]+)$/],
   ['POST', /^\/student-portal\/dm\/(with\/[^/]+(\/(block|upload-url|report))?|messages\/[^/]+\/report)$/],
+  // TF Connect social network — follow requests, followers / following, profile photo (routes pin everything to the signed-in student)
+  ['GET', /^\/student-portal\/social\/(me|search|requests|profile\/[^/]+|[^/]+\/(followers|following))$/],
+  ['POST', /^\/student-portal\/social\/(follow\/[^/]+|requests\/[^/]+\/(accept|reject)|photo)$/],
+  ['DELETE', /^\/student-portal\/social\/(follow|followers)\/[^/]+$/],
+  ['PUT', /^\/student-portal\/social\/profile$/],
+  ['DELETE', /^\/student-portal\/social\/photo$/],
   // My Documents — own record only
   ['GET', /^\/student-portal\/([^/]+)\/documents$/, 'own'],
   ['POST', /^\/student-portal\/([^/]+)\/documents(\/upload-url)?$/, 'own'],

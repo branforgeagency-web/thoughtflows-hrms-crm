@@ -60,6 +60,8 @@ import { PLACEMENT_EDITORS, autoStage, effectiveStage, blockReason, stageChecks 
 import StudentRequest, { TRAINER_REQUEST_TYPES, POINT_REQUEST_TYPES } from '../models/StudentRequest.js';
 import { registerStudentExploreRoutes, PORTAL_REWARDS, computeMerit, loadPortalSettings, moduleOff, REQUEST_MODULE, achievementCoupons } from './studentExplore.js';
 import { registerStudentMessageRoutes } from './studentMessages.js';
+import { registerStudentSocialRoutes } from './studentSocial.js';
+import { registerStaffChatRoutes } from './staffChat.js';
 import { registerCodiviaRoutes } from './codivia.js';
 import ClassCover from '../models/ClassCover.js';
 import { syncStudentLogin } from '../utils/codiviaClient.js';
@@ -24285,6 +24287,8 @@ registerStudentExploreRoutes(router, {
 registerCodiviaRoutes(router, { findStudentByAnyId, trainerOwnsStudent, isTrainerLeader });
 // Student ⇄ student private messages (Student Portal → Messages)
 registerStudentMessageRoutes(router, { findPortalStudent, pushNotification });
+registerStudentSocialRoutes(router, { findPortalStudent, pushNotification });
+registerStaffChatRoutes(router);
 
 // Attendance & Leave desk for every employee
 // One HR's performance over the last few FULL months (IJP / promotion eligibility).

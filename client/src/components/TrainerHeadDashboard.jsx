@@ -159,7 +159,8 @@ export default function TrainerHeadDashboard({
   const [activeTab, setActiveTab] = useState(() => {
     try {
       const saved = sessionStorage.getItem(`thoughtflows_trainer_tab_${roleType}`) || 'overview';
-      return saved === 'sched_consultations' ? 'overview' : saved; // removed section
+      // removed sections open the Overview instead
+      return ['sched_consultations', 'training_modules', 'trainer_master', 'student_master', 'student_attendance', 'academic_analytics'].includes(saved) ? 'overview' : saved;
     } catch (_) {
       return 'overview';
     }
@@ -1919,6 +1920,49 @@ export default function TrainerHeadDashboard({
   };
 
   // Nav Title Helper
+  // Sidebar (merged 2026-12-16): one item per area, extra sections open as tabs at the top.
+  // Removed from the menu: Training Modules hub, Trainer Master, Student Master,
+  // Student Participation and Academic Analytics. tabs: [id, label, hidden?]
+  const headNavSections = [
+    { id: 'home', title: 'Home', items: [
+      { id: 'overview', label: 'Overview', icon: MenuOverviewIcon, hint: 'Executive overview · alerts & decisions', tabs: [['overview', 'Overview'], ['training_alerts', 'Alerts & Decisions']] },
+      { id: 'session_room', label: 'Live Classes', icon: MenuLiveIcon, hint: "Today's classes · observe live · recordings · topic classes", tabs: [['session_room', 'Live Classes'], ['class_recordings', 'Class Recordings'], ['topic_allocation', 'Topic Allocation']] },
+      { id: 'national_calendar', label: 'Calendar', icon: MenuCalendarIcon, hint: 'National academic calendar · scheduling', tabs: [['national_calendar', 'National Calendar'], ['sched_calendar', 'Scheduling Calendar', !isHeadRole]] },
+      { id: 'meetings', label: 'Meetings', icon: Users, hint: 'Team, personal & 1:1 meetings · share a link' },
+      { id: 'mock_interviews', label: 'Mock Interviews', icon: Users, hint: 'Cross-trainer mock interviews · allocate · scores & feedback' }
+    ] },
+    { id: 'action', title: 'Needs action', items: [
+      { id: 'allocation', label: 'Student Handover', icon: MenuHandoverIcon, hidden: !canMapTrainers, alert: pendingAllocationStudents.length, count: scopedStudents.length, hint: 'Student handover & trainer allocation' },
+      { id: 'leave_requests', label: 'Leave Requests', icon: MenuLeaveIcon, alert: pendingLeaveCount, alertTone: 'rose', tabs: [['leave_requests', 'Leave Requests'], ['trainer_requests', 'Trainer Requests']] },
+      { id: 'demos', label: 'Demos', icon: MenuDemoIcon, alert: unassignedDemos.length, count: scopedDemos.length, hint: 'Demo details · amber = awaiting a trainer' },
+      { id: 'doubts', label: 'Student Doubts', icon: MenuDoubtIcon, alert: doubtsReport.pending.length, hint: 'Doubt box · amber = unanswered' },
+      { id: 'ppt_approval', label: 'Approvals', icon: MenuLmsIcon, alert: pendingPptCount, hint: 'Trainer PPTs and proposed questions', tabs: [['ppt_approval', 'PPT Approvals'], ['question_approval', 'Question Approvals']] }
+    ] },
+    { id: 'trainers', title: 'Trainers', items: [
+      { id: 'mapping', label: 'Trainer Mapping', icon: MenuMappingIcon, count: scopedTrainers.length, hint: 'Trainer & batch mapping · trainer team · pods · experts', tabs: [['mapping', 'Trainer Mapping'], ['trainer_team', 'Trainer Team'], ['pods', 'Subject Pods'], ['experts', 'Expert Network']] },
+      { id: 'trainer_attendance', label: 'Attendance & Shifts', icon: MenuAttendanceIcon, hint: 'Trainer attendance · shifts & week-offs · availability', tabs: [['trainer_attendance', 'Trainer Attendance'], ['shift_availability', 'Shifts & Week-offs'], ['sched_availability', 'Availability', !isHeadRole]] },
+      { id: 'performance_ranking', label: 'Performance & Hours', icon: MenuHoursIcon, hint: 'Ranking · hours scorecard · utilization · EOD · incentives · Six Sigma', tabs: [['performance_ranking', 'Trainer Ranking'], ['hours_scorecard', 'Hours Scorecard'], ['utilization', 'Utilization'], ['trainer_eod', 'Trainer EOD'], ['incentives', 'Incentive Payouts'], ['operational_waste', 'Six Sigma · DMAIC']] },
+      { id: 'managers_tls', label: 'Managers & TLs', icon: MenuManagersIcon, hidden: !isHeadRole, count: `${trainerManagersList.length} · ${trainerTLsList.length}`, hint: `${trainerManagersList.length} managers · ${trainerTLsList.length} team leads` },
+      { id: 'my_learning', label: 'Learning & Documents', icon: MenuHoursIcon, hint: 'Learning & development · trainer documents', tabs: [['my_learning', 'Learning & Development'], ['trainer_docs', 'Trainer Documents']] }
+    ] },
+    { id: 'students', title: 'Students & learning', items: [
+      { id: 'branches', label: 'Students', icon: MenuBranchIcon, count: scopedStudents.length, hint: 'Students by branch · syllabus map · revision & recovery', tabs: [['branches', 'Students by Branch'], ['syllabus_map', 'Student Syllabus Map'], ['revision', 'Revision & Recovery']] },
+      { id: 'batches', label: 'Batches & Syllabus', icon: MenuBatchIcon, count: scopedBatches.length, hint: 'Batches · syllabus progress', tabs: [['batches', 'Batches'], ['syllabus', `Syllabus Progress · ${syllabusReport.completionRate}%`]] },
+      { id: 'lms_library', label: 'LMS Library', icon: MenuLmsIcon, count: materials.length, hint: 'PPTs & materials' },
+      { id: 'question_bank', label: 'Tests & Question Bank', icon: MenuSeriesIcon, hint: 'Question bank · test series · mastery lab', tabs: [['question_bank', 'Question Bank'], ['test_series', 'Test Series', roleType === 'tl'], ['mastery_lab', 'TF Mastery Lab']] },
+      { id: 'codivia', label: 'Codivia', icon: MenuSyllabusIcon, hint: 'Assigned charts · accuracy · audit feedback · bonus charts' },
+      { id: 'tf_connect', label: 'TF Connect', icon: MenuDoubtIcon, hint: 'Batch & study groups · verified answers · escalations' },
+      { id: 'announcements', label: 'Announcements', icon: MenuDemoIcon, hint: 'Management · academic · guideline updates' }
+    ] },
+    { id: 'settings', title: 'Settings', items: [
+      { id: 'policy', label: 'Policy Configuration', icon: MenuUtilIcon, hidden: !isHeadRole, hint: 'Hours target · scorecard weights · pass marks' }
+    ] }
+  ];
+  const headNavIds = (it) => [it.id, ...(it.tabs || []).map(([id]) => id)];
+  const headNavItem = headNavSections.flatMap((sec) => sec.items).find((it) => headNavIds(it).includes(activeTab)) || null;
+  const headNavPrimary = headNavItem ? headNavItem.id : activeTab;
+  const headNavTabs = (headNavItem?.tabs || []).filter(([, , hidden]) => !hidden);
+
   const getNavTitle = () => {
     switch (activeTab) {
       case 'overview': return `${currentLeader.roleCategory} · Executive Overview`;
@@ -2083,72 +2127,9 @@ export default function TrainerHeadDashboard({
 
         {/* Grouped, collapsible menu (HeadSidebarNav) */}
         <HeadSidebarNav
-          activeTab={activeTab}
+          activeTab={headNavPrimary}
           onSelect={setActiveTab}
-          sections={[
-            { id: 'home', title: 'Home', items: [
-              { id: 'overview', label: 'Overview', icon: MenuOverviewIcon, hint: 'Executive overview' },
-              { id: 'training_modules', label: 'Training Modules', icon: MenuOverviewIcon, hint: 'The 12 essential modules · live figures' },
-              { id: 'training_alerts', label: 'Alerts & Decisions', icon: MenuWeakIcon, hint: 'Automatic alerts · decision rules · recommendations' },
-              { id: 'national_calendar', label: 'National Calendar', icon: MenuCalendarIcon, hint: 'Every class across India · regional allocation' },
-              { id: 'session_room', label: 'Live Classes', icon: MenuLiveIcon, hint: "Today's classes · observe live · your own classes" },
-              { id: 'sched_calendar', label: 'Calendar', icon: MenuCalendarIcon, hidden: !isHeadRole },
-              { id: 'meetings', label: 'Meetings', icon: Users, hint: 'Team, personal & 1:1 meetings · share a link' },
-              { id: 'mock_interviews', label: 'Mock Interviews', icon: Users, hint: 'Cross-trainer mock interviews · allocate · scores & feedback' }
-            ] },
-            { id: 'action', title: 'Needs action', items: [
-              { id: 'allocation', label: 'Student Handover', icon: MenuHandoverIcon, hidden: !canMapTrainers, alert: pendingAllocationStudents.length, count: scopedStudents.length, hint: 'Student handover & trainer allocation' },
-              { id: 'leave_requests', label: 'Leave Requests', icon: MenuLeaveIcon, alert: pendingLeaveCount, alertTone: 'rose' },
-              { id: 'demos', label: 'Demos', icon: MenuDemoIcon, alert: unassignedDemos.length, count: scopedDemos.length, hint: 'Demo details · amber = awaiting a trainer' },
-              { id: 'doubts', label: 'Student Doubts', icon: MenuDoubtIcon, alert: doubtsReport.pending.length, hint: 'Doubt box · amber = unanswered' }
-            ] },
-            { id: 'scheduling', title: 'Scheduling', items: [
-              { id: 'sched_availability', label: 'Availability', icon: MenuAvailIcon, hidden: !isHeadRole, hint: 'Find free trainers' },
-              { id: 'shift_availability', label: 'Shifts & Week-offs', icon: MenuShiftIcon, hint: 'Shift & availability' }
-            ] },
-            { id: 'trainers', title: 'Trainers', items: [
-              { id: 'mapping', label: 'Trainer Mapping', icon: MenuMappingIcon, count: scopedTrainers.length, hint: 'Trainer & batch mapping' },
-              { id: 'trainer_attendance', label: 'Trainer Attendance', icon: MenuAttendanceIcon },
-              { id: 'utilization', label: 'Utilization', icon: MenuUtilIcon, hint: 'Hourly utilization dashboard' },
-              { id: 'performance_ranking', label: 'Trainer Ranking', icon: MenuHoursIcon, hint: 'Performance score: demos · certified · mock · assessments · placed' },
-              { id: 'hours_scorecard', label: 'Hours Scorecard', icon: MenuHoursIcon, hint: 'Class hours vs 90 h target · extra-hour incentive' },
-              { id: 'managers_tls', label: 'Managers & TLs', icon: MenuManagersIcon, hidden: !isHeadRole, count: `${trainerManagersList.length} · ${trainerTLsList.length}`, hint: `${trainerManagersList.length} managers · ${trainerTLsList.length} team leads` }
-            ] },
-            { id: 'students', title: 'Students & learning', items: [
-              { id: 'branches', label: 'Students by Branch', icon: MenuBranchIcon, count: scopedStudents.length },
-              { id: 'batches', label: 'Batches', icon: MenuBatchIcon, count: scopedBatches.length },
-              { id: 'syllabus', label: 'Syllabus Progress', icon: MenuSyllabusIcon, count: `${syllabusReport.completionRate}%` },
-              { id: 'lms_library', label: 'LMS Library', icon: MenuLmsIcon, count: materials.length, hint: 'PPTs & materials' },
-              { id: 'class_recordings', label: 'Class Recordings', icon: MenuBatchIcon, hint: 'Classes recorded with the Record button · watch only' },
-              { id: 'test_series', label: 'Test Series', icon: MenuSeriesIcon, hidden: roleType === 'tl', hint: 'Course-wide mock & practice tests' },
-              { id: 'question_bank', label: 'Question Bank', icon: MenuSeriesIcon, hint: 'All test-series questions · upload & edit' }
-            ] },
-            { id: 'trainer360', title: 'Trainer 360', items: [
-              { id: 'trainer_master', label: 'Trainer Master', icon: MenuManagersIcon, hint: 'Expertise, languages and availability' },
-              { id: 'student_master', label: 'Student Master', icon: MenuSyllabusIcon, hint: 'Joining date and learning status' },
-              { id: 'student_attendance', label: 'Student Participation', icon: MenuAttendanceIcon, hint: 'Actual student attendance' },
-              { id: 'mastery_lab', label: 'TF Mastery Lab', icon: MenuSeriesIcon, hint: 'Practice and assessment progress' },
-              { id: 'academic_analytics', label: 'Academic Analytics', icon: MenuUtilIcon, hint: 'Quality and learning outcomes' },
-              { id: 'syllabus_map', label: 'Student Syllabus Map', icon: MenuSyllabusIcon, hint: 'Each student × each module · missed / other trainer / revision' },
-              { id: 'tf_connect', label: 'TF Connect', icon: MenuDoubtIcon, hint: 'Batch & study groups · verified answers · escalations' },
-              { id: 'revision', label: 'Revision & Recovery', icon: MenuWeakIcon, hint: 'Recovery plans · missed-topic classes · Interview Excellence' },
-              { id: 'codivia', label: 'Codivia', icon: MenuSyllabusIcon, hint: 'Assigned charts · accuracy · audit feedback · bonus charts' },
-              { id: 'trainer_eod', label: 'Trainer EOD', icon: MenuUtilIcon, hint: 'Auto EOD of every trainer' },
-              { id: 'topic_allocation', label: 'Topic Allocation', icon: MenuMappingIcon, hint: 'Combine batches on the same topic under one trainer' },
-              { id: 'operational_waste', label: 'Six Sigma · DMAIC', icon: MenuUtilIcon, hint: 'Define · Measure · Analyse (7 wastes) · Improve · Control' },
-              { id: 'my_learning', label: 'Learning & Development', icon: MenuHoursIcon, hint: 'Induction · internal assessments · certifications' },
-              { id: 'ppt_approval', label: 'PPT Approvals', icon: MenuLmsIcon, alert: pendingPptCount, hint: canManageSyllabus ? 'Trainer PPTs waiting for approval' : 'Submit PPTs for approval' },
-              { id: 'question_approval', label: 'Question Approvals', icon: MenuSeriesIcon, hint: 'Questions trainers proposed for the Question Bank' },
-              { id: 'trainer_requests', label: 'Trainer Requests', icon: MenuLeaveIcon, hint: 'Shift change · attendance correction · academic escalation' },
-              { id: 'announcements', label: 'Announcements', icon: MenuDemoIcon, hint: 'Management · academic · guideline updates' },
-              { id: 'trainer_team', label: 'Trainer Team', icon: MenuMappingIcon, hint: 'Primary / secondary / tertiary / responsible trainer per student' },
-              { id: 'incentives', label: 'Incentive Payouts', icon: MenuHoursIcon, hint: 'Approve & pay extra-hour incentives' },
-              { id: 'pods', label: 'Subject Pods', icon: MenuManagersIcon, hint: 'Trainers grouped by subject · pod performance' },
-              { id: 'experts', label: 'Expert Network', icon: Users, hint: 'Freelancers & industry experts' },
-              { id: 'trainer_docs', label: 'Trainer Documents', icon: MenuAttendanceIcon, hint: 'Verify certificates & ID proofs' },
-              { id: 'policy', label: 'Policy Configuration', icon: MenuUtilIcon, hidden: !isHeadRole, hint: 'Hours target · scorecard weights · pass marks' }
-            ] }
-          ]}
+          sections={headNavSections}
         />
 
         {/* Logout Bottom Action */}
@@ -2262,6 +2243,18 @@ export default function TrainerHeadDashboard({
             )}
           </div>
         </header>
+
+        {/* Merged sections: one sidebar item, several tabs */}
+        {headNavTabs.length > 1 && (
+          <div className="px-4 sm:px-6 pt-4 flex flex-wrap gap-2">
+            {headNavTabs.map(([id, label]) => (
+              <button key={id} type="button" onClick={() => setActiveTab(id)}
+                className={`px-4 py-2 rounded-full text-xs font-bold border transition cursor-pointer ${
+                  activeTab === id ? 'bg-[#0f242d] text-white border-[#0f242d]' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                }`}>{label}</button>
+            ))}
+          </div>
+        )}
 
         {/* Content Body */}
         <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-[1720px] w-full mx-auto">

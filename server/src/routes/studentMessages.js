@@ -3,6 +3,8 @@ import StudentDirectMessage from '../models/StudentDirectMessage.js';
 import StudentRequest from '../models/StudentRequest.js';
 import { chatUploadUrl, cleanAttachment, attachmentView } from '../utils/chatFiles.js';
 import { moduleOff } from './studentExplore.js';
+import StudentFollow from '../models/StudentFollow.js';
+import { areConnected, cardOf, fillGenders } from './studentSocial.js';
 
 // ============================================================================
 // STUDENT ⇄ STUDENT DIRECT MESSAGES (Student Portal → Messages)
@@ -37,7 +39,7 @@ const sameBatch = (a, b) => Boolean(
   (a.batchId && b.batchId && String(a.batchId) === String(b.batchId))
   || (a.batchName && b.batchName && a.batchName.trim().toLowerCase() === b.batchName.trim().toLowerCase())
 );
-const SELECT = 'studentId name location branch course batchId batchName portalPrefs hrName';
+const SELECT = 'studentId name location branch course batchId batchName portalPrefs hrName gender profilePhoto leadId phone';
 const escRx = (v) => String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // Messaging paused by management (portalPrefs.dmSuspendedUntil)
 const pausedUntil = (st) => {
@@ -87,8 +89,15 @@ export function registerStudentMessageRoutes(router, deps) {
     return st;
   };
   const peerOf = (id) => Student.findOne({ studentId: String(id) }).select(SELECT).lean();
-  // Any ThoughtFlows student can start a chat with any other student who accepts messages
+  // TF Connect rule: two students can message only after one of them accepted the other's follow request
   const canStart = (st, peer) => allowsDm(peer) && !blockedBy(peer).has(st.studentId);
+  const NOT_CONNECTED = 'You can message this student once one of you accepts the other\'s follow request in TF Connect.';
+  // studentIds I am connected with (accepted follow either way)
+  const connectionIds = async (sid) => {
+    const rows = await StudentFollow.find({ status: 'accepted', $or: [{ followerId: sid }, { followingId: sid }] }).select('followerId followingId').lean();
+    return new Set(rows.map((r) => (r.followerId === sid ? r.followingId : r.followerId)));
+  };
+  const avatarOf = (p) => { if (!p) return { photo: null, gender: '' }; const c = cardOf(p); return { photo: c.photo, gender: c.gender }; };
 
   // Find any ThoughtFlows student to message (respects "show me in the directory")
   router.get('/student-portal/dm/search', async (req, res) => {
@@ -102,10 +111,12 @@ export function registerStudentMessageRoutes(router, deps) {
         $or: [{ name: rx }, { studentId: new RegExp(`^${escRx(q)}`, 'i') }, { branch: rx }, { location: rx }, { course: rx }, { batchName: rx }]
       }).select(SELECT).limit(80).lean();
       const blocked = blockedBy(st);
-      res.json(list
-        .filter((p) => allowsDm(p) && (prefsOf(p).privacy || {}).dir !== false && !blockedBy(p).has(st.studentId))
-        .slice(0, 30)
-        .map((p) => ({ id: p.studentId, name: firstName(p.name), branch: branchOf(p), course: p.course || '', batch: p.batchName || '', batchmate: sameBatch(st, p), blocked: blocked.has(p.studentId) })));
+      const conn = await connectionIds(st.studentId);
+      const shown = list
+        .filter((p) => conn.has(p.studentId) && allowsDm(p) && !blockedBy(p).has(st.studentId))
+        .slice(0, 30);
+      await fillGenders(shown);
+      res.json(shown.map((p) => ({ id: p.studentId, name: firstName(p.name), branch: branchOf(p), course: p.course || '', batch: p.batchName || '', batchmate: sameBatch(st, p), blocked: blocked.has(p.studentId), ...avatarOf(p) })));
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
 
@@ -124,13 +135,14 @@ export function registerStudentMessageRoutes(router, deps) {
   router.get('/student-portal/dm/contacts', async (req, res) => {
     try {
       const st = await me(req, res); if (!st) return;
-      const students = await Student.find({
-        studentId: { $ne: st.studentId }
-      }).select(SELECT).sort({ updatedAt: -1 }).limit(200).lean();
+      const conn = [...(await connectionIds(st.studentId))];
+      const students = conn.length ? await Student.find({ studentId: { $in: conn } }).select(SELECT).limit(500).lean() : [];
+      await fillGenders(students);
       const blocked = blockedBy(st);
       const list = students
-        .filter((p) => allowsDm(p) && (prefsOf(p).privacy || {}).dir !== false && !blockedBy(p).has(st.studentId))
+        .filter((p) => allowsDm(p) && !blockedBy(p).has(st.studentId))
         .map((p) => ({
+          ...avatarOf(p),
           id: p.studentId,
           name: firstName(p.name),
           branch: branchOf(p),
@@ -161,8 +173,10 @@ export function registerStudentMessageRoutes(router, deps) {
       ]);
       const peerIds = rows.map((r) => (r.last.fromId === sid ? r.last.toId : r.last.fromId));
       const peers = await Student.find({ studentId: { $in: peerIds } }).select(SELECT).lean();
+      await fillGenders(peers);
       const byId = new Map(peers.map((p) => [p.studentId, p]));
       const blocked = blockedBy(st);
+      const conn = await connectionIds(sid);
       res.json(rows.map((r, i) => {
         const p = byId.get(peerIds[i]);
         const fallbackName = r.last.fromId === sid ? r.last.toName : r.last.fromName;
@@ -173,7 +187,9 @@ export function registerStudentMessageRoutes(router, deps) {
           batch: p?.batchName || '',
           last: view(r.last, sid),
           unread: r.unread,
-          blocked: blocked.has(peerIds[i])
+          blocked: blocked.has(peerIds[i]),
+          connected: conn.has(peerIds[i]),
+          ...avatarOf(p)
         };
       }));
     } catch (e) { res.status(500).json({ error: e.message }); }
@@ -201,13 +217,17 @@ export function registerStudentMessageRoutes(router, deps) {
       await StudentDirectMessage.updateMany({ threadKey: key, toId: st.studentId, readAt: null }, { $set: { readAt: new Date() } });
       const iBlocked = blockedBy(st).has(peer.studentId);
       const theyBlocked = blockedBy(peer).has(st.studentId);
+      const connected = await areConnected(st.studentId, peer.studentId);
+      await fillGenders([peer]);
       res.json({
-        peer: { id: peer.studentId, name: firstName(peer.name), branch: branchOf(peer), batch: peer.batchName || '' },
+        peer: { id: peer.studentId, name: firstName(peer.name), branch: branchOf(peer), batch: peer.batchName || '', ...avatarOf(peer) },
         messages: msgs.reverse().map((m) => view(m, st.studentId)),
         iBlocked,
-        canSend: !pausedUntil(st) && !iBlocked && !theyBlocked && (msgs.length ? allowsDm(peer) : canStart(st, peer)),
+        connected,
+        canSend: connected && !pausedUntil(st) && !iBlocked && !theyBlocked && (msgs.length ? allowsDm(peer) : canStart(st, peer)),
         reason: pausedUntil(st) ? `Your messaging is paused by ThoughtFlows management until ${fmtDate(pausedUntil(st))}.`
           : iBlocked ? 'You blocked this student.'
+          : !connected ? NOT_CONNECTED
           : theyBlocked || !allowsDm(peer) ? 'This student is not accepting messages.'
           : !msgs.length && !canStart(st, peer) ? 'This student is not accepting new chats.' : ''
       });
@@ -224,6 +244,7 @@ export function registerStudentMessageRoutes(router, deps) {
       if (!peer || peer.studentId === st.studentId) return res.status(404).json({ error: 'Student not found' });
       if (blockedBy(st).has(peer.studentId)) return res.status(403).json({ error: 'Unblock this student to send a message' });
       if (blockedBy(peer).has(st.studentId)) return res.status(403).json({ error: 'This student is not accepting messages' });
+      if (!(await areConnected(st.studentId, peer.studentId))) return res.status(403).json({ error: NOT_CONNECTED, code: 'NOT_CONNECTED' });
       const key = threadKeyOf(st.studentId, peer.studentId);
       const attachment = cleanAttachment(req.body?.attachment, dmPrefix(key));
       if (!text && !attachment) return res.status(400).json({ error: 'Type a message or attach a file' });
@@ -258,6 +279,7 @@ export function registerStudentMessageRoutes(router, deps) {
       const st = await me(req, res); if (!st) return;
       const peer = await peerOf(req.params.peerId);
       if (!peer) return res.status(404).json({ error: 'Student not found' });
+      if (!(await areConnected(st.studentId, peer.studentId))) return res.status(403).json({ error: NOT_CONNECTED, code: 'NOT_CONNECTED' });
       res.json(chatUploadUrl(dmPrefix(threadKeyOf(st.studentId, peer.studentId)), req.body || {}));
     } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
   });

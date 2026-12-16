@@ -473,6 +473,22 @@ const studentSchema = new mongoose.Schema({
     type: Number,
     default: 0
   },
+  // TF Connect social profile: gender (from the admission / enquiry record; picks the
+  // default avatar) and the profile picture the student uploads (S3 key)
+  gender: {
+    type: String,
+    default: ''
+  },
+  profilePhoto: {
+    key: { type: String, default: '' },
+    updatedAt: { type: Date, default: null }
+  },
+  // Short TF Connect bio the student writes (no phone numbers / emails / links)
+  socialBio: {
+    type: String,
+    default: '',
+    maxlength: 150
+  },
   // Student Portal preferences the student sets themselves (My Profile / Payments / Classes):
   // privacy { wall, rank, dir, alumni, offers }, feeReminders { whatsapp, email, app }, notebook (text)
   portalPrefs: {
