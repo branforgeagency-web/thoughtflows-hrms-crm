@@ -144,8 +144,18 @@ import PolicyConfig from './trainer360/PolicyConfig';
 import TrainerDocuments from './trainer360/TrainerDocuments';
 import { getTrainer360Policy } from '../services/api';
 import { setWeakPass } from '../utils/weakStudents';
+import { UserCircle2 } from 'lucide-react';
+import TrainerHomeOverview from './trainer360/TrainerHomeOverview';
+import { TrainerGlobalSearch, TopClock, BranchPill, ChatButton, InboxButton, QuickActions, DarkToggle, AvatarMenu, useTrainerDarkMode } from './trainer360/TrainerTopBar';
 import { countStudentsByMode, isClassroomStudent } from '../constants/studentMode';
 const MyProfileModal = React.lazy(() => import('./staffdesk/MyProfileModal'));
+
+// Trainer-dashboard section ids (quick actions, My Home cards) → the same pages here
+const TRAINER_TO_HEAD_NAV = {
+  home: 'overview', students: 'branches', my_calendar: 'national_calendar', scorecard: 'performance_ranking',
+  incentives: 'hours_scorecard', placement: 'mastery_lab', student_desk: 'doubts', library: 'lms_library',
+  assessments: 'question_bank', attendance: 'trainer_attendance', batch_desk: 'syllabus'
+};
 
 export default function TrainerHeadDashboard({
   roleType = 'head', // 'head' | 'manager' | 'tl'
@@ -1923,45 +1933,50 @@ export default function TrainerHeadDashboard({
   // Sidebar (merged 2026-12-16): one item per area, extra sections open as tabs at the top.
   // Removed from the menu: Training Modules hub, Trainer Master, Student Master,
   // Student Participation and Academic Analytics. tabs: [id, label, hidden?]
+  const [darkMode, setDarkMode] = useTrainerDarkMode();
   const headNavSections = [
-    { id: 'home', title: 'Home', items: [
-      { id: 'overview', label: 'Overview', icon: MenuOverviewIcon, hint: 'Executive overview · alerts & decisions', tabs: [['overview', 'Overview'], ['training_alerts', 'Alerts & Decisions']] },
-      { id: 'session_room', label: 'Live Classes', icon: MenuLiveIcon, hint: "Today's classes · observe live · recordings · topic classes", tabs: [['session_room', 'Live Classes'], ['class_recordings', 'Class Recordings'], ['topic_allocation', 'Topic Allocation']] },
-      { id: 'national_calendar', label: 'Calendar', icon: MenuCalendarIcon, hint: 'National academic calendar · scheduling', tabs: [['national_calendar', 'National Calendar'], ['sched_calendar', 'Scheduling Calendar', !isHeadRole]] },
-      { id: 'meetings', label: 'Meetings', icon: Users, hint: 'Team, personal & 1:1 meetings · share a link' },
-      { id: 'mock_interviews', label: 'Mock Interviews', icon: Users, hint: 'Cross-trainer mock interviews · allocate · scores & feedback' }
+    // Same 20 sections as the trainer dashboard (team-wide data for leaders)…
+    { id: 'workspace', title: 'Workspace', items: [
+      { id: 'overview', label: 'Home', icon: MenuOverviewIcon, hint: 'Team overview · my own home', tabs: [['overview', 'Team Overview'], ['my_home', 'My Home', !currentLeaderTrainerId || currentLeaderTrainerId === 'LEADER']] },
+      { id: 'national_calendar', label: 'All India Classes & Calendar', icon: MenuCalendarIcon, hint: 'Every class across India · scheduling', tabs: [['national_calendar', 'All India Classes'], ['sched_calendar', 'Scheduling Calendar', !isHeadRole]] },
+      { id: 'utilization', label: 'Work Plan & Utilization', icon: MenuUtilIcon, hint: "Today's plan · tomorrow's plan · EOD", tabs: [['utilization', "Today's Plan"], ['plan_tomorrow', "Tomorrow's Plan"], ['trainer_eod', 'Trainer EOD']] },
+      { id: 'session_room', label: 'Class Session Room', icon: MenuLiveIcon, hint: "Today's classes · observe live · recordings · topic classes", tabs: [['session_room', 'Live Classes'], ['class_recordings', 'Class Recordings'], ['topic_allocation', 'Topic Allocation']] },
+      { id: 'batches', label: 'Student Allocation & Batches', icon: MenuBatchIcon, alert: canMapTrainers ? pendingAllocationStudents.length : 0, count: scopedBatches.length, hint: 'Batches · students · handover', tabs: [['batches', 'Batches'], ['branches', 'Students by Branch'], ['allocation', 'Student Handover', !canMapTrainers]] },
+      { id: 'syllabus_map', label: 'Student Syllabus Map', icon: MenuSyllabusIcon, hint: 'Syllabus map · progress · course syllabus', tabs: [['syllabus_map', 'Syllabus Map'], ['syllabus', `Syllabus Progress · ${syllabusReport.completionRate}%`]] },
+      { id: 'trainer_attendance', label: 'Attendance', icon: MenuAttendanceIcon, hint: 'Trainer attendance · shifts & week-offs', tabs: [['trainer_attendance', 'Trainer Attendance'], ['shift_availability', 'Shifts & Week-offs']] },
+      { id: 'lms_library', label: 'LMS – PPT & Materials', icon: MenuLmsIcon, alert: pendingPptCount, count: materials.length, hint: 'Materials · PPT approvals', tabs: [['lms_library', 'Materials'], ['ppt_approval', 'PPT Approvals']] },
+      { id: 'question_bank', label: 'Assessments & Question Bank', icon: MenuSeriesIcon, hint: 'Question bank · test series · question approvals', tabs: [['question_bank', 'Question Bank'], ['test_series', 'Test Series', roleType === 'tl'], ['question_approval', 'Question Approvals']] },
+      { id: 'mastery_lab', label: 'Student Performance', icon: MenuWeakIcon, hint: 'TF Mastery Lab · practice and assessment progress' },
+      { id: 'tf_connect', label: 'TF Connect & Doubts', icon: MenuDoubtIcon, alert: doubtsReport.pending.length, hint: 'Groups · doubt box', tabs: [['tf_connect', 'TF Connect'], ['doubts', 'Student Doubts']] },
+      { id: 'revision', label: 'Revision & Interview Excellence', icon: MenuWeakIcon, hint: 'Recovery plans · missed-topic classes' },
+      { id: 'mock_interviews', label: 'Mock Interviews', icon: Users, hint: 'Cross-trainer mock interviews' },
+      { id: 'demos', label: 'Demo Desk', icon: MenuDemoIcon, alert: unassignedDemos.length, count: scopedDemos.length, hint: 'Demo details · amber = awaiting a trainer' },
+      { id: 'codivia', label: 'Codivia', icon: MenuSyllabusIcon, hint: 'Assigned charts · accuracy · audit feedback' },
+      { id: 'my_learning', label: 'My Learning', icon: MenuHoursIcon, hint: 'Learning & development · documents · pods · experts', tabs: [['my_learning', 'Learning & Development'], ['trainer_docs', 'Trainer Documents'], ['pods', 'Subject Pods'], ['experts', 'Expert Network']] },
+      { id: 'performance_ranking', label: 'Scorecard & Rankings', icon: MenuHoursIcon, hint: 'Performance score & ranking of trainers' },
+      { id: 'hours_scorecard', label: 'Hours & Incentives', icon: MenuShiftIcon, hint: 'Class hours vs target · incentive payouts', tabs: [['hours_scorecard', 'Hours Scorecard'], ['incentives', 'Incentive Payouts']] },
+      { id: 'meetings', label: 'Meetings & Announcements', icon: Users, hint: 'Meetings · announcements', tabs: [['meetings', 'Meetings'], ['announcements', 'Announcements']] },
+      { id: 'leave_requests', label: 'Requests & Leave', icon: MenuLeaveIcon, alert: pendingLeaveCount, alertTone: 'rose', hint: 'Leave · trainer requests · availability', tabs: [['leave_requests', 'Leave Requests'], ['trainer_requests', 'Trainer Requests'], ['sched_availability', 'Availability', !isHeadRole]] },
+      { id: 'my_profile', label: 'My Profile', icon: UserCircle2, hidden: !hasSignedInUser, hint: 'Your profile' }
     ] },
-    { id: 'action', title: 'Needs action', items: [
-      { id: 'allocation', label: 'Student Handover', icon: MenuHandoverIcon, hidden: !canMapTrainers, alert: pendingAllocationStudents.length, count: scopedStudents.length, hint: 'Student handover & trainer allocation' },
-      { id: 'leave_requests', label: 'Leave Requests', icon: MenuLeaveIcon, alert: pendingLeaveCount, alertTone: 'rose', tabs: [['leave_requests', 'Leave Requests'], ['trainer_requests', 'Trainer Requests']] },
-      { id: 'demos', label: 'Demos', icon: MenuDemoIcon, alert: unassignedDemos.length, count: scopedDemos.length, hint: 'Demo details · amber = awaiting a trainer' },
-      { id: 'doubts', label: 'Student Doubts', icon: MenuDoubtIcon, alert: doubtsReport.pending.length, hint: 'Doubt box · amber = unanswered' },
-      { id: 'ppt_approval', label: 'Approvals', icon: MenuLmsIcon, alert: pendingPptCount, hint: 'Trainer PPTs and proposed questions', tabs: [['ppt_approval', 'PPT Approvals'], ['question_approval', 'Question Approvals']] }
-    ] },
-    { id: 'trainers', title: 'Trainers', items: [
-      { id: 'mapping', label: 'Trainer Mapping', icon: MenuMappingIcon, count: scopedTrainers.length, hint: 'Trainer & batch mapping · trainer team · pods · experts', tabs: [['mapping', 'Trainer Mapping'], ['trainer_team', 'Trainer Team'], ['pods', 'Subject Pods'], ['experts', 'Expert Network']] },
-      { id: 'trainer_attendance', label: 'Attendance & Shifts', icon: MenuAttendanceIcon, hint: 'Trainer attendance · shifts & week-offs · availability', tabs: [['trainer_attendance', 'Trainer Attendance'], ['shift_availability', 'Shifts & Week-offs'], ['sched_availability', 'Availability', !isHeadRole]] },
-      { id: 'performance_ranking', label: 'Performance & Hours', icon: MenuHoursIcon, hint: 'Ranking · hours scorecard · utilization · EOD · incentives · Six Sigma', tabs: [['performance_ranking', 'Trainer Ranking'], ['hours_scorecard', 'Hours Scorecard'], ['utilization', 'Utilization'], ['trainer_eod', 'Trainer EOD'], ['incentives', 'Incentive Payouts'], ['operational_waste', 'Six Sigma · DMAIC']] },
+    // …plus what only leaders do (same access rules as before)
+    { id: 'leadership', title: 'Leadership', items: [
+      { id: 'mapping', label: 'Trainer Mapping', icon: MenuMappingIcon, count: scopedTrainers.length, hint: 'Trainer & batch mapping · trainer team', tabs: [['mapping', 'Trainer Mapping'], ['trainer_team', 'Trainer Team']] },
       { id: 'managers_tls', label: 'Managers & TLs', icon: MenuManagersIcon, hidden: !isHeadRole, count: `${trainerManagersList.length} · ${trainerTLsList.length}`, hint: `${trainerManagersList.length} managers · ${trainerTLsList.length} team leads` },
-      { id: 'my_learning', label: 'Learning & Documents', icon: MenuHoursIcon, hint: 'Learning & development · trainer documents', tabs: [['my_learning', 'Learning & Development'], ['trainer_docs', 'Trainer Documents']] }
-    ] },
-    { id: 'students', title: 'Students & learning', items: [
-      { id: 'branches', label: 'Students', icon: MenuBranchIcon, count: scopedStudents.length, hint: 'Students by branch · syllabus map · revision & recovery', tabs: [['branches', 'Students by Branch'], ['syllabus_map', 'Student Syllabus Map'], ['revision', 'Revision & Recovery']] },
-      { id: 'batches', label: 'Batches & Syllabus', icon: MenuBatchIcon, count: scopedBatches.length, hint: 'Batches · syllabus progress', tabs: [['batches', 'Batches'], ['syllabus', `Syllabus Progress · ${syllabusReport.completionRate}%`]] },
-      { id: 'lms_library', label: 'LMS Library', icon: MenuLmsIcon, count: materials.length, hint: 'PPTs & materials' },
-      { id: 'question_bank', label: 'Tests & Question Bank', icon: MenuSeriesIcon, hint: 'Question bank · test series · mastery lab', tabs: [['question_bank', 'Question Bank'], ['test_series', 'Test Series', roleType === 'tl'], ['mastery_lab', 'TF Mastery Lab']] },
-      { id: 'codivia', label: 'Codivia', icon: MenuSyllabusIcon, hint: 'Assigned charts · accuracy · audit feedback · bonus charts' },
-      { id: 'tf_connect', label: 'TF Connect', icon: MenuDoubtIcon, hint: 'Batch & study groups · verified answers · escalations' },
-      { id: 'announcements', label: 'Announcements', icon: MenuDemoIcon, hint: 'Management · academic · guideline updates' }
-    ] },
-    { id: 'settings', title: 'Settings', items: [
-      { id: 'policy', label: 'Policy Configuration', icon: MenuUtilIcon, hidden: !isHeadRole, hint: 'Hours target · scorecard weights · pass marks' }
+      { id: 'training_alerts', label: 'Alerts & Decisions', icon: MenuWeakIcon, hint: 'Automatic alerts · decision rules' },
+      { id: 'operational_waste', label: 'Six Sigma · DMAIC', icon: MenuUtilIcon, hint: 'Define · Measure · Analyse · Improve · Control' },
+      { id: 'policy', label: 'Policy Configuration', icon: MenuUtilIcon, hidden: !isHeadRole, hint: 'Hours target · scorecard weights · pass marks · trainer targets' }
     ] }
   ];
   const headNavIds = (it) => [it.id, ...(it.tabs || []).map(([id]) => id)];
   const headNavItem = headNavSections.flatMap((sec) => sec.items).find((it) => headNavIds(it).includes(activeTab)) || null;
   const headNavPrimary = headNavItem ? headNavItem.id : activeTab;
   const headNavTabs = (headNavItem?.tabs || []).filter(([, , hidden]) => !hidden);
+  // Screens the top-bar search can open
+  const headSearchScreens = headNavSections.flatMap((sec) => sec.items.filter((it) => !it.hidden)).flatMap((it) => [
+    { id: it.id, label: it.label },
+    ...(it.tabs || []).filter(([id, , hidden]) => id !== it.id && !hidden).map(([id, label]) => ({ id, label: `${label} · ${it.label}` }))
+  ]);
 
   const getNavTitle = () => {
     switch (activeTab) {
@@ -2007,13 +2022,15 @@ export default function TrainerHeadDashboard({
       case 'class_recordings': return 'Class Recordings · All Trainers';
       case 'test_series': return 'Test Series · Mock & Practice Tests';
       case 'question_bank': return 'Question Bank · Question List';
-      case 'utilization': return 'Utilization & Hourly Work Planning Dashboard';
+      case 'utilization': return "Today's Plan · Work Plan & Utilization";
+      case 'plan_tomorrow': return "Tomorrow's Plan · Work Plan & Utilization";
+      case 'my_home': return 'My Home';
       default: return 'Trainer Portal';
     }
   };
 
   return (
-    <div className="trainer-theme fixed inset-0 z-50 flex bg-[#0d1a24] text-slate-100 font-sans antialiased overflow-hidden animate-fadeIn">
+    <div className={`trainer-theme fixed inset-0 z-50 flex bg-[#0d1a24] text-slate-100 font-sans antialiased overflow-hidden animate-fadeIn ${darkMode ? 'tf-trainer-dark' : ''}`}>
       {/* Toast Alert */}
       {toastMessage && (
         <div className="fixed top-4 right-4 z-[999] px-4 py-3 rounded-2xl bg-slate-900 border border-teal-500/50 text-white text-xs font-bold shadow-2xl animate-bounce flex items-center gap-2">
@@ -2128,7 +2145,7 @@ export default function TrainerHeadDashboard({
         {/* Grouped, collapsible menu (HeadSidebarNav) */}
         <HeadSidebarNav
           activeTab={headNavPrimary}
-          onSelect={setActiveTab}
+          onSelect={(id) => (id === 'my_profile' ? setProfileOpen(true) : setActiveTab(id))}
           sections={headNavSections}
         />
 
@@ -2148,37 +2165,19 @@ export default function TrainerHeadDashboard({
 
       {/* ================= MAIN CONTENT AREA ================= */}
       <main className="flex-1 min-w-0 bg-[#f4f7f8] text-slate-900 overflow-y-auto flex flex-col">
-        {/* Sticky Top Header */}
-        <header className="px-4 sm:px-6 py-4 border-b border-slate-200/80 bg-white/80 backdrop-blur-sm sticky top-0 z-20 flex items-center justify-between gap-3 shadow-2xs">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setNavOpen(true)}
-              className="lg:hidden p-2 rounded-xl text-slate-600 hover:bg-slate-100 shrink-0"
-              aria-label="Open menu"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-            <div className="min-w-0">
-              <h1 className="text-xl font-extrabold text-[#0f242d] tracking-tight truncate">
-                {getNavTitle()}
-              </h1>
-              <p className="text-xs text-slate-500 font-medium truncate">
-                Thoughtflows Medical Coding Academy · {currentLeader.name} ({currentLeader.roleTitle})
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={loadDashboardData}
-              className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-600 cursor-pointer"
-              title="Refresh Live Data"
-            >
-              <RefreshCw className="w-4 h-4" />
-            </button>
-
+        {/* TOP BAR — same as the trainer dashboard */}
+        <header className="px-3 sm:px-6 py-3 border-b border-slate-200/80 bg-white/85 backdrop-blur-sm sticky top-0 z-30 flex items-center gap-2 text-slate-900">
+          <button type="button" onClick={() => setNavOpen(true)} className="lg:hidden p-2 rounded-xl text-slate-600 hover:bg-slate-100 shrink-0" aria-label="Open menu"><Menu className="w-5 h-5" /></button>
+          <TrainerGlobalSearch
+            students={scopedStudents}
+            batches={formattedBatchesForSessionRoom}
+            materials={materials}
+            screens={headSearchScreens}
+            onOpen={(id) => (id === 'my_profile' ? setProfileOpen(true) : setActiveTab(id))}
+          />
+          <div className="flex items-center gap-2 ml-auto">
+            <TopClock />
+            <BranchPill branch={currentUser?.branch || currentLeader?.zoneLabel || currentLeader?.zone || ''} students={scopedStudents} />
             {(isHeadRole || isManagerRole) && hasSignedInUser && (
               <NotificationBell
                 audience="trainer"
@@ -2190,19 +2189,10 @@ export default function TrainerHeadDashboard({
                 }}
               />
             )}
-
-            {hasSignedInUser && (
-              <button type="button" onClick={() => setProfileOpen(true)} title="My Profile"
-                className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer">
-                <span aria-hidden>👤</span><span className="hidden sm:inline">My Profile</span>
-              </button>
-            )}
-            {profileOpen && (
-              <React.Suspense fallback={null}>
-                <MyProfileModal onClose={() => setProfileOpen(false)} />
-              </React.Suspense>
-            )}
-
+            <ChatButton />
+            {currentLeaderTrainerId && currentLeaderTrainerId !== 'LEADER' && <InboxButton trainerId={currentLeaderTrainerId} onOpen={(nav) => setActiveTab(TRAINER_TO_HEAD_NAV[nav] || nav)} />}
+            <QuickActions onOpen={(nav) => setActiveTab(TRAINER_TO_HEAD_NAV[nav] || nav)} />
+            <button type="button" onClick={loadDashboardData} title="Refresh live data" className="w-10 h-10 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 flex items-center justify-center cursor-pointer shrink-0"><RefreshCw className="w-4 h-4" /></button>
             {hasSignedInUser && (
               <>
                 <BreakControl
@@ -2217,32 +2207,27 @@ export default function TrainerHeadDashboard({
                 />
               </>
             )}
-
-            {onBack && (
-              <button
-                type="button"
-                onClick={onBack}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 border border-slate-200 shadow-xs transition-all active:scale-95 cursor-pointer"
-                title="Back to all Trainer Department roles"
-              >
-                <ArrowLeft className="w-3.5 h-3.5 text-blue-600" />
-                <span className="hidden sm:inline">Trainer Roles</span>
-              </button>
-            )}
-
-            {(onLogout || onClose) && (
-              <button
-                type="button"
-                onClick={workSession.handleLogoutClick}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 shadow-xs transition-all cursor-pointer"
-                title="Logout"
-              >
-                <LogOut className="w-3.5 h-3.5 text-rose-500" />
-                <span className="hidden sm:inline">Logout</span>
-              </button>
+            <DarkToggle dark={darkMode} setDark={setDarkMode} />
+            <AvatarMenu
+              name={currentLeader?.name || currentUserName || 'Leader'}
+              sub={currentLeader?.roleTitle || ''}
+              onProfile={hasSignedInUser ? () => setProfileOpen(true) : null}
+              onBackToRoles={onBack || null}
+              onLogout={workSession.handleLogoutClick}
+            />
+            {profileOpen && (
+              <React.Suspense fallback={null}>
+                <MyProfileModal onClose={() => setProfileOpen(false)} />
+              </React.Suspense>
             )}
           </div>
         </header>
+
+        {/* Page title */}
+        <div className="px-4 sm:px-6 pt-4">
+          <h1 className="text-xl font-extrabold text-[#0f242d] tracking-tight truncate">{getNavTitle()}</h1>
+          <p className="text-xs text-slate-500 font-medium truncate">Thoughtflows Medical Coding Academy · {currentLeader.name} ({currentLeader.roleTitle})</p>
+        </div>
 
         {/* Merged sections: one sidebar item, several tabs */}
         {headNavTabs.length > 1 && (
@@ -2309,6 +2294,14 @@ export default function TrainerHeadDashboard({
           </div>
 
           {/* ================= SECTION 0: EXECUTIVE OVERVIEW ================= */}
+          {activeTab === 'my_home' && currentLeaderTrainerId && currentLeaderTrainerId !== 'LEADER' && (
+            <TrainerHomeOverview
+              trainerId={currentLeaderTrainerId}
+              trainerName={currentLeader?.name || currentUserName}
+              onOpen={(nav) => setActiveTab(TRAINER_TO_HEAD_NAV[nav] || nav)}
+            />
+          )}
+
           {activeTab === 'overview' && (
             <div className="space-y-6">
               {hasSignedInUser && (
@@ -5629,9 +5622,11 @@ export default function TrainerHeadDashboard({
           )}
 
           {/* ================= SECTION 9: UTILIZATION & HOURLY WORK TRACKER ================= */}
-          {activeTab === 'utilization' && (
+          {(activeTab === 'utilization' || activeTab === 'plan_tomorrow') && (
             <div className="space-y-6">
               <UtilizationDashboard
+                key={activeTab}
+                fixedDay={activeTab === 'plan_tomorrow' ? 'tomorrow' : 'today'}
                 roleType={roleType}
                 currentUser={currentUser}
                 currentLeader={currentLeader}

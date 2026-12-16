@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { BookOpen, Plus, Trash2, ArrowUp, ArrowDown, RefreshCw, ShieldCheck, Eye, Lock, ChevronDown, Edit3 } from 'lucide-react';
-import { getCourseSyllabus, getAllCourseSyllabi, saveCourseSyllabus } from '../services/api';
+import { getCourseSyllabus, getAllCourseSyllabi, saveCourseSyllabus, publishCourseSyllabus } from '../services/api';
 import { COURSE_CATEGORIES, ALL_COURSES, TRAINER_COURSES } from '../constants/courses';
 
 /**
@@ -27,6 +27,8 @@ export default function CourseSyllabusBoard({
   const [newModule, setNewModule] = useState('');
   const [toast, setToast] = useState('');
   const [existingCourses, setExistingCourses] = useState([]);
+  const [meta, setMeta] = useState(null); // { status, publishedAt, publishedBy, publishedVersion, hasUnpublishedChanges, canEdit, published[] }
+  const [publishing, setPublishing] = useState(false);
 
   // Compute all unique standard course names
   const allStandardCourseNames = useMemo(() => {
@@ -47,16 +49,16 @@ export default function CourseSyllabusBoard({
       .filter((name) => name && !allStandardCourseNames.includes(name));
   }, [existingCourses, allStandardCourseNames]);
 
-  // Determine if the user has Trainer Manager edit rights
+  // Edit rights: the server says (Head of Training / Trainer Manager / Admin); the role check is only a fallback before it answers
   const isManager = Boolean(
-    readOnly !== true && (
+    readOnly !== true && (typeof meta?.canEdit === 'boolean' ? meta.canEdit : (
       roleType === 'manager' ||
       currentUser?.trainerRole === 'manager' ||
       /trainer manager|training manager/i.test(currentUser?.role || '') ||
       String(currentUser?.email || '').toLowerCase().includes('.manager@') ||
       /manager|department head of training|head of trainer|training team manager/i.test(currentUser?.role || '') ||
       ['admin', 'leadership'].includes(currentUser?.department)
-    )
+    ))
   );
 
   const flash = (m, ms = 3500) => { setToast(m); setTimeout(() => setToast(''), ms); };
@@ -81,7 +83,10 @@ export default function CourseSyllabusBoard({
     setLoading(true);
     try {
       const doc = await getCourseSyllabus(name);
-      setModules((doc?.modules || []).map((m) => ({ name: m.name })));
+      // Editors work on the draft; everyone else sees the published syllabus
+      const list = doc?.canEdit && Array.isArray(doc?.draftModules) ? doc.draftModules : (doc?.modules || []);
+      setModules(list.map((m) => ({ name: m.name })));
+      setMeta({ ...doc, published: (doc?.modules || []).map((m) => m.name) });
       setDirty(false);
     } catch (e) {
       flash(`⚠ ${errOf(e, 'Could not load this course')}`);
@@ -134,9 +139,10 @@ export default function CourseSyllabusBoard({
     setSaving(true);
     try {
       const doc = await saveCourseSyllabus({ course: name, modules, userRole: 'manager' });
-      setModules((doc?.modules || []).map((m) => ({ name: m.name })));
+      setModules((doc?.draftModules || doc?.modules || []).map((m) => ({ name: m.name })));
+      setMeta({ ...doc, published: (doc?.modules || []).map((m) => m.name) });
       setDirty(false);
-      flash('✓ Course syllabus successfully saved by Trainer Manager — updated for all Trainers, Heads & TLs');
+      flash('✓ Draft saved — trainers still see the published syllabus until you click Publish');
       refreshExisting();
     } catch (e) {
       flash(`⚠ ${errOf(e, 'Could not save the syllabus')}`, 5000);
@@ -144,6 +150,27 @@ export default function CourseSyllabusBoard({
       setSaving(false);
     }
   };
+
+  const publish = async () => {
+    const name = course.trim();
+    if (!name || !modules.length) { flash('Add at least one module first'); return; }
+    if (!window.confirm(`Publish the ${modules.length}-module syllabus for ${name}?\n\nEvery batch of this course gets this syllabus, students' progress % is recalculated and the batch trainers are notified. Progress already marked on modules with the same name is kept.`)) return;
+    setPublishing(true);
+    try {
+      const doc = await publishCourseSyllabus({ course: name, modules });
+      setModules((doc?.modules || []).map((m) => ({ name: m.name })));
+      setMeta({ ...doc, published: (doc?.modules || []).map((m) => m.name) });
+      setDirty(false);
+      const a = doc?.applied || {};
+      flash(`✓ Published to ${a.batches || 0} batch${a.batches === 1 ? '' : 'es'} · ${a.students || 0} students updated · ${a.trainersNotified || 0} trainer${a.trainersNotified === 1 ? '' : 's'} notified`, 6000);
+      refreshExisting();
+    } catch (e) {
+      flash(`⚠ ${errOf(e, 'Could not publish the syllabus')}`, 5000);
+    } finally {
+      setPublishing(false);
+    }
+  };
+  const unpublished = Boolean(dirty || meta?.hasUnpublishedChanges);
 
   return (
     <div className="bg-white border border-slate-200/90 rounded-3xl p-6 shadow-xs space-y-5 text-slate-900">
@@ -300,6 +327,16 @@ export default function CourseSyllabusBoard({
             <span className="bg-slate-100 text-slate-700 px-2.5 py-0.5 rounded-full font-mono text-[11px]">
               {modules.length} {modules.length === 1 ? 'Module' : 'Modules'} Configured
             </span>
+            {meta && (meta.published || []).length > 0 && (
+              <span className="bg-emerald-50 text-emerald-800 border border-emerald-200 px-2.5 py-0.5 rounded-full text-[11px] font-bold">
+                ✓ Published{meta.publishedVersion ? ` v${meta.publishedVersion}` : ''}{meta.publishedAt ? ` · ${new Date(meta.publishedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}{meta.publishedBy ? ` · ${meta.publishedBy}` : ''}
+              </span>
+            )}
+            {isManager && unpublished && (
+              <span className="bg-amber-50 text-amber-800 border border-amber-200 px-2.5 py-0.5 rounded-full text-[11px] font-bold">
+                {(meta?.published || []).length ? 'Draft has unpublished changes' : 'Draft — not published yet'}
+              </span>
+            )}
           </div>
 
           {modules.length === 0 ? (
@@ -371,19 +408,29 @@ export default function CourseSyllabusBoard({
                 </button>
               </form>
 
-              <button
-                onClick={save}
-                disabled={!dirty || saving}
-                className="w-full py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold shadow-md shadow-teal-700/20 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-all"
-              >
-                {saving ? 'Saving Syllabus…' : dirty ? 'Save Course Syllabus (Updates All Trainers, Heads & TLs)' : '✓ Syllabus Saved & Up to Date'}
-              </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  onClick={save}
+                  disabled={!dirty || saving}
+                  className="py-2.5 rounded-xl bg-white border border-teal-700 text-teal-800 hover:bg-teal-50 text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-all"
+                >
+                  {saving ? 'Saving draft…' : dirty ? 'Save draft' : '✓ Draft saved'}
+                </button>
+                <button
+                  onClick={publish}
+                  disabled={publishing || !modules.length || !unpublished}
+                  className="py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold shadow-md shadow-teal-700/20 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-all"
+                >
+                  {publishing ? 'Publishing…' : unpublished ? `Publish to all ${course} batches` : '✓ Published & up to date'}
+                </button>
+              </div>
+              <p className="text-[10.5px] text-slate-500">Save draft keeps your changes private. <b>Publish</b> sends this syllabus to every batch of the course — trainers mark each module done as they teach it, and the batch's students are marked with it.</p>
             </div>
           ) : (
             <div className="p-3 bg-slate-50 border border-slate-200/80 rounded-2xl flex items-center gap-2.5 text-xs text-slate-600 mt-2">
               <Lock className="w-4 h-4 text-slate-400 shrink-0" />
               <span>
-                Syllabus editing is restricted: <strong>Trainer Managers only add syllabus for all courses</strong>. Trainers, Trainer Heads, and Trainer Team Leads have viewing access.
+                Only the <strong>Head of Training and Trainer Managers</strong> make and publish the course syllabus. You see the published version.
               </span>
             </div>
           )}

@@ -6,6 +6,7 @@ import LiveClassSession from '../models/LiveClassSession.js';
 import ClassAttendance from '../models/ClassAttendance.js';
 import RevisionSession from '../models/RevisionSession.js';
 import AppSetting from '../models/AppSetting.js';
+import Notification from '../models/Notification.js';
 import { topicPlanner, parseSlot, runsOn } from './topicAllocation.js';
 import { nationalCalendar } from './nationalCalendar.js';
 
@@ -107,6 +108,7 @@ export function registerTrainingAlertRoutes(router, { trainerScope, batchMatchKe
         title: `${c.batch} — ${c.students} student${c.students === 1 ? '' : 's'} at ${fmtClock(c.startMin)}`,
         detail: compatible.length ? `${compatible.length} compatible class${compatible.length === 1 ? '' : 'es'} within 1 hour${compatible.some((x) => x.sameTopic) ? ' (same topic available)' : ''}` : 'No compatible class within 1 hour today — run it as planned.',
         meta: { batch: c.batch, trainer: c.trainerName, topic: c.topic, branch: c.branch },
+        owners: [{ id: c.trainerId, name: c.trainerName }],
         options: compatible.slice(0, 4).map((o) => `${o.batch} · ${o.time} · ${o.students} students · ${o.trainerName}${o.sameTopic ? ' · same topic' : ''}`),
         severity: compatible.length ? 'medium' : 'low'
       });
@@ -118,6 +120,7 @@ export function registerTrainingAlertRoutes(router, { trainerScope, batchMatchKe
         title: `"${g.topic}" — ${g.batches.length} batches, ${g.students} students (${g.time})`,
         detail: `${gap ? `Start times ${gap} min apart` : 'Same start time'} · one trainer saves ${g.hoursSaved} h (${g.savedPct}%)`,
         meta: { topic: g.topic, course: g.course },
+        owners: g.batches.map((b) => ({ id: b.trainerId, name: b.trainerName })),
         options: g.batches.map((b) => `${b.batch} · ${b.branch || '—'} · ${b.time} · ${b.students} students · ${b.trainerName}`),
         severity: 'medium'
       });
@@ -133,6 +136,7 @@ export function registerTrainingAlertRoutes(router, { trainerScope, batchMatchKe
         .filter((o) => o.type === 'online' && familyOf(o.course) === fam && o.date >= i.date && (o.date > today || o.startMin > nowMin) && (o.students || 0) < MAX_CLASS)
         .slice(0, 4);
       out.offline_cancelled.push({
+        owners: [{ id: i.originalTrainerId || i.trainerId, name: i.originalTrainerName || i.trainerName }],
         title: `${i.batch} · ${i.branch} · ${i.date === today ? 'today' : i.date} ${i.time}`,
         detail: `${i.status === 'not_held' ? 'Class time passed with no attendance' : `${i.originalTrainerName || 'Trainer'} unavailable, no cover`} · ${i.students} students${alts.length ? ` · ${alts.length} online alternative${alts.length === 1 ? '' : 's'}` : ' · no online alternative found'}`,
         meta: { batch: i.batch, date: i.date },
@@ -163,7 +167,7 @@ export function registerTrainingAlertRoutes(router, { trainerScope, batchMatchKe
       for (const [sid, v] of Object.entries(a.records || {})) {
         if (!/absent/i.test(v) || attendedTopic.has(`${sid}|${norm(a.topic)}`)) continue;
         if (revisions.some((r) => (r.students || []).some((x) => String(x?.studentId ?? x) === sid) && norm(r.topic || r.title).includes(norm(a.topic)))) continue;
-        missed.push({ sid, batch: a.batch, topic: a.topic, date: a.date });
+        missed.push({ sid, batch: a.batch, topic: a.topic, date: a.date, trainerId: a.trainerId, trainerName: a.trainerName });
       }
     }
     if (missed.length) {
@@ -185,6 +189,7 @@ export function registerTrainingAlertRoutes(router, { trainerScope, batchMatchKe
           detail: nextClass ? `Next compatible session: ${nextClass.batch} · ${nextClass.date === today ? 'today' : nextClass.date} ${nextClass.time} · ${nextClass.trainerName} — approve a join request from Course Calendar`
             : nextRev ? `Revision session "${nextRev.title}" on ${nextRev.date} — add the student to it` : 'No session on this topic in the next 3 days — schedule a missed-topic revision',
           meta: { studentId: m.sid, topic: m.topic, batch: m.batch },
+          owners: [{ id: m.trainerId, name: m.trainerName }],
           options: [], severity: nextClass || nextRev ? 'medium' : 'high'
         });
       }
@@ -243,7 +248,8 @@ export function registerTrainingAlertRoutes(router, { trainerScope, batchMatchKe
       out.syllabus_complete.push({
         title: `${s.name} (${s.batchName || '—'}) completed the syllabus`,
         detail: `No readiness assessment or mock interview yet${s.syllabusCompletedAt ? ` · completed ${istYmd(s.syllabusCompletedAt)}` : ''} · trainer ${s.trainerName || '—'}`,
-        meta: { studentId: s.studentId }, options: ['Allocate a cross-trainer mock interview', 'Run the career readiness evaluation'], severity: 'medium'
+        meta: { studentId: s.studentId }, options: ['Allocate a cross-trainer mock interview', 'Run the career readiness evaluation'], severity: 'medium',
+        owners: [{ id: s.trainerId, name: s.trainerName }]
       });
     }
 
@@ -256,7 +262,8 @@ export function registerTrainingAlertRoutes(router, { trainerScope, batchMatchKe
         title: `${s.name} joined ${s.batchName} on ${istYmd(s.registeredAt || s.createdAt)}`,
         detail: sch.noSyllabus ? 'No syllabus set for this batch yet — set it so a schedule can be made'
           : `${sch.catchUp.length ? `${sch.catchUp.length} module${sch.catchUp.length === 1 ? '' : 's'} to catch up · ` : ''}${sch.sessions.length} upcoming class${sch.sessions.length === 1 ? '' : 'es'}${sch.estimatedCompletion ? ` · finishes about ${sch.estimatedCompletion}` : ''}`,
-        meta: { studentId: s.studentId, schedule: true }, options: [], severity: sch.catchUp.length ? 'medium' : 'low'
+        meta: { studentId: s.studentId, schedule: true }, options: [], severity: sch.catchUp.length ? 'medium' : 'low',
+        owners: [{ id: s.trainerId, name: s.trainerName }]
       });
     }
 
@@ -308,11 +315,72 @@ export function registerTrainingAlertRoutes(router, { trainerScope, batchMatchKe
       const rules = await computeAlerts({ role: 'head', all: true, inScope: () => true });
       const lines = rules.filter((r) => r.count).map((r) => `${r.situation}: ${r.count}`);
       if (!lines.length) return;
-      await notifyTrainingLeaders({ type: 'alert', title: `Today's academic alerts (${rules.reduce((n, r) => n + r.count, 0)})`, message: `${lines.join(' · ')}. Open Training Modules → Alerts & Decisions for the recommendations.`, createdBy: 'ThoughtFlows' });
+      await notifyTrainingLeaders({ type: 'alert', title: `Today's academic alerts (${rules.reduce((n, r) => n + r.count, 0)})`, message: `${lines.join(' · ')}. Open Overview → Alerts & Decisions for the recommendations.`, createdBy: 'ThoughtFlows' });
     } catch (e) { console.warn('[training-alerts] digest failed:', e.message); }
   }
+  // ---- Trainer alert notifications (replace the Alerts page in the trainer dashboard) ----
+  // Every 20 min between 8 AM and 9 PM IST: each alert that belongs to a trainer's own
+  // class / batch / student becomes a notification for that trainer (bell + corner popup).
+  // The same alert is sent at most once a day. Missed topics are grouped into one
+  // notification per trainer. Workload alerts (overloaded / free capacity / replacement)
+  // stay with the leaders' Alerts & Decisions and morning digest.
+  const TRAINER_RULES = { small_online: 'session_room', consolidation: 'session_room', offline_cancelled: 'my_calendar', missed_topic: 'revision', syllabus_complete: 'mock_interviews', new_student: 'students' };
+  async function notifyTrainers() {
+    try {
+      const nowMin = istNowMin();
+      if (nowMin < 8 * 60 || nowMin > 21 * 60) return;
+      const today = istYmd();
+      const dayStart = new Date(`${today}T00:00:00+05:30`);
+      const rules = await computeAlerts({ role: 'head', all: true, inScope: () => true });
+      const perTrainer = new Map(); // trainerId → [{ title, message, severity }]
+      const add = (owner, n) => {
+        const id = String(owner?.id || '').trim();
+        if (!id) return;
+        if (!perTrainer.has(id)) perTrainer.set(id, { name: owner.name || '', list: [] });
+        perTrainer.get(id).list.push(n);
+      };
+      for (const r of rules) {
+        if (!TRAINER_RULES[r.key] || !r.count) continue;
+        if (r.key === 'missed_topic') {
+          const byOwner = new Map();
+          r.items.forEach((it) => (it.owners || []).forEach((o) => { if (o?.id) { if (!byOwner.has(o.id)) byOwner.set(o.id, { o, items: [] }); byOwner.get(o.id).items.push(it); } }));
+          byOwner.forEach(({ o, items }) => add(o, {
+            title: `${items.length} student${items.length === 1 ? '' : 's'} missed a topic this week`,
+            message: `${items.slice(0, 3).map((i) => i.title).join(' · ')}${items.length > 3 ? ` · +${items.length - 3} more` : ''}. ${r.recommendation}.`,
+            severity: items.some((i) => i.severity === 'high') ? 'high' : 'medium', nav: TRAINER_RULES[r.key]
+          }));
+          continue;
+        }
+        r.items.forEach((it) => {
+          const seen = new Set();
+          (it.owners || []).forEach((o) => {
+            if (!o?.id || seen.has(o.id)) return;
+            seen.add(o.id);
+            add(o, { title: `${r.recommendation}: ${it.title}`.slice(0, 200), message: `${r.situation}. ${it.detail || ''}${it.options?.length ? ` Options: ${it.options.slice(0, 2).join(' | ')}` : ''}`.slice(0, 600), severity: it.severity, nav: TRAINER_RULES[r.key] });
+          });
+        });
+      }
+      const rank = { high: 0, medium: 1, low: 2 };
+      for (const [trainerId, { name, list }] of perTrainer) {
+        list.sort((a, b) => rank[a.severity] - rank[b.severity]);
+        let sent = 0;
+        for (const n of list) {
+          if (sent >= 8) break; // never flood one trainer in a single run
+          const dup = await Notification.exists({ audience: 'trainer', recipientId: trainerId, type: 'alert', title: n.title, createdAt: { $gte: dayStart } });
+          if (dup) continue;
+          await Notification.create({ audience: 'trainer', recipientId: trainerId, recipientName: name, type: 'alert', title: n.title, message: n.message, createdBy: 'ThoughtFlows Alerts' });
+          sent += 1;
+        }
+      }
+    } catch (e) { console.warn('[training-alerts] trainer notifications failed:', e.message); }
+  }
+
   if (process.env.NODE_ENV !== 'test') {
     const t = setInterval(morningDigest, 20 * 60 * 1000);
     if (t.unref) t.unref();
+    const t2 = setInterval(notifyTrainers, 20 * 60 * 1000);
+    if (t2.unref) t2.unref();
+    const t3 = setTimeout(notifyTrainers, 90 * 1000); // first run shortly after the server starts
+    if (t3.unref) t3.unref();
   }
 }

@@ -10,10 +10,20 @@ const courseSyllabusSchema = new mongoose.Schema(
   {
     course: { type: String, required: true },
     courseKey: { type: String, required: true }, // course name with punctuation/case removed
+    // Published syllabus — the list every batch of the course is tracked against
     modules: {
       type: [{ name: String }],
       default: []
     },
+    // Head / Manager work on a draft; nothing changes for trainers until they publish
+    draftModules: {
+      type: [{ name: String }],
+      default: undefined
+    },
+    status: { type: String, enum: ['draft', 'published'], default: 'published' },
+    publishedAt: { type: Date, default: null },
+    publishedBy: { type: String, default: '' },
+    publishedVersion: { type: Number, default: 0 },
     updatedBy: { type: String, default: '' }
   },
   { timestamps: true }

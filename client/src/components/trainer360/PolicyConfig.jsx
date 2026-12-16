@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Settings } from 'lucide-react';
-import { getTrainer360Policy, saveAcademicPolicy, getTrainerHoursScorecard, saveTrainerHoursPolicy, getTrainerPerformanceRanking, saveTrainerPerformancePolicy } from '../../services/api';
+import { getTrainer360Policy, saveAcademicPolicy, getTrainerHoursScorecard, saveTrainerHoursPolicy, getTrainerPerformanceRanking, saveTrainerPerformancePolicy, getTrainerHomeTargets, saveTrainerHomeTargets } from '../../services/api';
 import { setWeakPass } from '../../utils/weakStudents';
 import { Card, Btn, Empty, useFlash, errOf, inputCls, labelCls } from './ui';
 
@@ -15,11 +15,13 @@ export default function PolicyConfig() {
   const [weights, setWeights] = useState(null);
   const [academic, setAcademic] = useState(null);
   const [canEdit, setCanEdit] = useState(false);
+  const [targets, setTargets] = useState(null);
   const [flash, flashNode] = useFlash();
   useEffect(() => {
     getTrainer360Policy().then((d) => { setAcademic(d.academic); setCanEdit(d.canEdit); }).catch((e) => flash(errOf(e), 'err'));
     getTrainerHoursScorecard({}).then((d) => setHours(d.policy || {})).catch(() => setHours({}));
     getTrainerPerformanceRanking({}).then((d) => setWeights(d.policy?.weights || {})).catch(() => setWeights({}));
+    getTrainerHomeTargets().then((d) => setTargets(d.targets || {})).catch(() => setTargets({}));
   }, [flash]);
   const num = (v) => (v === '' ? '' : Number(v));
   const save = async (fn, ok) => { try { await fn(); flash(ok); } catch (e) { flash(errOf(e), 'err'); } };
@@ -64,6 +66,21 @@ export default function PolicyConfig() {
           </div>
         </Card>
       </div>
+      {targets && (
+        <Card title="Trainer monthly targets" sub="Shown on every trainer's Home page (Targets this month) · per trainer, per month">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            {field('New batches', targets.newBatches, (v) => setTargets({ ...targets, newBatches: v }))}
+            {field('Training completions', targets.trainingCompleted, (v) => setTargets({ ...targets, trainingCompleted: v }))}
+            {field('Students certified', targets.certified, (v) => setTargets({ ...targets, certified: v }))}
+            {field('Demos conducted', targets.demos, (v) => setTargets({ ...targets, demos: v }))}
+            {field('Demo admissions', targets.demoAdmissions, (v) => setTargets({ ...targets, demoAdmissions: v }))}
+            {field('Mock interviews', targets.mockInterviews, (v) => setTargets({ ...targets, mockInterviews: v }))}
+            {field('Student rating (out of 5)', targets.rating, (v) => setTargets({ ...targets, rating: v }), '', { step: 0.1, min: 0, max: 5 })}
+            <div><label className={labelCls}>Teaching hours</label><div className="text-sm font-bold text-slate-700 py-2">{targets.teachingHours} h</div><div className="text-[10.5px] text-slate-400">Set in Hours & incentive above</div></div>
+          </div>
+          {canEdit && <div className="mt-3"><Btn tone="teal" onClick={() => save(async () => { const r = await saveTrainerHomeTargets(targets); setTargets(r.targets); }, 'Targets saved')}>Save</Btn></div>}
+        </Card>
+      )}
     </div>
   );
 }

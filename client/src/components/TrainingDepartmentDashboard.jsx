@@ -152,6 +152,8 @@ import SubjectPods from './trainer360/SubjectPods';
 import ExpertNetwork from './trainer360/ExpertNetwork';
 import PolicyConfig from './trainer360/PolicyConfig';
 import TrainerDocuments from './trainer360/TrainerDocuments';
+import TrainerHomeOverview from './trainer360/TrainerHomeOverview';
+import { TrainerGlobalSearch, TopClock, BranchPill, ChatButton, InboxButton, QuickActions, DarkToggle, AvatarMenu, useTrainerDarkMode } from './trainer360/TrainerTopBar';
 import { getTrainer360Policy } from '../services/api';
 import { setWeakPass } from '../utils/weakStudents';
 
@@ -190,8 +192,8 @@ const T360_NAV = [
 const TRAINER_NAV_GROUPS = [
   { group: '', items: [
     { id: 'home', label: 'Home', icon: Home },
-    { id: 'utilization', label: 'Work Plan & Utilization', icon: Clock, tabs: [['utilization', 'Hourly Utilization'], ['trainer_eod', 'Daily EOD'], ['training_alerts', 'Alerts & Decisions'], ['operational_waste', 'Six Sigma · DMAIC']] },
     { id: 'my_calendar', label: 'All India Classes & Calendar', icon: MyCalendarIcon, tabs: [['my_calendar', 'My Calendar'], ['national_calendar', 'All India Classes']] },
+    { id: 'utilization', label: 'Work Plan & Utilization', icon: Clock, tabs: [['utilization', "Today's Plan"], ['plan_tomorrow', "Tomorrow's Plan"], ['trainer_eod', 'Daily EOD']] },
     { id: 'session_room', label: 'Class Session Room', icon: PlayCircle, tabs: [['session_room', "Today's Classes"], ['topic_classes', 'Topic Classes'], ['class_recordings', 'Class Recordings']] },
     { id: 'batches', label: 'Student Allocation & Batches', icon: LayoutGrid, tabs: [['batches', 'My Batches'], ['students', 'My Students'], ['allocation', 'Student Allocation', true], ['trainer_team', 'Trainer Team']] },
     { id: 'syllabus_map', label: 'Student Syllabus Map', icon: Layers, tabs: [['syllabus_map', 'Syllabus Map'], ['batch_desk', 'Syllabus & Announcements']] },
@@ -213,6 +215,11 @@ const TRAINER_NAV_GROUPS = [
   ] }
 ];
 const navIdsOf = (it) => [it.id, ...(it.tabs || []).map(([id]) => id), ...(it.also || [])];
+// Screens the top-bar search can open (sidebar sections + their tabs)
+const TRAINER_SEARCH_SCREENS = TRAINER_NAV_GROUPS.flatMap((g) => g.items).flatMap((it) => [
+  { id: it.id, label: it.label },
+  ...(it.tabs || []).filter(([id, , chiefOnly]) => id !== it.id && !chiefOnly).map(([id, label]) => ({ id, label: `${label} · ${it.label}` }))
+]);
 import { countStudentsByMode, isClassroomStudent } from '../constants/studentMode';
 const MyProfileModal = React.lazy(() => import('./staffdesk/MyProfileModal'));
 
@@ -329,12 +336,14 @@ export default function TrainingDepartmentDashboard({
     try {
       const saved = sessionStorage.getItem('thoughtflows_trainer_faculty_nav') || 'home';
       // Sections removed from the menu open Home instead
-      return ['training_modules', 'trainer_master', 'student_master', 'student_attendance', 'academic_analytics'].includes(saved) ? 'home' : saved;
+      // Alerts now arrive as notifications; Six Sigma runs for the leaders only
+      return ['training_modules', 'trainer_master', 'student_master', 'student_attendance', 'academic_analytics', 'training_alerts', 'operational_waste'].includes(saved) ? 'home' : saved;
     } catch (_) {
       return 'home';
     }
   });
   // Sidebar → one item per area; merged sections open as tabs (TRAINER_NAV_GROUPS)
+  const [darkMode, setDarkMode] = useTrainerDarkMode();
   const openNav = (id) => { setActiveNav(id); if (id === 'scorecard') { setGrowthTab('all'); setScorecardTab('ranking'); } if (id === 'incentives') setScorecardTab('hours'); };
   const currentNavItem = TRAINER_NAV_GROUPS.flatMap((g) => g.items).find((it) => navIdsOf(it).includes(activeNav)) || null;
 
@@ -1735,7 +1744,8 @@ export default function TrainingDepartmentDashboard({
       try { await markNotificationRead(n._id); } catch (_) {}
       setTrainerNotifications(prev => prev.map(x => x._id === n._id ? { ...x, read: true } : x));
     }
-    if (n.type === 'demo') setActiveNav('demos');
+    if (n.type === 'alert') setActiveNav(/missed a topic/i.test(n.title || '') ? 'revision' : /completed the syllabus/i.test(n.title || '') ? 'mock_interviews' : /joined/i.test(n.title || '') ? 'students' : 'session_room');
+    else if (n.type === 'demo') setActiveNav('demos');
     else if (n.type === 'doubt') setActiveNav('doubts');
     else if (n.type === 'handover') setActiveNav(isChiefFaculty ? 'allocation' : 'students');
     else if (n.type === 'submission' || String(n.type || '').startsWith('request_')) setActiveNav('student_desk');
@@ -1743,7 +1753,7 @@ export default function TrainingDepartmentDashboard({
   };
 
   return (
-    <div className="trainer-theme fixed inset-0 z-50 flex bg-[#0c1921] text-slate-800 antialiased font-sans select-none overflow-hidden animate-fadeIn">
+    <div className={`trainer-theme fixed inset-0 z-50 flex bg-[#0c1921] text-slate-800 antialiased font-sans select-none overflow-hidden animate-fadeIn ${darkMode ? 'tf-trainer-dark' : ''}`}>
       
       {/* ================= LEFT SIDEBAR ================= */}
       {navOpen && <div className="fixed inset-0 z-[45] bg-slate-900/60 lg:hidden" onClick={() => setNavOpen(false)} />}
@@ -1866,13 +1876,89 @@ export default function TrainingDepartmentDashboard({
       {/* ================= MAIN CONTENT AREA ================= */}
       <main className="flex-1 min-w-0 bg-[#f4f7f8] overflow-y-auto flex flex-col">
         
-        {/* TOP HEADER */}
-        <header className="px-3 sm:px-6 py-4 border-b border-slate-200/80 bg-white/70 backdrop-blur-sm sticky top-0 z-20 flex items-center justify-between gap-2">
+        {/* TOP BAR — search · clock · branch · notifications · chat · inbox · quick actions · work · theme · profile */}
+        <header className="px-3 sm:px-6 py-3 border-b border-slate-200/80 bg-white/85 backdrop-blur-sm sticky top-0 z-30 flex items-center gap-2">
           <button onClick={() => setNavOpen(true)} className="lg:hidden p-2 rounded-xl text-slate-600 hover:bg-slate-100 shrink-0" aria-label="Open menu"><Menu className="w-5 h-5" /></button>
+          <TrainerGlobalSearch
+            students={myStudents}
+            batches={batches}
+            materials={materials}
+            screens={TRAINER_SEARCH_SCREENS}
+            onOpen={openNav}
+          />
+          <div className="flex items-center gap-2 ml-auto">
+            <TopClock />
+            <BranchPill branch={trainerBranch} students={myStudents} />
+            <div className="relative">
+              <button
+                onClick={() => setShowNotifPanel(v => !v)}
+                className="relative w-10 h-10 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 flex items-center justify-center cursor-pointer"
+                title="Notifications from HR & students"
+              >
+                <Bell className="w-4 h-4" />
+                {unreadNotifs.length > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-black flex items-center justify-center">{unreadNotifs.length}</span>
+                )}
+              </button>
+              {showNotifPanel && (
+                <div className="absolute right-0 mt-2 w-80 max-h-[420px] overflow-y-auto bg-white rounded-2xl border border-slate-200 shadow-2xl z-40">
+                  <div className="px-4 py-3 border-b border-slate-100 text-xs font-bold text-slate-900">Notifications</div>
+                  {trainerNotifications.length === 0 ? (
+                    <div className="px-4 py-8 text-center text-xs text-slate-400">No notifications yet.</div>
+                  ) : trainerNotifications.map(n => (
+                    <button
+                      key={n._id}
+                      onClick={() => handleOpenNotification(n)}
+                      className={`w-full text-left px-4 py-3 border-b border-slate-50 hover:bg-slate-50 ${n.read ? '' : 'bg-teal-50/60'}`}
+                    >
+                      <div className="text-xs font-bold text-slate-900">{n.title}</div>
+                      <div className="text-[11px] text-slate-600 mt-0.5 line-clamp-2">{n.message}</div>
+                      <div className="text-[10px] text-slate-400 mt-1">{new Date(n.createdAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <ChatButton />
+            <InboxButton trainerId={trainerId} onOpen={openNav} />
+            <QuickActions onOpen={openNav} />
+            {hasSignedInUser && (
+              <>
+                <BreakControl
+                  ref={workSession.breakRef}
+                  branch={trainerBranch}
+                  onState={workSession.onBreakState}
+                />
+                <WorkSessionStatusPill
+                  sessionStatus={workSession.sessionStatus}
+                  workingDurationText={workSession.workingDurationText}
+                  onStartClick={() => workSession.setShowStartWorkModal(true)}
+                />
+              </>
+            )}
+            <DarkToggle dark={darkMode} setDark={setDarkMode} />
+            <AvatarMenu
+              name={trainerName}
+              sub={[trainerId, trainerBranch].filter(Boolean).join(' · ')}
+              onProfile={hasSignedInUser ? () => setProfileOpen(true) : null}
+              onBackToRoles={onBackToRoles || null}
+              onLogout={workSession.handleLogoutClick}
+            />
+            {profileOpen && (
+              <React.Suspense fallback={null}>
+                <MyProfileModal onClose={() => setProfileOpen(false)} />
+              </React.Suspense>
+            )}
+          </div>
+        </header>
+
+        {/* Page title */}
+        <div className="px-3 sm:px-6 pt-4 flex">
           <div className="min-w-0 flex-1">
             <h1 className="text-xl font-extrabold text-[#0f242d] tracking-tight">
               {activeNav === 'home' && 'Home'}
-              {activeNav === 'utilization' && 'Hourly Utilization Dashboard & Work Tracker'}
+              {activeNav === 'utilization' && "Today's Plan · Work Plan & Utilization"}
+              {activeNav === 'plan_tomorrow' && "Tomorrow's Plan · Work Plan & Utilization"}
               {activeNav === 'allocation' && 'Student Handover & Trainer Allocation Desk'}
               {activeNav === 'session_room' && 'Class Session Room'}
               {activeNav === 'my_calendar' && 'My Calendar'}
@@ -1925,88 +2011,7 @@ export default function TrainingDepartmentDashboard({
               {T360_NAV.find((n) => n.id === activeNav)?.sub}
             </p>
           </div>
-
-          <div className="flex items-center gap-3">
-            <div className="relative">
-              <button
-                onClick={() => setShowNotifPanel(v => !v)}
-                className="relative p-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-600 cursor-pointer"
-                title="Notifications from HR & students"
-              >
-                <Bell className="w-4 h-4" />
-                {unreadNotifs.length > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] font-black flex items-center justify-center">{unreadNotifs.length}</span>
-                )}
-              </button>
-              {showNotifPanel && (
-                <div className="absolute right-0 mt-2 w-80 max-h-[420px] overflow-y-auto bg-white rounded-2xl border border-slate-200 shadow-2xl z-40">
-                  <div className="px-4 py-3 border-b border-slate-100 text-xs font-bold text-slate-900">Notifications</div>
-                  {trainerNotifications.length === 0 ? (
-                    <div className="px-4 py-8 text-center text-xs text-slate-400">No notifications yet.</div>
-                  ) : trainerNotifications.map(n => (
-                    <button
-                      key={n._id}
-                      onClick={() => handleOpenNotification(n)}
-                      className={`w-full text-left px-4 py-3 border-b border-slate-50 hover:bg-slate-50 ${n.read ? '' : 'bg-teal-50/60'}`}
-                    >
-                      <div className="text-xs font-bold text-slate-900">{n.title}</div>
-                      <div className="text-[11px] text-slate-600 mt-0.5 line-clamp-2">{n.message}</div>
-                      <div className="text-[10px] text-slate-400 mt-1">{new Date(n.createdAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</div>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {onBackToRoles && (
-              <button
-                type="button"
-                onClick={onBackToRoles}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 border border-slate-200 shadow-xs transition-all active:scale-95 cursor-pointer"
-                title="Back to all Trainer Department roles"
-              >
-                <ArrowLeft className="w-3.5 h-3.5 text-blue-600" />
-                <span className="hidden sm:inline">Trainer Roles</span>
-              </button>
-            )}
-
-            {hasSignedInUser && (
-              <button type="button" onClick={() => setProfileOpen(true)} title="My Profile"
-                className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer">
-                <span aria-hidden>👤</span><span className="hidden sm:inline">My Profile</span>
-              </button>
-            )}
-            {profileOpen && (
-              <React.Suspense fallback={null}>
-                <MyProfileModal onClose={() => setProfileOpen(false)} />
-              </React.Suspense>
-            )}
-
-            {hasSignedInUser && (
-              <>
-                <BreakControl
-                  ref={workSession.breakRef}
-                  branch={trainerBranch}
-                  onState={workSession.onBreakState}
-                />
-                <WorkSessionStatusPill
-                  sessionStatus={workSession.sessionStatus}
-                  workingDurationText={workSession.workingDurationText}
-                  onStartClick={() => workSession.setShowStartWorkModal(true)}
-                />
-              </>
-            )}
-
-            <button
-              onClick={workSession.handleLogoutClick}
-              className="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 shadow-xs transition-all active:scale-95 cursor-pointer"
-              title="Logout"
-            >
-              <LogOut className="w-4 h-4" />
-              <span>Logout</span>
-            </button>
-          </div>
-        </header>
+        </div>
 
         {/* Merged sections: one sidebar item, several tabs */}
         {currentNavItem && (currentNavItem.tabs || []).filter(([, , chiefOnly]) => !chiefOnly || isChiefFaculty).length > 1 && (
@@ -2304,9 +2309,11 @@ export default function TrainingDepartmentDashboard({
           </div>
 
           {/* ================= HOURLY UTILIZATION DASHBOARD & WORK TRACKER ================= */}
-          {activeNav === 'utilization' && (
+          {(activeNav === 'utilization' || activeNav === 'plan_tomorrow') && (
             <div className="space-y-6">
               <UtilizationDashboard
+                key={activeNav}
+                fixedDay={activeNav === 'plan_tomorrow' ? 'tomorrow' : 'today'}
                 roleType={utilizationRoleType}
                 currentUser={currentUser}
                 trainerProfile={trainerProfile}
@@ -2319,77 +2326,12 @@ export default function TrainingDepartmentDashboard({
 
           {/* ================= TAB 1: HOME (EXACT MATCH TO REFERENCE SCREENSHOT) ================= */}
           {activeNav === 'home' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              
-              {/* LEFT & CENTER COLUMN (8 COLS) */}
-              <div className="lg:col-span-8 space-y-5">
-                
-                {/* 1. Welcome Card with 5 Metrics */}
-                <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-sm relative overflow-hidden">
-                  <div className="absolute top-0 left-0 bottom-0 w-1.5 bg-[#009688]"></div>
-                  
-                  <div className="pl-2">
-                    <h2 className="text-lg font-bold text-slate-900 flex items-center gap-1.5">
-                      Welcome back, {trainerName} <span className="text-lg">👋</span>
-                    </h2>
-                    <p className="text-[11px] font-medium text-slate-500 tracking-wide mt-0.5">
-                      {[trainerId, trainerRole, trainerBranch, trainerShift && `Shift ${trainerShift}`].filter(Boolean).join(' · ')}
-                    </p>
-
-                    {/* 5 Stats row */}
-                    <div className="grid grid-cols-5 gap-2 mt-5 pt-4 border-t border-slate-100">
-                      <div>
-                        <div className="text-2xl font-black text-slate-900">{batches.length}</div>
-                        <div className="text-[10px] font-bold text-slate-400 tracking-wider uppercase">SESSIONS</div>
-                      </div>
-                      <div>
-                        <div className="text-2xl font-black text-slate-900">
-                          {myExpertDemos.filter(d => ['booked', 'confirmed'].includes(lc(d.status))).length}
-                        </div>
-                        <div className="text-[10px] font-bold text-slate-400 tracking-wider uppercase">DEMO</div>
-                      </div>
-                      <div>
-                        <div className="text-2xl font-black text-slate-900">{batches.length}</div>
-                        <div className="text-[10px] font-bold text-slate-400 tracking-wider uppercase">BATCHES</div>
-                      </div>
-                      <div>
-                        <div className="text-2xl font-black text-slate-900">{myStudents.length}</div>
-                        <div className="text-[10px] font-bold text-slate-400 tracking-wider uppercase">STUDENTS</div>
-                      </div>
-                      <div>
-                        <div className="text-2xl font-black text-slate-900">{myDoubts.filter(d => d.status !== 'Replied').length}</div>
-                        <div className="text-[10px] font-bold text-slate-400 tracking-wider uppercase">DOUBTS</div>
-                      </div>
-                    </div>
-
-                    {/* Online vs Classroom students — shown separately */}
-                    <div className="grid grid-cols-2 gap-3 mt-4">
-                      <button
-                        type="button"
-                        onClick={() => { setMyStudentModeFilter('online'); setActiveNav('students'); }}
-                        className="flex items-center gap-3 p-3 rounded-xl border border-sky-200 bg-sky-50/70 hover:bg-sky-100/70 transition-colors text-left"
-                      >
-                        <span className="w-9 h-9 rounded-lg bg-sky-600 text-white flex items-center justify-center shrink-0"><Video className="w-4 h-4" /></span>
-                        <span>
-                          <span className="block text-xl font-black text-sky-900 leading-none">{myStudentModeCounts.online}</span>
-                          <span className="block text-[10px] font-bold text-sky-700 tracking-wider uppercase mt-1">Online Students</span>
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => { setMyStudentModeFilter('classroom'); setActiveNav('students'); }}
-                        className="flex items-center gap-3 p-3 rounded-xl border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100/70 transition-colors text-left"
-                      >
-                        <span className="w-9 h-9 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0"><Building2 className="w-4 h-4" /></span>
-                        <span>
-                          <span className="block text-xl font-black text-emerald-900 leading-none">{myStudentModeCounts.classroom}</span>
-                          <span className="block text-[10px] font-bold text-emerald-700 tracking-wider uppercase mt-1">Classroom Students</span>
-                        </span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
+            <TrainerHomeOverview
+              trainerId={trainerId}
+              trainerName={trainerName}
+              onOpen={(nav) => openNav(nav)}
+              topSlot={(
+                <div className="space-y-4">
                 {hasSignedInUser && (
                   <WorkSessionCard
                     sessionStatus={workSession.sessionStatus}
@@ -2403,34 +2345,6 @@ export default function TrainingDepartmentDashboard({
                     onResumeWorkClick={workSession.handleConfirmStartWork}
                   />
                 )}
-
-                {/* 2. Next Session Dark Card */}
-                <div className="bg-[#0b242c] rounded-2xl p-6 text-white border border-[#16414e] shadow-md relative overflow-hidden">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div className="space-y-1.5">
-                      <span className="text-[10px] font-black tracking-widest uppercase text-[#00c9b7] bg-[#00c9b7]/10 px-2.5 py-1 rounded-md border border-[#00c9b7]/20">
-                        NEXT SESSION
-                      </span>
-                      <h3 className="text-xl font-bold text-white pt-1">
-                        {batches[0]?.name || 'No batch allocated yet'}
-                      </h3>
-                      <p className="text-xs text-slate-300 font-medium">
-                        {batches[0]
-                          ? [batches[0].timing, batches[0].mode, `${batches[0].students.length} students enrolled`].filter(Boolean).join(' · ')
-                          : 'Head of Trainer allocates students to you from the Allocation Desk.'}
-                      </p>
-                    </div>
-
-                    <button
-                      onClick={() => setActiveNav('session_room')}
-                      className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#009688] hover:bg-[#00897b] text-white text-sm font-bold shadow-lg shadow-[#009688]/30 transition-all hover:scale-[1.02] active:scale-[0.98] shrink-0"
-                    >
-                      <Play className="w-3.5 h-3.5 fill-current" />
-                      Enter Session Room
-                    </button>
-                  </div>
-                </div>
-
                 {/* 3. Demo Alert Banner - Prioritized for Course Subject Matter Expert */}
                 {newDemoAlerts.length > 0 ? (
                   <div className="bg-gradient-to-r from-amber-50 via-teal-50/70 to-emerald-50 border-2 border-teal-500 rounded-2xl p-5 shadow-md relative overflow-hidden animate-fadeIn">
@@ -2514,227 +2428,9 @@ export default function TrainingDepartmentDashboard({
                     </button>
                   </div>
                 )}
-
-                {/* Hourly Utilization Banner */}
-                <div
-                  onClick={() => setActiveNav('utilization')}
-                  className="bg-gradient-to-r from-teal-700 to-sky-700 text-white rounded-2xl p-4 flex items-center justify-between gap-4 shadow-sm hover:shadow-md transition-all cursor-pointer"
-                >
-                  <div className="flex items-center gap-3.5">
-                    <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center text-white shrink-0">
-                      <Clock className="w-5 h-5 stroke-[2.2]" />
-                    </div>
-                    <div>
-                      <div className="text-xs font-black uppercase tracking-wider text-teal-200">
-                        Today&apos;s 8-Hour Work Plan &amp; Utilization Tracker
-                      </div>
-                      <div className="text-xs text-white/90 font-medium">
-                        View the hour-by-hour tasks assigned by your Team Lead and update your actual work progress.
-                      </div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={(e) => { e.stopPropagation(); setActiveNav('utilization'); }}
-                    className="px-4 py-2 rounded-xl bg-white text-teal-900 text-xs font-black shadow-xs shrink-0 hover:bg-teal-50 transition-colors cursor-pointer"
-                  >
-                    Open Tracker →
-                  </button>
                 </div>
-
-                {/* 4. Quick Metric Tiles */}
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                  
-                  {/* Metric 1 */}
-                  <div 
-                    onClick={() => setActiveNav('doubts')}
-                    className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm cursor-pointer hover:border-teal-400 transition-all"
-                  >
-                    <div className="text-2xl font-black text-[#f59e0b]">{myDoubts.filter(d => d.status !== 'Replied').length}</div>
-                    <div className="text-xs text-slate-600 font-medium mt-1">Pending doubts</div>
-                  </div>
-
-                  {/* Metric 2 */}
-                  <div 
-                    onClick={() => setActiveNav('attendance')}
-                    className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm cursor-pointer hover:border-teal-400 transition-all"
-                  >
-                    <div className="text-2xl font-black text-[#f59e0b]">{myStudents.filter(s => typeof s.attendancePct === 'number' && s.attendancePct < 75).length}</div>
-                    <div className="text-xs text-slate-600 font-medium mt-1">Attendance alert</div>
-                  </div>
-
-                  {/* Metric 3 */}
-                  <div 
-                    onClick={() => setActiveNav('revision')}
-                    className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm cursor-pointer hover:border-teal-400 transition-all"
-                  >
-                    <div className="text-2xl font-black text-[#ef4444]">{weakStudents.length}</div>
-                    <div className="text-xs text-slate-600 font-medium mt-1">Revision &amp; recovery</div>
-                  </div>
-
-                  {/* Metric 4: Job Ready Students */}
-                  <div 
-                    onClick={() => setActiveNav('placement')}
-                    className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm cursor-pointer hover:border-teal-400 transition-all"
-                  >
-                    <div className="text-2xl font-black text-emerald-600">
-                      {myStudents.filter(s => s.jobReadyStatus === 'Job Ready' || s.trainerRecommendation === 'Ready').length}
-                      <span className="text-xs font-bold text-slate-400 ml-1">/ {myStudents.length}</span>
-                    </div>
-                    <div className="text-xs text-slate-600 font-medium mt-1">Job ready</div>
-                  </div>
-
-                  {/* Metric 5 */}
-                  <div 
-                    onClick={() => setActiveNav('demos')}
-                    className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm cursor-pointer hover:border-teal-400 transition-all col-span-2 sm:col-span-1"
-                  >
-                    <div className="text-2xl font-black text-slate-800">{myExpertDemos.filter(isAttended).length}</div>
-                    <div className="text-xs text-slate-600 font-medium mt-1">Demos done</div>
-                  </div>
-
-                </div>
-
-                {/* 5. Today's Sessions Card */}
-                <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-sm space-y-3">
-                  <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                    <div className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                      <span>📅</span> Today's Sessions
-                    </div>
-                    <span className="text-xs text-slate-500 font-medium">{batches.length} batches active</span>
-                  </div>
-
-                  <div className="space-y-2.5">
-                    {batches.length > 0 ? (
-                      batches.map((batch, idx) => (
-                        <div key={batch.id} className="p-3.5 rounded-xl border border-slate-200/90 hover:border-teal-400/80 transition-all flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-3.5">
-                            <div className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center text-slate-600">
-                              {idx === 0 ? <Play className="w-4 h-4 fill-slate-700 text-slate-700" /> : <Clock className="w-4 h-4 text-slate-600" />}
-                            </div>
-                            <div>
-                              <div className="text-xs font-bold text-slate-900">{batch.name}</div>
-                              <div className="text-[11px] text-slate-500">{[batch.timing, batch.mode, `${batch.students.length} students`].filter(Boolean).join(' · ')}</div>
-                            </div>
-                          </div>
-                          <span className={`px-2.5 py-1 rounded-md text-[10px] font-bold ${
-                            idx === 0 ? 'bg-[#e6f4ea] text-[#137333]' : 'bg-slate-100 text-slate-600'
-                          }`}>
-                            {idx === 0 ? 'Next' : 'Upcoming'}
-                          </span>
-                        </div>
-                      ))
-                    ) : (
-                      <div className="py-4 text-center text-xs text-slate-500">No active batches assigned.</div>
-                    )}
-                  </div>
-                </div>
-
-              </div>
-
-              {/* RIGHT COLUMN (4 COLS) */}
-              <div className="lg:col-span-4 space-y-5">
-                
-                {/* 1. Pending Doubts Card */}
-                <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-sm space-y-3">
-                  <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                    <div className="text-xs font-bold text-slate-900 flex items-center gap-2">
-                      <span className="text-sm">💬</span> Pending Doubts
-                    </div>
-                    <button
-                      onClick={() => setActiveNav('doubts')}
-                      className="text-xs font-bold text-[#00897b] hover:underline"
-                    >
-                      All ({myDoubts.filter(d => d.status !== 'Replied').length})
-                    </button>
-                  </div>
-
-                  <div className="space-y-3">
-                    {myDoubts.filter(d => d.status !== 'Replied').slice(0, 2).map(item => (
-                      <div 
-                        key={item.id}
-                        onClick={() => {
-                          setActiveDoubtModal(item);
-                          setActiveNav('doubts');
-                        }}
-                        className="p-3 rounded-xl border border-slate-100 hover:border-teal-300 transition-all flex items-center gap-3 cursor-pointer"
-                      >
-                        <div className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 shrink-0 text-xs font-bold">
-                          💬
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs font-bold text-slate-900 truncate">{item.student} · {item.topic}</div>
-                          <div className="text-[11px] text-slate-500">{item.timeText} · {item.slaBadge}</div>
-                        </div>
-                      </div>
-                    ))}
-                    {myDoubts.filter(d => d.status !== 'Replied').length === 0 && (
-                      <div className="py-3 text-center text-xs text-slate-500">All doubts resolved ✓</div>
-                    )}
-                  </div>
-                </div>
-
-                {/* 2. Revision & Recovery Card */}
-                <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-sm space-y-3">
-                  <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                    <div className="text-xs font-bold text-slate-900 flex items-center gap-2">
-                      <span className="text-sm">⚠️</span> Revision &amp; Recovery
-                    </div>
-                    <button
-                      onClick={() => setActiveNav('revision')}
-                      className="text-xs font-bold text-[#00897b] hover:underline"
-                    >
-                      All ({weakStudents.length})
-                    </button>
-                  </div>
-
-                  <div className="space-y-3">
-                    {weakStudents.slice(0, 2).map(st => (
-                      <div 
-                        key={st.id}
-                        onClick={() => setActiveNav('revision')}
-                        className="p-3 rounded-xl border border-slate-100 hover:border-teal-300 transition-all flex items-start gap-3 cursor-pointer"
-                      >
-                        <span className={`w-3.5 h-3.5 rounded-full ${st.dotColor} shrink-0 mt-0.5`}></span>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs font-bold text-slate-900">{st.name}</div>
-                          <div className="text-[11px] text-slate-600 leading-tight mt-0.5 truncate">
-                            {st.issue}
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                    {weakStudents.length === 0 && (
-                      <div className="py-3 text-center text-xs text-slate-500">No students flagged as drop-out risk.</div>
-                    )}
-                  </div>
-                </div>
-
-                {/* 3. Performance Card */}
-                <div className="bg-white rounded-2xl p-6 border border-slate-200/90 shadow-sm text-center space-y-2">
-                  <div className="flex items-center justify-between pb-2 border-b border-slate-100 text-left">
-                    <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                      <span className="text-sm">⭐</span> Performance
-                    </div>
-                    <button
-                      onClick={() => { setActiveNav('scorecard'); setGrowthTab('all'); }}
-                      className="text-xs font-bold text-[#00897b] hover:underline"
-                    >
-                      View
-                    </button>
-                  </div>
-
-                  <div className="py-5">
-                    <div className="text-5xl font-black text-slate-900 tracking-tight">
-                      {scorecardMetrics.actionScore}
-                    </div>
-                    <div className="text-xs text-slate-500 font-medium mt-1">/ 100 · {scorecardMetrics.zone}</div>
-                  </div>
-                </div>
-
-              </div>
-
-            </div>
+              )}
+            />
           )}
 
           {/* ================= TAB: STUDENT ALLOCATION (HEAD OF TRAINER) ================= */}

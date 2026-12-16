@@ -26,6 +26,8 @@ export default function StaffChatWidget() {
     } catch (_) { /* not a staff account, or offline */ }
   }, [open]);
   useEffect(() => { poll(); const t = setInterval(poll, 30000); return () => clearInterval(t); }, [poll]);
+  // Other screens (e.g. the trainer top bar chat icon) can open Team Chat
+  useEffect(() => { const h = () => setOpen(true); window.addEventListener('tf-open-team-chat', h); return () => window.removeEventListener('tf-open-team-chat', h); }, []);
 
   return (
     <>

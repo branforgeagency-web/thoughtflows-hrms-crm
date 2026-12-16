@@ -77,7 +77,10 @@ export default function UtilizationDashboard({
   batches = [],
   students = [],
   trainerProfile,
-  pickedIdentity
+  pickedIdentity,
+  // 'today' | 'tomorrow' — the trainer's Today's Plan / Tomorrow's Plan sections
+  // show one fixed day and hide the date switcher
+  fixedDay = ''
 }) {
   // Normalize identity
   const effectiveUserId = useMemo(() => {
@@ -104,7 +107,9 @@ export default function UtilizationDashboard({
   }, [currentUser, trainerProfile, pickedIdentity, currentLeader, roleType]);
 
   // Selected date
-  const [selectedDate, setSelectedDate] = useState(() => localDateKey());
+  const dayKeyFor = (day) => { const d = new Date(); if (day === 'tomorrow') d.setDate(d.getDate() + 1); return localDateKey(d); };
+  const [selectedDate, setSelectedDate] = useState(() => dayKeyFor(fixedDay));
+  useEffect(() => { if (fixedDay) setSelectedDate(dayKeyFor(fixedDay)); }, [fixedDay]); // eslint-disable-line react-hooks/exhaustive-deps
   const [activeSubTab, setActiveSubTab] = useState(() => {
     if (roleType === 'trainer') return 'my_tracker';
     // TL / Manager / Head all open on the Team Work Planner
@@ -661,6 +666,12 @@ export default function UtilizationDashboard({
 
           {/* Date Picker & Jump Buttons */}
           <div className="flex items-center gap-2 flex-wrap">
+            {fixedDay && (
+              <span className="px-3 py-1.5 rounded-xl bg-teal-50 border border-teal-200 text-xs font-bold text-teal-800">
+                {fixedDay === 'tomorrow' ? "Tomorrow's plan" : "Today's plan"} · {new Date(`${selectedDate}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'short' })}
+              </span>
+            )}
+            {!fixedDay && (<>
             <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200 text-xs font-semibold text-slate-600">
               <button
                 type="button"
@@ -694,6 +705,7 @@ export default function UtilizationDashboard({
                 className="bg-transparent text-xs font-bold text-slate-800 outline-none cursor-pointer"
               />
             </div>
+            </>)}
 
             <button
               type="button"

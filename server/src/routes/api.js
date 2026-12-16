@@ -62,6 +62,7 @@ import { registerStudentExploreRoutes, PORTAL_REWARDS, computeMerit, loadPortalS
 import { registerStudentMessageRoutes } from './studentMessages.js';
 import { registerStudentSocialRoutes } from './studentSocial.js';
 import { registerStaffChatRoutes } from './staffChat.js';
+import { registerTrainerHomeRoutes } from './trainerHome.js';
 import { registerCodiviaRoutes } from './codivia.js';
 import ClassCover from '../models/ClassCover.js';
 import { syncStudentLogin } from '../utils/codiviaClient.js';
@@ -21925,8 +21926,9 @@ router.get('/training/course-syllabus', async (req, res) => {
   try {
     const course = tidyBatchName(req.query.course || '');
     if (!course) return res.status(400).json({ error: 'course is required' });
-    const doc = await CourseSyllabus.findOne({ courseKey: courseMatchKey(course) });
-    res.json(doc || { course, modules: [] });
+    const doc = await CourseSyllabus.findOne({ courseKey: courseMatchKey(course) }).lean();
+    if (!doc) return res.json({ course, modules: [], draftModules: [], status: 'none', hasUnpublishedChanges: false, canEdit: canEditCourseSyllabus(req) });
+    res.json(courseSyllabusView(doc, canEditCourseSyllabus(req)));
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -21935,32 +21937,132 @@ router.get('/training/course-syllabus', async (req, res) => {
 router.get('/training/course-syllabus/all', async (req, res) => {
   try {
     const docs = await CourseSyllabus.find().sort({ course: 1 }).lean();
-    res.json(docs);
+    const editor = canEditCourseSyllabus(req);
+    res.json(docs.map((d) => courseSyllabusView(d, editor)));
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
 
+// Draft → Publish (Head of Training / Trainer Manager).
+//   PUT  /training/course-syllabus          save the DRAFT (trainers still see the published list)
+//   POST /training/course-syllabus/publish  publish the draft: every batch of the course gets this
+//                                           syllabus (progress kept for modules with the same name),
+//                                           every student's progress % is recalculated, trainers notified
+const canEditCourseSyllabus = (req) => Boolean(isTrainerManagerUser(req) || isTrainerHeadUser(req) || /admin|director|founder/i.test(req.user?.role || ''));
+const cleanModuleList = (list) => {
+  const seen = new Set();
+  return (Array.isArray(list) ? list : [])
+    .map((m) => String((typeof m === 'string' ? m : m?.name) || '').trim().slice(0, 160))
+    .filter((n) => n && !seen.has(n.toLowerCase()) && seen.add(n.toLowerCase()))
+    .slice(0, 200)
+    .map((name) => ({ name }));
+};
+function courseSyllabusView(doc, editor) {
+  const published = (doc.modules || []).map((m) => ({ name: m.name }));
+  const draft = Array.isArray(doc.draftModules) ? doc.draftModules.map((m) => ({ name: m.name })) : published;
+  const same = draft.length === published.length && draft.every((m, i) => m.name === published[i].name);
+  return {
+    _id: doc._id, course: doc.course, courseKey: doc.courseKey,
+    modules: published,
+    ...(editor ? { draftModules: draft } : {}),
+    status: published.length ? 'published' : 'draft',
+    hasUnpublishedChanges: editor ? !same : false,
+    publishedAt: doc.publishedAt || (published.length ? doc.updatedAt : null),
+    publishedBy: doc.publishedBy || (published.length ? doc.updatedBy : ''),
+    publishedVersion: doc.publishedVersion || (published.length ? 1 : 0),
+    updatedBy: doc.updatedBy, updatedAt: doc.updatedAt, canEdit: editor
+  };
+}
+
 router.put('/training/course-syllabus', async (req, res) => {
   try {
-    const privileged = isTrainerManagerUser(req) || isTrainerHeadUser(req) || (await isHeadOfTrainerUser(req));
-    if (!privileged) {
-      return res.status(403).json({ error: 'Only Trainer Head and Trainer Managers can add or edit the course syllabus for courses.' });
+    if (!canEditCourseSyllabus(req)) {
+      return res.status(403).json({ error: 'Only the Head of Training and Trainer Managers can make the course syllabus.' });
     }
     const course = tidyBatchName(req.body?.course || '');
     if (!course) return res.status(400).json({ error: 'course is required' });
-    const modules = (Array.isArray(req.body?.modules) ? req.body.modules : [])
-      .map((m) => String(m?.name || '').trim().slice(0, 160))
-      .filter(Boolean)
-      .slice(0, 200)
-      .map((name) => ({ name }));
+    const draftModules = cleanModuleList(req.body?.modules);
     const key = courseMatchKey(course);
     const doc = await CourseSyllabus.findOneAndUpdate(
       { courseKey: key },
-      { $set: { course, courseKey: key, modules, updatedBy: req.user?.name || req.body?.updatedBy || 'Trainer Manager' } },
-      { new: true, upsert: true, setDefaultsOnInsert: true }
-    );
-    res.json(doc);
+      { $set: { course, courseKey: key, draftModules, updatedBy: req.user?.name || 'Trainer Manager' }, $setOnInsert: { modules: [], status: 'draft' } },
+      { new: true, upsert: true }
+    ).lean();
+    res.json(courseSyllabusView(doc, true));
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+// Every batch of a course (Batch records + batch names on that course's students)
+async function batchesOfCourse(course) {
+  const key = courseMatchKey(course);
+  const [batches, studs] = await Promise.all([
+    Batch.find({ status: { $nin: ['Archived'] } }).select('batchName course trainerId trainerName branch').lean(),
+    Student.find({ batchName: { $nin: ['', null] } }).select('batchName course trainerId trainerName').lean()
+  ]);
+  const map = new Map();
+  batches.filter((b) => courseMatchKey(b.course) === key).forEach((b) => map.set(batchMatchKey(b.batchName), { batch: b.batchName, trainerId: b.trainerId, trainerName: b.trainerName }));
+  studs.filter((s) => courseMatchKey(s.course) === key).forEach((s) => {
+    const k = batchMatchKey(s.batchName);
+    if (!map.has(k)) map.set(k, { batch: s.batchName, trainerId: s.trainerId, trainerName: s.trainerName });
+  });
+  return [...map.values()];
+}
+// Students of one batch (exact batch name)
+const studentsOfBatch = (batch) => Student.find({ batchName: new RegExp(`^${escapeRegex(String(batch || '').trim())}$`, 'i') });
+// Recalculate a student's syllabus % against the batch's module list
+function recomputeStudentSyllabusPct(st, names) {
+  if (st.syllabusCompleted) { st.syllabusProgressPct = 100; return; }
+  const want = new Set(names.map((n) => String(n).trim().toLowerCase()));
+  const done = new Set((st.studentModuleProgress || []).filter((m) => m.done).map((m) => String(m.moduleName || '').trim().toLowerCase()));
+  (st.completedModules || []).forEach((m) => done.add(String(m).trim().toLowerCase()));
+  const n = [...want].filter((x) => done.has(x)).length;
+  st.syllabusProgressPct = want.size ? Math.min(100, Math.round((n / want.size) * 100)) : 0;
+}
+
+router.post('/training/course-syllabus/publish', async (req, res) => {
+  try {
+    if (!canEditCourseSyllabus(req)) return res.status(403).json({ error: 'Only the Head of Training and Trainer Managers can publish the course syllabus.' });
+    const course = tidyBatchName(req.body?.course || '');
+    if (!course) return res.status(400).json({ error: 'course is required' });
+    const key = courseMatchKey(course);
+    const doc = await CourseSyllabus.findOne({ courseKey: key });
+    const modules = req.body?.modules ? cleanModuleList(req.body.modules) : cleanModuleList(doc?.draftModules?.length ? doc.draftModules : doc?.modules);
+    if (!modules.length) return res.status(400).json({ error: 'Add at least one module before publishing.' });
+    const by = req.user?.name || 'Trainer Manager';
+    const saved = await CourseSyllabus.findOneAndUpdate(
+      { courseKey: key },
+      { $set: { course, courseKey: key, modules, draftModules: modules, status: 'published', publishedAt: new Date(), publishedBy: by, updatedBy: by }, $inc: { publishedVersion: 1 } },
+      { new: true, upsert: true }
+    ).lean();
+
+    // Apply to every batch of the course: same order, progress kept for modules with the same name
+    const names = modules.map((m) => m.name);
+    const batches = await batchesOfCourse(course);
+    let studentsUpdated = 0;
+    const notified = new Set();
+    for (const b of batches) {
+      const bKey = batchMatchKey(b.batch);
+      const bs = (await BatchSyllabus.findOne({ batchKey: bKey })) || new BatchSyllabus({ batch: b.batch, batchKey: bKey, trainerId: b.trainerId || '', trainerName: b.trainerName || '' });
+      const prev = new Map((bs.modules || []).map((m) => [String(m.name || '').trim().toLowerCase(), m.toObject ? m.toObject() : m]));
+      bs.modules = names.map((name) => prev.get(name.toLowerCase()) || { name, done: false, sessions: [] });
+      bs.course = course;
+      bs.updatedBy = by;
+      await bs.save();
+      const studs = await studentsOfBatch(b.batch);
+      for (const st of studs) {
+        recomputeStudentSyllabusPct(st, names);
+        await st.save().catch(() => {});
+        studentsUpdated += 1;
+      }
+      if (b.trainerId && !notified.has(b.trainerId)) {
+        notified.add(b.trainerId);
+        await pushNotification({ audience: 'trainer', recipientId: b.trainerId, recipientName: b.trainerName || '', type: 'syllabus', title: `Syllabus published: ${course}`, message: `${by} published ${names.length} modules for ${course}. Mark each module done in Student Syllabus Map → Syllabus & Announcements as you teach it.`, createdBy: by });
+      }
+    }
+    res.json({ ...courseSyllabusView(saved, true), applied: { batches: batches.length, students: studentsUpdated, trainersNotified: notified.size } });
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
@@ -22272,6 +22374,29 @@ router.put('/training/syllabus', async (req, res) => {
     }
     doc.updatedBy = by;
     await doc.save();
+    // Students of the batch follow the batch: a module done today is marked done for every
+    // student of the batch (except anyone marked Absent in today's class on that topic);
+    // un-ticking a module removes it again where it came from the batch tracker.
+    const newlyUndone = [...before.entries()].filter(([k, m]) => m.done && !doc.modules.find((x) => String(x.name || '').trim().toLowerCase() === k)?.done).map(([, m]) => m.name);
+    if (newlyDone.length || newlyUndone.length) {
+      const names = doc.modules.map((m) => m.name);
+      const todayAtt = await ClassAttendance.find({ batch: new RegExp(`^${escapeRegex(batch)}$`, 'i'), date: today }).select('topic records').lean().catch(() => []);
+      const absentFor = (sid, mod) => todayAtt.some((a) => String(a.topic || '').trim().toLowerCase() === mod.toLowerCase() && /absent/i.test(String((a.records || {})[sid] || '')));
+      const studs = await studentsOfBatch(batch);
+      for (const st of studs) {
+        const sid = st.studentId || String(st._id);
+        newlyDone.forEach((mod) => {
+          if (absentFor(sid, mod) || absentFor(String(st._id), mod)) return;
+          applyStudentModuleProgress(st, { moduleName: mod, done: true, doneBy: by, source: 'batch', totalModules: names.length });
+        });
+        newlyUndone.forEach((mod) => {
+          const cur = (st.studentModuleProgress || []).find((m) => String(m.moduleName || '').trim().toLowerCase() === String(mod).trim().toLowerCase());
+          if (cur && cur.source === 'batch') applyStudentModuleProgress(st, { moduleName: mod, done: false, source: 'batch', totalModules: names.length });
+        });
+        recomputeStudentSyllabusPct(st, names);
+        await st.save().catch(() => {});
+      }
+    }
     if (newlyDone.length) {
       const doneCount = doc.modules.filter((m) => m.done).length;
       const pct = doc.modules.length ? Math.round((doneCount / doc.modules.length) * 100) : 0;
@@ -24289,6 +24414,7 @@ registerCodiviaRoutes(router, { findStudentByAnyId, trainerOwnsStudent, isTraine
 registerStudentMessageRoutes(router, { findPortalStudent, pushNotification });
 registerStudentSocialRoutes(router, { findPortalStudent, pushNotification });
 registerStaffChatRoutes(router);
+registerTrainerHomeRoutes(router, { loadTrainerHoursPolicy, canEditTargets: canManageTrainerHours, canViewOtherTrainers: (req) => isTrainerLeader(req) });
 
 // Attendance & Leave desk for every employee
 // One HR's performance over the last few FULL months (IJP / promotion eligibility).

@@ -1144,6 +1144,9 @@ export const getDailyClosures = async (params) => {
 // Trainer Performance Score & Ranking (demos, certified, mock interviews, assessments, placed)
 export const getTrainerPerformanceRanking = async (params = {}) => (await api.get('/trainer/performance-ranking', { params, skipCache: true })).data;
 export const saveTrainerPerformancePolicy = async (data) => (await api.put('/trainer/performance-ranking/policy', data)).data;
+export const getTrainerHomeSummary = async (params = {}) => (await api.get('/trainer/home-summary', { params, skipCache: true })).data;
+export const getTrainerHomeTargets = async () => (await api.get('/trainer/home-targets', { skipCache: true })).data;
+export const saveTrainerHomeTargets = async (body) => (await api.put('/trainer/home-targets', body)).data;
 export const getTrainerHoursScorecard = async (params) => (await api.get('/trainer/hours-scorecard', { params, skipCache: true })).data;
 export const saveTrainerHoursPolicy = async (body) => (await api.put('/trainer/hours-scorecard/policy', body)).data;
 export const getHrLeaderboard = async (params) => (await api.get('/hr/leaderboard', { params, skipCache: true })).data;
@@ -2752,6 +2755,12 @@ export const getAllCourseSyllabi = async () => {
 };
 export const saveCourseSyllabus = async (data) => {
   const res = await api.put('/training/course-syllabus', data);
+  notifyDataUpdate('syllabus');
+  return res.data;
+};
+// Publish the course syllabus draft → applied to every batch & student of the course
+export const publishCourseSyllabus = async (data) => {
+  const res = await api.post('/training/course-syllabus/publish', data);
   notifyDataUpdate('syllabus');
   return res.data;
 };

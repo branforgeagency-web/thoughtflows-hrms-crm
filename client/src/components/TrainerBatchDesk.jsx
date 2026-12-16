@@ -117,6 +117,25 @@ export default function TrainerBatchDesk({ batches = [] }) {
     setDirty(true);
   };
 
+  // One tap: mark a module done today (or undo) — saved at once, students of the batch follow
+  const [markingIdx, setMarkingIdx] = useState(-1);
+  const markModule = async (i, done) => {
+    const m = modules[i];
+    if (!m || m.lockedForMe) return;
+    if (!done && !window.confirm(`Undo "${m.name}"? It will be unmarked for this batch and its students.`)) return;
+    setMarkingIdx(i);
+    try {
+      const next = modules.map((x, k) => ({ name: x.name, done: k === i ? done : x.done }));
+      const doc = await saveBatchSyllabus({ batch: batch.name, course: batch.course, modules: next });
+      applySyllabus(doc);
+      setDirty(false);
+      flash((doc?.blocked || []).length ? `⚠ Not changed — assigned to another trainer: ${doc.blocked.join(', ')}`
+        : done ? `✓ "${m.name}" marked done today — ${batch.students.length} students updated` : `"${m.name}" unmarked`, 4500);
+    } catch (e) {
+      flash(`⚠ ${errOf(e, 'Could not save')}`, 5000);
+    } finally { setMarkingIdx(-1); }
+  };
+
   const saveSyllabus = async () => {
     setSavingSyl(true);
     try {
@@ -270,7 +289,7 @@ export default function TrainerBatchDesk({ batches = [] }) {
                 <div key={m._id || `mod-${i}`} className={`flex items-center gap-3 px-3 py-2.5 text-xs ${m.lockedForMe ? 'bg-slate-50/70' : ''}`}>
                   {m.lockedForMe
                     ? <Lock className="w-4 h-4 text-slate-300 shrink-0" title="Assigned to another trainer" />
-                    : <input type="checkbox" checked={m.done} onChange={() => toggleModule(i)} className="w-4 h-4 accent-[#00897b] cursor-pointer" aria-label={`Mark ${m.name} done`} />}
+                    : <span className={`w-5 h-5 rounded-full shrink-0 grid place-items-center text-[10px] font-black ${m.done ? 'bg-[#00897b] text-white' : 'border-2 border-slate-300 text-transparent'}`}>✓</span>}
                   <div className="flex-1 min-w-0">
                     <div className={`font-semibold truncate ${m.done ? 'text-slate-400 line-through' : m.lockedForMe ? 'text-slate-500' : 'text-slate-800'}`}>{i + 1}. {m.name}</div>
                     {m.done && m.doneAt && (
@@ -284,11 +303,18 @@ export default function TrainerBatchDesk({ batches = [] }) {
                       </div>
                     )}
                   </div>
+                  {!m.lockedForMe && (m.done ? (
+                    <button type="button" disabled={markingIdx === i} onClick={() => markModule(i, false)}
+                      className="text-[10.5px] font-bold text-slate-400 hover:text-rose-600 px-2 py-1 rounded-lg cursor-pointer disabled:opacity-50">{markingIdx === i ? '…' : 'Undo'}</button>
+                  ) : (
+                    <button type="button" disabled={markingIdx === i} onClick={() => markModule(i, true)}
+                      className="shrink-0 px-3 py-1.5 rounded-lg bg-[#009688] hover:bg-[#00897b] text-white text-[11px] font-bold cursor-pointer disabled:opacity-50">{markingIdx === i ? 'Saving…' : 'Done today'}</button>
+                  ))}
                 </div>
               ))}
             </div>
           )}
-          <p className="text-[10px] text-slate-400 flex items-center gap-1"><Lock className="w-3 h-3 inline" /> Modules are set by the Head of Trainer for this course — tick them off as you teach them.</p>
+          <p className="text-[10px] text-slate-400 flex items-center gap-1"><Lock className="w-3 h-3 inline" /> The syllabus is published by the Head of Training / Trainer Manager. Tap <b>Done today</b> after teaching a module — your name and today's date are saved, and every student of the batch is marked (except anyone marked absent for that topic today).</p>
           {(sylMeta?.contributions || []).length > 1 && (
             <div className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 space-y-1.5">
               <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">Trainers on this batch</div>
@@ -302,9 +328,11 @@ export default function TrainerBatchDesk({ batches = [] }) {
             </div>
           )}
 
-          <button onClick={saveSyllabus} disabled={!dirty || savingSyl || modules.length === 0} className="w-full py-2.5 rounded-xl bg-[#009688] hover:bg-[#00897b] text-white text-xs font-bold disabled:opacity-40">
-            {savingSyl ? 'Saving…' : dirty ? 'Save progress' : 'Saved'}
-          </button>
+          {dirty && (
+            <button onClick={saveSyllabus} disabled={savingSyl || modules.length === 0} className="w-full py-2.5 rounded-xl bg-[#009688] hover:bg-[#00897b] text-white text-xs font-bold disabled:opacity-40">
+              {savingSyl ? 'Saving…' : 'Save progress'}
+            </button>
+          )}
         </div>
 
         {/* ---------------- Announcements ---------------- */}
