@@ -71,6 +71,7 @@ import BatchAnnouncement from '../models/BatchAnnouncement.js';
 import TestAttempt from '../models/TestAttempt.js';
 import TestSeries from '../models/TestSeries.js';
 import BankQuestion from '../models/BankQuestion.js';
+import SharedQuestionSet from '../models/SharedQuestionSet.js';
 import { contactFilter, startContactKeyBackfill, phoneKey, emailKeyOf } from '../utils/contactKeys.js';
 import { daysInclude } from '../utils/trainerAvailability.js';
 import { rosterDay, loadRosterSchedules, setRosterDays, rosterKindForLeave } from '../utils/rosterDays.js';
@@ -13529,6 +13530,8 @@ router.post('/trainer/attendance', async (req, res) => {
 
     // Online Attendance Rule: For online sessions, option to mark attendance as present
     // should become available only after the student attends at least 1 hour and 45 minutes (105 min).
+    // A classroom session (trainer alone in the room, students in class) is not an online session
+    if (liveSession?.classroomMode) liveSession = null;
     const isOnlineSession = Boolean(isOnline || liveSession);
     for (const [k, v] of Object.entries(records)) {
       if (v === 'Present') {
@@ -19298,7 +19301,7 @@ const publicTrainer = (t) => (t ? {
 } : null);
 
 // What a student sees about a live class (meeting credentials come only from /student-portal/live-class/join)
-const liveSessionView = (sess) => (isSessionLive(sess) ? {
+const liveSessionView = (sess) => (isSessionLive(sess) && !sess.classroomMode ? {
   isLive: true,
   sessionId: sess._id.toString(),
   trainerId: sess.trainerId,
@@ -21008,6 +21011,7 @@ const trainerSessionView = (sess) => sess && ({
   meetingSource: sess.meetingSource,
   zoomMeetingId: sess.zoomMeetingId,
   roomName: sess.roomName || '',
+  classroomMode: Boolean(sess.classroomMode),
   joins: (sess.joins || []).map((j) => {
     const dur = typeof j.durationMinutes === 'number' && j.durationMinutes > 0
       ? j.durationMinutes
@@ -21323,6 +21327,7 @@ router.post('/trainer/live-class/start', async (req, res) => {
     const trainerId = sessionTrainerId(req);
     const batch = String(req.body?.batch || req.body?.batchName || req.query?.batch || '').trim();
     const topic = String(req.body?.topic || '').trim();
+    const classroomMode = req.body?.classroomMode === true || req.body?.classroomMode === 'true';
     if (!trainerId || !batch) return res.status(400).json({ error: 'trainerId and batch are required' });
     if (!livekitConfigured()) return res.status(503).json({ error: LIVEKIT_NOT_CONFIGURED });
     const trainer = await Trainer.findOne({ trainerId });
@@ -21372,6 +21377,7 @@ router.post('/trainer/live-class/start', async (req, res) => {
       batch,
       course: sample?.course || (await BatchSyllabus.findOne({ batchKey: batchMatchKey(batch) }).select('course').lean())?.course || '',
       topic: String(topic).trim(),
+      classroomMode,
       isLive: true,
       startedAt: new Date()
     });
@@ -21380,6 +21386,8 @@ router.post('/trainer/live-class/start', async (req, res) => {
     sess.meetingSource = 'livekit';
     sess.roomName = classRoomName(sess);
     await sess.save();
+    // Classroom session: students are in the room, so no "live now" alerts or join links
+    if (classroomMode) return res.json(trainerSessionView(sess));
     await notifyBatch(batch, {
       type: 'live', title: `${trainerName || 'Your trainer'} is live now`,
       message: `${sess.topic || 'Class'} has started — open Live Classes to join.`, createdBy: trainerName
@@ -21639,6 +21647,7 @@ router.post('/student-portal/live-class/join', async (req, res) => {
     if (guestRequest && !guestRequest.joinedAt) {
       await ClassJoinRequest.updateOne({ _id: guestRequest._id }, { $set: { joinedAt: new Date(), sessionId: sess._id.toString() } });
     }
+    if (sess.classroomMode) return res.status(409).json({ error: 'This class is running in the classroom — there is no online joining for it.' });
     if (sess.meetingSource !== 'livekit' || !sess.roomName) return res.status(409).json({ error: 'Your trainer needs to restart the class in the new classroom. Please tell your trainer.' });
     if (!livekitConfigured()) return res.status(503).json({ error: 'The live classroom is temporarily unavailable. Please tell your trainer.' });
 
@@ -23115,8 +23124,163 @@ router.get('/question-bank/meta', async (req, res) => {
     res.json({
       ...bankMetaCache.data,
       canManage: canManageTestSeries(req),
+      canShare: canAllocateLevels(req),
       maxPerTest: MAX_Q(),
       tests: tests.map((t) => ({ id: t._id.toString(), name: t.name, testCode: t.testCode || '', seriesId: t.seriesId, seriesName: seriesName[t.seriesId] || '', questionCount: (t.questions || []).length }))
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Share selected Question Bank questions to course-related students by level
+router.get('/question-bank/share/students', async (req, res) => {
+  try {
+    if (!canAllocateLevels(req)) return res.status(403).json({ error: 'Only trainers and the training team can share questions.' });
+    const courseParam = String(req.query.course || '').trim();
+    const level = cleanTestLevel(req.query.level) || 1;
+    const scope = await studentRoleScope(req, {});
+    const q = scope.andConditions.length ? { $and: scope.andConditions } : {};
+    const list = await Student.find(q).select('studentId name phone course enrolledCourse batchName branch trainerName trainer statusGroup').lean();
+    const active = list.filter((st) => st.studentId && !/dropped|discontinued|refund/i.test(st.statusGroup || ''));
+
+    const courseSet = new Set();
+    active.forEach((st) => {
+      const c = String(st.course || st.enrolledCourse || '').trim();
+      if (c) courseSet.add(c);
+    });
+    const seriesList = await TestSeries.find({}).select('name courses').lean();
+    seriesList.forEach((s) => {
+      (s.courses || []).forEach((c) => { if (String(c || '').trim()) courseSet.add(String(c).trim()); });
+      if (s.name) courseSet.add(String(s.name).trim());
+    });
+
+    const matchesCourse = (st) => {
+      if (!courseParam || courseParam.toLowerCase() === 'all') return true;
+      const needle = courseParam.toLowerCase();
+      const hay = String(st.course || st.enrolledCourse || '').toLowerCase();
+      return Boolean(hay && (hay === needle || hay.includes(needle) || needle.includes(hay)));
+    };
+
+    const filtered = active.filter(matchesCourse);
+    let prevResults = {};
+    if (level > 1 && filtered.length) {
+      const matchingSeriesIds = seriesList
+        .filter((s) => !courseParam || (s.courses || []).some((c) => String(c).toLowerCase().includes(courseParam.toLowerCase())) || String(s.name || '').toLowerCase().includes(courseParam.toLowerCase()))
+        .map((s) => s._id.toString());
+      const prevTests = await TrainerAssessment.find({
+        level: level - 1,
+        ...(matchingSeriesIds.length ? { seriesId: { $in: matchingSeriesIds } } : {})
+      }).select('name passMark totalMarks').lean();
+      prevResults = await levelResults(prevTests, filtered.map((s) => s.studentId));
+    }
+
+    res.json({
+      courses: [...courseSet].sort((a, b) => a.localeCompare(b)),
+      level,
+      levelName: LEVEL_NAMES[level] || `Level ${level}`,
+      students: filtered.map((st) => {
+        const p = prevResults[st.studentId];
+        return {
+          studentId: st.studentId,
+          name: st.name,
+          course: st.course || st.enrolledCourse || '',
+          batch: studentBatchOf(st),
+          branch: st.branch || '',
+          trainer: st.trainerName || st.trainer || '',
+          eligible: level === 1 ? true : Boolean(p?.passed),
+          previousPassed: Boolean(p?.passed),
+          previousScore: p ? `${p.score}/${p.totalMarks}` : null
+        };
+      }).sort((a, b) => String(a.batch).localeCompare(String(b.batch)) || String(a.name).localeCompare(String(b.name)))
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.post('/question-bank/share', async (req, res) => {
+  try {
+    if (!canAllocateLevels(req)) return res.status(403).json({ error: 'Only trainers and the training team can share questions.' });
+    const { course, level, questionIds, studentIds, title, notes } = req.body || {};
+    const cleanCourse = String(course || '').trim();
+    const cleanLevel = cleanTestLevel(level);
+    const qIds = [...new Set((Array.isArray(questionIds) ? questionIds : []).map((x) => String(x || '').trim()).filter((id) => mongoose.isValidObjectId(id)))].slice(0, 500);
+    const sIds = [...new Set((Array.isArray(studentIds) ? studentIds : []).map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 2000);
+
+    if (!cleanCourse) return res.status(400).json({ error: 'Please select a course.' });
+    if (!cleanLevel) return res.status(400).json({ error: 'Please select a valid level (1, 2, or 3).' });
+    if (!qIds.length) return res.status(400).json({ error: 'Select at least one question to share.' });
+    if (!sIds.length) return res.status(400).json({ error: 'Select at least one student to share with.' });
+
+    const existingQs = await BankQuestion.find({ _id: { $in: qIds } }).select('_id').lean();
+    const validQIds = existingQs.map((q) => String(q._id));
+    if (!validQIds.length) return res.status(404).json({ error: 'Selected questions were not found in the question bank.' });
+
+    const levelLabel = LEVEL_NAMES[cleanLevel] || `Level ${cleanLevel}`;
+    const doc = await SharedQuestionSet.create({
+      title: String(title || '').trim() || `${cleanCourse} — Level ${cleanLevel} (${levelLabel})`,
+      course: cleanCourse,
+      level: cleanLevel,
+      questionIds: validQIds,
+      studentIds: sIds,
+      sharedBy: req.user?.name || 'Trainer',
+      sharedById: String(req.user?._id || req.user?.trainerId || ''),
+      notes: String(notes || '').trim().slice(0, 300)
+    });
+
+    await Promise.all(
+      sIds.map((sid) =>
+        pushNotification({
+          audience: 'student',
+          recipientId: sid,
+          type: 'question_bank_shared',
+          title: `📚 New Level ${cleanLevel} (${levelLabel}) Practice Questions`,
+          message: `${req.user?.name || 'Your trainer'} shared ${validQIds.length} selected question(s) for ${cleanCourse}. Open Test Series to practice.`,
+          createdBy: req.user?.name || 'Trainer'
+        }).catch(() => null)
+      )
+    );
+
+    res.status(201).json({ success: true, share: doc });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+router.get('/student/shared-questions', async (req, res) => {
+  try {
+    let sid = String(req.user?.studentId || '').trim();
+    if (!sid && req.user?.email) {
+      const found = await Student.findOne(contactFilter(Student, { email: req.user.email })).select('studentId').lean();
+      sid = found?.studentId || '';
+    }
+    if (!sid && req.query.studentId && req.user?.department !== 'student') {
+      sid = String(req.query.studentId).trim();
+    }
+    if (!sid) return res.json({ sets: [] });
+
+    const sets = await SharedQuestionSet.find({ studentIds: sid }).sort({ level: 1, createdAt: -1 }).lean();
+    if (!sets.length) return res.json({ sets: [] });
+
+    const allQIds = [...new Set(sets.flatMap((s) => s.questionIds || []).filter((id) => mongoose.isValidObjectId(id)))];
+    const qDocs = await BankQuestion.find({ _id: { $in: allQIds } })
+      .select('q options answer marks negMarks bonusMarks qType subject topic difficulty hint passage instruction rationale')
+      .lean();
+    const qById = new Map(qDocs.map((q) => [String(q._id), { ...q, _id: String(q._id) }]));
+
+    res.json({
+      sets: sets.map((s) => ({
+        id: String(s._id),
+        title: s.title,
+        course: s.course,
+        level: s.level,
+        levelName: LEVEL_NAMES[s.level] || `Level ${s.level}`,
+        sharedBy: s.sharedBy,
+        notes: s.notes || '',
+        createdAt: s.createdAt,
+        questions: (s.questionIds || []).map((id) => qById.get(String(id))).filter(Boolean)
+      })).filter((s) => s.questions.length > 0)
     });
   } catch (e) {
     res.status(500).json({ error: e.message });

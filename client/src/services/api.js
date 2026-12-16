@@ -2809,6 +2809,13 @@ export const deleteBankQuestion = async (id) => (await api.delete(`/question-ban
 export const bankBulkAction = async (body) => (await api.post('/question-bank/bulk-action', body)).data; // { ids, action, testId? }
 export const setBankMarking = async (testId, body) => (await api.post(`/question-bank/test/${encodeURIComponent(testId)}/marking`, body)).data;
 export const resolveBankQuestion = async (id) => (await api.post(`/question-bank/${encodeURIComponent(id)}/resolve`)).data;
+export const getQuestionShareStudents = async (params) => (await api.get('/question-bank/share/students', { params, skipCache: true })).data;
+export const shareQuestionBankToStudents = async (body) => {
+  const res = await api.post('/question-bank/share', body);
+  notifyDataUpdate('notifications');
+  return res.data;
+};
+export const getStudentSharedQuestions = async () => (await api.get('/student/shared-questions', { skipCache: true })).data;
 export const reportTestQuestion = async (testId, index, reason) => (await api.post(`/student-portal/tests/${encodeURIComponent(testId)}/report`, { index, reason })).data;
 
 export const getTestLeaderboard = async (id, params) => {

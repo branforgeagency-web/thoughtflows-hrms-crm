@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, X, Users, Clock, Save, RefreshCw, Search, Maximize2, Minimize2, LogOut, UserCheck, UserX } from 'lucide-react';
 import { localDateKey } from '../utils/dateUtils';
-import { getTrainerAttendance, recordTrainerAttendance } from '../services/api';
+import { getTrainerAttendance, recordTrainerAttendance, getBatchDetail, onDataUpdate } from '../services/api';
 
 // Classroom (offline) batch → Projector View
 //   The trainer opens the dashboard on the classroom projector, starts the
@@ -33,9 +33,42 @@ const initials = (name = '') => name.trim().split(/\s+/).slice(0, 2).map((w) => 
 export default function ClassroomProjectorMode({ trainerId, trainerName, batch, initialTopic = '', onClose, onSaved }) {
   const date = localDateKey();
   const key = draftKey(trainerId, batch?.name || '', date);
+  // The batch's real student list comes from the server (students whose batch is this
+  // batch — by batch id or exact batch name), refreshed every 30 s and whenever batches
+  // change, so a student added to the batch shows up here without reopening.
+  // The list passed in from the dashboard is only used until that loads (or if it fails).
+  const [serverStudents, setServerStudents] = useState(null);
+  const [rosterNote, setRosterNote] = useState('');
+  const knownIdsRef = useRef(null);
+  const loadRoster = useCallback(async () => {
+    const ids = [batch?.batchId, batch?.name].filter(Boolean);
+    for (const id of ids) {
+      try {
+        const res = await getBatchDetail(id);
+        const list = (res?.students || []).filter((s) => !/drop|discontinu|inactive|left/i.test(String(s.status || s.studentStatus || '')));
+        const keys = list.map(studentKeyOf);
+        if (knownIdsRef.current) {
+          const added = list.filter((s) => !knownIdsRef.current.has(studentKeyOf(s)));
+          if (added.length) {
+            setRosterNote(`+ ${added.map((s) => s.name).join(', ')} added to this batch`);
+            setTimeout(() => setRosterNote(''), 8000);
+          }
+        }
+        knownIdsRef.current = new Set(keys);
+        setServerStudents(list);
+        return;
+      } catch (_) { /* try the next id, else keep the dashboard list */ }
+    }
+  }, [batch?.batchId, batch?.name]);
+  useEffect(() => {
+    loadRoster();
+    const t = setInterval(loadRoster, 30000);
+    const unsub = onDataUpdate((e) => { if (e === 'batches' || e === 'students') loadRoster(); });
+    return () => { clearInterval(t); unsub && unsub(); };
+  }, [loadRoster]);
   const students = useMemo(
-    () => [...(batch?.students || [])].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''))),
-    [batch]
+    () => [...(serverStudents || batch?.students || [])].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''))),
+    [serverStudents, batch]
   );
 
   const draft = useMemo(() => readDraft(key), [key]);
@@ -206,6 +239,9 @@ export default function ClassroomProjectorMode({ trainerId, trainerName, batch, 
         </div>
       </header>
 
+      {rosterNote && (
+        <div className="px-6 lg:px-10 py-2 bg-emerald-50 border-b border-emerald-200 text-sm font-bold text-emerald-800">{rosterNote}</div>
+      )}
       {/* Topic + counters */}
       <div className="px-6 lg:px-10 py-4 bg-white border-b border-slate-200 flex flex-wrap items-center gap-4 shrink-0">
         <label className="flex-1 min-w-[260px]">

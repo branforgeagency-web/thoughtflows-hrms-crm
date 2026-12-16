@@ -54,6 +54,7 @@ import { MyTopicMap } from './trainer360/StudentSyllabusMap';
 import StudentOnlineTest from './StudentOnlineTest';
 import StudentDocuments from './StudentDocuments';
 import StudentTestSeries from './StudentTestSeries';
+import SharedQuestionBankSets from './SharedQuestionBankSets';
 import BookNewDemoModal from './BookNewDemoModal';
 import StudentDemoNotice from './StudentDemoNotice';
 import { ExploreGrid, CourseStore, Rankings, Community, Convocation, GrowWithTf, RewardsStore, ClassesExtras, FeePolicy, FeeReminders, ProfileExtras, EmploymentHistory } from './StudentExplore';
@@ -3511,6 +3512,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
               <SubTabs items={[['lms', 'Materials & Tests', 0], ['test-series', 'Test Series', 0], ['revision', 'Topics & Revision', 0]]} />
               <PageHeader title="Test Series" sub="Mock & practice tests for your course — take them any time and retake to improve" />
               <StudentTestSeries onOpenTest={setTestId} refreshKey={testId ? 'open' : 'closed'} />
+              <SharedQuestionBankSets />
               <ExamsHub key={testId ? 'open' : 'closed'} />
             </div>
           )}

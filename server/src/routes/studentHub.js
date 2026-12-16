@@ -102,7 +102,7 @@ export function registerStudentHubRoutes(router, { findPortalStudent, studentBat
         ClassJoinRequest.find({ studentId: st.studentId, date: { $gte: today, $lte: until }, status: 'accepted' }).lean(),
         RevisionSession.find({ date: { $gte: today, $lte: until }, status: 'scheduled', 'students.studentId': st.studentId }).lean(),
         MockInterviewSession.find({ studentId: st.studentId, date: { $gte: today, $lte: shiftYmd(today, 30) }, status: { $in: ['scheduled', 'live'] } }).lean(),
-        batchName ? LiveClassSession.find({ isLive: true, $or: [{ batch: batchName }, { combinedBatches: batchName }] }).select('trainerName topic startedAt').lean() : [],
+        batchName ? LiveClassSession.find({ isLive: true, classroomMode: { $ne: true }, $or: [{ batch: batchName }, { combinedBatches: batchName }] }).select('trainerName topic startedAt').lean() : [],
         key ? BatchAnnouncement.find({ batchKey: key }).sort({ createdAt: -1 }).limit(6).lean() : []
       ]);
       const slot = parseSlot(batch?.scheduledTime || st.batchTiming || '');

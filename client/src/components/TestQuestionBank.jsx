@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Plus, Pencil, Trash2, Upload, X, Flag, CheckCircle2, AlertCircle, Search, SlidersHorizontal, ChevronLeft, ChevronRight, ChevronDown, RefreshCw, FileQuestion, Lightbulb, FileSpreadsheet, Download, History, FolderInput, FolderOutput, LayoutGrid, BookOpen } from 'lucide-react';
+import { ArrowLeft, Plus, Pencil, Trash2, Upload, X, Flag, CheckCircle2, AlertCircle, Search, SlidersHorizontal, ChevronLeft, ChevronRight, ChevronDown, RefreshCw, FileQuestion, Lightbulb, FileSpreadsheet, Download, History, FolderInput, FolderOutput, LayoutGrid, BookOpen, Send } from 'lucide-react';
+import ShareQuestionsModal from './ShareQuestionsModal';
 import {
   getQuestionBankMeta, getQuestionBank, deleteBankQuestion, setBankMarking, resolveBankQuestion,
   bulkUploadQuestions, getQuestionImports, undoQuestionImport, bankBulkAction,
@@ -779,6 +780,7 @@ export default function TestQuestionBank({ canManage: canManageProp, fixedTestId
   const [selected, setSelected] = useState([]); // question ids ticked for bulk actions
   const [moveTo, setMoveTo] = useState('');
   const [uploadsOpen, setUploadsOpen] = useState(false);
+  const [sharingOpen, setSharingOpen] = useState(false);
   const [labelForm, setLabelForm] = useState(null); // { topic, subject, qType } — set on ticked / all matching
   const set = (patch) => setF((x) => ({ ...x, page: 1, ...patch }));
   const flash = (m) => { setToast(m); setTimeout(() => setToast(''), 3000); };
@@ -819,6 +821,7 @@ export default function TestQuestionBank({ canManage: canManageProp, fixedTestId
 
   // Not passed in (trainer dashboards): the server decides — Trainer Head / Manager / Admin edit, others view
   const canManage = canManageProp === undefined ? Boolean(meta?.canManage) : canManageProp;
+  const canShare = canManage || Boolean(meta?.canShare);
   const tests = meta?.tests || [];
   const subjects = Object.keys(meta?.subjects || {}).sort();
   const topics = f.subject ? (meta?.subjects?.[f.subject] || []) : [...new Set(Object.values(meta?.subjects || {}).flat())].sort();
@@ -998,7 +1001,7 @@ export default function TestQuestionBank({ canManage: canManageProp, fixedTestId
       )}
 
       {/* bulk actions on ticked questions */}
-      {canManage && rows.length > 0 && (
+      {canShare && rows.length > 0 && (
         <div className={`flex flex-wrap items-center gap-2 px-3 py-2 rounded-xl ${selected.length ? 'bg-[#0f212d] text-white' : ''}`}>
           <label className={`inline-flex items-center gap-2 text-xs font-bold cursor-pointer ${selected.length ? 'text-white' : 'text-slate-600'}`}>
             <input type="checkbox" className="accent-teal-500 w-4 h-4" checked={allPicked} onChange={(e) => setSelected((list) => (e.target.checked ? [...new Set([...list, ...pageIds])] : list.filter((id) => !pageIds.includes(id))))} />
@@ -1006,13 +1009,20 @@ export default function TestQuestionBank({ canManage: canManageProp, fixedTestId
           </label>
           {selected.length > 0 && (
             <>
-              <select value={moveTo} onChange={(e) => setMoveTo(e.target.value)} className="ml-2 px-2 py-1.5 rounded-lg text-xs text-slate-800 bg-white max-w-[260px]">
-                <option value="">Add to test…</option>
-                {tests.map((t) => <option key={t.id} value={t.id} disabled={t.questionCount >= (meta?.maxPerTest || 200)}>{t.name}{t.seriesName ? ` — ${t.seriesName}` : ''} · {t.questionCount}/{meta?.maxPerTest || 200}</option>)}
-              </select>
-              <button type="button" disabled={saving || !moveTo} onClick={() => bulk('assign')} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-teal-500 hover:bg-teal-400 text-white disabled:opacity-40"><FolderInput className="w-3.5 h-3.5" />Add</button>
-              <button type="button" disabled={saving} onClick={() => bulk('unassign')} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white/10 hover:bg-white/20"><FolderOutput className="w-3.5 h-3.5" />Remove from test</button>
-              <button type="button" disabled={saving} onClick={() => bulk('delete')} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-rose-600 hover:bg-rose-500"><Trash2 className="w-3.5 h-3.5" />Delete</button>
+              <button type="button" onClick={() => setSharingOpen(true)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-500 hover:bg-indigo-400 text-white cursor-pointer">
+                <Send className="w-3.5 h-3.5" />Share to Students
+              </button>
+              {canManage && (
+                <>
+                  <select value={moveTo} onChange={(e) => setMoveTo(e.target.value)} className="ml-2 px-2 py-1.5 rounded-lg text-xs text-slate-800 bg-white max-w-[260px]">
+                    <option value="">Add to test…</option>
+                    {tests.map((t) => <option key={t.id} value={t.id} disabled={t.questionCount >= (meta?.maxPerTest || 200)}>{t.name}{t.seriesName ? ` — ${t.seriesName}` : ''} · {t.questionCount}/{meta?.maxPerTest || 200}</option>)}
+                  </select>
+                  <button type="button" disabled={saving || !moveTo} onClick={() => bulk('assign')} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-teal-500 hover:bg-teal-400 text-white disabled:opacity-40"><FolderInput className="w-3.5 h-3.5" />Add</button>
+                  <button type="button" disabled={saving} onClick={() => bulk('unassign')} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white/10 hover:bg-white/20"><FolderOutput className="w-3.5 h-3.5" />Remove from test</button>
+                  <button type="button" disabled={saving} onClick={() => bulk('delete')} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-rose-600 hover:bg-rose-500"><Trash2 className="w-3.5 h-3.5" />Delete</button>
+                </>
+              )}
               <button type="button" onClick={() => setSelected([])} className="ml-auto text-xs text-slate-300 hover:text-white">Clear</button>
             </>
           )}
@@ -1036,7 +1046,7 @@ export default function TestQuestionBank({ canManage: canManageProp, fixedTestId
           <table className="w-full text-[13px] text-slate-800">
             <thead>
               <tr className="border-b border-slate-200 text-left text-xs font-extrabold text-slate-900">
-                {canManage && <th className="px-3 py-3 w-8" />}
+                {canShare && <th className="px-3 py-3 w-8" />}
                 <th className="px-3 py-3 w-10">#</th>
                 <th className="px-3 py-3 min-w-[360px]">Question Details</th>
                 <th className="px-3 py-3">Topic</th>
@@ -1056,7 +1066,7 @@ export default function TestQuestionBank({ canManage: canManageProp, fixedTestId
                 const longSol = htmlToText(q.rationale || '').length > 220;
                 return (
                   <tr key={`${r.testId}-${q._id}`} className={`align-top border-b border-slate-100 ${i % 2 === 0 ? 'bg-slate-50/70' : 'bg-white'} ${(q.reports || []).length ? 'outline outline-1 outline-rose-200' : ''}`}>
-                    {canManage && (
+                    {canShare && (
                       <td className="px-3 py-3"><input type="checkbox" className="accent-teal-600 w-4 h-4" checked={selected.includes(q._id)} onChange={(e) => setSelected((list) => (e.target.checked ? [...list, q._id] : list.filter((x) => x !== q._id)))} /></td>
                     )}
                     <td className="px-3 py-3 font-bold">{num}</td>
@@ -1137,6 +1147,16 @@ export default function TestQuestionBank({ canManage: canManageProp, fixedTestId
           onClose={() => { setImporting(false); refresh(); }} onDone={refresh} />
       )}
       {uploadsOpen && <UploadsPanel onClose={() => setUploadsOpen(false)} onChanged={() => { flash('Upload removed'); refresh(); }} />}
+      {sharingOpen && (
+        <ShareQuestionsModal
+          questionIds={selected}
+          onClose={() => setSharingOpen(false)}
+          onShared={({ count, students, course, level }) => {
+            setSelected([]);
+            flash(`✓ Shared ${count} question(s) to ${students} ${course} student(s) (Level ${level})`);
+          }}
+        />
+      )}
     </div>
   );
 }

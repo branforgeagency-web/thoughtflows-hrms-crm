@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import useFileToken from '../hooks/useFileToken';
 import { localDateKey } from '../utils/dateUtils';
-import { Play, Clock, CheckSquare, Users, MessageSquare, Send, Copy, X, RefreshCw, ExternalLink, Maximize2, Minimize2, BookOpen } from 'lucide-react';
+import { Play, Clock, CheckSquare, Users, MessageSquare, Send, Copy, X, RefreshCw, ExternalLink, Maximize2, Minimize2, BookOpen, MonitorUp } from 'lucide-react';
 import LiveClassroom from './LiveClassroom';
 import ClassRecordButton from './ClassRecordButton';
+import ClassroomRecorder from './ClassroomRecorder';
 import LmsMaterialViewer from './LmsMaterialViewer';
 import ClassroomProjectorMode, { isClassroomBatch } from './ClassroomProjectorMode';
 import SessionRemarksForm, { emptyRemarks, hasRemarks } from './SessionRemarksForm';
@@ -134,7 +135,7 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
     return () => clearInterval(t);
   }, [live?.startedAt]);
 
-  const handleStart = async () => {
+  const handleStart = async ({ classroomMode = false } = {}) => {
     if (!batch) return;
     setStarting(true);
     setError('');
@@ -142,9 +143,11 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
       const bName = batch?.name || batch?.batchName || batch?.id || 'Active Batch';
       const tId = trainerId || 'LEADER';
       const tName = trainerName || 'Trainer';
-      const sess = await startLiveClass({ trainerId: tId, trainerName: tName, batch: bName, topic: topic.trim() || batch?.module || '' });
+      const sess = await startLiveClass({ trainerId: tId, trainerName: tName, batch: bName, topic: topic.trim() || batch?.module || '', classroomMode });
       setLive(sess);
-      flash('✓ Class is live — your batch can now join from the Student Portal');
+      flash(classroomMode
+        ? '✓ Class started — the timer is running. Click Record if this class must be recorded'
+        : '✓ Class is live — your batch can now join from the Student Portal', classroomMode ? 6000 : 3500);
     } catch (e) {
       if (e?.response?.data?.window) setClassWindow(e.response.data.window);
       setError(e?.response?.data?.error || e.message);
@@ -157,10 +160,20 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
 
   const handleEnd = async () => {
     if (!live) return;
-    if (!window.confirm('End the class for everyone? The classroom will close for all students.')) return;
+    const inRoom = Boolean(live.classroomMode);
+    if (!window.confirm(inRoom
+      ? 'End this class? The timer and any recording stop. You can then mark attendance.'
+      : 'End the class for everyone? The classroom will close for all students.')) return;
     try {
       const res = await endLiveClass({ sessionId: live.sessionId });
       const ended = res?.sessions?.[0] || live;
+      if (inRoom) {
+        // Students were in the classroom — attendance is marked Present / Absent in Projector View
+        setLive(null);
+        setProjectorOpen(true);
+        flash('✓ Classroom session ended — mark today\'s attendance and click Save attendance', 6000);
+        return;
+      }
       const b = liveBatch || batch;
       const joins = Object.fromEntries((ended.joins || []).map((j) => [j.studentId, j]));
       const marks = {};
@@ -308,8 +321,10 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
                   <h3 className="text-sm font-bold text-slate-900">How this class runs</h3>
                 </div>
                 <ol className="text-xs text-slate-600 space-y-1.5 list-decimal pl-4">
-                  <li>Students attend this batch in the classroom only — no online link is sent.</li>
-                  <li>Connect this dashboard to the classroom projector and click <b>Start Classroom Session</b>. It opens full screen with your {batch.students.length} students.</li>
+                  <li>Students attend this batch in the classroom only — no online link is sent and students cannot join online.</li>
+                  <li>Show this dashboard on the classroom projector and click <b>Start Class</b> — the class timer starts.</li>
+                  <li>Click <b>Record</b> only if this class must be recorded. The browser asks once what to record — choose <b>Entire screen</b>, so everything on the projector and your voice are saved to Class Recordings.</li>
+                  <li>Click <b>End Class</b> when done — Projector View opens to mark attendance. (Or use <b>Attendance only</b> below without opening the room.)</li>
                   <li>Mark each student <b>Present</b> or <b>Absent</b> (tap a name to switch), then click <b>Save attendance</b>. You can save again later in class if someone comes in late.</li>
                   <li>Saving updates attendance % on the student's portal, HR's student CRM and the Leadership view, and ticks today's topic in the syllabus tracker.</li>
                 </ol>
@@ -317,10 +332,22 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
                   <div className="text-xs text-slate-500 mt-3">Class time today: <b className="text-slate-800">{classWindow.start} – {classWindow.end}</b></div>
                 )}
               </div>
+              {error && <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">⚠ {error}</div>}
+              {classTimeOver ? (
+                <div className="w-full p-4 rounded-2xl border bg-slate-50 border-slate-200 text-center text-xs text-slate-600">
+                  Class time {classWindow.start} – {classWindow.end} has ended — the classroom session can no longer be started today.
+                </div>
+              ) : (
+                <button onClick={() => handleStart({ classroomMode: true })} disabled={starting}
+                  className="w-full py-4 rounded-2xl bg-[#009688] hover:bg-[#00897b] text-white text-sm font-bold flex items-center justify-center gap-2 shadow-md disabled:opacity-60">
+                  {starting ? <RefreshCw className="w-4 h-4 animate-spin" /> : <MonitorUp className="w-4 h-4" />}
+                  <span>{starting ? 'Starting…' : 'Start Class · Timer & Record'}</span>
+                </button>
+              )}
               <button onClick={() => setProjectorOpen(true)}
-                className="w-full py-4 rounded-2xl bg-[#009688] hover:bg-[#00897b] text-white text-sm font-bold flex items-center justify-center gap-2 shadow-md">
+                className="w-full py-3 rounded-2xl bg-white hover:bg-slate-50 text-[#00796b] border border-teal-200 text-xs font-bold flex items-center justify-center gap-2">
                 <Maximize2 className="w-4 h-4" />
-                <span>Start Classroom Session · Projector View</span>
+                <span>Attendance only · Projector View</span>
               </button>
             </>
           ) : (
@@ -361,16 +388,62 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
           )}
           </>
           )}
-          {projectorOpen && batch && (
-            <ClassroomProjectorMode
-              trainerId={trainerId}
-              trainerName={trainerName}
-              batch={batch}
-              initialTopic={topic.trim() || batch.module || ''}
-              onClose={() => setProjectorOpen(false)}
-              onSaved={() => onAttendanceSaved?.()}
-            />
-          )}
+        </div>
+      ) : live.classroomMode ? (
+        <div className="space-y-5">
+          <div className="bg-[#0b242c] p-5 rounded-2xl border border-[#16414e] text-white flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-md">
+            <div>
+              <div className="flex items-center gap-3 flex-wrap">
+                <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />CLASS IN PROGRESS
+                </span>
+                <span className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-slate-900/90 border border-slate-700 text-lg font-mono font-extrabold text-amber-300">
+                  <Clock className="w-4 h-4" />{fmtTimer(elapsed)}
+                </span>
+                <span className="px-2.5 py-1 rounded-xl text-[10px] font-black bg-amber-500/15 text-amber-200 border border-amber-500/30">🏫 Classroom · {roster.length} students</span>
+              </div>
+              <h2 className="text-xl font-extrabold mt-1.5">{live.topic || live.batch}</h2>
+              <p className="text-xs text-slate-300">{live.batch} · Faculty: {trainerName}</p>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <ClassroomRecorder sessionId={live.sessionId} onMessage={(m) => flash(m, 6000)} />
+              <button onClick={() => setProjectorOpen(true)}
+                className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold flex items-center gap-1.5 border border-slate-700"><CheckSquare className="w-4 h-4" />Mark attendance</button>
+              <button onClick={handleEnd} className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-xs font-bold">End Class</button>
+            </div>
+          </div>
+          <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-sm space-y-3">
+            <div className="text-xs font-bold text-slate-900">Session materials <span className="font-medium text-slate-400">· open a PPT here to teach — keep this page open while recording</span></div>
+            {batchMaterials.length === 0 ? (
+              <div className="py-4 text-center text-xs text-slate-400">No materials assigned to {roomBatch?.name}. Assign them from Library & Materials.</div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {batchMaterials.map((m) => (
+                  <button key={m._id} type="button" onClick={() => setViewerMaterial(m)}
+                    className="w-full text-left p-3 rounded-xl border border-slate-200 hover:border-teal-400 flex items-center gap-3 text-xs cursor-pointer">
+                    <span className="w-9 h-9 rounded-lg bg-teal-50 text-teal-700 flex items-center justify-center font-bold text-[10px] shrink-0">{m.fileFormat}</span>
+                    <span className="min-w-0"><span className="block font-bold text-slate-900 truncate">{m.title}</span><span className="block text-[10px] text-slate-500 truncate">{m.category}</span></span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-sm flex flex-col">
+            <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5 pb-3 border-b border-slate-100">
+              <MessageSquare className="w-4 h-4 text-[#00897b]" />Session notes <span className="text-[10px] font-medium text-slate-400">· shared with the batch</span>
+            </div>
+            <div className="space-y-2 mt-3 max-h-56 overflow-y-auto">
+              {(live.notes || []).length === 0
+                ? <div className="py-4 text-center text-xs text-slate-400">Key points, homework, codes to revise…</div>
+                : live.notes.map((n, i) => (
+                  <div key={i} className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-xs"><div className="text-[10px] text-slate-400">{fmtTime(n.at)}</div><p className="text-slate-700">{n.text}</p></div>
+                ))}
+            </div>
+            <form onSubmit={handleAddNote} className="mt-3 pt-3 border-t border-slate-100 flex gap-2">
+              <input value={noteText} onChange={(e) => setNoteText(e.target.value)} placeholder="Add a note…" className="flex-1 px-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:border-teal-500" />
+              <button type="submit" className="px-3.5 py-2 rounded-xl bg-[#009688] hover:bg-[#00897b] text-white text-xs font-bold">Add</button>
+            </form>
+          </div>
         </div>
       ) : (
         <div className="space-y-5">
@@ -393,6 +466,9 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  {live.classroomMode ? (
+                    <span className="px-2.5 py-1 rounded-xl text-[10px] font-black bg-amber-500/15 text-amber-300 border border-amber-500/30">🏫 CLASSROOM · students in class</span>
+                  ) : (
                   <button
                     onClick={() => { setShowRosterDrawer(prev => !prev); setShowMaterialsDrawer(false); }}
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
@@ -404,6 +480,7 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
                     <Users className="w-3.5 h-3.5" />
                     <span>Attendees ({(live.joins || []).length}/{roster.length})</span>
                   </button>
+                  )}
 
                   <button
                     onClick={() => { setShowMaterialsDrawer(prev => !prev); setShowRosterDrawer(false); }}
@@ -417,13 +494,13 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
                     <span>Materials ({batchMaterials.length})</span>
                   </button>
 
-                  <button
+                  {!live.classroomMode && <button
                     onClick={() => { try { navigator.clipboard.writeText(inviteText().replace(/\*/g, '')); flash('Invite copied'); } catch (_) {} }}
                     className="hidden md:flex px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold items-center gap-1 cursor-pointer border border-slate-700"
                   >
                     <Copy className="w-3.5 h-3.5" />
                     <span>Invite</span>
-                  </button>
+                  </button>}
 
                   <button
                     onClick={() => setIsFullView(false)}
@@ -541,22 +618,33 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
                 <span className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-slate-900/90 border border-slate-700 text-xs font-mono font-bold text-amber-300">
                   <Clock className="w-3.5 h-3.5" />{fmtTimer(elapsed)}
                 </span>
+                {live.classroomMode ? (
+                  <span className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-500/15 border border-amber-500/30 text-xs font-bold text-amber-200">
+                    🏫 Classroom session · {roster.length} students in class
+                  </span>
+                ) : (
                 <span className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-slate-900/90 border border-slate-700 text-xs font-bold text-teal-200">
                   <Users className="w-3.5 h-3.5" />{(live.joins || []).length}/{roster.length} joined
                 </span>
+                )}
               </div>
               <h2 className="text-xl font-extrabold mt-1.5">{live.topic || live.batch}</h2>
-              <p className="text-xs text-slate-300">{live.batch} · ThoughtFlows Live Classroom</p>
+              <p className="text-xs text-slate-300">{live.batch} · {live.classroomMode ? 'Share your screen on the projector — students do not join online' : 'ThoughtFlows Live Classroom'}</p>
             </div>
             <div className="flex items-center gap-2 flex-wrap">
               <button onClick={() => setIsFullView(true)}
                 className="px-3.5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-xs font-bold flex items-center gap-1.5 text-white cursor-pointer shadow-md transition-all">
                 <Maximize2 className="w-4 h-4" /><span>Full View</span>
               </button>
+              {live.classroomMode ? (
+                <button onClick={() => setProjectorOpen(true)}
+                  className="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold flex items-center gap-1.5"><CheckSquare className="w-4 h-4" />Mark attendance</button>
+              ) : (<>
               <button onClick={() => { try { navigator.clipboard.writeText(inviteText().replace(/\*/g, '')); flash('Invite copied'); } catch (_) {} }}
                 className="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold flex items-center gap-1.5"><Copy className="w-4 h-4" />Copy invite</button>
               <button onClick={() => window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(inviteText())}`, '_blank')}
                 className="px-3 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-xs font-bold flex items-center gap-1.5"><Send className="w-4 h-4" />WhatsApp batch</button>
+              </>)}
               <ClassRecordButton sessionId={live.sessionId} onMessage={(m) => flash(m, 5000)} />
               <button onClick={handleEnd} className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-xs font-bold">End Class</button>
             </div>
@@ -619,6 +707,18 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
             </div>
 
             <div className="lg:col-span-4 space-y-4">
+              {live.classroomMode ? (
+              <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-sm space-y-3">
+                <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5 pb-3 border-b border-slate-100"><MonitorUp className="w-4 h-4 text-[#00897b]" />Classroom session</div>
+                <ul className="text-[11px] text-slate-600 space-y-1.5 list-disc pl-4">
+                  <li>Only you are in this room — students attend in the classroom and cannot join online.</li>
+                  <li>Click the <b>screen-share</b> button in the room to show your screen on the projector.</li>
+                  <li>The timer shows how long the class has run. Click <b>Record</b> only if this class must be recorded — it saves your shared screen and mic to Class Recordings.</li>
+                  <li>Mark attendance any time with <b>Mark attendance</b>, or after <b>End Class</b>.</li>
+                </ul>
+                <button onClick={() => setProjectorOpen(true)} className="w-full py-2.5 rounded-xl bg-[#009688] hover:bg-[#00897b] text-white text-xs font-bold flex items-center justify-center gap-1.5"><CheckSquare className="w-4 h-4" />Mark attendance · {roster.length} students</button>
+              </div>
+              ) : (
               <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-sm">
                 <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                   <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5"><CheckSquare className="w-4 h-4 text-[#00897b]" />Who joined (Live Duration)</span>
@@ -650,6 +750,7 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
                 </div>
                 <p className="text-[10px] text-slate-400 mt-2">Tracks active online duration in real-time. Students must attend at least 1 hour and 45 minutes (105 mins) before the Present option unlocks in attendance review.</p>
               </div>
+              )}
 
               <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-sm flex flex-col">
                 <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5 pb-3 border-b border-slate-100">
@@ -672,6 +773,16 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
         </div>
       )}
 
+      {projectorOpen && (roomBatch || batch) && (
+        <ClassroomProjectorMode
+          trainerId={trainerId}
+          trainerName={trainerName}
+          batch={roomBatch || batch}
+          initialTopic={live?.topic || topic.trim() || (roomBatch || batch).module || ''}
+          onClose={() => setProjectorOpen(false)}
+          onSaved={() => onAttendanceSaved?.()}
+        />
+      )}
       {endReview && (
         <div className="fixed inset-0 z-[90] bg-slate-900/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl w-full max-w-lg p-6 relative max-h-[90vh] overflow-y-auto">

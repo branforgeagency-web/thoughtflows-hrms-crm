@@ -22,6 +22,9 @@ const liveClassSessionSchema = new mongoose.Schema(
     meetingSource: { type: String, enum: ['livekit', 'zoom_api', 'class_link', 'in_app', ''], default: '' },
     // ThoughtFlows Live Classroom (LiveKit) room for this session
     roomName: { type: String, default: '' },
+    // Classroom (offline) batch: trainer opens the room alone to share screen on the
+    // projector, run the timer and record — students sit in class and never join online
+    classroomMode: { type: Boolean, default: false },
     isLive: { type: Boolean, default: false },
     startedAt: { type: Date, default: null },
     endedAt: { type: Date, default: null },
