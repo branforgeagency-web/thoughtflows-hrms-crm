@@ -64,6 +64,7 @@ import HrTeamDataSection from './HrTeamDataSection';
 import HrAttendanceLeavesSection from './HrAttendanceLeavesSection';
 import HrWeeklyRoster from './HrWeeklyRoster';
 import HrScoreboard from './HrScoreboard';
+import { UpcomingEventsCard } from './events/EventsWidgets';
 // Payroll (Branch Head / Business Lead / Department Head) and every employee's own payslips
 const PayrollDesk = React.lazy(() => import('./staffdesk/PayrollDesk'));
 const MyPayslips = React.lazy(() => import('./staffdesk/MyPayslips'));
@@ -2659,6 +2660,9 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
 
         {/* Admissions Scoreboard — this month's gold / silver / bronze (every HR desk) */}
         <HrScoreboard currentUser={currentUser} compact onOpenFull={() => handleTabChange('Scoreboard')} />
+
+        {/* Upcoming events, CPC cleared & campus highlights */}
+        <UpcomingEventsCard compact title="Upcoming events, CPC achievers & campus highlights" />
 
 {!isHrHeadDesk && (<>
         {/* Today's Official Work Session & Attendance Card */}

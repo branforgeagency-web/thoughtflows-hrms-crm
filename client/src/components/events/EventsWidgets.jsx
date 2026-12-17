@@ -63,25 +63,35 @@ function Facts({ e }) {
 export function EventModal({ event: e, onClose, isStudent, onRsvp, busy, eventIndex = 0, eventCount = 1, onPrevEvent, onNextEvent }) {
   const [slide, setSlide] = useState(0);
   useEffect(() => { setSlide(0); }, [e?.id]);
+  useEffect(() => {
+    if (!e) return undefined;
+    const onKey = (ev) => {
+      if (ev.key === 'Escape') onClose?.();
+      if (eventCount > 1 && ev.key === 'ArrowLeft') onPrevEvent?.();
+      if (eventCount > 1 && ev.key === 'ArrowRight') onNextEvent?.();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [e, eventCount, onClose, onPrevEvent, onNextEvent]);
   if (!e) return null;
   const imgs = (Array.isArray(e.images) && e.images.length) ? e.images : (e.poster ? [e.poster] : []);
   const activeImg = imgs[slide] || imgs[0] || '';
   return (
-    <div className="fixed inset-0 z-[95] bg-slate-900/70 flex items-center justify-center p-3 sm:p-6" onClick={onClose}>
-      <div className="bg-white rounded-3xl w-full max-w-3xl max-h-[92vh] overflow-y-auto relative grid grid-cols-1 md:grid-cols-2" onClick={(x) => x.stopPropagation()}>
+    <div className="fixed inset-0 z-[95] bg-slate-900/75 flex items-center justify-center p-3 sm:p-10" onClick={onClose}>
+      {eventCount > 1 && (
+        <>
+          <button type="button" onClick={(ev) => { ev.stopPropagation(); onPrevEvent?.(); }} aria-label="Previous event"
+            className="fixed left-2 sm:left-5 top-1/2 -translate-y-1/2 z-[96] w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/95 hover:bg-white shadow-xl grid place-items-center text-slate-800 cursor-pointer border border-slate-200">
+            <ChevronLeft className="w-5 h-5" />
+          </button>
+          <button type="button" onClick={(ev) => { ev.stopPropagation(); onNextEvent?.(); }} aria-label="Next event"
+            className="fixed right-2 sm:right-5 top-1/2 -translate-y-1/2 z-[96] w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/95 hover:bg-white shadow-xl grid place-items-center text-slate-800 cursor-pointer border border-slate-200">
+            <ChevronRight className="w-5 h-5" />
+          </button>
+        </>
+      )}
+      <div className="bg-white rounded-3xl w-full max-w-3xl max-h-[92vh] overflow-y-auto relative grid grid-cols-1 md:grid-cols-2 shadow-2xl" onClick={(x) => x.stopPropagation()}>
         <button type="button" onClick={onClose} aria-label="Close" className="absolute top-3 right-3 z-10 w-9 h-9 rounded-full bg-white/90 hover:bg-white shadow grid place-items-center text-slate-600 cursor-pointer"><X className="w-5 h-5" /></button>
-        {eventCount > 1 && (
-          <>
-            <button type="button" onClick={onPrevEvent} aria-label="Previous event"
-              className="hidden md:grid place-items-center absolute -left-12 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/95 hover:bg-white shadow-lg text-slate-800 cursor-pointer">
-              <ChevronLeft className="w-5 h-5" />
-            </button>
-            <button type="button" onClick={onNextEvent} aria-label="Next event"
-              className="hidden md:grid place-items-center absolute -right-12 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/95 hover:bg-white shadow-lg text-slate-800 cursor-pointer">
-              <ChevronRight className="w-5 h-5" />
-            </button>
-          </>
-        )}
         {activeImg ? (
           <div className="relative bg-slate-900 md:rounded-l-3xl rounded-t-3xl md:rounded-tr-none flex flex-col justify-center overflow-hidden min-h-[260px]">
             <img src={activeImg} alt={`${e.title} picture ${slide + 1}`} className="w-full h-full max-h-[75vh] object-contain" />
@@ -159,10 +169,11 @@ export function EventsPopup({ userKey = '', isStudent = false }) {
   useEffect(() => {
     if (!events || queue.length) return;
     const s = seen();
-    const unseen = events.filter((e) => e.showPopup && !s.has(e.id));
-    if (unseen.length) {
-      setQueue(unseen);
-      setIdx(0);
+    const popupEvents = events.filter((e) => e.showPopup);
+    const firstUnseen = popupEvents.findIndex((e) => !s.has(e.id));
+    if (firstUnseen !== -1) {
+      setQueue(popupEvents);
+      setIdx(firstUnseen);
     }
   }, [events, queue.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const close = () => {
@@ -202,7 +213,7 @@ export function EventsPopup({ userKey = '', isStudent = false }) {
 // Horizontal picture slider for CPC cleared posts, office highlights, and events
 export function UpcomingEventsCard({ isStudent = false, title = 'Upcoming events', compact = false }) {
   const [events, , setEvents, error] = useEventsFeed();
-  const [open, setOpen] = useState(null);
+  const [openIdx, setOpenIdx] = useState(null);
   const [busy, setBusy] = useState(false);
   const [catFilter, setCatFilter] = useState('all');
   const railRef = useRef(null);
@@ -229,7 +240,6 @@ export function UpcomingEventsCard({ isStudent = false, title = 'Upcoming events
     try {
       const r = await toggleCommunityRsvp(e.id);
       const going = typeof r?.going === 'boolean' ? r.going : !e.going;
-      setOpen((c) => (c ? { ...c, going } : c));
       setEvents((prev) => (prev || []).map((x) => (x.id === e.id ? { ...x, going } : x)));
     } catch (_) { /* keep */ } finally { setBusy(false); }
   };
@@ -276,11 +286,11 @@ export function UpcomingEventsCard({ isStudent = false, title = 'Upcoming events
       {error ? <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">⚠ {error}</p>
         : list.length === 0 ? <p className="text-xs text-slate-500 py-2">No posts or upcoming events right now.</p> : (
         <div ref={railRef} className="flex gap-3.5 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-2">
-          {list.map((e) => {
+          {list.map((e, i) => {
             const imgs = (Array.isArray(e.images) && e.images.length) ? e.images : (e.poster ? [e.poster] : []);
             const cover = imgs[0] || '';
             return (
-              <button key={e.id} type="button" onClick={() => setOpen(e)}
+              <button key={e.id} type="button" onClick={() => setOpenIdx(i)}
                 className="text-left rounded-2xl border border-slate-200 hover:border-sky-400 hover:shadow-md overflow-hidden bg-white cursor-pointer flex flex-col shrink-0 w-[230px] sm:w-[250px] snap-start transition-all">
                 <div className="relative aspect-[4/5] w-full bg-slate-900 overflow-hidden">
                   {cover ? (
@@ -317,7 +327,17 @@ export function UpcomingEventsCard({ isStudent = false, title = 'Upcoming events
           })}
         </div>
       )}
-      <EventModal event={open} onClose={() => setOpen(null)} isStudent={isStudent} onRsvp={rsvp} busy={busy} />
+      <EventModal
+        event={openIdx !== null ? (list[openIdx] || null) : null}
+        onClose={() => setOpenIdx(null)}
+        isStudent={isStudent}
+        onRsvp={rsvp}
+        busy={busy}
+        eventIndex={openIdx ?? 0}
+        eventCount={list.length}
+        onPrevEvent={() => setOpenIdx((i) => (i - 1 + list.length) % list.length)}
+        onNextEvent={() => setOpenIdx((i) => (i + 1) % list.length)}
+      />
     </section>
   );
 }
