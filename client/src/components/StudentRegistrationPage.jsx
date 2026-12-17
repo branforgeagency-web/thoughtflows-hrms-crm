@@ -122,7 +122,7 @@ export default function StudentRegistrationPage({ onBack }) {
     const cleanMail = email.trim().toLowerCase();
     if (cleanPhone.length === 10 || cleanMail) {
       try {
-        const res = await checkDuplicateStudent({ phone: cleanPhone, email: cleanMail });
+        const res = await checkDuplicateStudent({ phone: cleanPhone, email: cleanMail, purpose: 'admission' });
         if (res?.isDuplicate) {
           setDuplicateWarning(res);
         } else {

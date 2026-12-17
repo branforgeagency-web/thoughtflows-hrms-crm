@@ -7084,7 +7084,10 @@ router.get('/students/filter-options', async (req, res) => {
 router.get('/students/check-duplicate', async (req, res) => {
   try {
     const { phone, whatsappNumber, email, leadId, excludeStudentId } = req.query;
-    const dup = await checkDuplicateRegistration({ phone, whatsappNumber, email, leadId, excludeStudentId, ignoreLeads: !isStaffCaller(req), checkWhatsapp: isStaffCaller(req) });
+    // purpose=admission (registration / admission forms): only admitted students count as duplicates —
+    // an enquiry with the same number is admitted and linked, not blocked. Lead forms still see leads.
+    const forAdmission = String(req.query.purpose || '') === 'admission';
+    const dup = await checkDuplicateRegistration({ phone, whatsappNumber, email, leadId, excludeStudentId, ignoreLeads: !isStaffCaller(req) || forAdmission, checkWhatsapp: isStaffCaller(req) });
     if (dup) {
       // Public (self-registration) callers only learn that the contact is
       // already registered — never whose record it is or which HR owns it.
@@ -7647,7 +7650,9 @@ async function admitStudentRecordNow(req, rawBody, opts = {}) {
       email: payload.email,
       leadId: payload.leadId,
       excludeLeadIds: sameContactLeadIds,
-      ignoreLeads: !staff
+      // An enquiry (lead) with this number is not a duplicate for an ADMISSION: admitting
+      // an enquiry is the normal next step. The lead is linked below and marked admitted.
+      ignoreLeads: true
     });
     if (dup) {
       // A returning student (already admitted) joining a DIFFERENT course is a
@@ -7836,6 +7841,16 @@ async function admitStudentRecordNow(req, rawBody, opts = {}) {
       if (!lead.counselorAssigned && newStudent.hrName) lead.counselorAssigned = newStudent.hrName;
       await lead.save();
       await creditReferralReward(lead);
+      // Another HR's enquiry was admitted → tell the enquiry's HR
+      const leadOwner = String(lead.counselorAssigned || lead.allocatedTo || '').trim();
+      if (leadOwner && newStudent.hrName && compactName(leadOwner) !== compactName(newStudent.hrName)) {
+        await pushNotification({
+          audience: 'hr', recipientName: leadOwner, type: 'admission',
+          title: `Your enquiry ${newStudent.name} was admitted by ${newStudent.hrName}`,
+          message: `${newStudent.name} (${newStudent.studentId}) · ${newStudent.course} was admitted by ${newStudent.hrName}. The enquiry is linked to the admission.`,
+          studentId: newStudent.studentId, createdBy: newStudent.hrName
+        }).catch(() => {});
+      }
       if (sameContactLeadIds.length) {
         await StudentLead.updateMany(
           { _id: { $in: sameContactLeadIds.filter((id) => id !== String(lead._id)) }, $or: [{ admittedStudentId: { $exists: false } }, { admittedStudentId: '' }, { admittedStudentId: null }] },
