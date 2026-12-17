@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { LiveKitRoom, VideoConference, useRoomContext } from '@livekit/components-react';
 import { RoomEvent } from 'livekit-client';
 import '@livekit/components-styles';
+import './LiveClassroomCall.css';
 
 // The actual video call (LiveKit prefab conference: video grid, screen share,
 // chat, mic/camera/leave controls) plus Wise-style "raise hand". Loaded lazily
@@ -25,6 +26,7 @@ export default function LiveClassroomCall({ serverUrl, token, isHost, startCamer
       video={cameraOn}
       audio={Boolean(isHost)}
       data-lk-theme="default"
+      className="tf-call"
       style={{ height: '100%', width: '100%', position: 'relative' }}
       onDisconnected={onDisconnected}
       onError={onError}

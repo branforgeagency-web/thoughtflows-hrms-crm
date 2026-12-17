@@ -66,6 +66,8 @@ import { registerTrainerHomeRoutes } from './trainerHome.js';
 import { registerCodiviaRoutes } from './codivia.js';
 import ClassCover from '../models/ClassCover.js';
 import { syncStudentLogin } from '../utils/codiviaClient.js';
+import { courseDaysFor, batchEndFor, withDeadlines, clearCourseDurationCache, istDate as cdIstDate } from '../utils/courseDeadline.js';
+import { startCourseDeadlineAlerts } from '../utils/courseDeadlineAlerts.js';
 import StudentDirectMessage from '../models/StudentDirectMessage.js';
 import BatchSyllabus from '../models/BatchSyllabus.js';
 import Batch from '../models/Batch.js';
@@ -6879,8 +6881,14 @@ router.get('/students', async (req, res) => {
 
     if (search) {
       const sRx = { $regex: escapeRegex(String(search).trim()), $options: 'i' };
+      // A mobile number typed in the search (10+ digits) matches phone, WhatsApp, alternate and
+      // additional numbers however they were saved ("+91 87785 99435", "087785-99435" …) —
+      // the same match the duplicate check uses
+      const searchDigits = String(search).replace(/\D/g, '');
+      const phoneCond = searchDigits.length >= 10 ? [contactFilter(Student, { phones: [searchDigits] })] : [];
       andConditions.push({
         $or: [
+          ...phoneCond,
           { name: sRx },
           { studentId: sRx },
           { phone: sRx },
@@ -6967,7 +6975,9 @@ router.get('/students', async (req, res) => {
       });
     };
 
-    const resultList = await formatStudentsForUser(students);
+    let resultList = await formatStudentsForUser(students);
+    // Trainer dashboards: each student's course deadline (allocation date + course days)
+    if (trainingScope || req.query.withDeadlines === 'true') resultList = await withDeadlines(resultList);
     if (hasPagination) {
       // Totals for the overview cards over ALL matching students, not just this page
       const stats = req.query.withStats === 'true' ? await studentOverviewStats(statsQuery) : undefined;
@@ -7433,7 +7443,10 @@ async function buildDuplicateInfo({ matchedStudent, matchedLead, digits, mail, f
     : 'Assigned HR: Not Assigned';
 
   const branchText = existingDoc.branch || existingDoc.location || '';
-  const errorMessage = `Duplicate record: A student is already registered with ${fieldReason} (${memberName}${idText}${branchText ? ` · ${branchText} branch` : ''}). ${hrText}.`;
+  const where = `${memberName}${idText}${branchText ? ` · ${branchText} branch` : ''}`;
+  const errorMessage = isStudent
+    ? `Duplicate record: an admitted student already has this ${fieldReason} (${where}). ${hrText}.`
+    : `Duplicate record: this ${fieldReason} is already an enquiry / lead (${where}${existingDoc.status ? ` · ${existingDoc.status}` : ''}), not an admitted student. Open it from Leads and admit from there. ${hrText}.`;
 
   return {
     isDuplicate: true,
@@ -11573,6 +11586,7 @@ router.post('/fees/rates', async (req, res) => {
         { $set: req.body },
         { new: true }
       );
+      clearCourseDurationCache();
       return res.json(updated);
     }
     const newRate = new CourseFeeRate({
@@ -11580,6 +11594,7 @@ router.post('/fees/rates', async (req, res) => {
       code: code.toUpperCase()
     });
     await newRate.save();
+    clearCourseDurationCache();
     res.status(201).json(newRate);
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -15464,7 +15479,8 @@ router.post('/batches', async (req, res) => {
     // Class dates: start defaults to today (IST); end is optional (blank = until Completed)
     const isYmd = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
     const cleanStart = isYmd(startDate) ? startDate : new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
-    const cleanEnd = isYmd(endDate) ? endDate : '';
+    // No end date given → start + this course's length (CPC 45 days, ED 20 days …)
+    const cleanEnd = isYmd(endDate) ? endDate : batchEndFor(cleanStart, await courseDaysFor(course));
     if (cleanEnd && cleanEnd < cleanStart) return res.status(400).json({ error: 'End date cannot be before the start date' });
 
     const trainer = await rosterTrainerFor(trainerId);
@@ -15633,8 +15649,14 @@ router.put('/batches/:id', async (req, res) => {
     if (mode && ['Online', 'Classroom'].includes(mode)) batchDoc.mode = mode;
     if (typeof branch === 'string') batchDoc.branch = branch.trim();
     if (typeof days === 'string') batchDoc.days = days.trim();
+    const prevCourse = batchDoc.course;
+    const prevStart = batchDoc.startDate;
     if (typeof startDate === 'string') batchDoc.startDate = startDate;
     if (typeof endDate === 'string') batchDoc.endDate = endDate;
+    // Course or start date changed and no end date typed → end = start + course length
+    if (!endDate && batchDoc.startDate && (batchDoc.course !== prevCourse || batchDoc.startDate !== prevStart || !batchDoc.endDate)) {
+      batchDoc.endDate = batchEndFor(batchDoc.startDate, await courseDaysFor(batchDoc.course)) || batchDoc.endDate || '';
+    }
     if (batchDoc.startDate && batchDoc.endDate && batchDoc.endDate < batchDoc.startDate) {
       return res.status(400).json({ error: 'End date cannot be before the start date' });
     }
@@ -15917,6 +15939,8 @@ router.post('/batches/auto-group', async (req, res) => {
         mode: mode === 'Classroom' ? 'Classroom' : 'Online',
         branch: branch || trainer.branchName || '',
         days,
+        startDate: cdIstDate(),
+        endDate: batchEndFor(cdIstDate(), await courseDaysFor(course)),
         minStudents: 10,
         maxStudents: 15,
         status: group.length >= 10 ? 'Active' : 'Forming',
@@ -16214,6 +16238,8 @@ router.post('/students/:id/allocate-trainer', async (req, res) => {
           mode: st.mode === 'Classroom' ? 'Classroom' : 'Online',
           branch: st.branch || trainer.branchName || '',
           days: trainer.workingDays || 'Weekdays',
+          startDate: cdIstDate(),
+          endDate: batchEndFor(cdIstDate(), await courseDaysFor(effectiveCourse)),
           minStudents: 10,
           maxStudents: 15,
           status: 'Active',
@@ -24381,6 +24407,8 @@ registerTrainingModuleRoutes(router, { trainerScope, batchMatchKey, isTrainerLea
 registerNationalCalendarRoutes(router, { trainerScope, batchMatchKey, isStrictTrainingHead, trainingLeaderRole, pushNotification });
 // Student Portal — today, attendance, progress, exams review/bookmarks, subject & revision trainers
 registerStudentHubRoutes(router, { findPortalStudent, studentBatchOf, batchMatchKey, seriesForStudent, pushNotification, notifyStudent, canEditPolicies: (req) => isStrictTrainingHead(req) || ['hr'].includes(req.user?.department) && /admin|head|leader|manager/i.test(String(req.user?.role || '')) });
+// Course deadlines (allocation date + course length): alerts to trainers + morning summary to the Head
+startCourseDeadlineAlerts({ pushNotification, notifyTrainingLeaders });
 // Automatic alerts & decision rules (recommend only — never auto-cancel a class)
 registerTrainingAlertRoutes(router, {
   trainerScope, batchMatchKey, notifyStudent, notifyTrainingLeaders,

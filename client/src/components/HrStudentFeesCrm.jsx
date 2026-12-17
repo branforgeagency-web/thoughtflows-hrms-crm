@@ -24,6 +24,16 @@ import EditStudentFeeModal from './EditStudentFeeModal';
 import { PAYMENT_MODES, needsTxnId } from './FeeBalancePayment';
 import { NEW_YEAR_2027_OFFER, isOfferActive } from '../constants/feeOffers';
 
+// Mobile number typed in a search (6+ digits) matches phone, WhatsApp, alternate and additional
+// numbers however they were saved ("+91 87785 99435", "087785-99435" …)
+const phoneSearchMatch = (s, q) => {
+  const d = String(q || '').replace(/\D/g, '');
+  if (d.length < 6) return false;
+  const want = d.length > 10 ? d.slice(-10) : d;
+  return ['phone', 'whatsappNumber', 'alternatePhone', 'additionalNumber'].some((f) => String(s?.[f] || '').replace(/\D/g, '').includes(want));
+};
+
+
 function FeeFilterSelect({ label, k, options, allLabel = 'All', value, onChange }) {
   const on = Boolean(value);
   return (
@@ -443,6 +453,7 @@ export default function HrStudentFeesCrm({ students: propStudents, onRefreshStud
         (s.name || '').toLowerCase().includes(q) ||
         (s.studentId || s.id || '').toLowerCase().includes(q) ||
         (s.phone || '').toLowerCase().includes(q) ||
+        phoneSearchMatch(s, q) ||
         (s.course || '').toLowerCase().includes(q) ||
         (s.counsellor || s.hrName || '').toLowerCase().includes(q) ||
         studentBranchOf(s).toLowerCase().includes(q);

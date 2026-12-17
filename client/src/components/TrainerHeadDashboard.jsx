@@ -123,11 +123,9 @@ import StudentSyllabusMap from './trainer360/StudentSyllabusMap';
 import TfConnect from './trainer360/TfConnect';
 import RevisionRecoveryDesk from './trainer360/RevisionRecoveryDesk';
 import TrainerEodPanel from './trainer360/TrainerEodPanel';
-import SixSigmaDmaicPanel from './trainer360/SixSigmaDmaicPanel';
 import TopicAllocationPanel from './trainer360/TopicAllocationPanel';
 import TopicClassesPanel from './trainer360/TopicClassesPanel';
 import NationalCalendarPanel from './trainer360/NationalCalendarPanel';
-import TrainingAlertsPanel from './trainer360/TrainingAlertsPanel';
 import { TrainingModulesHome, TrainerMasterPanel, StudentMasterPanel, StudentAttendancePanel, MasteryLabPanel, AcademicAnalyticsPanel, DemoRegionsCard } from './trainer360/TrainingModules';
 import TrainerCodiviaPanel from './trainer360/TrainerCodiviaPanel';
 import MyLearning from './trainer360/MyLearning';
@@ -146,6 +144,8 @@ import { getTrainer360Policy } from '../services/api';
 import { setWeakPass } from '../utils/weakStudents';
 import { UserCircle2 } from 'lucide-react';
 import TrainerHomeOverview from './trainer360/TrainerHomeOverview';
+import { DeadlineBadge } from './trainer360/DeadlineChip';
+import { fmtShortDate as fmtDeadline, useCourseDurations, courseDaysFrom, batchEndFor } from '../utils/courseDeadline';
 import { TrainerGlobalSearch, TopClock, BranchPill, ChatButton, InboxButton, QuickActions, DarkToggle, AvatarMenu, useTrainerDarkMode } from './trainer360/TrainerTopBar';
 import { countStudentsByMode, isClassroomStudent } from '../constants/studentMode';
 const MyProfileModal = React.lazy(() => import('./staffdesk/MyProfileModal'));
@@ -170,7 +170,8 @@ export default function TrainerHeadDashboard({
     try {
       const saved = sessionStorage.getItem(`thoughtflows_trainer_tab_${roleType}`) || 'overview';
       // removed sections open the Overview instead
-      return ['sched_consultations', 'training_modules', 'trainer_master', 'student_master', 'student_attendance', 'academic_analytics'].includes(saved) ? 'overview' : saved;
+      if (saved === 'my_home') return 'overview';
+      return ['sched_consultations', 'training_modules', 'trainer_master', 'student_master', 'student_attendance', 'academic_analytics', 'training_alerts', 'operational_waste'].includes(saved) ? 'overview' : saved;
     } catch (_) {
       return 'overview';
     }
@@ -1079,6 +1080,34 @@ export default function TrainerHeadDashboard({
   }, [scopedStudents]);
 
   // 4. Syllabus Completion Report
+  // Syllabus pace per batch: where the batch should be today (start → start + course days) vs its students' average progress
+  const courseDurations = useCourseDurations();
+  const batchPace = useMemo(() => {
+    const key = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const prog = new Map();
+    scopedStudents.forEach((s) => {
+      const k = key(s.batchName || s.batch);
+      if (!k) return;
+      const v = s.syllabusCompleted ? 100 : Number(s.syllabusProgressPct ?? s.syllabusPercentage ?? 0) || 0;
+      const cur = prog.get(k) || { t: 0, n: 0 };
+      prog.set(k, { t: cur.t + v, n: cur.n + 1 });
+    });
+    const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    return (b) => {
+      const days = courseDaysFrom(courseDurations, b.course);
+      const start = /^\d{4}-\d{2}-\d{2}$/.test(String(b.startDate || '')) ? b.startDate : '';
+      const end = b.endDate || batchEndFor(start, days);
+      const p = prog.get(key(b.batchName || b.name));
+      const actual = typeof b.avgProgress === 'number' && (b.students?.length || 0) > 0 ? b.avgProgress : (p && p.n ? Math.round(p.t / p.n) : null);
+      if (!start || !end || end < start) return { days, start, end, expected: null, actual, status: 'unknown' };
+      const total = (new Date(`${end}T00:00:00`) - new Date(`${start}T00:00:00`)) / 86400000 + 1;
+      const gone = (new Date(`${today}T00:00:00`) - new Date(`${start}T00:00:00`)) / 86400000 + 1;
+      const expected = Math.round(Math.max(0, Math.min(100, (gone / total) * 100)));
+      const status = actual === null ? 'unknown' : actual >= 100 ? 'done' : today > end ? 'overdue' : actual < expected - 20 ? 'behind' : 'on_pace';
+      return { days, start, end, expected, actual, status };
+    };
+  }, [scopedStudents, courseDurations]);
+
   const syllabusReport = useMemo(() => {
     const completedStudents = scopedStudents.filter(
       (s) => Number(s.syllabusPercentage ?? 0) >= 100 || s.syllabusStatus === 'Completed'
@@ -1389,6 +1418,8 @@ export default function TrainerHeadDashboard({
   const currentLeaderTrainerId = useMemo(() => {
     return currentUser?.trainerId || currentUser?._id || currentUser?.id || activeLeaderId || 'LEADER';
   }, [currentUser, activeLeaderId]);
+
+  const leaderHasOwnHome = Boolean(currentLeaderTrainerId) && currentLeaderTrainerId !== 'LEADER';
 
   const currentLeaderTrainerName = useMemo(() => {
     return currentUser?.userName || currentUser?.name || (roleType === 'head' ? 'Department Head of Training' : roleType === 'manager' ? 'Trainer Manager' : 'Training Team Lead');
@@ -1937,7 +1968,8 @@ export default function TrainerHeadDashboard({
   const headNavSections = [
     // Same 20 sections as the trainer dashboard (team-wide data for leaders)…
     { id: 'workspace', title: 'Workspace', items: [
-      { id: 'overview', label: 'Home', icon: MenuOverviewIcon, hint: 'Team overview · my own home', tabs: [['overview', 'Team Overview'], ['my_home', 'My Home', !currentLeaderTrainerId || currentLeaderTrainerId === 'LEADER']] },
+      // One Home, same as the trainer dashboard (no Team Overview / My Home sub-tabs)
+      { id: 'overview', label: 'Home', icon: MenuOverviewIcon, hint: 'My home' },
       { id: 'national_calendar', label: 'All India Classes & Calendar', icon: MenuCalendarIcon, hint: 'Every class across India · scheduling', tabs: [['national_calendar', 'All India Classes'], ['sched_calendar', 'Scheduling Calendar', !isHeadRole]] },
       { id: 'utilization', label: 'Work Plan & Utilization', icon: MenuUtilIcon, hint: "Today's plan · tomorrow's plan · EOD", tabs: [['utilization', "Today's Plan"], ['plan_tomorrow', "Tomorrow's Plan"], ['trainer_eod', 'Trainer EOD']] },
       { id: 'session_room', label: 'Class Session Room', icon: MenuLiveIcon, hint: "Today's classes · observe live · recordings · topic classes", tabs: [['session_room', 'Live Classes'], ['class_recordings', 'Class Recordings'], ['topic_allocation', 'Topic Allocation']] },
@@ -1963,8 +1995,6 @@ export default function TrainerHeadDashboard({
     { id: 'leadership', title: 'Leadership', items: [
       { id: 'mapping', label: 'Trainer Mapping', icon: MenuMappingIcon, count: scopedTrainers.length, hint: 'Trainer & batch mapping · trainer team', tabs: [['mapping', 'Trainer Mapping'], ['trainer_team', 'Trainer Team']] },
       { id: 'managers_tls', label: 'Managers & TLs', icon: MenuManagersIcon, hidden: !isHeadRole, count: `${trainerManagersList.length} · ${trainerTLsList.length}`, hint: `${trainerManagersList.length} managers · ${trainerTLsList.length} team leads` },
-      { id: 'training_alerts', label: 'Alerts & Decisions', icon: MenuWeakIcon, hint: 'Automatic alerts · decision rules' },
-      { id: 'operational_waste', label: 'Six Sigma · DMAIC', icon: MenuUtilIcon, hint: 'Define · Measure · Analyse · Improve · Control' },
       { id: 'policy', label: 'Policy Configuration', icon: MenuUtilIcon, hidden: !isHeadRole, hint: 'Hours target · scorecard weights · pass marks · trainer targets' }
     ] }
   ];
@@ -1980,7 +2010,7 @@ export default function TrainerHeadDashboard({
 
   const getNavTitle = () => {
     switch (activeTab) {
-      case 'overview': return `${currentLeader.roleCategory} · Executive Overview`;
+      case 'overview': return 'Home';
       case 'allocation': return 'Student Handover & Trainer Allocation Desk';
       case 'branches': return 'Branch-Wise Student Details';
       case 'batches': return 'Batch-Wise Details & Performance';
@@ -2024,7 +2054,7 @@ export default function TrainerHeadDashboard({
       case 'question_bank': return 'Question Bank · Question List';
       case 'utilization': return "Today's Plan · Work Plan & Utilization";
       case 'plan_tomorrow': return "Tomorrow's Plan · Work Plan & Utilization";
-      case 'my_home': return 'My Home';
+      case 'my_home': return 'Home';
       default: return 'Trainer Portal';
     }
   };
@@ -2294,15 +2324,32 @@ export default function TrainerHeadDashboard({
           </div>
 
           {/* ================= SECTION 0: EXECUTIVE OVERVIEW ================= */}
-          {activeTab === 'my_home' && currentLeaderTrainerId && currentLeaderTrainerId !== 'LEADER' && (
-            <TrainerHomeOverview
-              trainerId={currentLeaderTrainerId}
-              trainerName={currentLeader?.name || currentUserName}
-              onOpen={(nav) => setActiveTab(TRAINER_TO_HEAD_NAV[nav] || nav)}
-            />
+          {(activeTab === 'overview' || activeTab === 'my_home') && (
+            <div className="space-y-6">
+              {hasSignedInUser && (
+                <WorkSessionCard
+                  sessionStatus={workSession.sessionStatus}
+                  attendanceRecord={workSession.attendanceRecord}
+                  workStartTime={workSession.workStartTime}
+                  workEndTime={workSession.workEndTime}
+                  workingDurationText={workSession.workingDurationText}
+                  workModalLoading={workSession.workModalLoading}
+                  onStartWorkClick={() => workSession.setShowStartWorkModal(true)}
+                  onCloseWorkClick={() => workSession.setShowCloseWorkModal(true)}
+                  onResumeWorkClick={workSession.handleConfirmStartWork}
+                />
+              )}
+              <TrainerHomeOverview
+                team={!leaderHasOwnHome || isHeadRole}
+                trainerId={currentLeaderTrainerId}
+                trainerName={currentLeader?.name || currentUserName}
+                onOpen={(nav) => setActiveTab(TRAINER_TO_HEAD_NAV[nav] || nav)}
+              />
+            </div>
           )}
 
-          {activeTab === 'overview' && (
+          {/* Fallback when there is no personal trainer record (e.g. generic leader view) */}
+          {false && activeTab === 'overview' && !leaderHasOwnHome && (
             <div className="space-y-6">
               {hasSignedInUser && (
                 <WorkSessionCard
@@ -3700,6 +3747,7 @@ export default function TrainerHeadDashboard({
                         <th className="py-3 px-3">Assigned Faculty</th>
                         <th className="py-3 px-3">Attendance</th>
                         <th className="py-3 px-3">Syllabus</th>
+                        <th className="py-3 px-3">Course Deadline</th>
                         <th className="py-3 px-3">Certified</th>
                         <th className="py-3 px-3">Placement</th>
                       </tr>
@@ -3774,9 +3822,19 @@ export default function TrainerHeadDashboard({
                                 </span>
                               ) : (
                                 <span className="px-2 py-0.5 rounded-md font-bold text-[10px] bg-slate-100 text-slate-700">
-                                  {st.syllabusPercentage || 45}%
+                                  {Math.round(Number(st.syllabusPercentage ?? st.syllabusProgressPct ?? 0))}%
                                 </span>
                               )}
+                            </td>
+                            <td className="py-3 px-3 whitespace-nowrap">
+                              {st.trainingDeadline ? (
+                                <div className="flex flex-col items-start gap-0.5">
+                                  <DeadlineBadge student={st} />
+                                  <span className="text-[10px] text-slate-500">{st.courseDays}d course · due {fmtDeadline(st.trainingDeadline)}</span>
+                                </div>
+                              ) : st.courseDays ? (
+                                <span className="text-[10px] text-slate-400">{st.courseDays}d course · not allocated</span>
+                              ) : <span className="text-[10px] text-slate-300">—</span>}
                             </td>
                             <td className="py-3 px-3">
                               {isStudentCertified(st) ? (
@@ -3805,7 +3863,7 @@ export default function TrainerHeadDashboard({
                       })}
                       {filteredStudents.length === 0 && (
                         <tr>
-                          <td colSpan={12} className="py-8 text-center text-xs text-slate-400">
+                          <td colSpan={13} className="py-8 text-center text-xs text-slate-400">
                             No students match the selected filter criteria.
                           </td>
                         </tr>
@@ -4206,6 +4264,7 @@ export default function TrainerHeadDashboard({
                         <th className="py-3 px-3">Completed Students</th>
                         <th className="py-3 px-3">Pending Students</th>
                         <th className="py-3 px-3">Progress</th>
+                        <th className="py-3 px-3">Course Pace</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -4228,12 +4287,26 @@ export default function TrainerHeadDashboard({
                                 <span className="font-bold text-[11px] text-slate-700">{pct}%</span>
                               </div>
                             </td>
+                            <td className="py-3 px-3 whitespace-nowrap">
+                              {(() => {
+                                const pc = batchPace(b);
+                                const tone = { on_pace: 'bg-emerald-50 text-emerald-700 border-emerald-200', behind: 'bg-orange-50 text-orange-700 border-orange-200', overdue: 'bg-rose-50 text-rose-700 border-rose-200', done: 'bg-sky-50 text-sky-700 border-sky-200', unknown: 'bg-slate-50 text-slate-500 border-slate-200' }[pc.status];
+                                const label = { on_pace: 'On pace', behind: 'Behind', overdue: 'Past end date', done: 'Syllabus done', unknown: pc.days ? 'No start date' : 'No course length' }[pc.status];
+                                return (
+                                  <div className="flex flex-col items-start gap-0.5">
+                                    <span className={`px-2 py-0.5 rounded-md border font-bold text-[10px] ${tone}`}>{label}</span>
+                                    {pc.expected !== null && <span className="text-[10px] text-slate-500">should be {pc.expected}% · is {pc.actual ?? 0}%</span>}
+                                    {pc.end && <span className="text-[10px] text-slate-400">{pc.days ? `${pc.days}d course · ` : ''}ends {fmtDeadline(pc.end)}</span>}
+                                  </div>
+                                );
+                              })()}
+                            </td>
                           </tr>
                         );
                       })}
                       {filteredSyllabusBatches.length === 0 && (
                         <tr>
-                          <td colSpan={8} className="py-8 text-center text-xs text-slate-400">
+                          <td colSpan={9} className="py-8 text-center text-xs text-slate-400">
                             No batches match the selected syllabus filters.
                           </td>
                         </tr>
@@ -5569,7 +5642,7 @@ export default function TrainerHeadDashboard({
           {activeTab === 'revision' && <RevisionRecoveryDesk isLeader myStudents={scopedStudents} />}
           {activeTab === 'codivia' && <TrainerCodiviaPanel isLeader myStudents={scopedStudents} />}
           {activeTab === 'trainer_eod' && <TrainerEodPanel isLeader />}
-          {activeTab === 'operational_waste' && <SixSigmaDmaicPanel isLeader />}
+          {/* Six Sigma · DMAIC removed from the dashboard (2026-12-17) */}
           {activeTab === 'training_modules' && (
             <TrainingModulesHome isLeader onOpen={setActiveTab} routes={{
               trainer_master: 'trainer_master', academic_calendar: 'national_calendar', syllabus_tracker: 'syllabus_map',
@@ -5578,7 +5651,7 @@ export default function TrainerHeadDashboard({
             }} />
           )}
           {activeTab === 'national_calendar' && <NationalCalendarPanel />}
-          {activeTab === 'training_alerts' && <TrainingAlertsPanel onOpen={setActiveTab} />}
+          {/* Alerts & Decisions removed from the dashboard (2026-12-17) */}
           {activeTab === 'trainer_master' && <TrainerMasterPanel />}
           {activeTab === 'student_master' && <StudentMasterPanel />}
           {activeTab === 'student_attendance' && <StudentAttendancePanel />}

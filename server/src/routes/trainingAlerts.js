@@ -315,7 +315,7 @@ export function registerTrainingAlertRoutes(router, { trainerScope, batchMatchKe
       const rules = await computeAlerts({ role: 'head', all: true, inScope: () => true });
       const lines = rules.filter((r) => r.count).map((r) => `${r.situation}: ${r.count}`);
       if (!lines.length) return;
-      await notifyTrainingLeaders({ type: 'alert', title: `Today's academic alerts (${rules.reduce((n, r) => n + r.count, 0)})`, message: `${lines.join(' · ')}. Open Overview → Alerts & Decisions for the recommendations.`, createdBy: 'ThoughtFlows' });
+      await notifyTrainingLeaders({ type: 'alert', title: `Today's academic alerts (${rules.reduce((n, r) => n + r.count, 0)})`, message: `${lines.join(' · ')}. Open the Home for the recommendations.`, createdBy: 'ThoughtFlows' });
     } catch (e) { console.warn('[training-alerts] digest failed:', e.message); }
   }
   // ---- Trainer alert notifications (replace the Alerts page in the trainer dashboard) ----

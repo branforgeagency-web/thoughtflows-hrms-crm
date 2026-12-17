@@ -35,6 +35,16 @@ import { getCurrentMonthYear, getCurrentMonthName, localDateKey } from '../utils
 import { copyToClipboard } from '../utils/clipboard';
 import { redirectToWhatsAppWeb } from '../utils/whatsapp';
 
+// Mobile number typed in a search (6+ digits) matches phone, WhatsApp, alternate and additional
+// numbers however they were saved ("+91 87785 99435", "087785-99435" …)
+const phoneSearchMatch = (s, q) => {
+  const d = String(q || '').replace(/\D/g, '');
+  if (d.length < 6) return false;
+  const want = d.length > 10 ? d.slice(-10) : d;
+  return ['phone', 'whatsappNumber', 'alternatePhone', 'additionalNumber'].some((f) => String(s?.[f] || '').replace(/\D/g, '').includes(want));
+};
+
+
 function FilterSelect({ label, k, options, allLabel = 'All', value, onChange }) {
   const on = Boolean(value);
   return (
@@ -365,6 +375,7 @@ export default function HrAdmittedStudentsCrm({
       const basicMatch = (s.name || '').toLowerCase().includes(q) 
         || (s.studentId || s.id || '').toLowerCase().includes(q) 
         || (s.phone || '').includes(q)
+        || phoneSearchMatch(s, q)
         || (s.course || '').toLowerCase().includes(q)
         || (s.email || '').toLowerCase().includes(q);
 

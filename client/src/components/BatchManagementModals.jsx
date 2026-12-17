@@ -25,6 +25,7 @@ import {
   autoGroupBatches,
   updateStudentBatchProgress
 } from '../services/api';
+import { useCourseDurations, courseDaysFrom, batchEndFor, fmtShortDate } from '../utils/courseDeadline';
 
 const TIME_PRESETS = [
   '6:00 AM – 8:00 AM',
@@ -89,6 +90,13 @@ export function CreateBatchModal({
   const todayYmd = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   const [startDate, setStartDate] = useState(todayYmd);
   const [endDate, setEndDate] = useState('');
+  const [endEdited, setEndEdited] = useState(false);
+  const courseDurations = useCourseDurations();
+  const courseDays = courseDaysFrom(courseDurations, course);
+  // End date follows the course length (CPC 45 days, ED 20 days …) until it is typed by hand
+  useEffect(() => {
+    if (!endEdited) setEndDate(batchEndFor(startDate, courseDays));
+  }, [startDate, courseDays, endEdited]);
   const [batchName, setBatchName] = useState('');
   const [nameEdited, setNameEdited] = useState(false);
   const [minStudents, setMinStudents] = useState(10);
@@ -309,9 +317,14 @@ export function CreateBatchModal({
               </div>
               <div>
                 <label className="block font-bold text-slate-700 mb-1">End Date</label>
-                <input type="date" value={endDate} min={startDate || undefined} onChange={(e) => setEndDate(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold" />
+                <input type="date" value={endDate} min={startDate || undefined} onChange={(e) => { setEndEdited(true); setEndDate(e.target.value); }} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold" />
               </div>
-              <p className="col-span-2 text-[11px] text-slate-500 -mt-1">Classes show on the calendar only between these dates. Leave End Date empty if not fixed yet.</p>
+              <p className="col-span-2 text-[11px] text-slate-500 -mt-1">
+                {courseDays > 0
+                  ? <>Course length <b className="text-slate-800">{courseDays} days</b> → ends <b className="text-slate-800">{fmtShortDate(batchEndFor(startDate, courseDays))}</b>{endEdited && endDate !== batchEndFor(startDate, courseDays) && <> · <button type="button" onClick={() => setEndEdited(false)} className="font-bold text-teal-700 underline cursor-pointer">use course length</button></>}. </>
+                  : 'Pick a course to fill the end date from its length. '}
+                Classes show on the calendar only between these dates.
+              </p>
             </div>
 
             <div className="grid grid-cols-3 gap-2">
@@ -564,6 +577,14 @@ export function BatchDetailModal({
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(false);
   const [editForm, setEditForm] = useState({});
+  const editDurations = useCourseDurations();
+  // Changing course or start date moves the end date to start + course length
+  const setEditAndEnd = (patch) => setEditForm((p) => {
+    const next = { ...p, ...patch };
+    const days = courseDaysFrom(editDurations, next.course);
+    return days > 0 && next.startDate ? { ...next, endDate: batchEndFor(next.startDate, days) } : next;
+  });
+  const editCourseDays = courseDaysFrom(editDurations, editForm.course);
   const [savingEdit, setSavingEdit] = useState(false);
   const [expandedStudentId, setExpandedStudentId] = useState(null);
   const [addingStudents, setAddingStudents] = useState(false);
@@ -761,7 +782,7 @@ export function BatchDetailModal({
                   <div className="font-bold text-teal-900">Update Batch Configuration (propagates to all {studentsList.length} students)</div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <input value={editForm.batchName} onChange={(e) => setEditForm((p) => ({ ...p, batchName: e.target.value }))} placeholder="Batch Name" className="px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold" />
-                    <input value={editForm.course} onChange={(e) => setEditForm((p) => ({ ...p, course: e.target.value }))} placeholder="Course" className="px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold" />
+                    <input value={editForm.course} onChange={(e) => setEditAndEnd({ course: e.target.value })} placeholder="Course" className="px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold" />
                     <input value={editForm.scheduledTime} onChange={(e) => setEditForm((p) => ({ ...p, scheduledTime: e.target.value }))} placeholder="Scheduled Time" className="px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold" />
                     <select value={editForm.trainerId} onChange={(e) => setEditForm((p) => ({ ...p, trainerId: e.target.value }))} className="px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold">
                       <option value="">Select Trainer…</option>
@@ -779,10 +800,10 @@ export function BatchDetailModal({
                     </select>
                     <label className="flex flex-col gap-1">
                       <span className="text-[11px] font-bold text-slate-600">Start Date</span>
-                      <input type="date" value={editForm.startDate || ''} onChange={(e) => setEditForm((p) => ({ ...p, startDate: e.target.value }))} className="px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold" />
+                      <input type="date" value={editForm.startDate || ''} onChange={(e) => setEditAndEnd({ startDate: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold" />
                     </label>
                     <label className="flex flex-col gap-1">
-                      <span className="text-[11px] font-bold text-slate-600">End Date (blank = until Completed)</span>
+                      <span className="text-[11px] font-bold text-slate-600">End Date{editCourseDays > 0 ? ` · course ${editCourseDays} days` : ' (blank = until Completed)'}</span>
                       <input type="date" value={editForm.endDate || ''} min={editForm.startDate || undefined} onChange={(e) => setEditForm((p) => ({ ...p, endDate: e.target.value }))} className="px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold" />
                     </label>
                   </div>

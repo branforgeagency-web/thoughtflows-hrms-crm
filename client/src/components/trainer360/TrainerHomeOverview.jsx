@@ -16,7 +16,7 @@ const PERIODS = [
   ['last_month', 'Last month'], ['quarter', 'Quarter'], ['fy', 'Financial year'], ['lifetime', 'Lifetime'], ['custom', 'Custom']
 ];
 const DEADLINE = [
-  ['on_track', 'On track', '#10b981'], ['approaching', 'Deadline in 14 days', '#f59e0b'], ['behind', 'Falling behind', '#f97316'],
+  ['on_track', 'On track', '#10b981'], ['approaching', 'Deadline soon', '#f59e0b'], ['behind', 'Falling behind', '#f97316'],
   ['overdue', 'Overdue', '#e11d48'], ['completed', 'Completed', '#0284c7'], ['on_break', 'On break / not started', '#94a3b8']
 ];
 const LEVEL = { critical: ['Critical', 'bg-rose-50 text-rose-700 border-rose-200'], high: ['High', 'bg-amber-50 text-amber-800 border-amber-200'], medium: ['Medium', 'bg-sky-50 text-sky-700 border-sky-200'] };
@@ -57,7 +57,9 @@ function Metric({ label, value, hint, tone = 'text-slate-900', onClick }) {
   );
 }
 
-export default function TrainerHomeOverview({ trainerId, trainerName, onOpen, topSlot }) {
+export default function TrainerHomeOverview({ trainerId: ownTrainerId, trainerName, onOpen, topSlot, team = false }) {
+  // team: Head / Manager / TL without a personal trainer record → whole department's totals
+  const trainerId = team ? 'ALL' : ownTrainerId;
   const [period, setPeriod] = useState('today');
   const [custom, setCustom] = useState({ from: '', to: '' });
   const [data, setData] = useState(null);
@@ -79,10 +81,10 @@ export default function TrainerHomeOverview({ trainerId, trainerName, onOpen, to
   const loadToday = useCallback(async () => {
     if (!trainerId) return;
     const today = localDateKey();
-    const [cal, rank] = await Promise.allSettled([getSchedulingCalendar({ trainerId, from: today, to: today }), getTrainerPerformanceRanking()]);
-    if (cal.status === 'fulfilled') setClasses((cal.value?.events || []).filter((e) => e.date === today && (!e.trainerId || e.trainerId === trainerId)));
+    const [cal, rank] = await Promise.allSettled([getSchedulingCalendar({ ...(team ? {} : { trainerId }), from: today, to: today }), team ? Promise.resolve(null) : getTrainerPerformanceRanking()]);
+    if (cal.status === 'fulfilled') setClasses((cal.value?.events || []).filter((e) => e.date === today && (team || !e.trainerId || e.trainerId === trainerId)));
     if (rank.status === 'fulfilled') setScore(rank.value?.me ? rank.value.me.score : null);
-  }, [trainerId]);
+  }, [trainerId, team]);
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => { loadToday(); }, [loadToday]);
@@ -107,13 +109,13 @@ export default function TrainerHomeOverview({ trainerId, trainerName, onOpen, to
       {/* Greeting + next class */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <div className="lg:col-span-2 rounded-2xl bg-gradient-to-br from-sky-50 via-white to-cyan-50 border border-sky-100 p-5 sm:p-6">
-          <div className="text-[11px] font-bold uppercase tracking-[0.18em] text-sky-700">Trainer workspace</div>
+          <div className="text-[11px] font-bold uppercase tracking-[0.18em] text-sky-700">{team ? `Training department${data?.trainerCount ? ` · ${data.trainerCount} trainers` : ''}` : 'Trainer workspace'}</div>
           <h2 className="text-2xl font-black text-slate-900 mt-1">{greet()}, {String(trainerName || 'Trainer').split(' ')[0]}</h2>
           <div className="flex flex-wrap gap-2 mt-3 text-[11.5px] font-semibold">
             <span className="px-2.5 py-1 rounded-full bg-white border border-sky-100 text-slate-700">{classes ? todayClasses.length : '—'} classes today</span>
             <span className="px-2.5 py-1 rounded-full bg-white border border-sky-100 text-slate-700">{classes ? todayDemos.length : '—'} demo{todayDemos.length === 1 ? '' : 's'}</span>
             <span className={`px-2.5 py-1 rounded-full border ${data?.actionsTotal ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-white border-sky-100 text-slate-700'}`}>{dash(data?.actionsTotal)} priority actions</span>
-            <span className="px-2.5 py-1 rounded-full bg-white border border-sky-100 text-slate-700">Scorecard {score === null ? '—' : `${Math.round(score)}/100`}</span>
+            {!team && <span className="px-2.5 py-1 rounded-full bg-white border border-sky-100 text-slate-700">Scorecard {score === null ? '—' : `${Math.round(score)}/100`}</span>}
           </div>
         </div>
         <div className="rounded-2xl bg-[#0c4a6e] text-white p-5 flex flex-col justify-between gap-3">
@@ -290,6 +292,11 @@ export default function TrainerHomeOverview({ trainerId, trainerName, onOpen, to
                       <span className="w-14 shrink-0 text-center"><span className="block text-xs font-black text-sky-800">{fmtMin(e.startMin).split(' ')[0]}</span><span className="block text-[10px] font-bold text-sky-600">{fmtMin(e.startMin).split(' ')[1]}</span></span>
                       <span className="flex-1 min-w-0">
                         <span className="block text-[13px] font-bold text-slate-900 truncate">{e.title}</span>
+                        {team && e.trainerName && (
+                          <span className="inline-flex items-center gap-1 mt-0.5 mb-0.5 px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-[11px] font-bold text-indigo-700 max-w-full truncate" title="Trainer taking this class">
+                            👤 {e.trainerName}{e.coverFor ? ` (covering ${e.coverFor})` : ''}
+                          </span>
+                        )}
                         <span className="block text-[11px] text-slate-500 truncate">{demo ? 'Demo' : e.type === 'one_on_one' ? '1:1 session' : e.coverFor ? `Substitute for ${e.coverFor}` : 'Regular class'}{e.course ? ` · ${e.course}` : ''}</span>
                       </span>
                       {e.status === 'done' ? <span className="text-[10px] font-black px-2 py-1 rounded-lg bg-emerald-100 text-emerald-700">Done</span>

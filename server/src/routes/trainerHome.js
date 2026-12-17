@@ -11,7 +11,7 @@ import StudentRequest from '../models/StudentRequest.js';
 import ClassJoinRequest from '../models/ClassJoinRequest.js';
 import AppSetting from '../models/AppSetting.js';
 import OneOnOneSession from '../models/OneOnOneSession.js';
-import { DEFAULT_COURSE_FEE_RATES } from '../constants/courses.js';
+import { loadCourseDurations, courseDaysFrom, studentDeadline, batchEndFor } from '../utils/courseDeadline.js';
 import { isCertified, examWritten, isPlaced, demoConducted } from '../utils/trainerPerformance.js';
 import { loadAcademicPolicy } from '../utils/trainerAcademicPolicy.js';
 
@@ -63,19 +63,6 @@ export function periodRange(period, from, to) {
   }
 }
 
-// Course length in days from the course list ('45 Days', '3 Months'), default 90
-function courseDays(course) {
-  const c = lc(course).trim();
-  if (!c) return 90;
-  const list = DEFAULT_COURSE_FEE_RATES || [];
-  const hit = list.find((r) => lc(r.code) === c || lc(r.name) === c)
-    || list.find((r) => lc(r.name).startsWith(`${c} `) || lc(r.code).startsWith(`${c} `))
-    || list.find((r) => lc(r.name).includes(c));
-  const d = String(hit?.duration || '');
-  const n = parseInt(d, 10);
-  if (!n) return 90;
-  return /month/i.test(d) ? n * 30 : /week/i.test(d) ? n * 7 : n;
-}
 const ymdOf = (v) => {
   if (!v) return '';
   if (isYmd(v)) return v;
@@ -117,8 +104,12 @@ export function registerTrainerHomeRoutes(router, deps) {
   router.get('/trainer/home-summary', async (req, res) => {
     try {
       // Own trainer record; Head of Training / Manager / TL / Admin may open a given trainer id (e.g. their own roster record)
-      const tid = String(((canEditTargets(req) || canViewOtherTrainers(req)) && req.query.trainerId) || req.user?.trainerId || '').trim();
+      // trainerId=ALL → whole training department (Head / Manager / TL / Admin): same Home, team-wide totals
+      const leader = canEditTargets(req) || canViewOtherTrainers(req);
+      const team = leader && String(req.query.trainerId || '') === 'ALL';
+      const tid = team ? 'ALL' : String((leader && req.query.trainerId) || req.user?.trainerId || '').trim();
       if (!tid) return res.status(400).json({ error: 'Your login is not linked to a trainer record yet.' });
+      const tidQ = team ? { $nin: ['', null] } : tid;
       const range = periodRange(String(req.query.period || 'today'), req.query.from, req.query.to);
       const inRange = (ymd) => Boolean(ymd) && (!range.from || (ymd >= range.from && ymd <= range.to));
       const inRangeDate = (d) => inRange(ymdOf(d));
@@ -130,33 +121,24 @@ export function registerTrainerHomeRoutes(router, deps) {
       const passMark = Number(academic?.weakPassMark) || 60;
 
       const [students, batches, targets] = await Promise.all([
-        Student.find({ trainerId: tid }).select('studentId name course batchName batchId batchDate allocatedTrainerAt handedOverAt createdAt statusGroup breakStatus syllabusCompleted syllabusCompletedAt syllabusProgressPct attendancePct assessmentScore mockScore certified examStatus examDate placementStatus placementStage handoverStatus').lean(),
-        Batch.find({ trainerId: tid }).select('batchName course status startDate endDate createdAt mode scheduledTime').lean(),
+        Student.find({ trainerId: tidQ }).select('trainerId studentId name course batchName batchId batchDate allocatedTrainerAt handedOverAt createdAt statusGroup breakStatus syllabusCompleted syllabusCompletedAt syllabusProgressPct attendancePct assessmentScore mockScore certified examStatus examDate placementStatus placementStage handoverStatus').lean(),
+        Batch.find({ trainerId: tidQ }).select('trainerId batchName course status startDate endDate createdAt mode scheduledTime').lean(),
         loadTargets()
       ]);
       const batchByKey = new Map(batches.map((b) => [keyOf(b.batchName), b]));
+      const trainerCount = team ? Math.max(1, new Set([...students, ...batches].map((x) => String(x.trainerId || '')).filter(Boolean)).size) : 1;
 
       // ---- students: deadline and status ------------------------------------
       const now = Date.now();
+      const durations = await loadCourseDurations();
       const rows = students.map((s) => {
-        const b = batchByKey.get(keyOf(s.batchName));
-        const start = ymdOf(s.allocatedTrainerAt) || ymdOf(s.batchDate) || ymdOf(b?.startDate) || ymdOf(s.handedOverAt) || ymdOf(s.createdAt);
-        const deadline = (b?.endDate && isYmd(b.endDate)) ? b.endDate : (start ? addDays(start, courseDays(s.course)) : '');
-        const progress = s.syllabusCompleted ? 100 : Math.max(0, Math.min(100, Number(s.syllabusProgressPct) || 0));
-        const onBreak = s.breakStatus === 'approved' || s.statusGroup === 'on_hold';
-        const completed = Boolean(s.syllabusCompleted);
+        // Deadline = trainer allocation date + this course's length (shared rule, utils/courseDeadline.js)
+        const d = studentDeadline(s, courseDaysFrom(durations, s.course), today, now);
+        const { start, deadline, progress, completed, onBreak } = d;
         const active = !completed && !onBreak && s.statusGroup !== 'placed';
-        let expected = null;
-        if (start && deadline && deadline > start) {
-          const total = startOf(deadline) - startOf(start);
-          expected = Math.max(0, Math.min(100, ((now - startOf(start)) / total) * 100));
-        }
-        let status = 'on_track';
-        if (completed) status = 'completed';
-        else if (onBreak || (progress === 0 && start && start > today)) status = 'on_break';
-        else if (deadline && deadline < today) status = 'overdue';
-        else if (expected !== null && progress < expected - 20) status = 'behind';
-        else if (deadline && deadline <= addDays(today, 14)) status = 'approaching';
+        const status = d.status === 'due_soon' ? 'approaching'
+          : d.status === 'not_started' ? 'on_break'
+            : d.status === 'no_deadline' ? 'on_track' : d.status;
         const support = active && (
           (typeof s.attendancePct === 'number' && s.attendancePct < 75)
           || (typeof s.assessmentScore === 'number' && s.assessmentScore > 0 && s.assessmentScore < passMark)
@@ -174,19 +156,19 @@ export function registerTrainerHomeRoutes(router, deps) {
       const cap = (Number(hoursPolicy.maxSessionMinutes) || 240) * 60000;
       const missing = (Number(hoursPolicy.missingEndMinutes) || 120) * 60000;
       const [classes, demos, mocks, feedback, doubts, tests, requests, joinReqs, invites] = await Promise.all([
-        LiveClassSession.find({ trainerId: tid, ...(range.from ? { startedAt: { $gte: startOf(qFrom) } } : {}) }).select('batch startedAt endedAt isLive').lean(),
-        Demo.find({ trainerId: tid, ...(range.from ? { preferredDate: { $gte: range.from, $lte: range.to } } : {}) }).select('candidateName preferredDate timeSlot time status classroomLiveAt course').lean(),
-        MockInterviewSession.find({ interviewerId: tid, status: 'completed', ...(range.from ? { date: { $gte: range.from, $lte: range.to } } : {}) }).select('date').lean(),
-        ClassFeedback.find({ trainerId: tid, ...(range.from ? { createdAt: { $gte: startOf(range.from), $lte: endOf(range.to) } } : {}) }).select('rating').lean(),
-        TrainerDoubt.find({ trainerId: tid, status: { $ne: 'Replied' } }).select('studentName question createdAt').sort({ createdAt: 1 }).limit(50).lean(),
-        TrainerAssessment.find({ trainerId: tid, date: { $lt: today } }).select('name date scores batch').sort({ date: -1 }).limit(200).lean(),
-        StudentRequest.find({ audience: 'trainer', trainerId: tid, status: 'Open' }).select('studentName subject type createdAt').sort({ createdAt: 1 }).limit(30).lean(),
-        ClassJoinRequest.find({ trainerId: tid, status: 'pending', date: { $gte: today } }).select('studentName batch date').lean(),
-        Demo.find({ notifiedTrainerIds: tid, trainerId: { $in: ['', null] }, preferredDate: { $gte: today }, status: /^(booked|confirmed)$/i }).select('candidateName preferredDate timeSlot time course').lean()
+        LiveClassSession.find({ trainerId: tidQ, ...(range.from ? { startedAt: { $gte: startOf(qFrom) } } : {}) }).select('batch startedAt endedAt isLive').lean(),
+        Demo.find({ trainerId: tidQ, ...(range.from ? { preferredDate: { $gte: range.from, $lte: range.to } } : {}) }).select('candidateName preferredDate timeSlot time status classroomLiveAt course').lean(),
+        MockInterviewSession.find({ interviewerId: tidQ, status: 'completed', ...(range.from ? { date: { $gte: range.from, $lte: range.to } } : {}) }).select('date').lean(),
+        ClassFeedback.find({ trainerId: tidQ, ...(range.from ? { createdAt: { $gte: startOf(range.from), $lte: endOf(range.to) } } : {}) }).select('rating').lean(),
+        TrainerDoubt.find({ trainerId: tidQ, status: { $ne: 'Replied' } }).select('studentName question createdAt').sort({ createdAt: 1 }).limit(50).lean(),
+        TrainerAssessment.find({ trainerId: tidQ, date: { $lt: today } }).select('name date scores batch').sort({ date: -1 }).limit(200).lean(),
+        StudentRequest.find({ audience: 'trainer', trainerId: tidQ, status: 'Open' }).select('studentName subject type createdAt').sort({ createdAt: 1 }).limit(30).lean(),
+        ClassJoinRequest.find({ trainerId: tidQ, status: 'pending', date: { $gte: today } }).select('studentName batch date').lean(),
+        Demo.find({ ...(team ? {} : { notifiedTrainerIds: tid }), trainerId: { $in: ['', null] }, preferredDate: { $gte: today }, status: /^(booked|confirmed)$/i }).select('candidateName preferredDate timeSlot time course').lean()
       ]);
 
       // 1:1 sessions count as class hours when the Hours policy says so (same as the Hours Scorecard)
-      const ones = hoursPolicy.countOneOnOne === false ? [] : await OneOnOneSession.find({ trainerId: tid, status: 'completed', ...(range.from ? { date: { $gte: qFrom } } : {}) }).select('date startMin endMin liveAt endedAt').lean().catch(() => []);
+      const ones = hoursPolicy.countOneOnOne === false ? [] : await OneOnOneSession.find({ trainerId: tidQ, status: 'completed', ...(range.from ? { date: { $gte: qFrom } } : {}) }).select('date startMin endMin liveAt endedAt').lean().catch(() => []);
       const oneIntervals = ones.map((o) => {
         let s = o.liveAt ? new Date(o.liveAt).getTime() : (isYmd(o.date) && Number.isFinite(o.startMin) ? startOf(o.date).getTime() + o.startMin * 60000 : NaN);
         let e = o.endedAt ? new Date(o.endedAt).getTime() : (isYmd(o.date) && Number.isFinite(o.endMin) ? startOf(o.date).getTime() + o.endMin * 60000 : NaN);
@@ -279,9 +261,9 @@ export function registerTrainerHomeRoutes(router, deps) {
       // ---- targets this month ----------------------------------------------
       const mRange = { from: monthFrom, to: monthTo };
       const inMonth = (ymd) => Boolean(ymd) && ymd >= mRange.from && ymd <= mRange.to;
-      const monthDemos = await Demo.find({ trainerId: tid, preferredDate: { $gte: monthFrom, $lte: monthTo } }).select('preferredDate timeSlot time status classroomLiveAt').lean();
-      const monthMocks = await MockInterviewSession.countDocuments({ interviewerId: tid, status: 'completed', date: { $gte: monthFrom, $lte: monthTo } });
-      const monthFb = await ClassFeedback.find({ trainerId: tid, createdAt: { $gte: startOf(monthFrom), $lte: endOf(monthTo) } }).select('rating').lean();
+      const monthDemos = await Demo.find({ trainerId: tidQ, preferredDate: { $gte: monthFrom, $lte: monthTo } }).select('preferredDate timeSlot time status classroomLiveAt').lean();
+      const monthMocks = await MockInterviewSession.countDocuments({ interviewerId: tidQ, status: 'completed', date: { $gte: monthFrom, $lte: monthTo } });
+      const monthFb = await ClassFeedback.find({ trainerId: tidQ, createdAt: { $gte: startOf(monthFrom), $lte: endOf(monthTo) } }).select('rating').lean();
       const progressTargets = [
         { key: 'newBatches', label: 'New batches', value: batches.filter((b) => inMonth(ymdOf(b.startDate) || ymdOf(b.createdAt))).length },
         { key: 'trainingCompleted', label: 'Training completion', value: rows.filter((r) => r.completed && inMonth(ymdOf(r.s.syllabusCompletedAt))).length },
@@ -291,7 +273,7 @@ export function registerTrainerHomeRoutes(router, deps) {
         { key: 'demoAdmissions', label: 'Demo admissions', value: monthDemos.filter((d) => /convert|admit|enrol|fee/i.test(d.status || '')).length },
         { key: 'mockInterviews', label: 'Mock interviews', value: monthMocks },
         { key: 'rating', label: 'Student rating', value: monthFb.length ? round1(monthFb.reduce((t, f) => t + (Number(f.rating) || 0), 0) / monthFb.length) : 0 }
-      ].map((t) => ({ ...t, target: Number(targets[t.key]) || 0 }));
+      ].map((t) => ({ ...t, target: (Number(targets[t.key]) || 0) * (team && t.key !== 'rating' ? trainerCount : 1) }));
 
       // ---- batch delivery (syllabus % per active batch) --------------------
       const activeBatchNames = [...new Set([
@@ -310,15 +292,17 @@ export function registerTrainerHomeRoutes(router, deps) {
         }
         const b = batchByKey.get(keyOf(name));
         let behind = false;
-        if (b && isYmd(b.startDate) && isYmd(b.endDate) && b.endDate > b.startDate) {
-          const expected = ((now - startOf(b.startDate)) / (startOf(b.endDate) - startOf(b.startDate))) * 100;
+        // End date, or start + this course's length when none is set
+        const bEnd = b && isYmd(b.endDate) ? b.endDate : (b ? batchEndFor(b.startDate, courseDaysFrom(durations, b.course)) : '');
+        if (b && isYmd(b.startDate) && isYmd(bEnd) && bEnd > b.startDate) {
+          const expected = ((now - startOf(b.startDate)) / (startOf(bEnd) - startOf(b.startDate))) * 100;
           behind = pct < expected - 20;
         }
         return { batch: name, pct, behind, students: students.filter((s) => keyOf(s.batchName) === keyOf(name)).length };
       }).sort((a, b) => b.pct - a.pct).slice(0, 15);
 
       res.json({
-        period: range, today, kpis, targets, weekly, statusCounts,
+        period: range, today, kpis, targets, weekly, statusCounts, team, trainerCount,
         totalStudents: students.length,
         actions: actions.slice(0, 30), actionsTotal: actions.length,
         monthTargets: progressTargets, delivery

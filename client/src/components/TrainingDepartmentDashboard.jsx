@@ -130,10 +130,8 @@ import StudentSyllabusMap from './trainer360/StudentSyllabusMap';
 import TfConnect from './trainer360/TfConnect';
 import RevisionRecoveryDesk from './trainer360/RevisionRecoveryDesk';
 import TrainerEodPanel from './trainer360/TrainerEodPanel';
-import SixSigmaDmaicPanel from './trainer360/SixSigmaDmaicPanel';
 import TopicClassesPanel from './trainer360/TopicClassesPanel';
 import NationalCalendarPanel from './trainer360/NationalCalendarPanel';
-import TrainingAlertsPanel from './trainer360/TrainingAlertsPanel';
 import { TrainingModulesHome, TrainerMasterPanel, StudentMasterPanel, StudentAttendancePanel, MasteryLabPanel, AcademicAnalyticsPanel, DemoRegionsCard } from './trainer360/TrainingModules';
 const TRAINER_MODULE_ROUTES = {
   trainer_master: 'trainer_master', academic_calendar: 'national_calendar', syllabus_tracker: 'syllabus_map', student_master: 'student_master',
@@ -153,6 +151,7 @@ import ExpertNetwork from './trainer360/ExpertNetwork';
 import PolicyConfig from './trainer360/PolicyConfig';
 import TrainerDocuments from './trainer360/TrainerDocuments';
 import TrainerHomeOverview from './trainer360/TrainerHomeOverview';
+import { DeadlineBadge, DeadlineLine } from './trainer360/DeadlineChip';
 import { TrainerGlobalSearch, TopClock, BranchPill, ChatButton, InboxButton, QuickActions, DarkToggle, AvatarMenu, useTrainerDarkMode } from './trainer360/TrainerTopBar';
 import { getTrainer360Policy } from '../services/api';
 import { setWeakPass } from '../utils/weakStudents';
@@ -160,7 +159,6 @@ import { setWeakPass } from '../utils/weakStudents';
 // Trainer 360 sections (see components/trainer360)
 const T360_NAV = [
   { id: 'training_modules', label: 'Training Modules', title: 'Training Modules', sub: 'The 12 essential modules of the Training Department · your own figures' },
-  { id: 'training_alerts', label: 'Alerts & Decisions', title: 'Automatic Alerts & Decision Rules', sub: 'What needs attention in your classes · recommendations only' },
   { id: 'national_calendar', label: 'National Academic Calendar', title: 'National Academic Calendar', sub: 'Every class across India · by region · offline, online and guided practice' },
   { id: 'trainer_master', label: 'Trainer Master', title: 'Trainer Master', sub: 'Expertise, languages and availability' },
   { id: 'student_master', label: 'Student Master', title: 'Student Master', sub: 'Joining date and learning status of your students' },
@@ -173,7 +171,6 @@ const T360_NAV = [
   { id: 'codivia', label: 'Codivia', title: 'Codivia · Live Chart Coding', sub: 'Assigned charts · accuracy · audit feedback · bonus charts · practical assignments' },
   { id: 'trainer_eod', label: 'Daily EOD', title: 'Daily EOD', sub: 'Counted automatically from your work today · you write only Other work' },
   { id: 'topic_classes', label: 'Topic Classes', title: 'Topic Classes', sub: 'Combined classes you teach for several batches at once' },
-  { id: 'operational_waste', label: 'Six Sigma · DMAIC', title: 'Six Sigma · DMAIC', sub: 'Define · Measure · Analyse (operational waste) · Improve · Control' },
   { id: 'my_learning', label: 'My Learning', title: 'My Learning', sub: 'Induction · internal assessments · certifications · development plan' },
   { id: 'ppt_approval', label: 'Submit PPT for Approval', title: 'PPT & Material Approval', sub: 'Submit your PPTs · Head / Manager approve before students see them' },
   { id: 'question_submit', label: 'Propose Questions', title: 'Propose Questions for the Question Bank', sub: 'Head / Manager approve them into the Question Bank' },
@@ -2262,11 +2259,9 @@ export default function TrainingDepartmentDashboard({
           {activeNav === 'revision' && <RevisionRecoveryDesk myStudents={myStudents} />}
           {activeNav === 'codivia' && <TrainerCodiviaPanel myStudents={myStudents} />}
           {activeNav === 'trainer_eod' && <TrainerEodPanel />}
-          {activeNav === 'operational_waste' && <SixSigmaDmaicPanel />}
           {activeNav === 'topic_classes' && <TopicClassesPanel />}
           {activeNav === 'training_modules' && <TrainingModulesHome onOpen={setActiveNav} routes={TRAINER_MODULE_ROUTES} />}
           {activeNav === 'national_calendar' && <NationalCalendarPanel />}
-          {activeNav === 'training_alerts' && <TrainingAlertsPanel onOpen={setActiveNav} routeMap={{ topic_allocation: 'topic_classes', trainer_master: 'trainer_master' }} />}
           {activeNav === 'trainer_master' && <TrainerMasterPanel />}
           {activeNav === 'student_master' && <StudentMasterPanel />}
           {activeNav === 'student_attendance' && <StudentAttendancePanel />}
@@ -3887,6 +3882,7 @@ export default function TrainingDepartmentDashboard({
                                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 text-sky-800 border border-sky-200">Online</span>
                               )}
                               {isWeak && <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#fee2e2] text-[#dc2626]">weak</span>}
+                              <DeadlineBadge student={student} />
                               {(() => {
                                 const rawSt = student.jobReadyStatus || (student.trainerRecommendation === 'Ready' ? 'Job Ready' : student.trainerRecommendation);
                                 if (rawSt === 'Job Ready' || rawSt === 'Ready') {
@@ -3941,6 +3937,7 @@ export default function TrainingDepartmentDashboard({
                               )}
                             </div>
                             <div className="text-xs text-slate-400 font-mono mt-0.5 truncate">{rollText}</div>
+                            <DeadlineLine student={student} className="mt-0.5" />
                             <div className="text-[11px] text-slate-500 mt-0.5 truncate flex items-center gap-1.5 flex-wrap">
                               {[
                                 typeof student.attendancePct === 'number' ? `Attendance ${student.attendancePct}%` : null,
