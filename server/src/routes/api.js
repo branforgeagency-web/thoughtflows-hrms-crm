@@ -16094,8 +16094,8 @@ async function processHandoverToHead(req, res) {
     await st.save();
 
     const branchLabel = st.branch || req.body.branch || '';
-    await pushNotification({
-      audience: 'training', type: 'handover',
+    await notifyTrainingLeaders({
+      type: 'handover',
       title: `New student handed over: ${st.name}${branchLabel ? ` (${branchLabel})` : ''}`,
       message: `${st.handedOverBy} handed over ${st.name} (${st.studentId}) · ${st.course} to Head of Trainer (${assignedHead})${branchLabel ? ` for ${branchLabel} branch` : ''}. Pending trainer & batch allocation.${trainerNote ? ` Note: ${trainerNote}` : ''}`,
       studentId: st.studentId, createdBy: st.handedOverBy
@@ -16172,9 +16172,11 @@ export const isHeadOfTrainerUser = async (req) => {
 };
 
 // Head of Trainer assigns students to respective trainers & batches
-router.post('/students/:id/allocate-trainer', async (req, res) => {
+// Shared by the Head of Trainer (allocate-trainer) and HR's direct handover (handover-to-trainer, opts.viaHr)
+async function allocateStudentToTrainer(req, res, opts = {}) {
   try {
-    const authorized = await isHeadOfTrainerUser(req);
+    const byRole = opts.viaHr ? 'HR' : 'Head of Trainer';
+    const authorized = opts.viaHr ? true : await isHeadOfTrainerUser(req);
     if (!authorized) {
       return res.status(403).json({
         error: 'Access denied: Only the Head of Trainer has the authority to assign or reassign students to trainers and batches.'
@@ -16364,8 +16366,8 @@ router.post('/students/:id/allocate-trainer', async (req, res) => {
       audience: 'trainer', recipientId: trainer.trainerId, recipientName: trainer.trainerName, type: 'handover',
       title: isAnatomyConversion ? `Student Transitioned: ${st.name} (Anatomy → Coding)` : `New student allocated: ${st.name}`,
       message: isAnatomyConversion
-        ? `${st.allocatedByHead} (Head of Trainer) transitioned ${st.name} (${st.studentId}) from Anatomy into your Coding batch "${st.batchName}" (${st.batchTiming || 'Scheduled'}). Anatomy modules verified and complete; ready for ${st.syllabusModule}.${st.trainerNote ? ` Note: ${st.trainerNote}` : ''}`
-        : `${st.allocatedByHead} (Head of Trainer) allocated ${st.name} (${st.studentId}) · ${st.course} to your batch "${st.batchName}".${previousTrainer && previousTrainer !== trainer.trainerName ? ` Transferred from ${previousTrainer}.` : ''}${st.trainerNote ? ` Note: ${st.trainerNote}` : ''}`,
+        ? `${st.allocatedByHead} (${byRole}) transitioned ${st.name} (${st.studentId}) from Anatomy into your Coding batch "${st.batchName}" (${st.batchTiming || 'Scheduled'}). Anatomy modules verified and complete; ready for ${st.syllabusModule}.${st.trainerNote ? ` Note: ${st.trainerNote}` : ''}`
+        : `${st.allocatedByHead} (${byRole}) allocated ${st.name} (${st.studentId}) · ${st.course} to your batch "${st.batchName}".${previousTrainer && previousTrainer !== trainer.trainerName ? ` Transferred from ${previousTrainer}.` : ''}${st.trainerNote ? ` Note: ${st.trainerNote}` : ''}`,
       studentId: st.studentId, createdBy: st.allocatedByHead
     });
 
@@ -16384,15 +16386,122 @@ router.post('/students/:id/allocate-trainer', async (req, res) => {
       await pushNotification({
         audience: 'hr', recipientName: st.hrName, type: 'handover',
         title: isAnatomyConversion ? `Batch Converted: ${st.name} (Anatomy → Coding)` : `Trainer allocated: ${st.name}`,
-        message: `${st.allocatedByHead} (Head of Trainer) transitioned ${st.name} (${st.studentId}) to trainer ${trainer.trainerName} · batch ${st.batchName}${st.batchTiming ? ` (${st.batchTiming})` : ''}.${isAnatomyConversion ? ' Anatomy progress preserved.' : ''}`,
+        message: `${st.allocatedByHead} (${byRole}) transitioned ${st.name} (${st.studentId}) to trainer ${trainer.trainerName} · batch ${st.batchName}${st.batchTiming ? ` (${st.batchTiming})` : ''}.${isAnatomyConversion ? ' Anatomy progress preserved.' : ''}`,
         studentId: st.studentId, createdBy: st.allocatedByHead
       }).catch(() => {});
+    }
+
+    // HR handed over straight to a trainer: the trainer's TL, manager and the Training Head(s) see it too
+    if (opts.viaHr) {
+      const tr = await Trainer.findOne({ trainerId: trainer.trainerId }).select('teamLeadName managerName').lean().catch(() => null);
+      const title = `HR handover: ${st.name} → ${trainer.trainerName}`;
+      const message = `${st.allocatedByHead} (HR) handed over ${st.name} (${st.studentId}) · ${st.course}${st.branch ? ` · ${st.branch}` : ''}${st.preferredLanguage ? ` · ${st.preferredLanguage}` : ''} directly to ${trainer.trainerName} · batch ${st.batchName}.`;
+      const leaders = [...new Set([tr?.teamLeadName, tr?.managerName].map((n) => String(n || '').trim()).filter((n) => n && normName(n) !== normName(trainer.trainerName)))];
+      for (const recipientName of leaders) {
+        await pushNotification({ audience: 'trainer', recipientName, type: 'handover', title, message, studentId: st.studentId, createdBy: st.allocatedByHead });
+      }
+      await notifyTrainingLeaders({ type: 'handover', title, message, studentId: st.studentId, createdBy: st.allocatedByHead }).catch(() => {});
     }
 
     res.json(st);
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
+}
+router.post('/students/:id/allocate-trainer', (req, res) => allocateStudentToTrainer(req, res));
+
+// ---------------------------------------------------------------------------
+// HR → trainer directly (2026-12-17)
+// HR may hand a student straight to ANY trainer. Trainers that fit best are
+// recommended first: course expertise, branch (required for Classroom students),
+// language, current load, leave today and a running batch of the same course.
+// The trainer's TL, manager and the Training Head(s) are notified, and the
+// student shows in their dashboards like any allocation.
+// ---------------------------------------------------------------------------
+const HANDOVER_LANGUAGES = ['Tamil', 'English', 'Malayalam', 'Telugu', 'Kannada', 'Hindi'];
+const courseHead = (c) => String(c || '').toLowerCase().split(/[\s–(,+]+/).filter(Boolean)[0] || ''; // 'CPC – Certified…' → cpc · 'IP-DRG' → ip-drg · 'E/M' → e/m
+async function trainerRecommendationsFor(st, language = '') {
+  const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+  const lang = String(language || st.preferredLanguage || '').trim().toLowerCase();
+  const sBranch = branchShort(st.branch || st.location || st.leadBranch || '').toLowerCase();
+  const classroom = st.mode === 'Classroom';
+  const head = courseHead(st.course);
+  const full = String(st.course || '').toLowerCase().trim();
+  const [trainers, loads, batches] = await Promise.all([
+    Trainer.find({ active: { $ne: false } }).select('trainerId trainerName branchName languages courseKey expertCourse specialization skills certifications role leaderAccount leaves teamLeadName managerName shift').lean(),
+    Student.aggregate([
+      { $match: { trainerId: { $nin: ['', null] }, syllabusCompleted: { $ne: true }, statusGroup: { $nin: ['placed'] } } },
+      { $group: { _id: '$trainerId', n: { $sum: 1 } } }
+    ]),
+    Batch.find({ status: { $in: ['Active', 'Forming'] } }).select('batchName course trainerId scheduledTime mode branch status startDate endDate').lean()
+  ]);
+  const loadOf = new Map(loads.map((l) => [String(l._id), l.n]));
+  const wordHit = (text, w) => Boolean(w) && new RegExp(`(^|[^a-z0-9])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`).test(text);
+  const rows = trainers.map((t) => {
+    const text = [t.courseKey, t.expertCourse, t.specialization, ...(t.skills || []), ...(t.certifications || [])].join(' ').toLowerCase();
+    const courseMatch = Boolean(head) && (wordHit(text, head) || (full && text.includes(full)));
+    const tBranch = branchShort(t.branchName || '').toLowerCase();
+    const sameBranch = Boolean(sBranch && tBranch && (tBranch === sBranch || tBranch.includes(sBranch) || sBranch.includes(tBranch)));
+    const langs = (t.languages || []).map((x) => String(x).toLowerCase());
+    const langMatch = Boolean(lang && langs.includes(lang));
+    const onLeave = (t.leaves || []).some((l) => l.from && l.status !== 'rejected' && l.from <= today && (l.to || l.from) >= today);
+    const active = loadOf.get(String(t.trainerId)) || 0;
+    const myBatches = batches.filter((b) => b.trainerId === t.trainerId && (courseHead(b.course) === head || String(b.course || '').toLowerCase() === full))
+      .map((b) => ({ batchId: String(b._id), batchName: b.batchName, scheduledTime: b.scheduledTime, mode: b.mode, branch: b.branch, status: b.status }));
+    let score = 0;
+    const reasons = [];
+    const warnings = [];
+    if (courseMatch) { score += 40; reasons.push(`${st.course ? courseHead(st.course).toUpperCase() : 'Course'} expert`); } else warnings.push('Course not in expertise');
+    if (sameBranch) { score += 25; reasons.push('Same branch'); } else if (classroom) { score -= 25; warnings.push('Other branch — classroom student'); }
+    if (lang) { if (langMatch) { score += 20; reasons.push(`Speaks ${language || st.preferredLanguage}`); } else warnings.push(`No ${language || st.preferredLanguage}`); }
+    if (myBatches.length) { score += 10; reasons.push(`${myBatches.length} ${courseHead(st.course).toUpperCase()} batch${myBatches.length === 1 ? '' : 'es'} running`); }
+    score += Math.round(15 * (1 - Math.min(active, 40) / 40));
+    if (onLeave) { score -= 30; warnings.push('On leave today'); }
+    return {
+      trainerId: t.trainerId, trainerName: t.trainerName, branchName: t.branchName || '', languages: t.languages || [],
+      role: t.role || (t.leaderAccount ? 'Leader' : 'Trainer'), teamLeadName: t.teamLeadName || '', managerName: t.managerName || '',
+      score: Math.max(0, score), activeStudents: active, onLeave, courseMatch, sameBranch, langMatch,
+      recommended: courseMatch && !onLeave && (!classroom || sameBranch) && (!lang || langMatch),
+      reasons, warnings, batches: myBatches
+    };
+  }).sort((a, b) => (b.recommended - a.recommended) || (b.score - a.score) || a.activeStudents - b.activeStudents || String(a.trainerName).localeCompare(String(b.trainerName)));
+  const languages = [...new Set([...HANDOVER_LANGUAGES, ...trainers.flatMap((t) => t.languages || [])].map((x) => String(x).trim()).filter(Boolean))];
+  return { student: { name: st.name, studentId: st.studentId, course: st.course, branch: st.branch || st.location || st.leadBranch || '', mode: st.mode, preferredLanguage: st.preferredLanguage || '' }, languages, trainers: rows };
+}
+
+router.get('/students/:id/trainer-recommendations', async (req, res) => {
+  try {
+    const st = await findStudentByAnyId(req.params.id);
+    if (!st) return res.status(404).json({ error: 'Student not found' });
+    if (!ownsStudent(req, st) && !(await isHeadOfTrainerUser(req))) return res.status(403).json(NOT_YOURS);
+    res.json(await trainerRecommendationsFor(st, req.query.language));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+router.post('/students/:id/handover-to-trainer', async (req, res) => {
+  try {
+    const { trainerId = '', trainerNote = '', preferredLanguage = '', handedOverBy = '' } = req.body || {};
+    const st = await findStudentByAnyId(req.params.id);
+    if (!st) return res.status(404).json({ error: 'Student not found' });
+    if (!ownsStudent(req, st)) return res.status(403).json(NOT_YOURS);
+    if (!trainerId) return res.status(400).json({ error: 'Pick a trainer to hand the student over to' });
+    if (st.trainerId) return res.status(400).json({ error: `${st.name} is already with ${st.trainerName || 'a trainer'}. Ask the Head of Trainer to change the trainer.` });
+    // Same handover checklist as the handover to the Head of Trainer
+    const cl = { ...(st.checklist?.toObject?.() || st.checklist || {}) };
+    if (trainerNote) cl.trainerNote = true;
+    if (preferredLanguage) cl.language = true;
+    const missing = Object.entries(cl).filter(([, v]) => v !== true).map(([k]) => k);
+    if (missing.length) return res.status(400).json({ error: `Complete the handover checklist first — missing: ${missing.join(', ')}` });
+
+    st.handedOverBy = handedOverBy || req.user?.name || 'HR'; // handedOverAt is set by the allocation (first allocation, not a transfer)
+    if (preferredLanguage) st.preferredLanguage = String(preferredLanguage).trim();
+    if (trainerNote) st.trainerNote = trainerNote;
+    if (st.checklist) { if (trainerNote) st.checklist.trainerNote = true; if (preferredLanguage) st.checklist.language = true; }
+    await st.save();
+
+    req.body.allocatedBy = req.user?.name || st.handedOverBy;
+    return allocateStudentToTrainer(req, res, { viaHr: true });
+  } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 router.put('/students/:id/syllabus-complete', async (req, res) => {

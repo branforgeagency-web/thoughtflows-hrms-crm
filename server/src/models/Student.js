@@ -70,6 +70,8 @@ const studentSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
+  // Language the student wants to learn in (set by HR at handover; used to recommend trainers)
+  preferredLanguage: { type: String, default: '' },
   batchTiming: {
     type: String,
     default: ''

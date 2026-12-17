@@ -1494,6 +1494,14 @@ export const recordStudentPayment = async (id, data) => {
   return res.data;
 };
 
+// HR → trainer directly: ranked trainer list (course, branch, language, load, leave) and the handover itself
+export const getTrainerRecommendations = async (id, params = {}) => (await api.get(`/students/${id}/trainer-recommendations`, { params, skipCache: true })).data;
+export const handoverStudentDirectToTrainer = async (id, data) => {
+  const res = await api.post(`/students/${id}/handover-to-trainer`, data);
+  notifyDataUpdate('students');
+  notifyDataUpdate('notifications');
+  return res.data;
+};
 export const handoverStudentToHead = async (id, data) => {
   const res = await api.post(`/students/${id}/handover-to-head`, data);
   notifyDataUpdate('students');
