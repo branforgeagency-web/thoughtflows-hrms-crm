@@ -32,6 +32,7 @@ import {
   BRANCH_MAP, 
   generateStudentIdDetails 
 } from '../utils/studentIdGenerator';
+import SignaturePadInput from './SignaturePadInput';
 
 export default function StudentRegistrationPage({ onBack }) {
   // Query parameters parsing
@@ -49,7 +50,7 @@ export default function StudentRegistrationPage({ onBack }) {
   // No pre-selected branch: a student who skips this must not land in Saravanampatti by default
   const [branch, setBranch] = useState(queryParams.get('branch') || '');
   const [email, setEmail] = useState(queryParams.get('email') || '');
-  const [facebookId, setFacebookId] = useState('');
+  const [instaId, setInstaId] = useState('');
   const [education, setEducation] = useState('');
   const [passoutYear, setPassoutYear] = useState('');
   const [college, setCollege] = useState('');
@@ -67,6 +68,7 @@ export default function StudentRegistrationPage({ onBack }) {
   // Timings & Batch
   const [preferredTimings, setPreferredTimings] = useState('');
   const [batchType, setBatchType] = useState('Weekdays'); // 'Weekdays', 'Weekends', 'Both'
+  const [studentSignature, setStudentSignature] = useState('');
 
   const availableSlots = useMemo(() => {
     return getAvailableTimingSlots({ course, mode: courseType, branch });
@@ -211,6 +213,10 @@ export default function StudentRegistrationPage({ onBack }) {
       setErrorMessage('Please specify your highest qualification');
       return;
     }
+    if (!studentSignature) {
+      setErrorMessage('Please draw or upload your student signature');
+      return;
+    }
 
     const finalWhatsApp = sameAsMobile ? phone.trim() : (whatsappNumber.trim() || phone.trim());
 
@@ -224,7 +230,7 @@ export default function StudentRegistrationPage({ onBack }) {
       whatsappNumber: finalWhatsApp,
       alternatePhone: '',
       email: email.trim().toLowerCase(),
-      facebookId: facebookId.trim(),
+      instaId: instaId.trim(),
       qualification: education.trim(),
       qualTag: education.toLowerCase().includes('bsc') || education.toLowerCase().includes('pharm') ? 'Life Sci' : 'Grad',
       passoutYear: passoutYear.trim(),
@@ -250,6 +256,7 @@ export default function StudentRegistrationPage({ onBack }) {
       feeStatus: 'Pending',
       statusGroup: 'in_course',
       handoverStatus: 'Ready',
+      studentSignature,
       registeredAt: new Date().toISOString()
     };
 
@@ -607,6 +614,19 @@ export default function StudentRegistrationPage({ onBack }) {
                       className="w-full bg-slate-50/70 hover:bg-slate-50 focus:bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-slate-900 outline-none focus:border-[#00796b] transition-all"
                     />
                   </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[#00695c] mb-1">
+                      Instagram ID <span className="text-slate-400 font-normal">(Optional)</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. @username"
+                      value={instaId}
+                      onChange={(e) => setInstaId(e.target.value)}
+                      className="w-full bg-slate-50/70 hover:bg-slate-50 focus:bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-slate-900 outline-none focus:border-[#00796b] transition-all"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -838,6 +858,14 @@ export default function StudentRegistrationPage({ onBack }) {
                   </div>
                 </div>
               )}
+
+              {/* STUDENT DIGITAL / UPLOADED SIGNATURE */}
+              <SignaturePadInput
+                value={studentSignature}
+                onChange={setStudentSignature}
+                label="Student Digital Signature (or Upload)"
+                required
+              />
 
               {/* AUTO-GENERATED STUDENT ID BANNER */}
               <div className="bg-gradient-to-br from-[#f0faf8] via-[#e6f7f5] to-[#def5f2] border-2 border-teal-400/90 rounded-2xl p-4 sm:p-5 space-y-2.5 text-center shadow-xs">

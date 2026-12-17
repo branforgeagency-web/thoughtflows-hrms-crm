@@ -38,6 +38,7 @@ const studentSchema = new mongoose.Schema({
   fatherName: { type: String, default: '' },
   address: { type: String, default: '' },
   facebookId: { type: String, default: '' },
+  instaId: { type: String, default: '' },
   college: { type: String, default: '' },
   company: { type: String, default: '' },
   batchType: { type: String, default: '' }, // Weekdays | Weekends | Both
@@ -478,6 +479,25 @@ const studentSchema = new mongoose.Schema({
   gender: {
     type: String,
     default: ''
+  },
+  // Student digital/uploaded signature (PNG data URL) reflected on the Registration Form PDF
+  studentSignature: {
+    type: String,
+    default: ''
+  },
+  // Registration Form PDF stored in AWS S3 (utils/registrationFormStore.js): the
+  // current copy + earlier versions (a new one is stored when the form's details change)
+  registrationForm: {
+    key: { type: String, default: '' },
+    size: { type: Number, default: 0 },
+    generatedAt: { type: Date, default: null },
+    generatedBy: { type: String, default: '' },
+    hash: { type: String, default: '' },
+    version: { type: String, default: '' }
+  },
+  registrationFormHistory: {
+    type: [{ key: String, size: Number, generatedAt: Date, generatedBy: String, hash: String, version: String, _id: false }],
+    default: []
   },
   profilePhoto: {
     key: { type: String, default: '' },

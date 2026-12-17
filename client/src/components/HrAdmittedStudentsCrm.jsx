@@ -30,7 +30,7 @@ import EditStudentModal from './EditStudentModal';
 import BulkAdmitStudentsModal from './BulkAdmitStudentsModal';
 import PaginationBar from './PaginationBar';
 
-import { getStudents, getStudentFilterOptions, createStudent, updateStudent, deleteStudent, resetStudentLogin, onDataUpdate, getTeam, getStudentsClassStatus } from '../services/api';
+import { getRegistrationFormLink, getStudents, getStudentFilterOptions, createStudent, updateStudent, deleteStudent, resetStudentLogin, onDataUpdate, getTeam, getStudentsClassStatus } from '../services/api';
 import { getCurrentMonthYear, getCurrentMonthName, localDateKey } from '../utils/dateUtils';
 import { copyToClipboard } from '../utils/clipboard';
 import { redirectToWhatsAppWeb } from '../utils/whatsapp';
@@ -134,6 +134,28 @@ export default function HrAdmittedStudentsCrm({
   const [completeRegInitialData, setCompleteRegInitialData] = useState(null);
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [editingStudent, setEditingStudent] = useState(null);
+  // Registration Form PDF — stored in AWS S3 by the server; this downloads the current copy
+  const [formDownloadingId, setFormDownloadingId] = useState(null);
+  const handleDownloadForm = async (e, s) => {
+    e.stopPropagation();
+    const id = s._id || s.id || s.studentId;
+    setFormDownloadingId(id);
+    try {
+      const { url, fileName } = await getRegistrationFormLink(id);
+      if (!url) throw new Error('The form is stored but no download link could be made.');
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName || 'Registration_Form.pdf';
+      a.rel = 'noopener';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch (err) {
+      alert(`Could not get the registration form: ${err?.response?.data?.error || err?.message || err}`);
+    } finally {
+      setFormDownloadingId(null);
+    }
+  };
 
   // HR counsellor → their own branch (HR roster), shown next to the HR's name
   const [hrBranchMap, setHrBranchMap] = useState({});
@@ -1137,6 +1159,17 @@ export default function HrAdmittedStudentsCrm({
                       >
                         <Edit2 className="w-3 h-3" />
                         <span>Edit</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={(e) => handleDownloadForm(e, s)}
+                        disabled={formDownloadingId === (s._id || s.id || s.studentId)}
+                        className="inline-flex items-center gap-1 text-[10.5px] font-bold px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-700 text-sky-700 hover:text-white border border-sky-200 hover:border-sky-700 transition-all cursor-pointer shadow-2xs active:scale-95 disabled:opacity-60 disabled:cursor-wait"
+                        title={`Download ${s.name}'s registration form (PDF)`}
+                      >
+                        <FileText className="w-3 h-3" />
+                        <span>{formDownloadingId === (s._id || s.id || s.studentId) ? 'Preparing…' : 'Form PDF'}</span>
                       </button>
 
                       <button

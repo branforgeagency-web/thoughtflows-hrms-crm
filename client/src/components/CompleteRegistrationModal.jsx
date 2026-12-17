@@ -5,6 +5,7 @@ import { QUALIFICATION_GROUPS } from '../constants/qualifications';
 import { LEAD_SOURCE_GROUPS } from '../constants/leadSources';
 import { batchTimingText, getAvailableTimingSlots, BATCH_SCHEDULE, CANONICAL_TIMING_OPTIONS } from '../constants/batchTimings';
 import { ALL_BRANCH_OPTIONS } from '../constants/branches';
+import SignaturePadInput from './SignaturePadInput';
 import SearchableSelect from './SearchableSelect';
 import logoImg from '../assets/thoughtflows-logo.png';
 import { 
@@ -55,6 +56,7 @@ function CompleteRegistrationModalContent({
   const [whatsappNumber, setWhatsappNumber] = useState(initialData?.whatsappNumber || '');
   const [sameAsMobile, setSameAsMobile] = useState(false);
   const [email, setEmail] = useState(initialData?.email || '');
+  const [instaId, setInstaId] = useState(initialData?.instaId || initialData?.facebookId || '');
   const [locationAddress, setLocationAddress] = useState(initialData?.location || initialData?.address || '');
 
   // Education & Background
@@ -73,6 +75,7 @@ function CompleteRegistrationModalContent({
   // Admission / joining date — must be picked every time (admissions are often entered a day or weeks later)
   const todayLocal = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
   const [dateOfJoining, setDateOfJoining] = useState(initialData?.dateOfJoining || '');
+  const [studentSignature, setStudentSignature] = useState(initialData?.studentSignature || '');
 
   const availableSlots = useMemo(() => {
     return getAvailableTimingSlots({ course, mode: courseType, branch });
@@ -234,6 +237,7 @@ function CompleteRegistrationModalContent({
     if (initialData.phone) setPhone(initialData.phone);
     if (initialData.whatsappNumber) setWhatsappNumber(initialData.whatsappNumber);
     if (initialData.email) setEmail(initialData.email);
+    if (initialData.instaId || initialData.facebookId) setInstaId(initialData.instaId || initialData.facebookId);
     if (initialData.location || initialData.address) setLocationAddress(initialData.location || initialData.address);
     if (initialData.qualification || initialData.education) setHighestQualification(initialData.qualification || initialData.education);
     if (initialData.passoutYear) setPassoutYear(initialData.passoutYear);
@@ -249,6 +253,7 @@ function CompleteRegistrationModalContent({
     if (initialData.courseFee) setTotalCourseFee(String(initialData.courseFee));
     if (initialData.amountPaidNow) setAmountPaidNow(String(initialData.amountPaidNow));
     if (initialData.transactionId || initialData.paymentReference) setTransactionId(initialData.transactionId || initialData.paymentReference);
+    if (initialData.studentSignature) setStudentSignature(initialData.studentSignature);
   }, [isOpen, initialData]);
 
   // Live computed ID metadata based on form fields
@@ -286,6 +291,11 @@ function CompleteRegistrationModalContent({
       showToast('Please select the admission / joining date');
       return;
     }
+    if (!studentSignature) {
+      setSubmitError('Please draw or upload the student signature.');
+      showToast('Please draw or upload the student signature');
+      return;
+    }
     if (dateOfJoining > todayLocal) {
       showToast('Joining date cannot be in the future');
       return;
@@ -303,6 +313,7 @@ function CompleteRegistrationModalContent({
       whatsappNumber: (whatsappNumber || phone).trim(),
       alternatePhone: (whatsappNumber && whatsappNumber !== phone ? whatsappNumber : '').trim(),
       email: email.trim().toLowerCase(),
+      instaId: instaId.trim(),
       location: locationAddress.split(',')[0]?.trim() || branch || 'Coimbatore',
       address: locationAddress.trim(),
       qualification: highestQualification,
@@ -347,6 +358,7 @@ function CompleteRegistrationModalContent({
       statusGroup: 'in_course',
       handoverStatus: 'Ready',
       // Counted on the day the student actually joined, not the day it was entered
+      studentSignature,
       registeredAt: dateOfJoining === todayLocal ? new Date().toISOString() : `${dateOfJoining}T12:00:00+05:30`,
       admissionDate: dateOfJoining
     };
@@ -544,17 +556,32 @@ function CompleteRegistrationModalContent({
               </div>
             </div>
 
-            <div>
-              <label className="block text-[10.5px] font-bold font-mono tracking-wider text-slate-500 uppercase mb-1">
-                LOCATION / ADDRESS
-              </label>
-              <input
-                type="text"
-                value={locationAddress}
-                onChange={(e) => setLocationAddress(e.target.value)}
-                placeholder="e.g. Saravanampatti, Coimbatore"
-                className="w-full bg-slate-50/70 hover:bg-slate-50 focus:bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 outline-none focus:border-[#00897b] transition-all"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className="block text-[10.5px] font-bold font-mono tracking-wider text-slate-500 uppercase mb-1">
+                  LOCATION / ADDRESS
+                </label>
+                <input
+                  type="text"
+                  value={locationAddress}
+                  onChange={(e) => setLocationAddress(e.target.value)}
+                  placeholder="e.g. Saravanampatti, Coimbatore"
+                  className="w-full bg-slate-50/70 hover:bg-slate-50 focus:bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 outline-none focus:border-[#00897b] transition-all"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10.5px] font-bold font-mono tracking-wider text-slate-500 uppercase mb-1">
+                  INSTAGRAM ID <span className="text-slate-400 font-normal normal-case">(optional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={instaId}
+                  onChange={(e) => setInstaId(e.target.value)}
+                  placeholder="e.g. @username"
+                  className="w-full bg-slate-50/70 hover:bg-slate-50 focus:bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 outline-none focus:border-[#00897b] transition-all"
+                />
+              </div>
             </div>
           </div>
 
@@ -1270,6 +1297,14 @@ function CompleteRegistrationModalContent({
               💡 ID updates automatically when you change Branch, Course, Type, or Joining Date. Serial is auto-calculated from {allStudents.length} admitted students.
             </div>
           </div>
+
+          {/* STUDENT DIGITAL / UPLOADED SIGNATURE */}
+          <SignaturePadInput
+            value={studentSignature}
+            onChange={setStudentSignature}
+            label="Student Digital Signature (or Upload)"
+            required
+          />
 
           {/* SECTION 6: Sticky Bottom Submit Bar */}
           <div className="pt-2">

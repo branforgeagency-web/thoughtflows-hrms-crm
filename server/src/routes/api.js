@@ -69,6 +69,8 @@ import ClassCover from '../models/ClassCover.js';
 import { syncStudentLogin } from '../utils/codiviaClient.js';
 import { courseDaysFor, batchEndFor, withDeadlines, clearCourseDurationCache, istDate as cdIstDate } from '../utils/courseDeadline.js';
 import { startCourseDeadlineAlerts } from '../utils/courseDeadlineAlerts.js';
+import { storeRegistrationForm, storeRegistrationFormSoon, startRegistrationFormSweeper, registrationFormUrl, registrationFormStats, formIsCurrent, FORM_SELECT } from '../utils/registrationFormStore.js';
+import { registrationFormFileName } from '../utils/registrationFormPdf.js';
 import StudentDirectMessage from '../models/StudentDirectMessage.js';
 import BatchSyllabus from '../models/BatchSyllabus.js';
 import Batch from '../models/Batch.js';
@@ -6544,7 +6546,7 @@ const publicDuplicateInfo = (dup) => ({
 // approvals, scores, IDs, ownership) is staff-only.
 const PUBLIC_STUDENT_FIELDS = [
   'name', 'fatherName', 'address', 'dob', 'phone', 'whatsappNumber', 'alternatePhone', 'email',
-  'facebookId', 'qualification', 'qualTag', 'passoutYear', 'collegeCompany', 'college', 'company',
+  'facebookId', 'instaId', 'qualification', 'qualTag', 'passoutYear', 'collegeCompany', 'college', 'company',
   'course', 'mode', 'source', 'batchTiming', 'batchType', 'batchDate', 'branch', 'location', 'hrName'
 ];
 
@@ -7114,6 +7116,36 @@ router.get('/students/next-id', async (req, res) => {
   }
 });
 
+// Registration Form PDF (stored in AWS S3). Returns a short-lived download link to
+// the current stored copy; stores a fresh copy first if the details changed.
+router.get('/students/:id/registration-form', async (req, res) => {
+  try {
+    const isObjectId = mongoose.isValidObjectId(req.params.id);
+    const student = await Student.findOne({ $or: [...(isObjectId ? [{ _id: req.params.id }] : []), { studentId: req.params.id }] });
+    if (!student) return res.status(404).json({ error: 'Student not found' });
+    if (!ownsStudent(req, student)) return res.status(403).json(NOT_YOURS);
+    const plain = student.toObject();
+    if (!formIsCurrent(plain)) {
+      const entry = await storeRegistrationForm(plain, { by: req.user?.name || 'Download', force: String(req.query.force || '') === '1' });
+      plain.registrationForm = entry;
+    }
+    res.json({
+      url: registrationFormUrl(plain), fileName: registrationFormFileName(plain), key: plain.registrationForm.key,
+      generatedAt: plain.registrationForm.generatedAt, versions: (plain.registrationFormHistory || []).length || 1
+    });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+// How many admitted students already have their Registration Form stored in S3
+router.get('/registration-forms/stats', async (req, res) => {
+  try {
+    if (!isStaffCaller(req)) return res.status(403).json({ error: 'Staff only' });
+    res.json(await registrationFormStats());
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 router.get('/students/:id', async (req, res) => {
   try {
     const isObjectId = mongoose.isValidObjectId(req.params.id);
@@ -7566,7 +7598,13 @@ async function withAdmitLock(rawBody, fn) {
   }
 }
 async function admitStudentRecord(req, rawBody, opts = {}) {
-  return withAdmitLock(rawBody, () => admitStudentRecordNow(req, rawBody, opts));
+  const r = await withAdmitLock(rawBody, () => admitStudentRecordNow(req, rawBody, opts));
+  // Every admission (single, bulk, registration page, lead → admit) stores its Registration Form in S3
+  if (r && r.status >= 200 && r.status < 300) {
+    const id = r.json?._id || r.json?.student?._id;
+    if (id) storeRegistrationFormSoon(id, req.user?.name || 'Admission');
+  }
+  return r;
 }
 async function admitStudentRecordNow(req, rawBody, opts = {}) {
   try {
@@ -8386,6 +8424,8 @@ router.put('/students/:id', async (req, res) => {
       console.warn('Student update cascade error:', cascadeErr.message);
     }
 
+    // Details on the Registration Form changed → a new version is stored in S3
+    if (updated?._id) storeRegistrationFormSoon(updated._id, req.user?.name || 'Edit');
     res.json(updated);
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -24410,6 +24450,8 @@ registerNationalCalendarRoutes(router, { trainerScope, batchMatchKey, isStrictTr
 registerStudentHubRoutes(router, { findPortalStudent, studentBatchOf, batchMatchKey, seriesForStudent, pushNotification, notifyStudent, canEditPolicies: (req) => isStrictTrainingHead(req) || ['hr'].includes(req.user?.department) && /admin|head|leader|manager/i.test(String(req.user?.role || '')) });
 // Course deadlines (allocation date + course length): alerts to trainers + morning summary to the Head
 startCourseDeadlineAlerts({ pushNotification, notifyTrainingLeaders });
+// Registration Form PDFs → S3: backfill every admitted student, refresh changed ones (every 5 min)
+startRegistrationFormSweeper();
 // Automatic alerts & decision rules (recommend only — never auto-cancel a class)
 registerTrainingAlertRoutes(router, {
   trainerScope, batchMatchKey, notifyStudent, notifyTrainingLeaders,

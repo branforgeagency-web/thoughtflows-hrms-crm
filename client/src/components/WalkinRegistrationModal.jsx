@@ -26,7 +26,7 @@ function WalkinRegistrationModalContent({ isOpen, onClose, onRegister, currentUs
   const [consultHr, setConsultHr] = useState(currentUser?.name || '');
   const [branch, setBranch] = useState(currentUser?.branch || 'Saravanampatti (CBE)');
   const [email, setEmail] = useState('');
-  const [facebookId, setFacebookId] = useState('');
+  const [instaId, setInstaId] = useState('');
   const [submitError, setSubmitError] = useState(null);
   const [education, setEducation] = useState('');
   const [passoutYear, setPassoutYear] = useState('');
@@ -101,7 +101,7 @@ function WalkinRegistrationModalContent({ isOpen, onClose, onRegister, currentUs
       additionalNumber: sameAsMobile ? '' : whatsappNumber.trim(),
       alternatePhone: sameAsMobile ? '' : whatsappNumber.trim(),
       email,
-      facebookId,
+      instaId,
       qualification: education,
       passoutYear,
       college,
@@ -352,7 +352,7 @@ function WalkinRegistrationModalContent({ isOpen, onClose, onRegister, currentUs
             </div>
           </div>
 
-          {/* Row 5: Email ID & Facebook ID */}
+          {/* Row 5: Email ID & Insta ID */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-bold text-[#00695c] mb-1">
@@ -368,13 +368,13 @@ function WalkinRegistrationModalContent({ isOpen, onClose, onRegister, currentUs
             </div>
             <div>
               <label className="block text-xs font-bold text-[#00695c] mb-1">
-                Facebook ID / Social
+                Insta ID
               </label>
               <input
                 type="text"
-                placeholder="Optional"
-                value={facebookId}
-                onChange={(e) => setFacebookId(e.target.value)}
+                placeholder="Optional (e.g. @username)"
+                value={instaId}
+                onChange={(e) => setInstaId(e.target.value)}
                 className="w-full bg-slate-50/60 hover:bg-slate-50 focus:bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-slate-900 outline-none focus:border-[#00796b] transition-all"
               />
             </div>

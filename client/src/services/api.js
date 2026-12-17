@@ -738,6 +738,9 @@ export const getStudents = async (params) => {
   return res.data;
 };
 
+// Registration Form PDF stored in AWS S3 → { url (short-lived download link), fileName, generatedAt }
+export const getRegistrationFormLink = async (id) => (await api.get(`/students/${encodeURIComponent(id)}/registration-form`, { skipCache: true })).data;
+
 // Dropdown values for the Admitted Students filter bar (scoped to the signed-in user)
 export const getStudentFilterOptions = async (params = {}) => {
   const res = await api.get('/students/filter-options', { params });
