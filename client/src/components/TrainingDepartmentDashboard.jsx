@@ -1992,10 +1992,10 @@ export default function TrainingDepartmentDashboard({
         </header>
 
         {/* Page title */}
+        {activeNav !== 'home' && (
         <div className="px-3 sm:px-6 pt-4 flex">
           <div className="min-w-0 flex-1">
             <h1 className="text-xl font-extrabold text-[#0f242d] tracking-tight">
-              {activeNav === 'home' && 'Home'}
               {activeNav === 'utilization' && "Today's Plan · Work Plan & Utilization"}
               {activeNav === 'plan_tomorrow' && "Tomorrow's Plan · Work Plan & Utilization"}
               {activeNav === 'allocation' && 'Student Handover & Trainer Allocation Desk'}
@@ -2023,7 +2023,6 @@ export default function TrainingDepartmentDashboard({
               {T360_NAV.find((n) => n.id === activeNav)?.title}
             </h1>
             <p className="text-xs text-slate-500 font-medium">
-              {activeNav === 'home' && 'Your day at a glance'}
               {activeNav === 'allocation' && `${pendingAllocationStudents.length} student(s) awaiting allocation · ${allocatedStudents.length} allocated`}
               {activeNav === 'session_room' && 'Run a live session'}
               {activeNav === 'my_calendar' && 'Your classes, demos and 1:1 sessions'}
@@ -2051,6 +2050,7 @@ export default function TrainingDepartmentDashboard({
             </p>
           </div>
         </div>
+        )}
 
         {/* Merged sections: one sidebar item, several tabs */}
         {currentNavItem && (currentNavItem.tabs || []).filter(([, , chiefOnly]) => !chiefOnly || isChiefFaculty).length > 1 && (
@@ -2288,7 +2288,7 @@ export default function TrainingDepartmentDashboard({
         )}
 
         {/* VIEW CONTAINER */}
-        <div className="p-6 max-w-[1400px] w-full mx-auto flex flex-col gap-6 flex-1">
+        <div className={`px-6 pb-6 ${activeNav === 'home' ? 'pt-2 sm:pt-3' : 'pt-6'} max-w-[1400px] w-full mx-auto flex flex-col gap-6 flex-1`}>
 
           {/* Class Session Room — kept mounted here regardless of which tab
               is active, so the live Zoom connection survives the trainer

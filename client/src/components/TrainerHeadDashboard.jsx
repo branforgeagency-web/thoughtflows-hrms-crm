@@ -2297,10 +2297,12 @@ export default function TrainerHeadDashboard({
         </header>
 
         {/* Page title */}
+        {activeTab !== 'overview' && (
         <div className="px-4 sm:px-6 pt-4">
           <h1 className="text-xl font-extrabold text-[#0f242d] tracking-tight truncate">{getNavTitle()}</h1>
           <p className="text-xs text-slate-500 font-medium truncate">Thoughtflows Medical Coding Academy · {currentLeader.name} ({currentLeader.roleTitle})</p>
         </div>
+        )}
 
         {/* Merged sections: one sidebar item, several tabs */}
         {headNavTabs.length > 1 && (
@@ -2315,7 +2317,7 @@ export default function TrainerHeadDashboard({
         )}
 
         {/* Content Body */}
-        <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-[1720px] w-full mx-auto">
+        <div className={`px-4 sm:px-6 lg:px-8 pb-4 sm:pb-6 lg:pb-8 ${activeTab === 'overview' ? 'pt-2 sm:pt-3' : 'pt-4 sm:pt-6 lg:pt-8'} space-y-6 max-w-[1720px] w-full mx-auto`}>
           {/* ================= SECTION: LIVE CLASS SESSION ROOM ================= */}
           <div
             className={activeTab === 'session_room' ? 'space-y-6 animate-fadeIn' : 'fixed top-0 -left-[4000px] w-[1100px] pointer-events-none'}
