@@ -195,8 +195,8 @@ const STAFF_RULES = [
   ['PUT', /^\/student-portal\/requests\/[^/]+$/, ['training', 'hr']],
   // Course Store: HR records the payment → the course is admitted automatically
   ['POST', /^\/student-portal\/requests\/[^/]+\/enrol$/, ['hr']],
-  // Student Portal Explore content: events, convocation dates, Grow with TF openings
-  ['*', /^\/community-posts(\/|$)/, ['hr', 'cccp', 'training']],
+  // Student Portal Explore content: events, convocation dates, CPC cleared & office highlights, Grow with TF openings
+  ['*', /^\/community-posts(\/|$)/, ['hr', 'cccp', 'training', 'marketing']],
   // WiseApp Academy LMS, Tests, Questions, Schedules, Packages & Onboarding Sync
   ['*', /^\/wiseapp(\/|$)/, ['wiseapp', 'training', 'hr']],
   // Head of Trainer scheduling (Head-only checks are in the routes)

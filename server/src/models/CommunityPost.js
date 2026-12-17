@@ -9,7 +9,8 @@ const communityPostSchema = new mongoose.Schema(
   {
     kind: { type: String, enum: ['event', 'convocation', 'opportunity'], required: true },
     title: { type: String, required: true, trim: true },
-    date: { type: String, default: '' }, // YYYY-MM-DD ('' = ongoing / flexible)
+    date: { type: String, default: '' }, // YYYY-MM-DD (start / event date; '' = ongoing)
+    endDate: { type: String, default: '' }, // YYYY-MM-DD (optional end date, e.g. CPC Cleared 09–15 Dec)
     time: { type: String, default: '' },
     venue: { type: String, default: '' }, // place or "Online"
     details: { type: String, default: '' },
@@ -18,8 +19,8 @@ const communityPostSchema = new mongoose.Schema(
     hours: { type: String, default: '' }, // opportunity: time commitment
     pay: { type: String, default: '' }, // opportunity: Paid / Voluntary
     active: { type: Boolean, default: true },
-    // Events / placement drives: poster, who may attend, and where it shows
-    category: { type: String, default: 'event' }, // event | placement_drive | webinar | workshop
+    // Events / placement drives / highlights: poster + optional gallery, who may attend, and where it shows
+    category: { type: String, default: 'event' }, // event | placement_drive | placement_post | webinar | workshop | cpc_cleared | office_highlight
     company: { type: String, default: '' },       // e.g. "CareCode Pro" (placement drive partner)
     salary: { type: String, default: '' },        // e.g. "21K CTC"
     contact: { type: String, default: '' },       // phone to call
@@ -28,6 +29,7 @@ const communityPostSchema = new mongoose.Schema(
     showPopup: { type: Boolean, default: true },      // pop up once on every dashboard
     showToStaff: { type: Boolean, default: true },    // HR, trainers, CCCP… see it too
     poster: { key: { type: String, default: '' }, mime: { type: String, default: '' } },
+    gallery: { type: [{ key: { type: String, default: '' }, mime: { type: String, default: '' }, _id: false }], default: [] },
     rsvps: {
       type: [{ studentId: String, name: String, branch: String, at: { type: Date, default: Date.now } }],
       default: []

@@ -925,7 +925,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
         <TodayHub go={go} />
 
         {/* Upcoming events & placement drives (hidden when there are none) */}
-        <UpcomingEventsCard isStudent compact title="Upcoming events & placement drives" />
+        <UpcomingEventsCard isStudent compact title="CPC Achievers, Campus Highlights & Events" />
 
         {/* Break Status Banner (only shown when active/pending) */}
         {st?.breakStatus === 'approved' && (
