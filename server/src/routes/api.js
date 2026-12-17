@@ -7514,7 +7514,7 @@ async function buildDuplicateInfo({ matchedStudent, matchedLead, digits, mail, f
 // checkWhatsapp: Add Enquiry (second enquiry) — a candidate may come back by
 // message / WhatsApp from their WhatsApp / additional number, so that number is
 // checked as well as the mobile number (against every number on old records).
-async function checkDuplicateRegistration({ phone, whatsappNumber, email, leadId = '', excludeStudentId = '', excludeLeadIds = [], ignoreLeads = false, checkWhatsapp = false }) {
+async function checkDuplicateRegistration({ phone, whatsappNumber, email, leadId = '', excludeStudentId = '', excludeLeadIds = [], ignoreLeads = false, ignoreStudents = false, checkWhatsapp = false }) {
   const skipLeadIds = new Set([leadId, ...(excludeLeadIds || [])].filter(Boolean).map(String));
   const mainDigits = phoneDigits(phone || whatsappNumber);
   const waDigits = checkWhatsapp ? phoneDigits(whatsappNumber) : '';
@@ -7532,9 +7532,9 @@ async function checkDuplicateRegistration({ phone, whatsappNumber, email, leadId
     .map((f) => phoneDigits(doc[f])).filter((d) => d && d.length === 10));
   const phoneHit = (doc) => { const nums = numbersOf(doc); return inputs.find((i) => nums.has(i.d)) || null; };
 
-  // 1. Search existing Student records
+  // 1. Search existing Student records (unless ignoreStudents)
   const contact = { phones: inputs.map((i) => i.d), email: mail };
-  const existingStudents = await Student.find(contactFilter(Student, contact)).sort({ createdAt: -1 }).limit(100);
+  const existingStudents = ignoreStudents ? [] : await Student.find(contactFilter(Student, contact)).sort({ createdAt: -1 }).limit(100);
   const matchedStudent = existingStudents.find((s) => {
     if (excludeStudentId && (s.studentId === excludeStudentId || String(s._id) === String(excludeStudentId))) {
       return false;
@@ -7686,7 +7686,7 @@ async function admitStudentRecordNow(req, rawBody, opts = {}) {
       email: payload.email,
       leadId: payload.leadId,
       excludeLeadIds: sameContactLeadIds,
-      ignoreLeads: !staff
+      ignoreLeads: true
     });
     if (dup) {
       // A returning student (already admitted) joining a DIFFERENT course is a
@@ -9785,11 +9785,12 @@ router.post('/leads', async (req, res) => {
       payload.enquiryMonth = monthKeyFromDateStr(payload.enquiryDate) || currentMonthKey();
     }
 
-    // Check for duplicate enquiry by mobile number and/or email ID
+    // Check for duplicate enquiry by mobile number and/or email ID (leads only — separate from admitted students)
     const dup = await checkDuplicateRegistration({
       phone: payload.phone || payload.whatsappNumber,
       whatsappNumber: payload.whatsappNumber || payload.alternatePhone || payload.additionalNumber,
       email: payload.email,
+      ignoreStudents: true,
       checkWhatsapp: true
     });
     // Staff may still add a duplicate enquiry, but only with a reason
@@ -9859,27 +9860,11 @@ router.post('/leads/bulk', async (req, res) => {
     const counselor = (isScopedHr(req) && req.user?.name) ? req.user.name : (req.body?.defaultCounselor || req.user?.name || '');
     const userBranch = req.user?.branch || req.body?.defaultBranch || '';
 
-    // --- Fast duplicate index --------------------------------------------
-    // checkDuplicateRegistration() runs an unanchored-regex $or scan against
-    // the WHOLE Student collection and the WHOLE StudentLead collection —
-    // fine for one row, but called once per row it was timing out (504 on
-    // the live server) once a sheet had more than a handful of rows, since
-    // every pasted row is now sent (nothing is filtered out client-side any
-    // more). Build one phone/email index up front with two lightweight
-    // queries instead, and do every row's lookup against it in memory.
-    // Projection also carries every field buildDuplicateInfo({ fast: true })
-    // reads, so a duplicate hit during the loop below needs zero further
-    // DB round-trips (no per-row findById) — just the in-memory lite doc.
-    const [allStudentsLite, allLeadsLite] = await Promise.all([
-      Student.find({}, {
-        phone: 1, whatsappNumber: 1, email: 1, name: 1, studentId: 1,
-        course: 1, branch: 1, hrName: 1, createdAt: 1, updatedAt: 1
-      }).lean(),
-      StudentLead.find({}, {
-        phone: 1, whatsappNumber: 1, email: 1, fullName: 1, admittedStudentId: 1,
-        course: 1, branch: 1, counselorAssigned: 1, allocatedTo: 1, createdAt: 1, updatedAt: 1, admissionRemovedAt: 1
-      }).lean()
-    ]);
+    // --- Fast duplicate index (leads only — separate from admitted students) ---
+    const allLeadsLite = await StudentLead.find({}, {
+      phone: 1, whatsappNumber: 1, email: 1, fullName: 1, admittedStudentId: 1,
+      course: 1, branch: 1, counselorAssigned: 1, allocatedTo: 1, createdAt: 1, updatedAt: 1, admissionRemovedAt: 1
+    }).lean();
 
     const dupByPhone = new Map(); // 10-digit string -> ref
     const dupByEmail = new Map(); // lowercase email -> ref
@@ -9900,10 +9885,6 @@ router.post('/leads/bulk', async (req, res) => {
       const mail = String(rec.email || '').trim().toLowerCase();
       if (isRealEmail(mail) && !dupByEmail.has(mail)) dupByEmail.set(mail, ref);
     };
-    // Students indexed first (and never overwritten below) so a Student
-    // record — more authoritative — wins the slot on a shared phone/email,
-    // same priority as the old matchedStudent || matchedLead lookup.
-    allStudentsLite.forEach((s) => indexDupRecord(s, 'student'));
     // Leftover leads of deleted admissions are not duplicates
     allLeadsLite.forEach((l) => { if (!l.admissionRemovedAt) indexDupRecord(l, 'lead'); });
 

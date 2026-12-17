@@ -15,6 +15,14 @@ import { requestTiming } from './middleware/timing.js';
 
 dotenv.config();
 
+// Prevent stray background promise rejections from crashing the Render instance
+process.on('unhandledRejection', (reason) => {
+  console.error('[Unhandled Rejection]:', reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[Uncaught Exception]:', err);
+});
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -95,7 +103,7 @@ app.use((err, req, res, next) => {
 });
 
 const startServer = (port) => {
-  const server = app.listen(port, () => {
+  const server = app.listen(port, '0.0.0.0', () => {
     console.log(`🚀 [Thoughtflows Server] running at http://localhost:${port}`);
     const activeTelephonyProvider = String(process.env.TELEPHONY_PROVIDER || (process.env.KNOWLARITY_X_API_KEY && !process.env.EDESY_API_KEY ? 'knowlarity' : 'edesy')).toLowerCase();
     const knowlarityReady = !!((process.env.KNOWLARITY_X_API_KEY || process.env.KNOWLARITY_API_KEY) && (process.env.KNOWLARITY_SR_API_KEY || process.env.KNOWLARITY_AUTH_KEY) && process.env.KNOWLARITY_SR_NUMBER);
@@ -103,6 +111,9 @@ const startServer = (port) => {
     const providerReady = activeTelephonyProvider === 'edesy' ? edesyReady : knowlarityReady;
     console.log(`📞 Telephony: ${activeTelephonyProvider.toUpperCase()} (${providerReady ? 'configured ✓' : 'NOT configured'}${process.env.PUBLIC_API_URL ? ' · webhook on' : ''})`);
   });
+  // Keep-alive longer than Render's 60s load-balancer idle timeout to avoid 502/timeout races
+  server.keepAliveTimeout = 65000;
+  server.headersTimeout = 66000;
 
   server.on('error', (err) => {
     if (err.code === 'EADDRINUSE') {
