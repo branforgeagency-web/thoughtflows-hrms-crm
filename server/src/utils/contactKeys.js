@@ -21,7 +21,10 @@ export const phoneKey = (v) => {
   const d = String(v ?? '').replace(/\D/g, '');
   return d.length >= 10 ? d.slice(-10) : '';
 };
-export const emailKeyOf = (v) => String(v ?? '').trim().toLowerCase();
+export const emailKeyOf = (v) => {
+  const s = String(v ?? '').trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) ? s : '';
+};
 export const contactKeysOf = (doc = {}) => ({
   phoneKeys: [...new Set(PHONE_FIELDS.map((f) => phoneKey(doc[f])).filter(Boolean))],
   emailKey: emailKeyOf(doc.email)

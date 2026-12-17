@@ -9890,6 +9890,7 @@ router.post('/leads/bulk', async (req, res) => {
     // id) means a duplicate hit during the loop below costs ZERO further
     // DB calls — no per-row findById — which is what was still timing the
     // live host out (504) on a re-upload where most rows are duplicates.
+    const isRealEmail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v || '').trim().toLowerCase());
     const indexDupRecord = (rec, type) => {
       const ref = { type, record: rec };
       const p = phoneDigits(rec.phone);
@@ -9897,7 +9898,7 @@ router.post('/leads/bulk', async (req, res) => {
       const w = phoneDigits(rec.whatsappNumber);
       if (w && w.length === 10 && !dupByPhone.has(w)) dupByPhone.set(w, ref);
       const mail = String(rec.email || '').trim().toLowerCase();
-      if (mail && !dupByEmail.has(mail)) dupByEmail.set(mail, ref);
+      if (isRealEmail(mail) && !dupByEmail.has(mail)) dupByEmail.set(mail, ref);
     };
     // Students indexed first (and never overwritten below) so a Student
     // record — more authoritative — wins the slot on a shared phone/email,
@@ -9910,7 +9911,7 @@ router.post('/leads/bulk', async (req, res) => {
       const digits = phoneDigits(phone || whatsappNumber);
       const mail = String(email || '').trim().toLowerCase();
       if (digits && digits.length === 10 && dupByPhone.has(digits)) return dupByPhone.get(digits);
-      if (mail && dupByEmail.has(mail)) return dupByEmail.get(mail);
+      if (isRealEmail(mail) && dupByEmail.has(mail)) return dupByEmail.get(mail);
       return null;
     };
     // ----------------------------------------------------------------------
@@ -16110,7 +16111,7 @@ router.put('/students/:id/batch-progress', async (req, res) => {
 // HR hands over student to Head of Trainer (or legacy direct trainer assignment)
 async function processHandoverToHead(req, res) {
   try {
-    const { headOfTrainer = '', headOfTrainerId = '', trainerNote = '', handedOverBy = '' } = req.body || {};
+    const { headOfTrainer = '', headOfTrainerId = '', trainerId = '', trainerName = '', trainerNote = '', handedOverBy = '' } = req.body || {};
     const st = await findStudentByAnyId(req.params.id);
     if (!st) return res.status(404).json({ error: 'Student not found' });
     if (!ownsStudent(req, st)) return res.status(403).json(NOT_YOURS);
@@ -16124,9 +16125,17 @@ async function processHandoverToHead(req, res) {
     }
 
     const assignedHead = headOfTrainer || st.headOfTrainer || 'Manoj';
-    st.handoverStatus = 'Handed Over to Head of Trainer';
     st.headOfTrainer = assignedHead;
     st.headOfTrainerId = headOfTrainerId || st.headOfTrainerId || '';
+    if (trainerId) {
+      const trDoc = await Trainer.findOne({ trainerId }).select('trainerId trainerName').lean().catch(() => null);
+      st.trainerId = trDoc?.trainerId || trainerId;
+      st.trainerName = trDoc?.trainerName || trainerName || '';
+      st.allocatedTrainerAt = new Date();
+      st.handoverStatus = 'Sent to Training';
+    } else {
+      st.handoverStatus = 'Handed Over to Head of Trainer';
+    }
     if (req.body.branch) st.branch = req.body.branch;
     if (trainerNote) st.trainerNote = trainerNote;
     st.handedOverBy = handedOverBy || req.user?.name || 'HR';
@@ -16135,16 +16144,20 @@ async function processHandoverToHead(req, res) {
     await st.save();
 
     const branchLabel = st.branch || req.body.branch || '';
+    const targetDisplay = st.trainerName ? `${st.trainerName} (${assignedHead})` : `Head of Trainer (${assignedHead})`;
     await pushNotification({
-      audience: 'training', type: 'handover',
+      audience: 'training',
+      recipientId: st.trainerId || undefined,
+      recipientName: st.trainerName || undefined,
+      type: 'handover',
       title: `New student handed over: ${st.name}${branchLabel ? ` (${branchLabel})` : ''}`,
-      message: `${st.handedOverBy} handed over ${st.name} (${st.studentId}) · ${st.course} to Head of Trainer (${assignedHead})${branchLabel ? ` for ${branchLabel} branch` : ''}. Pending trainer & batch allocation.${trainerNote ? ` Note: ${trainerNote}` : ''}`,
+      message: `${st.handedOverBy} handed over ${st.name} (${st.studentId}) · ${st.course} to ${targetDisplay}${branchLabel ? ` for ${branchLabel} branch` : ''}.${trainerNote ? ` Note: ${trainerNote}` : ''}`,
       studentId: st.studentId, createdBy: st.handedOverBy
     });
 
     await notifyStudent(st.studentId, {
       type: 'handover', title: 'Handover complete · Training Department',
-      message: `Your admission profile has been verified by HR and handed over to Head of Trainer (${assignedHead})${branchLabel ? ` at ${branchLabel} branch` : ''}. Your trainer and batch will be allocated shortly.`,
+      message: `Your admission profile has been verified by HR and handed over to ${targetDisplay}${branchLabel ? ` at ${branchLabel} branch` : ''}. Your batch will be allocated shortly.`,
       createdBy: st.handedOverBy
     });
 

@@ -15,7 +15,22 @@ import {
   Building2
 } from 'lucide-react';
 
-import { getStudents, updateStudent, getHeadOfTrainers, handoverStudentToHead, onDataUpdate } from '../services/api';
+import { getStudents, updateStudent, getHeadOfTrainers, getTrainerSettings, handoverStudentToHead, onDataUpdate } from '../services/api';
+
+const fmtMin = (m) => {
+  const n = Number(m);
+  if (!Number.isFinite(n) || n < 0 || n > 1440) return '';
+  const hh = Math.floor(n / 60) % 24;
+  const mm = n % 60;
+  return `${((hh + 11) % 12) + 1}:${String(mm).padStart(2, '0')} ${hh >= 12 ? 'PM' : 'AM'}`;
+};
+const fmtTrainerTiming = (t) => {
+  if (!t) return '';
+  if (t.shift && String(t.shift).trim()) return String(t.shift).trim();
+  const hasRange = (Number(t.shiftStartMin) > 0 || (Number(t.shiftEndMin) > 0 && Number(t.shiftEndMin) < 1440));
+  if (hasRange) return `${fmtMin(t.shiftStartMin)} – ${fmtMin(t.shiftEndMin)}`;
+  return 'Flexible / Full Day';
+};
 
 export const DEFAULT_HEADS_OF_TRAINER = [
   {
@@ -99,8 +114,9 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
   const [editingStudent, setEditingStudent] = useState(null);
   const [students, setStudents] = useState(propStudents || []);
   const [headsOfTrainer, setHeadsOfTrainer] = useState(DEFAULT_HEADS_OF_TRAINER);
-  const [assigning, setAssigning] = useState(null); // student being handed over to Head of Trainer
-  const [assignForm, setAssignForm] = useState({ headOfTrainer: '', headOfTrainerId: '', trainerNote: '' });
+  const [trainers, setTrainers] = useState([]);
+  const [assigning, setAssigning] = useState(null); // student being handed over to Trainer / Head of Trainer
+  const [assignForm, setAssignForm] = useState({ selectedTarget: '', headOfTrainer: '', headOfTrainerId: '', trainerId: '', trainerName: '', trainerNote: '' });
 
   useEffect(() => {
     getHeadOfTrainers()
@@ -111,6 +127,12 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
       .catch(() => {
         setHeadsOfTrainer(DEFAULT_HEADS_OF_TRAINER);
       });
+    getTrainerSettings()
+      .then(res => {
+        const list = Array.isArray(res) ? res.filter(t => t && t.active !== false && t.trainerName) : [];
+        setTrainers(list);
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -172,11 +194,15 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
   const openHandover = (stu) => {
     const studentBranch = stu.branch || stu.location || stu.leadBranch || '';
     const defaultHead = matchHeadOfTrainerForStudent(stu, headsOfTrainer);
+    const headName = stu.headOfTrainer || defaultHead?.name || 'Manoj';
 
     setAssignForm({
-      headOfTrainer: stu.headOfTrainer || defaultHead?.name || 'Manoj',
+      selectedTarget: stu.trainerId ? `trainer:${stu.trainerId}` : `head:${headName}`,
+      headOfTrainer: headName,
       headOfTrainerId: stu.headOfTrainerId || defaultHead?.id || '',
       headOfTrainerBranch: defaultHead?.branch || studentBranch || 'Tamil Nadu',
+      trainerId: stu.trainerId || '',
+      trainerName: stu.trainerName || '',
       branch: studentBranch,
       trainerNote: stu.trainerNote || ''
     });
@@ -194,11 +220,12 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
       });
       setStudents(prev => prev.map(s => (isSameStudent(s, assigning) ? { ...s, ...updated } : s)));
       if (onRefreshStudents) onRefreshStudents();
-      showToast(`✓ ${assigning.name} handed over to ${assignForm.headOfTrainer || 'Department Head of Training'} (${assignForm.headOfTrainerBranch || studentBranch || 'Branch'})`);
+      const targetLabel = assignForm.trainerName || assignForm.headOfTrainer || 'Department Head of Training';
+      showToast(`✓ ${assigning.name} handed over to ${targetLabel} (${assignForm.headOfTrainerBranch || studentBranch || 'Branch'})`);
       setAssigning(null);
       setEditingStudent(null);
     } catch (err) {
-      showToast(err?.response?.data?.error || 'Error handing over student to Department Head of Training');
+      showToast(err?.response?.data?.error || 'Error handing over student');
     }
   };
 
@@ -668,47 +695,78 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
             <div className="space-y-3.5 text-xs">
               <div>
                 <label className="font-bold text-slate-700 block mb-1">
-                  Head of Trainer ({assigning.branch || assigning.location || 'Branch'}) <span className="text-rose-500">*</span>
+                  Trainer / Head of Trainer ({assigning.branch || assigning.location || 'Branch'}) <span className="text-rose-500">*</span>
                 </label>
-                {headsOfTrainer.length > 1 ? (
-                  <select
-                    value={assignForm.headOfTrainer}
-                    onChange={(e) => {
-                      const selected = headsOfTrainer.find(h => h.name === e.target.value);
+                <select
+                  value={assignForm.selectedTarget || `head:${assignForm.headOfTrainer}`}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val.startsWith('trainer:')) {
+                      const tid = val.slice('trainer:'.length);
+                      const tr = trainers.find(t => t.trainerId === tid);
+                      const defaultHead = matchHeadOfTrainerForStudent(assigning, headsOfTrainer);
                       setAssignForm(prev => ({
                         ...prev,
-                        headOfTrainer: e.target.value,
+                        selectedTarget: val,
+                        trainerId: tr?.trainerId || tid,
+                        trainerName: tr?.trainerName || '',
+                        headOfTrainer: prev.headOfTrainer || defaultHead?.name || 'Manoj',
+                        headOfTrainerId: prev.headOfTrainerId || defaultHead?.id || '',
+                        headOfTrainerBranch: tr?.branchName || defaultHead?.branch || ''
+                      }));
+                    } else {
+                      const hName = val.replace(/^head:/, '');
+                      const selected = headsOfTrainer.find(h => h.name === hName);
+                      setAssignForm(prev => ({
+                        ...prev,
+                        selectedTarget: val,
+                        trainerId: '',
+                        trainerName: '',
+                        headOfTrainer: hName,
                         headOfTrainerId: selected?.id || '',
                         headOfTrainerBranch: selected?.branch || ''
                       }));
-                    }}
-                    className="w-full p-2.5 rounded-xl border border-slate-200 bg-white font-medium"
-                  >
+                    }
+                  }}
+                  className="w-full p-2.5 rounded-xl border border-slate-200 bg-white font-medium"
+                >
+                  {trainers.length > 0 && (
+                    <optgroup label={`All Trainers (${trainers.length}) — Working Timings`}>
+                      {trainers.map(t => (
+                        <option key={`tr-${t.trainerId}`} value={`trainer:${t.trainerId}`}>
+                          {t.trainerName} · {fmtTrainerTiming(t)}{t.branchName ? ` · ${t.branchName}` : ''}{t.expertCourse ? ` · ${t.expertCourse}` : ''}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  <optgroup label="Department Heads of Training">
                     {headsOfTrainer.map(h => {
                       const matched = matchHeadOfTrainerForStudent(assigning, headsOfTrainer);
                       const isMatch = matched?.name === h.name;
                       return (
-                        <option key={h.id || h.name} value={h.name}>
+                        <option key={h.id || h.name} value={`head:${h.name}`}>
                           {isMatch ? '★ [Zone Match] ' : ''}{h.name} · {h.role || 'Head of Trainer'}{h.branch ? ` (${h.branch})` : ''}
                         </option>
                       );
                     })}
-                  </select>
-                ) : (
-                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
-                    <div>
-                      <div className="font-bold text-slate-900 text-xs">
-                        {assignForm.headOfTrainer || headsOfTrainer[0]?.name || 'Manoj'}
+                  </optgroup>
+                </select>
+                {assignForm.trainerId && (() => {
+                  const sel = trainers.find(t => t.trainerId === assignForm.trainerId);
+                  if (!sel) return null;
+                  return (
+                    <div className="mt-2 p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-[11px] text-sky-900 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-bold">{sel.trainerName}</span>
+                        {sel.branchName ? <span className="text-sky-700"> · {sel.branchName}</span> : null}
+                        {sel.expertCourse ? <span className="text-sky-700"> · {sel.expertCourse}</span> : null}
                       </div>
-                      <div className="text-[11px] text-slate-500">
-                        {headsOfTrainer[0]?.role || 'Head of Trainer · Tamil Nadu'} · {headsOfTrainer[0]?.branch || assigning.branch || 'Tamil Nadu'}
-                      </div>
+                      <span className="font-bold bg-white text-sky-800 px-2 py-0.5 rounded-md border border-sky-200">
+                        🕒 {fmtTrainerTiming(sel)}{sel.workingDays ? ` (${sel.workingDays})` : ''}
+                      </span>
                     </div>
-                    <span className="px-2.5 py-1 rounded-md bg-[#00897b] text-white text-[10px] font-bold">
-                      Head of Trainer
-                    </span>
-                  </div>
-                )}
+                  );
+                })()}
               </div>
 
               <div>
