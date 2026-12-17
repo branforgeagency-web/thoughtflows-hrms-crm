@@ -144,6 +144,21 @@ import { getTrainer360Policy } from '../services/api';
 import { setWeakPass } from '../utils/weakStudents';
 import { UserCircle2 } from 'lucide-react';
 import TrainerHomeOverview from './trainer360/TrainerHomeOverview';
+import {
+  Hourglass as AcLifecycleIcon, BadgeCheck as AcCompletionIcon, CalendarPlus as AcRequestIcon, Repeat as AcRepeatIcon,
+  Library as AcMaterialsIcon, FileCheck2 as AcMockIcon, ClipboardCheck as AcPracticeIcon, Medal as AcCertIcon,
+  ScrollText as AcAuditIcon, Gauge as AcScoreIcon, Trophy as AcLifetimeIcon
+} from 'lucide-react';
+import StudentLifecyclePanel from './trainer360/academics/StudentLifecyclePanel';
+import TrainingCompletionPanel from './trainer360/academics/TrainingCompletionPanel';
+import ClassRequestsPanel from './trainer360/academics/ClassRequestsPanel';
+import RepeatedClassesPanel from './trainer360/academics/RepeatedClassesPanel';
+import StudyMaterialsPanel from './trainer360/academics/StudyMaterialsPanel';
+import ExamsPanel from './trainer360/academics/ExamsPanel';
+import CertificationPanel from './trainer360/academics/CertificationPanel';
+import SessionAuditPanel from './trainer360/academics/SessionAuditPanel';
+import MyScorecardPanel from './trainer360/academics/MyScorecardPanel';
+import LifetimeAchievementPanel from './trainer360/academics/LifetimeAchievementPanel';
 import { DeadlineBadge } from './trainer360/DeadlineChip';
 import { fmtShortDate as fmtDeadline, useCourseDurations, courseDaysFrom, batchEndFor } from '../utils/courseDeadline';
 import { TrainerGlobalSearch, TopClock, BranchPill, ChatButton, InboxButton, QuickActions, DarkToggle, AvatarMenu, useTrainerDarkMode } from './trainer360/TrainerTopBar';
@@ -193,7 +208,8 @@ export default function TrainerHeadDashboard({
   }, [activeTab, roleType]);
   const isHeadRole = roleType === 'head';
   const isManagerRole = roleType === 'manager' || currentUser?.trainerRole === 'manager' || /trainer manager|training manager/i.test(currentUser?.role || '') || String(currentUser?.email || '').toLowerCase().includes('.manager@');
-  const canManageSyllabus = isHeadRole || isManagerRole;
+  const isTlRole = roleType === 'tl' || currentUser?.trainerRole === 'tl' || /training team lead|trainer team lead|team lead|trainer tl|training tl/i.test(currentUser?.role || '');
+  const canManageSyllabus = isHeadRole || isManagerRole || isTlRole;
   // Department Head and Trainer Manager both map trainers to Team Leads and
   // allocate handed-over students to trainers (a manager within their own scope)
   const canMapTrainers = isHeadRole || roleType === 'manager';
@@ -204,12 +220,12 @@ export default function TrainerHeadDashboard({
   // Trainer 360: PPTs waiting for approval (Head / Manager)
   const [pendingPptCount, setPendingPptCount] = useState(0);
   useEffect(() => {
-    if (!canManageSyllabus) return undefined;
+    if (!(isHeadRole || isManagerRole)) return undefined;
     const load = () => getMaterialApprovals().then((d) => setPendingPptCount((d?.items || []).filter((m) => m.approvalStatus === 'pending').length)).catch(() => {});
     load();
     const t = setInterval(load, 120000);
     return () => clearInterval(t);
-  }, [canManageSyllabus, activeTab]);
+  }, [isHeadRole, isManagerRole, activeTab]);
 
   // Active Leader Selection
   const [activeLeaderId, setActiveLeaderId] = useState(() => {
@@ -1991,6 +2007,22 @@ export default function TrainerHeadDashboard({
       { id: 'leave_requests', label: 'Requests & Leave', icon: MenuLeaveIcon, alert: pendingLeaveCount, alertTone: 'rose', hint: 'Leave · trainer requests · availability', tabs: [['leave_requests', 'Leave Requests'], ['trainer_requests', 'Trainer Requests'], ['sched_availability', 'Availability', !isHeadRole]] },
       { id: 'my_profile', label: 'My Profile', icon: UserCircle2, hidden: !hasSignedInUser, hint: 'Your profile' }
     ] },
+    // Student success & academics — team-wide for leaders (components/trainer360/academics)
+    { id: 'academics', title: 'Student Success & Academics', items: [
+      { id: 'student_lifecycle', label: 'Student Lifecycle & Deadlines', icon: AcLifecycleIcon, hint: 'Deadlines · forecast · priority plan' },
+      { id: 'training_completion', label: 'Training Completion', icon: AcCompletionIcon, hint: '5 requirements · verify completion' },
+      { id: 'class_requests', label: 'Additional Class Requests', icon: AcRequestIcon, hint: 'Requests to join another batch' },
+      { id: 'repeat_classes', label: 'Repeated Classes', icon: AcRepeatIcon, hint: 'Repeat / remedial sessions · pre → post score' },
+      { id: 'study_materials', label: 'Study Materials', icon: AcMaterialsIcon, hint: 'Materials per batch & module' },
+      { id: 'mock_exams', label: 'Mock Examination', icon: AcMockIcon, hint: 'Full-length mock exams' },
+      { id: 'practice_exams', label: 'Practice Examination', icon: AcPracticeIcon, hint: 'Level 1 · 2 · 3 and practice tests' },
+      { id: 'certification', label: 'Certification Excellence', icon: AcCertIcon, hint: 'Quota · pipeline · results' },
+      { id: 'session_audit', label: 'Academic Audit', icon: AcAuditIcon, hint: 'Session audit of every class' }
+    ] },
+    { id: 'achievements', title: 'My Achievements', items: [
+      { id: 'my_scorecard', label: 'My ScoreCard', icon: AcScoreIcon, hint: 'Targets · score · rank · hours' },
+      { id: 'lifetime_achievement', label: 'Lifetime Achievement', icon: AcLifetimeIcon, hint: 'Lifetime totals · badges' }
+    ] },
     // …plus what only leaders do (same access rules as before)
     { id: 'leadership', title: 'Leadership', items: [
       { id: 'mapping', label: 'Trainer Mapping', icon: MenuMappingIcon, count: scopedTrainers.length, hint: 'Trainer & batch mapping · trainer team', tabs: [['mapping', 'Trainer Mapping'], ['trainer_team', 'Trainer Team']] },
@@ -2055,6 +2087,17 @@ export default function TrainerHeadDashboard({
       case 'utilization': return "Today's Plan · Work Plan & Utilization";
       case 'plan_tomorrow': return "Tomorrow's Plan · Work Plan & Utilization";
       case 'my_home': return 'Home';
+      case 'student_lifecycle': return 'Student Lifecycle & Deadlines';
+      case 'training_completion': return 'Training Completion';
+      case 'class_requests': return 'Additional Class Requests';
+      case 'repeat_classes': return 'Repeated Classes';
+      case 'study_materials': return 'Study Materials';
+      case 'mock_exams': return 'Mock Examination';
+      case 'practice_exams': return 'Practice Examination';
+      case 'certification': return 'Certification Excellence';
+      case 'session_audit': return 'Academic Audit · Session Audit';
+      case 'my_scorecard': return 'My ScoreCard';
+      case 'lifetime_achievement': return 'Lifetime Achievement';
       default: return 'Trainer Portal';
     }
   };
@@ -5659,6 +5702,17 @@ export default function TrainerHeadDashboard({
           {activeTab === 'academic_analytics' && <AcademicAnalyticsPanel isLeader />}
           {activeTab === 'topic_allocation' && <div className="space-y-6"><TopicAllocationPanel /><TopicClassesPanel /></div>}
           {activeTab === 'my_learning' && <MyLearning isLeader />}
+          {activeTab === 'student_lifecycle' && <StudentLifecyclePanel team onOpen={(nav) => setActiveTab(TRAINER_TO_HEAD_NAV[nav] || nav)} />}
+          {activeTab === 'training_completion' && <TrainingCompletionPanel team />}
+          {activeTab === 'class_requests' && <ClassRequestsPanel team />}
+          {activeTab === 'repeat_classes' && <RepeatedClassesPanel team />}
+          {activeTab === 'study_materials' && <StudyMaterialsPanel team onOpen={(nav) => setActiveTab(TRAINER_TO_HEAD_NAV[nav] || nav)} />}
+          {activeTab === 'mock_exams' && <ExamsPanel kind="mock" team onOpen={(nav) => setActiveTab(TRAINER_TO_HEAD_NAV[nav] || nav)} />}
+          {activeTab === 'practice_exams' && <ExamsPanel kind="practice" team onOpen={(nav) => setActiveTab(TRAINER_TO_HEAD_NAV[nav] || nav)} />}
+          {activeTab === 'certification' && <CertificationPanel team />}
+          {activeTab === 'session_audit' && <SessionAuditPanel team />}
+          {activeTab === 'my_scorecard' && <MyScorecardPanel team={!leaderHasOwnHome || isHeadRole} trainerId={leaderHasOwnHome ? currentLeaderTrainerId : ''} onOpen={(nav) => setActiveTab(TRAINER_TO_HEAD_NAV[nav] || nav)} />}
+          {activeTab === 'lifetime_achievement' && <LifetimeAchievementPanel team={!leaderHasOwnHome || isHeadRole} trainerId={leaderHasOwnHome ? currentLeaderTrainerId : ''} />}
           {activeTab === 'question_approval' && <QuestionSubmissions />}
           {activeTab === 'trainer_requests' && <TrainerRequestsDesk isLeader />}
           {activeTab === 'announcements' && <AnnouncementsBoard isLeader />}

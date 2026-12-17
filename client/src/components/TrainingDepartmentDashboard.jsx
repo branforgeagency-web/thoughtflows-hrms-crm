@@ -5,6 +5,21 @@ import { handedOverOnly } from '../utils/handover';
 import { weakStatusOf, WEAK_PASS } from '../utils/weakStudents';
 import SchedulingCalendar from './scheduling/SchedulingCalendar';
 import { CalendarRange as MyCalendarIcon } from 'lucide-react';
+import {
+  Hourglass as AcLifecycleIcon, BadgeCheck as AcCompletionIcon, CalendarPlus as AcRequestIcon, Repeat as AcRepeatIcon,
+  Library as AcMaterialsIcon, FileCheck2 as AcMockIcon, ClipboardCheck as AcPracticeIcon, Medal as AcCertIcon,
+  ScrollText as AcAuditIcon, Gauge as AcScoreIcon, Trophy as AcLifetimeIcon
+} from 'lucide-react';
+import StudentLifecyclePanel from './trainer360/academics/StudentLifecyclePanel';
+import TrainingCompletionPanel from './trainer360/academics/TrainingCompletionPanel';
+import ClassRequestsPanel from './trainer360/academics/ClassRequestsPanel';
+import RepeatedClassesPanel from './trainer360/academics/RepeatedClassesPanel';
+import StudyMaterialsPanel from './trainer360/academics/StudyMaterialsPanel';
+import ExamsPanel from './trainer360/academics/ExamsPanel';
+import CertificationPanel from './trainer360/academics/CertificationPanel';
+import SessionAuditPanel from './trainer360/academics/SessionAuditPanel';
+import MyScorecardPanel from './trainer360/academics/MyScorecardPanel';
+import LifetimeAchievementPanel from './trainer360/academics/LifetimeAchievementPanel';
 import TrainerHoursScorecard from './TrainerHoursScorecard';
 import TrainerPerformanceRanking from './TrainerPerformanceRanking';
 import { 
@@ -179,7 +194,19 @@ const T360_NAV = [
   { id: 'trainer_team', label: 'Trainer Team', title: 'Trainer Team per Student', sub: 'Primary · secondary · tertiary · responsible trainer' },
   { id: 'my_pod', label: 'My Subject Pod', title: 'My Subject Pod', sub: 'Your pod, pod lead and pod numbers' },
   { id: 'experts', label: 'Expert Network', title: 'Freelancer & Expert Network', sub: 'Subject experts available for sessions' },
-  { id: 'my_documents', label: 'My Documents', title: 'My Documents', sub: 'Certificates · education · ID proof · resume' }
+  { id: 'my_documents', label: 'My Documents', title: 'My Documents', sub: 'Certificates · education · ID proof · resume' },
+  // Student success & academics (components/trainer360/academics)
+  { id: 'student_lifecycle', label: 'Student Lifecycle & Deadlines', title: 'Student Lifecycle & Deadlines', sub: 'Every student moves automatically through training, certification and placement · deadline = allocation date + course length' },
+  { id: 'training_completion', label: 'Training Completion', title: 'Training Completion', sub: 'A student is marked trained only when every requirement is verified · the certification team then picks them up automatically' },
+  { id: 'class_requests', label: 'Additional Class Requests', title: 'Additional Class Requests', sub: 'Students asking to attend another batch\'s class · accept, suggest another class or reject' },
+  { id: 'repeat_classes', label: 'Repeated Classes', title: 'Repeated Classes', sub: 'Repeat, recovery, revision and remedial sessions with the reason and the score change · repeats never add to unique syllabus completion' },
+  { id: 'study_materials', label: 'Study Materials', title: 'Study Materials', sub: 'Each batch, each syllabus module and the material its students were given' },
+  { id: 'mock_exams', label: 'Mock Examination', title: 'Mock Examination', sub: 'Full-length mock exams before the certification exam · results and readiness' },
+  { id: 'practice_exams', label: 'Practice Examination', title: 'Practice Examination', sub: 'Level 1 Class Practice · Level 2 Exam 1 · Level 3 Exam 2 · daily, weekly and module tests' },
+  { id: 'certification', label: 'Certification Excellence', title: 'Certification Excellence', sub: 'Certification readiness and results · the quota is the number certified; the pass rate is tracked separately' },
+  { id: 'session_audit', label: 'Academic Audit', title: 'Academic Audit · Session Audit', sub: 'Every class checked automatically: duration, topic, attendance, coverage remarks and student rating' },
+  { id: 'my_scorecard', label: 'My ScoreCard', title: 'My ScoreCard', sub: 'Your monthly targets, performance score, rank and class hours' },
+  { id: 'lifetime_achievement', label: 'Lifetime Achievement', title: 'Lifetime Achievement', sub: 'Everything you have achieved since you started · milestone badges' }
 ];
 
 // Trainer sidebar (2026-12-16): Home + the 20 agreed sections, in this order.
@@ -209,6 +236,21 @@ const TRAINER_NAV_GROUPS = [
     { id: 'meetings', label: 'Meetings & Announcements', icon: Users, tabs: [['meetings', 'Meetings'], ['announcements', 'Announcements']] },
     { id: 'trainer_requests', label: 'Requests & Leave', icon: Send, tabs: [['trainer_requests', 'My Requests'], ['shift', 'Leave & Shift']] },
     { id: 'profile', label: 'My Profile', icon: User, tabs: [['profile', 'Profile'], ['my_documents', 'My Documents']] }
+  ] },
+  { group: 'Student Success & Academics', items: [
+    { id: 'student_lifecycle', label: 'Student Lifecycle & Deadlines', icon: AcLifecycleIcon },
+    { id: 'training_completion', label: 'Training Completion', icon: AcCompletionIcon },
+    { id: 'class_requests', label: 'Additional Class Requests', icon: AcRequestIcon },
+    { id: 'repeat_classes', label: 'Repeated Classes', icon: AcRepeatIcon },
+    { id: 'study_materials', label: 'Study Materials', icon: AcMaterialsIcon },
+    { id: 'mock_exams', label: 'Mock Examination', icon: AcMockIcon },
+    { id: 'practice_exams', label: 'Practice Examination', icon: AcPracticeIcon },
+    { id: 'certification', label: 'Certification Excellence', icon: AcCertIcon },
+    { id: 'session_audit', label: 'Academic Audit', icon: AcAuditIcon }
+  ] },
+  { group: 'My Achievements', items: [
+    { id: 'my_scorecard', label: 'My ScoreCard', icon: AcScoreIcon },
+    { id: 'lifetime_achievement', label: 'Lifetime Achievement', icon: AcLifetimeIcon }
   ] }
 ];
 const navIdsOf = (it) => [it.id, ...(it.tabs || []).map(([id]) => id), ...(it.also || [])];
@@ -2276,6 +2318,17 @@ export default function TrainingDepartmentDashboard({
           {activeNav === 'my_pod' && <SubjectPods />}
           {activeNav === 'experts' && <ExpertNetwork />}
           {activeNav === 'my_documents' && <TrainerDocuments />}
+          {activeNav === 'student_lifecycle' && <StudentLifecyclePanel onOpen={openNav} />}
+          {activeNav === 'training_completion' && <TrainingCompletionPanel />}
+          {activeNav === 'class_requests' && <ClassRequestsPanel />}
+          {activeNav === 'repeat_classes' && <RepeatedClassesPanel />}
+          {activeNav === 'study_materials' && <StudyMaterialsPanel trainerName={trainerName} onOpen={openNav} />}
+          {activeNav === 'mock_exams' && <ExamsPanel kind="mock" onOpen={openNav} />}
+          {activeNav === 'practice_exams' && <ExamsPanel kind="practice" onOpen={openNav} />}
+          {activeNav === 'certification' && <CertificationPanel />}
+          {activeNav === 'session_audit' && <SessionAuditPanel />}
+          {activeNav === 'my_scorecard' && <MyScorecardPanel trainerId={trainerId} onOpen={openNav} />}
+          {activeNav === 'lifetime_achievement' && <LifetimeAchievementPanel trainerId={trainerId} />}
           {activeNav === 'my_calendar' && (
             trainerId ? (
               <SchedulingCalendar

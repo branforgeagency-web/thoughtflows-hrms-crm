@@ -667,7 +667,7 @@ export function registerTrainer360Routes(router, deps) {
   // =========================================================================
   // REVISION & INTERVIEW EXCELLENCE sessions
   // =========================================================================
-  const TYPE_LABEL = { cpc_revision: 'CPC / exam revision', missed_topic: 'Missed-topic recovery class', interview_excellence: 'Interview Excellence', expert: 'Expert session' };
+  const TYPE_LABEL = { cpc_revision: 'CPC / exam revision', missed_topic: 'Missed-topic recovery class', interview_excellence: 'Interview Excellence', expert: 'Expert session', remedial: 'Weak student remedial session', exam_prep: 'Special examination preparation', repeat_batch: 'Repeat class' };
 
   router.get('/trainer360/revision', async (req, res) => {
     try {

@@ -12,13 +12,10 @@ import {
   Plus,
   Search,
   Filter,
-  Building2,
-  Star,
-  Languages,
-  Users
+  Building2
 } from 'lucide-react';
 
-import { getStudents, updateStudent, getHeadOfTrainers, handoverStudentToHead, getTrainerRecommendations, handoverStudentDirectToTrainer, onDataUpdate } from '../services/api';
+import { getStudents, updateStudent, getHeadOfTrainers, handoverStudentToHead, onDataUpdate } from '../services/api';
 
 export const DEFAULT_HEADS_OF_TRAINER = [
   {
@@ -104,16 +101,6 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
   const [headsOfTrainer, setHeadsOfTrainer] = useState(DEFAULT_HEADS_OF_TRAINER);
   const [assigning, setAssigning] = useState(null); // student being handed over to Head of Trainer
   const [assignForm, setAssignForm] = useState({ headOfTrainer: '', headOfTrainerId: '', trainerNote: '' });
-  // Direct handover to a trainer (recommended first) or to the Head of Trainer
-  const [handoverMode, setHandoverMode] = useState('trainer'); // 'trainer' | 'head'
-  const [handoverLang, setHandoverLang] = useState('');
-  const [recs, setRecs] = useState(null);
-  const [recsError, setRecsError] = useState('');
-  const [pickedTrainerId, setPickedTrainerId] = useState('');
-  const [pickedBatchId, setPickedBatchId] = useState('');
-  const [trainerSearch, setTrainerSearch] = useState('');
-  const [showAllTrainers, setShowAllTrainers] = useState(false);
-  const [handingOver, setHandingOver] = useState(false);
 
   useEffect(() => {
     getHeadOfTrainers()
@@ -193,50 +180,7 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
       branch: studentBranch,
       trainerNote: stu.trainerNote || ''
     });
-    setHandoverMode('trainer');
-    setHandoverLang(stu.preferredLanguage || '');
-    setRecs(null);
-    setRecsError('');
-    setPickedTrainerId('');
-    setPickedBatchId('');
-    setTrainerSearch('');
-    setShowAllTrainers(false);
     setAssigning(stu);
-  };
-
-  // Ranked trainers for this student (reloads when the language changes)
-  useEffect(() => {
-    if (!assigning || handoverMode !== 'trainer') return undefined;
-    let alive = true;
-    setRecsError('');
-    getTrainerRecommendations(studentKey(assigning), handoverLang ? { language: handoverLang } : {})
-      .then((r) => { if (alive) setRecs(r); })
-      .catch((e) => { if (alive) setRecsError(e?.response?.data?.error || 'Could not load trainers'); });
-    return () => { alive = false; };
-  }, [assigning, handoverMode, handoverLang]);
-
-  const handleSendToTrainer = async () => {
-    if (!assigning || !pickedTrainerId) return;
-    const t = recs?.trainers?.find((x) => x.trainerId === pickedTrainerId);
-    setHandingOver(true);
-    try {
-      const updated = await handoverStudentDirectToTrainer(studentKey(assigning), {
-        trainerId: pickedTrainerId,
-        batchId: pickedBatchId || '',
-        trainerNote: assignForm.trainerNote,
-        preferredLanguage: handoverLang,
-        handedOverBy: currentUser?.name || currentUser?.userName || 'HR'
-      });
-      setStudents(prev => prev.map(s => (isSameStudent(s, assigning) ? { ...s, ...updated } : s)));
-      if (onRefreshStudents) onRefreshStudents();
-      showToast(`✓ ${assigning.name} handed over to ${t?.trainerName || 'the trainer'} — their TL, manager and Head are informed`);
-      setAssigning(null);
-      setEditingStudent(null);
-    } catch (err) {
-      showToast(err?.response?.data?.error || 'Error handing over student to the trainer');
-    } finally {
-      setHandingOver(false);
-    }
   };
 
   const handleSendToHead = async () => {
@@ -575,9 +519,7 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
                             <span>With {stu.trainerName}{stu.batchName ? ` · ${stu.batchName}` : ''}</span>
                           </div>
                           <span className="text-[11px] font-semibold text-slate-500 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200">
-                            {stu.allocatedByHead && stu.handedOverBy && stu.allocatedByHead === stu.handedOverBy
-                              ? `Handed over directly by HR (${stu.handedOverBy})`
-                              : `Assigned by Head of Trainer${stu.allocatedByHead ? ` (${stu.allocatedByHead})` : ''}`}
+                            Assigned by Head of Trainer{stu.allocatedByHead ? ` (${stu.allocatedByHead})` : ''}
                           </span>
                         </>
                       ) : (
@@ -695,7 +637,7 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
                   onClick={() => openHandover(editingStudent)}
                   className="px-5 py-2 rounded-xl bg-[#00897b] hover:bg-[#00796b] text-white font-bold text-xs transition-all shadow-sm cursor-pointer"
                 >
-                  Hand over →
+                  Handover to Head of Trainer →
                 </button>
               )}
             </div>
@@ -703,156 +645,112 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
         </div>
       )}
 
-      {/* Handover modal — straight to a trainer (recommended first) or to the Head of Trainer */}
-      {assigning && (() => {
-        const all = recs?.trainers || [];
-        const q = trainerSearch.trim().toLowerCase();
-        const matchQ = (t) => !q || `${t.trainerName} ${t.branchName} ${(t.languages || []).join(' ')}`.toLowerCase().includes(q);
-        const recommended = all.filter((t) => t.recommended && matchQ(t));
-        const others = all.filter((t) => !t.recommended && matchQ(t));
-        const picked = all.find((t) => t.trainerId === pickedTrainerId);
-        const studentBranch = assigning.branch || assigning.location || assigning.leadBranch || '';
-        const TrainerRow = ({ t }) => {
-          const on = t.trainerId === pickedTrainerId;
-          return (
-            <button type="button" onClick={() => { setPickedTrainerId(t.trainerId); setPickedBatchId(t.batches?.[0]?.batchId || ''); }}
-              className={`w-full text-left rounded-2xl border p-3 transition-all cursor-pointer ${on ? 'border-[#00897b] bg-teal-50/60 ring-2 ring-[#00897b]/15' : 'border-slate-200 bg-white hover:border-slate-300'}`}>
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {t.recommended && <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />}
-                    <span className="text-[13px] font-extrabold text-slate-900">{t.trainerName}</span>
-                    <span className="text-[10px] font-semibold text-slate-500">{t.role}</span>
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
-                    {t.branchName || 'No branch'} · {(t.languages || []).join(', ') || 'Languages not set'} · {t.activeStudents} active student{t.activeStudents === 1 ? '' : 's'}
-                    {(t.teamLeadName || t.managerName) && <> · TL {t.teamLeadName || '—'} / Mgr {t.managerName || '—'}</>}
-                  </div>
-                </div>
-                <span className={`shrink-0 text-[11px] font-black px-2 py-0.5 rounded-lg ${t.score >= 70 ? 'bg-emerald-100 text-emerald-800' : t.score >= 45 ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>{t.score}</span>
+      {/* Handover to Head of Trainer Modal */}
+      {assigning && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl p-6 max-w-md w-full shadow-2xl border border-slate-200 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="font-extrabold text-slate-900 text-base">Handover to Department Head of Training</h3>
+                <p className="text-xs text-slate-400 font-mono mt-0.5">{assigning.name} · {assigning.studentId} · {assigning.course}</p>
               </div>
-              <div className="flex flex-wrap gap-1 mt-1.5">
-                {t.reasons.map((r) => <span key={r} className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">✓ {r}</span>)}
-                {t.warnings.map((w) => <span key={w} className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200">! {w}</span>)}
+              <button onClick={() => setAssigning(null)} className="w-7 h-7 rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200 flex items-center justify-center text-xs font-bold">✕</button>
+            </div>
+
+            <div className="bg-teal-50/70 border border-teal-200/80 rounded-2xl p-3 text-xs text-teal-900 leading-relaxed">
+              <div className="font-bold flex items-center gap-1.5 mb-1 text-teal-800">
+                <CheckCircle2 className="w-4 h-4 text-teal-600" />
+                Handover Protocol · {assigning.branch || assigning.location || 'Branch'} Head of Trainer
               </div>
-            </button>
-          );
-        };
-        return (
-          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-slate-200 flex flex-col max-h-[92vh]">
-              <div className="flex items-center justify-between border-b border-slate-100 px-6 pt-5 pb-3">
-                <div>
-                  <h3 className="font-extrabold text-slate-900 text-base">Hand over {assigning.name}</h3>
-                  <p className="text-xs text-slate-400 font-mono mt-0.5">{assigning.studentId} · {assigning.course} · {studentBranch || 'Branch'} · {assigning.mode || 'Online'}</p>
-                </div>
-                <button onClick={() => setAssigning(null)} className="w-7 h-7 rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200 flex items-center justify-center text-xs font-bold">✕</button>
-              </div>
+              The student will be transferred to the Head of Trainer for <strong>{assigning.branch || assigning.location || 'this branch'}</strong>. The Head of Trainer will review the profile and allocate the student to designated faculty trainers and batches.
+            </div>
 
-              <div className="px-6 py-4 space-y-4 overflow-y-auto text-xs">
-                {/* Who to hand over to */}
-                <div className="grid grid-cols-2 gap-2">
-                  {[['trainer', 'Directly to a trainer', 'Best-fit trainers shown first'], ['head', 'To the Head of Trainer', 'Head picks the trainer']].map(([k, l, sub]) => (
-                    <button key={k} type="button" onClick={() => setHandoverMode(k)}
-                      className={`rounded-2xl border p-3 text-left cursor-pointer ${handoverMode === k ? 'border-[#00897b] bg-teal-50/70 ring-2 ring-[#00897b]/15' : 'border-slate-200 bg-white hover:border-slate-300'}`}>
-                      <div className="font-extrabold text-slate-900 text-[13px]">{l}</div>
-                      <div className="text-[11px] text-slate-500">{sub}</div>
-                    </button>
-                  ))}
-                </div>
-
-                {handoverMode === 'trainer' ? (
-                  <>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <label className="block">
-                        <span className="font-bold text-slate-700 flex items-center gap-1 mb-1"><Languages className="w-3.5 h-3.5" />Student's language</span>
-                        <select value={handoverLang} onChange={(e) => { setHandoverLang(e.target.value); setPickedTrainerId(''); setPickedBatchId(''); }} className="w-full p-2.5 rounded-xl border border-slate-200 bg-white font-semibold">
-                          <option value="">Any language</option>
-                          {(recs?.languages || ['Tamil', 'English', 'Malayalam', 'Telugu', 'Kannada', 'Hindi']).map((l) => <option key={l} value={l}>{l}</option>)}
-                        </select>
-                      </label>
-                      <label className="block">
-                        <span className="font-bold text-slate-700 flex items-center gap-1 mb-1"><Search className="w-3.5 h-3.5" />Find a trainer</span>
-                        <input value={trainerSearch} onChange={(e) => setTrainerSearch(e.target.value)} placeholder="Name, branch or language" className="w-full p-2.5 rounded-xl border border-slate-200 bg-white font-semibold" />
-                      </label>
-                    </div>
-
-                    <p className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
-                      ★ Recommended = knows <b>{assigning.course}</b>{assigning.mode === 'Classroom' ? <>, same branch (<b>{studentBranch || '—'}</b>, classroom student)</> : ''}{handoverLang ? <>, speaks <b>{handoverLang}</b></> : ''} and is not on leave today. Fewer active students rank higher. You can still pick any trainer.
-                    </p>
-
-                    {recsError && <div className="text-rose-700 font-semibold bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">{recsError}</div>}
-                    {!recs && !recsError && <div className="text-slate-400 py-4 text-center">Finding the best trainers…</div>}
-                    {recs && (
-                      <div className="space-y-3">
-                        <div>
-                          <div className="font-extrabold text-slate-900 mb-1.5 flex items-center gap-1.5"><Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />Recommended ({recommended.length})</div>
-                          {recommended.length ? <div className="space-y-1.5">{recommended.map((t) => <TrainerRow key={t.trainerId} t={t} />)}</div>
-                            : <div className="text-slate-500 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">No trainer matches everything. Pick from the other trainers below{handoverLang ? ' or change the language' : ''}.</div>}
-                        </div>
-                        <div>
-                          <button type="button" onClick={() => setShowAllTrainers((v) => !v)} className="font-extrabold text-slate-700 flex items-center gap-1.5 cursor-pointer hover:text-slate-900">
-                            <Users className="w-3.5 h-3.5" />All other trainers ({others.length}) {showAllTrainers || q ? '▴' : '▾'}
-                          </button>
-                          {(showAllTrainers || q) && <div className="space-y-1.5 mt-1.5">{others.map((t) => <TrainerRow key={t.trainerId} t={t} />)}</div>}
-                        </div>
-                      </div>
-                    )}
-
-                    {picked && (
-                      <label className="block">
-                        <span className="font-bold text-slate-700 block mb-1">Batch with {picked.trainerName}</span>
-                        <select value={pickedBatchId} onChange={(e) => setPickedBatchId(e.target.value)} className="w-full p-2.5 rounded-xl border border-slate-200 bg-white font-semibold">
-                          {(picked.batches || []).map((b) => <option key={b.batchId} value={b.batchId}>{b.batchName}{b.scheduledTime ? ` · ${b.scheduledTime}` : ''}{b.mode ? ` · ${b.mode}` : ''}</option>)}
-                          <option value="">New batch for {assigning.course}</option>
-                        </select>
-                      </label>
-                    )}
-                  </>
+            <div className="space-y-3.5 text-xs">
+              <div>
+                <label className="font-bold text-slate-700 block mb-1">
+                  Head of Trainer ({assigning.branch || assigning.location || 'Branch'}) <span className="text-rose-500">*</span>
+                </label>
+                {headsOfTrainer.length > 1 ? (
+                  <select
+                    value={assignForm.headOfTrainer}
+                    onChange={(e) => {
+                      const selected = headsOfTrainer.find(h => h.name === e.target.value);
+                      setAssignForm(prev => ({
+                        ...prev,
+                        headOfTrainer: e.target.value,
+                        headOfTrainerId: selected?.id || '',
+                        headOfTrainerBranch: selected?.branch || ''
+                      }));
+                    }}
+                    className="w-full p-2.5 rounded-xl border border-slate-200 bg-white font-medium"
+                  >
+                    {headsOfTrainer.map(h => {
+                      const matched = matchHeadOfTrainerForStudent(assigning, headsOfTrainer);
+                      const isMatch = matched?.name === h.name;
+                      return (
+                        <option key={h.id || h.name} value={h.name}>
+                          {isMatch ? '★ [Zone Match] ' : ''}{h.name} · {h.role || 'Head of Trainer'}{h.branch ? ` (${h.branch})` : ''}
+                        </option>
+                      );
+                    })}
+                  </select>
                 ) : (
-                  <div>
-                    <label className="font-bold text-slate-700 block mb-1">Head of Trainer ({studentBranch || 'Branch'}) <span className="text-rose-500">*</span></label>
-                    <select
-                      value={assignForm.headOfTrainer}
-                      onChange={(e) => {
-                        const selected = headsOfTrainer.find(h => h.name === e.target.value);
-                        setAssignForm(prev => ({ ...prev, headOfTrainer: e.target.value, headOfTrainerId: selected?.id || '', headOfTrainerBranch: selected?.branch || '' }));
-                      }}
-                      className="w-full p-2.5 rounded-xl border border-slate-200 bg-white font-medium"
-                    >
-                      {headsOfTrainer.map(h => {
-                        const matched = matchHeadOfTrainerForStudent(assigning, headsOfTrainer);
-                        return <option key={h.id || h.name} value={h.name}>{matched?.name === h.name ? '★ [Zone Match] ' : ''}{h.name} · {h.role || 'Head of Trainer'}{h.branch ? ` (${h.branch})` : ''}</option>;
-                      })}
-                    </select>
-                    <p className="text-[11px] text-slate-500 mt-1.5">The Head of Trainer reviews the profile and allocates the trainer and batch.</p>
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
+                    <div>
+                      <div className="font-bold text-slate-900 text-xs">
+                        {assignForm.headOfTrainer || headsOfTrainer[0]?.name || 'Manoj'}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {headsOfTrainer[0]?.role || 'Head of Trainer · Tamil Nadu'} · {headsOfTrainer[0]?.branch || assigning.branch || 'Tamil Nadu'}
+                      </div>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-md bg-[#00897b] text-white text-[10px] font-bold">
+                      Head of Trainer
+                    </span>
                   </div>
                 )}
-
-                <label className="block">
-                  <span className="font-bold text-slate-700 block mb-1">Handover note for the {handoverMode === 'trainer' ? 'trainer' : 'Head of Trainer'}</span>
-                  <textarea rows={3} value={assignForm.trainerNote} onChange={(e) => setAssignForm(prev => ({ ...prev, trainerNote: e.target.value }))}
-                    placeholder="Learning pace, preferred timings, background or special instructions…" className="w-full p-2.5 rounded-xl border border-slate-200 text-xs" />
-                </label>
               </div>
 
-              <div className="px-6 py-4 flex items-center justify-between gap-2 border-t border-slate-100">
-                <span className="text-[11px] text-slate-500">{handoverMode === 'trainer' && picked ? <>To <b className="text-slate-800">{picked.trainerName}</b> · TL, manager and Head are informed</> : handoverMode === 'trainer' ? 'Pick a trainer' : ''}</span>
-                <div className="flex items-center gap-2">
-                  <button onClick={() => setAssigning(null)} className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs">Cancel</button>
-                  {handoverMode === 'trainer' ? (
-                    <button onClick={handleSendToTrainer} disabled={!pickedTrainerId || handingOver} className="px-5 py-2 rounded-xl bg-[#00897b] hover:bg-[#00796b] text-white font-bold text-xs shadow-sm disabled:opacity-50">
-                      {handingOver ? 'Handing over…' : 'Hand over to trainer →'}
-                    </button>
-                  ) : (
-                    <button onClick={handleSendToHead} className="px-5 py-2 rounded-xl bg-[#00897b] hover:bg-[#00796b] text-white font-bold text-xs shadow-sm">Confirm Handover to Head of Trainer →</button>
-                  )}
+              <div>
+                <label className="font-bold text-slate-700 block mb-1">
+                  Student Preferences & Handover Note
+                </label>
+                <textarea
+                  rows={4}
+                  value={assignForm.trainerNote}
+                  onChange={(e) => setAssignForm(prev => ({ ...prev, trainerNote: e.target.value }))}
+                  placeholder="Learning pace, language preference, preferred timings, background or special instructions for the Head of Trainer to assign the best trainer..."
+                  className="w-full p-2.5 rounded-xl border border-slate-200 text-xs"
+                />
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-[11px] text-slate-500 space-y-1">
+                <div className="flex justify-between items-center">
+                  <span className="flex items-center gap-1"><Building2 className="w-3.5 h-3.5 text-slate-400" /> Student Branch:</span>
+                  <span className="font-bold text-teal-700 bg-teal-50 px-2 py-0.5 rounded border border-teal-200">{assigning.branch || assigning.location || assigning.leadBranch || 'Headquarters'}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Admitted By:</span>
+                  <span className="font-semibold text-slate-700">{assigning.hrName || currentUser?.name || 'HR'}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Batch Mode:</span>
+                  <span className="font-semibold text-slate-700">{assigning.batchTiming || assigning.mode || 'Regular'}</span>
                 </div>
               </div>
             </div>
+
+            <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
+              <button onClick={() => setAssigning(null)} className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs">
+                Cancel
+              </button>
+              <button onClick={handleSendToHead} className="px-5 py-2 rounded-xl bg-[#00897b] hover:bg-[#00796b] text-white font-bold text-xs shadow-sm">
+                Confirm Handover to Head of Trainer →
+              </button>
+            </div>
           </div>
-        );
-      })()}
+        </div>
+      )}
     </div>
   );
 }

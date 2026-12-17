@@ -6,8 +6,8 @@ import { COURSE_CATEGORIES, ALL_COURSES, TRAINER_COURSES } from '../constants/co
 /**
  * CourseSyllabusBoard
  * 
- * Trainer Managers ONLY have permission to add, edit, reorder, and save the course syllabus.
- * The resulting syllabus is visible (read-only) for all Trainers, Trainer Heads, and Trainer TLs.
+ * Department Head, Trainer Managers, and Trainer TLs have permission to add, edit, reorder, save, and publish the course syllabus.
+ * The resulting syllabus is visible (read-only) for Trainers.
  */
 const errOf = (e, fb) => e?.response?.data?.error || e?.message || fb;
 const inputCls = 'w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600/20 bg-white';
@@ -49,14 +49,17 @@ export default function CourseSyllabusBoard({
       .filter((name) => name && !allStandardCourseNames.includes(name));
   }, [existingCourses, allStandardCourseNames]);
 
-  // Edit rights: the server says (Head of Training / Trainer Manager / Admin); the role check is only a fallback before it answers
+  // Edit rights: the server says (Department Head / Trainer Manager / Trainer TL / Admin); the role check is only a fallback before it answers
   const isManager = Boolean(
     readOnly !== true && (typeof meta?.canEdit === 'boolean' ? meta.canEdit : (
       roleType === 'manager' ||
+      roleType === 'head' ||
+      roleType === 'tl' ||
       currentUser?.trainerRole === 'manager' ||
-      /trainer manager|training manager/i.test(currentUser?.role || '') ||
+      currentUser?.trainerRole === 'head' ||
+      currentUser?.trainerRole === 'tl' ||
+      /trainer manager|training manager|training team lead|trainer team lead|team lead|trainer tl|training tl|department head of training|head of trainer|trainer head|training head|training team manager/i.test(currentUser?.role || '') ||
       String(currentUser?.email || '').toLowerCase().includes('.manager@') ||
-      /manager|department head of training|head of trainer|training team manager/i.test(currentUser?.role || '') ||
       ['admin', 'leadership'].includes(currentUser?.department)
     ))
   );
@@ -106,7 +109,7 @@ export default function CourseSyllabusBoard({
   const addModule = (e) => {
     e.preventDefault();
     if (!isManager) {
-      flash('⚠ Only Trainer Managers can add syllabus modules.');
+      flash('⚠ Only Department Head, Trainer Managers, and TLs can add syllabus modules.');
       return;
     }
     const name = newModule.trim();
@@ -131,14 +134,14 @@ export default function CourseSyllabusBoard({
 
   const save = async () => {
     if (!isManager) {
-      flash('⚠ Only Trainer Managers can save or update the syllabus.');
+      flash('⚠ Only Department Head, Trainer Managers, and TLs can save or update the syllabus.');
       return;
     }
     const name = course.trim();
     if (!name) { flash('Pick or type a course first'); return; }
     setSaving(true);
     try {
-      const doc = await saveCourseSyllabus({ course: name, modules, userRole: 'manager' });
+      const doc = await saveCourseSyllabus({ course: name, modules, userRole: roleType || currentUser?.trainerRole || undefined });
       setModules((doc?.draftModules || doc?.modules || []).map((m) => ({ name: m.name })));
       setMeta({ ...doc, published: (doc?.modules || []).map((m) => m.name) });
       setDirty(false);
@@ -190,20 +193,20 @@ export default function CourseSyllabusBoard({
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
             {isManager
-              ? 'As Trainer Manager, you add and configure the official syllabus for all courses. This master syllabus is shown across all Trainers, Heads, and TLs.'
-              : 'Official master syllabus configured by Trainer Managers. Visible to all Trainers, Trainer Heads, and Trainer Team Leads.'}
+              ? 'As Department Head, Trainer Manager, or TL, you can add and configure the official syllabus for all courses. Trainers have view-only access.'
+              : 'Official master syllabus configured by Department Head, Trainer Managers, and TLs. Trainers have view-only access.'}
           </p>
         </div>
 
         {isManager ? (
           <span className="text-[11px] font-mono font-bold bg-teal-50 text-teal-700 border border-teal-200 px-3 py-1.5 rounded-full flex items-center gap-1.5 shadow-xs">
             <ShieldCheck className="w-3.5 h-3.5 text-teal-600" />
-            <span>Trainer Manager Command · Full Edit Access</span>
+            <span>Full Edit Access · Head / Manager / TL</span>
           </span>
         ) : (
           <span className="text-[11px] font-mono font-bold bg-blue-50 text-blue-700 border border-blue-200 px-3 py-1.5 rounded-full flex items-center gap-1.5 shadow-xs">
             <Eye className="w-3.5 h-3.5 text-blue-600" />
-            <span>View-Only Mode · Managed by Trainer Managers</span>
+            <span>View-Only Mode · Trainers Only View</span>
           </span>
         )}
       </div>
@@ -389,7 +392,7 @@ export default function CourseSyllabusBoard({
             </div>
           )}
 
-          {/* Trainer Manager ONLY: Add & Save Controls */}
+          {/* Head / Manager / TL: Add & Save Controls */}
           {isManager ? (
             <div className="space-y-3 pt-2">
               <form onSubmit={addModule} className="flex gap-2">
@@ -430,7 +433,7 @@ export default function CourseSyllabusBoard({
             <div className="p-3 bg-slate-50 border border-slate-200/80 rounded-2xl flex items-center gap-2.5 text-xs text-slate-600 mt-2">
               <Lock className="w-4 h-4 text-slate-400 shrink-0" />
               <span>
-                Only the <strong>Head of Training and Trainer Managers</strong> make and publish the course syllabus. You see the published version.
+                Only the <strong>Department Head, Trainer Managers, and TLs</strong> make and publish the course syllabus. Trainers have view-only access.
               </span>
             </div>
           )}

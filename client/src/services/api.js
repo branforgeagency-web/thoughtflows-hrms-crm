@@ -1494,14 +1494,6 @@ export const recordStudentPayment = async (id, data) => {
   return res.data;
 };
 
-// HR → trainer directly: ranked trainer list (course, branch, language, load, leave) and the handover itself
-export const getTrainerRecommendations = async (id, params = {}) => (await api.get(`/students/${id}/trainer-recommendations`, { params, skipCache: true })).data;
-export const handoverStudentDirectToTrainer = async (id, data) => {
-  const res = await api.post(`/students/${id}/handover-to-trainer`, data);
-  notifyDataUpdate('students');
-  notifyDataUpdate('notifications');
-  return res.data;
-};
 export const handoverStudentToHead = async (id, data) => {
   const res = await api.post(`/students/${id}/handover-to-head`, data);
   notifyDataUpdate('students');
@@ -3159,3 +3151,23 @@ export const getLeaveCovers = async (params) => (await api.get('/scheduling/leav
 export const saveLeaveCover = async (body) => (await api.post('/scheduling/leave-covers', body)).data;
 export const deleteLeaveCover = async (id) => (await api.delete(`/scheduling/leave-covers/${encodeURIComponent(id)}`)).data;
 export const getMyCovers = async () => (await api.get('/trainer/my-covers')).data;
+
+// ---------------------------------------------------------------------------
+// Trainer academics — lifecycle & deadlines, training completion, class requests,
+// repeated classes, study materials, mock / practice exams, certification,
+// session audit, lifetime achievement (server/src/routes/trainerAcademics.js)
+// ---------------------------------------------------------------------------
+export const getTrainerLifecycle = (params = {}) => t360('get', '/trainer/academics/lifecycle', params);
+export const escalateTrainerStudent = (studentId, data = {}) => t360('post', `/trainer/academics/lifecycle/${enc(studentId)}/escalate`, data, 'revision');
+export const getTrainingCompletion = (params = {}) => t360('get', '/trainer/academics/completion', params);
+export const verifyTrainingCompletion = (studentId, data = {}) => t360('post', `/trainer/academics/completion/${enc(studentId)}/verify`, data, 'students');
+export const getAcademicClassRequests = (params = {}) => t360('get', '/trainer/academics/class-requests', params);
+export const getRepeatClasses = (params = {}) => t360('get', '/trainer/academics/repeat-classes', params);
+export const createRepeatClass = (data) => t360('post', '/trainer/academics/repeat-classes', data, 'revision');
+export const updateRepeatClass = (id, data) => t360('put', `/trainer/academics/repeat-classes/${enc(id)}`, data, 'revision');
+export const getStudyMaterialsCoverage = (params = {}) => t360('get', '/trainer/academics/study-materials', params);
+export const getTrainerExams = (params = {}) => t360('get', '/trainer/academics/exams', params);
+export const getCertificationExcellence = (params = {}) => t360('get', '/trainer/academics/certification', params);
+export const getSessionAudit = (params = {}) => t360('get', '/trainer/academics/session-audit', params);
+export const getLifetimeAchievement = (params = {}) => t360('get', '/trainer/academics/lifetime', params);
+export const getAcademicStudents = (params = {}) => t360('get', '/trainer/academics/my-students', params);

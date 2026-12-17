@@ -13,6 +13,9 @@ import { Card, Btn, Pill, Stat, Empty, Tabs, Reload, Modal, useFlash, errOf, fmt
 
 export const TYPES = {
   cpc_revision: { label: 'CPC / exam revision', tone: 'blue' },
+  remedial: { label: 'Weak student remedial', tone: 'red' },
+  exam_prep: { label: 'Special exam preparation', tone: 'violet' },
+  repeat_batch: { label: 'Repeat class', tone: 'gray' },
   missed_topic: { label: 'Missed-topic recovery', tone: 'red' },
   interview_excellence: { label: 'Interview Excellence', tone: 'violet' },
   expert: { label: 'Expert session', tone: 'green' }

@@ -8,7 +8,7 @@ import mongoose from 'mongoose';
 // Invited students see it in the Student Portal (Revision & Recovery).
 const revisionSessionSchema = new mongoose.Schema(
   {
-    type: { type: String, enum: ['cpc_revision', 'missed_topic', 'interview_excellence', 'expert'], default: 'cpc_revision' },
+    type: { type: String, enum: ['cpc_revision', 'missed_topic', 'interview_excellence', 'expert', 'remedial', 'exam_prep', 'repeat_batch'], default: 'cpc_revision' },
     title: { type: String, required: true },
     topic: { type: String, default: '' },
     course: { type: String, default: '' },
@@ -29,6 +29,10 @@ const revisionSessionSchema = new mongoose.Schema(
     },
     status: { type: String, enum: ['scheduled', 'completed', 'cancelled'], default: 'scheduled' },
     notes: { type: String, default: '' },
+    // Repeated Classes (trainer dashboard): why the repeat was needed and the score change
+    reason: { type: String, default: '' },
+    preScore: { type: Number, default: null },
+    postScore: { type: Number, default: null },
     createdBy: { type: String, default: '' }
   },
   { timestamps: true }
