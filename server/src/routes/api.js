@@ -7630,6 +7630,16 @@ async function admitStudentRecordNow(req, rawBody, opts = {}) {
         if (hrUser) payload.hrName = hrUser.name;
       }
     }
+    // Online rows from the bulk sheet: branch = the HR's own branch, else Online
+    if (bulk && !String(payload.branch || '').trim() && /online/i.test(String(payload.mode || ''))) {
+      const onlineHr = String(payload.hrName || '').trim();
+      const hrUser = onlineHr
+        ? await User.findOne({ name: exactNameRx(onlineHr), status: { $nin: ['Inactive', 'Relieved'] }, branch: { $nin: [null, ''] } }).select('branch').lean()
+        : null;
+      payload.branch = (hrUser?.branch ? branchShort(hrUser.branch) : '') || 'Online';
+      payload.leadBranch = payload.branch;
+      payload.location = payload.branch;
+    }
     if (!String(payload.name || '').trim()) return __admitResult(400, { error: 'Student name is required.' });
     if (!String(payload.course || '').trim()) return __admitResult(400, { error: 'Course is required.' });
     if (bulk) {

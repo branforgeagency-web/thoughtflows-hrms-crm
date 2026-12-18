@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { X, Upload, Download, FileSpreadsheet, AlertTriangle, CheckCircle2, RefreshCw, Table } from 'lucide-react';
-import { ALL_BRANCH_OPTIONS, detectBranchFromText } from '../constants/branches';
+import { detectBranchFromText } from '../constants/branches';
 import { createStudentsBulk, notifyDataUpdate } from '../services/api';
 
 /**
@@ -64,9 +64,9 @@ function parseSheetDateRaw(v, defaultYear) {
     const y = m[3].length === 2 ? `20${m[3]}` : m[3];
     return `${y}-${pad(m[2])}-${pad(m[1])}`;
   }
-  m = s.match(/^([A-Za-z]+)\.?\s*(\d{1,2})(?:,?\s*(\d{4}))?$/);
+  m = s.match(/^([A-Za-z]+)[\s.\-]*(\d{1,2})(?:[\s,.\-]+(\d{4}))?$/);
   if (m && monthIndex(m[1]) >= 0) return `${m[3] || defaultYear}-${pad(monthIndex(m[1]) + 1)}-${pad(m[2])}`;
-  m = s.match(/^(\d{1,2})\s*([A-Za-z]+)\.?(?:,?\s*(\d{4}))?$/);
+  m = s.match(/^(\d{1,2})[\s.\-]*([A-Za-z]+)\.?(?:[\s,.\-]+(\d{4}))?$/);
   if (m && monthIndex(m[2]) >= 0) return `${m[3] || defaultYear}-${pad(monthIndex(m[2]) + 1)}-${pad(m[1])}`;
   return '';
 }
@@ -196,7 +196,8 @@ function mapRow(cells, colMap, opts, rowNo) {
 
   const branchRaw = r.branch || '';
   const mode = /online/i.test(branchRaw) ? 'Online' : 'Classroom';
-  const branch = detectBranchFromText(branchRaw) || opts.defaultBranch || '';
+  // Online-only or blank rows stay blank here; no fallback branch is assigned
+  const branch = detectBranchFromText(branchRaw) || '';
   const batchDate = parseSheetDate(r.doj, opts.year, monthIndex(r.moj) + 1);
   const joinMonth = batchDate ? Number(batchDate.slice(5, 7)) - 1 : new Date().getMonth();
   const joinYear = batchDate ? Number(batchDate.slice(0, 4)) : Number(opts.year);
@@ -282,9 +283,8 @@ function downloadCsv(filename, rows) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export default function BulkAdmitStudentsModal({ isOpen, onClose, onDone, currentUser }) {
+export default function BulkAdmitStudentsModal({ isOpen, onClose, onDone }) {
   const [text, setText] = useState('');
-  const [defaultBranch, setDefaultBranch] = useState(() => detectBranchFromText(currentUser?.branch || '') || 'Hopes (CBE)');
   const [year, setYear] = useState(String(new Date().getFullYear()));
   const [parsed, setParsed] = useState(null); // { rows: [{payload, errors, warnings}], unknownHeaders }
   const [parseError, setParseError] = useState('');
@@ -309,7 +309,7 @@ export default function BulkAdmitStudentsModal({ isOpen, onClose, onDone, curren
       const rows = table.slice(headerIdx + 1)
         .map((cells, i) => ({ cells, rowNo: headerIdx + i + 2 }))
         .filter(({ cells }) => cells.some((c, idx) => ['name', 'phone'].includes(colMap[idx]) && clean(c)))
-        .map(({ cells, rowNo }) => mapRow(cells, colMap, { defaultBranch, year }, rowNo));
+        .map(({ cells, rowNo }) => mapRow(cells, colMap, { year }, rowNo));
       if (!rows.length) throw new Error('No student rows found under the header.');
       // Same student (same mobile or email) twice in this sheet: fine for a different course,
       // an error for the same course
@@ -414,15 +414,7 @@ export default function BulkAdmitStudentsModal({ isOpen, onClose, onDone, curren
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
           {!results && (
             <>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <label className="text-xs font-bold text-slate-700">
-                  Branch for rows marked only “ONLINE” / blank
-                  <select value={defaultBranch} onChange={(e) => setDefaultBranch(e.target.value)} className="mt-1 w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm font-medium">
-                    {ALL_BRANCH_OPTIONS.filter((b) => b.value !== 'Not Mentioned').map((b) => (
-                      <option key={b.value} value={b.value}>{b.label}</option>
-                    ))}
-                  </select>
-                </label>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <label className="text-xs font-bold text-slate-700">
                   Year for dates like “Nov 2”
                   <input type="number" value={year} onChange={(e) => setYear(e.target.value)} className="mt-1 w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm font-medium" />

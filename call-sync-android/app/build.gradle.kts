@@ -14,7 +14,7 @@ android {
         versionCode = 3
         versionName = "1.2"
         // Change here if the API moves (HR can also edit it on the sign-in screen)
-        buildConfigField("String", "DEFAULT_API", "\"https://thoughtflows-hrms-crm.onrender.com/api\"")
+        buildConfigField("String", "DEFAULT_API", "\"https://th-4d1191cd725248e3af890a18660fba76.ecs.ap-south-1.on.aws/api\"")
     }
     buildFeatures { buildConfig = true }
     buildTypes {
