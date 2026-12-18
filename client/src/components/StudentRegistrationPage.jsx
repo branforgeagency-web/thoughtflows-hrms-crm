@@ -68,6 +68,8 @@ export default function StudentRegistrationPage({ onBack }) {
   // Timings & Batch
   const [preferredTimings, setPreferredTimings] = useState('');
   const [batchType, setBatchType] = useState('Weekdays'); // 'Weekdays', 'Weekends', 'Both'
+  const [preferredLanguages, setPreferredLanguages] = useState([]);
+  const LANGUAGE_OPTIONS = ['Tamil', 'English', 'Malayalam', 'Telugu', 'Hindi', 'Kannada'];
   const [studentSignature, setStudentSignature] = useState('');
 
   const availableSlots = useMemo(() => {
@@ -213,6 +215,10 @@ export default function StudentRegistrationPage({ onBack }) {
       setErrorMessage('Please specify your highest qualification');
       return;
     }
+    if (preferredLanguages.length === 0) {
+      setErrorMessage('Please select at least one preferred language');
+      return;
+    }
     if (!studentSignature) {
       setErrorMessage('Please draw or upload your student signature');
       return;
@@ -242,6 +248,7 @@ export default function StudentRegistrationPage({ onBack }) {
       source,
       batchTiming: preferredTimings || '',
       batchType,
+      preferredLanguages,
       batchDate: getCurrentMonthYear(),
       hrName: consultHr || '',
       branch,
@@ -756,6 +763,28 @@ export default function StudentRegistrationPage({ onBack }) {
                       </div>
                     ))}
                   </div>
+                </div>
+              </div>
+
+              {/* PREFERRED LANGUAGES */}
+              <div>
+                <label className="block text-xs font-bold text-[#00695c] mb-1">
+                  Preferred Language(s) <span className="text-red-500">*</span>
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {LANGUAGE_OPTIONS.map((lang) => {
+                    const on = preferredLanguages.includes(lang);
+                    return (
+                      <button
+                        type="button"
+                        key={lang}
+                        onClick={() => setPreferredLanguages((prev) => (on ? prev.filter((l) => l !== lang) : [...prev, lang]))}
+                        className={`px-3 py-1.5 rounded-full border text-sm font-medium transition-all ${on ? 'bg-[#00796b] text-white border-[#00796b]' : 'bg-white text-slate-700 border-slate-200 hover:border-[#00796b]'}`}
+                      >
+                        {lang}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 

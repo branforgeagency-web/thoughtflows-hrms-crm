@@ -6547,7 +6547,8 @@ const publicDuplicateInfo = (dup) => ({
 const PUBLIC_STUDENT_FIELDS = [
   'name', 'fatherName', 'address', 'dob', 'phone', 'whatsappNumber', 'alternatePhone', 'email',
   'facebookId', 'instaId', 'qualification', 'qualTag', 'passoutYear', 'collegeCompany', 'college', 'company',
-  'course', 'mode', 'source', 'batchTiming', 'batchType', 'batchDate', 'branch', 'location', 'hrName'
+  'course', 'mode', 'source', 'batchTiming', 'batchType', 'batchDate', 'branch', 'location', 'hrName',
+  'preferredLanguages'
 ];
 
 // Set only by the server or by their own dedicated endpoints (trainer approval,

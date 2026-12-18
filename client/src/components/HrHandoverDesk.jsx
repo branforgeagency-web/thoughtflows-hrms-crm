@@ -24,6 +24,32 @@ const fmtMin = (m) => {
   const mm = n % 60;
   return `${((hh + 11) % 12) + 1}:${String(mm).padStart(2, '0')} ${hh >= 12 ? 'PM' : 'AM'}`;
 };
+const LANG_LIST = (v) => (Array.isArray(v) ? v : String(v || '').split(/[,;/]/))
+  .map((s) => String(s).trim().toLowerCase()).filter(Boolean);
+
+// Parses a batch label such as '9:00 AM – 11:00 AM · Trainer: …' into minutes from midnight
+const parseBatchRange = (label) => {
+  const m = String(label || '').match(/(\d{1,2}):(\d{2})\s*(AM|PM)\s*[–-]\s*(\d{1,2}):(\d{2})\s*(AM|PM)/i);
+  if (!m) return null;
+  const toMin = (h, mi, ap) => ((Number(h) % 12) + (/pm/i.test(ap) ? 12 : 0)) * 60 + Number(mi);
+  return { start: toMin(m[1], m[2], m[3]), end: toMin(m[4], m[5], m[6]) };
+};
+
+// How well a trainer fits a student: language overlap, same branch, batch inside the trainer's shift
+const trainerMatch = (t, stu, studentBranch) => {
+  const stuLangs = LANG_LIST(stu?.preferredLanguages);
+  const trLangs = LANG_LIST(t?.languages);
+  const langHit = stuLangs.length > 0 && stuLangs.some((l) => trLangs.includes(l));
+  const br = String(studentBranch || '').toLowerCase();
+  const tb = String(t?.branchName || '').toLowerCase();
+  const branchHit = !!br && !!tb && (br.includes(tb) || tb.includes(br));
+  const range = parseBatchRange(stu?.batchTiming);
+  const endMin = Number(t?.shiftEndMin);
+  const hasShift = Number(t?.shiftStartMin) > 0 || (endMin > 0 && endMin < 1440);
+  const timingHit = !!range && hasShift && range.start >= Number(t.shiftStartMin) && range.end <= endMin;
+  return { langHit, branchHit, timingHit, score: (langHit ? 1 : 0) + (branchHit ? 1 : 0) + (timingHit ? 1 : 0) };
+};
+
 const fmtTrainerTiming = (t) => {
   if (!t) return '';
   if (t.shift && String(t.shift).trim()) return String(t.shift).trim();
@@ -730,15 +756,31 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
                   }}
                   className="w-full p-2.5 rounded-xl border border-slate-200 bg-white font-medium"
                 >
-                  {trainers.length > 0 && (
-                    <optgroup label={`All Trainers (${trainers.length}) — Working Timings`}>
-                      {trainers.map(t => (
-                        <option key={`tr-${t.trainerId}`} value={`trainer:${t.trainerId}`}>
-                          {t.trainerName} · {fmtTrainerTiming(t)}{t.branchName ? ` · ${t.branchName}` : ''}{t.expertCourse ? ` · ${t.expertCourse}` : ''}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
+                  {trainers.length > 0 && (() => {
+                    const sBranch = assigning.branch || assigning.location || assigning.leadBranch || assignForm.branch || '';
+                    const ranked = trainers
+                      .map((t) => ({ t, m: trainerMatch(t, assigning, sBranch) }))
+                      .sort((a, b) => b.m.score - a.m.score);
+                    const best = ranked.filter((r) => r.m.score > 0);
+                    const rest = ranked.filter((r) => r.m.score === 0);
+                    const label = (t, m) => `${t.trainerName} · ${fmtTrainerTiming(t)}${t.branchName ? ` · ${t.branchName}` : ''}${t.expertCourse ? ` · ${t.expertCourse}` : ''}${m.langHit ? ' · 🗣 language' : ''}${m.timingHit ? ' · 🕒 timing' : ''}`;
+                    return (
+                      <>
+                        {best.length > 0 && (
+                          <optgroup label={`⭐ Best match for this student (${best.length})`}>
+                            {best.map(({ t, m }) => (
+                              <option key={`best-${t.trainerId}`} value={`trainer:${t.trainerId}`}>{label(t, m)}</option>
+                            ))}
+                          </optgroup>
+                        )}
+                        <optgroup label={`All other trainers (${rest.length})`}>
+                          {rest.map(({ t, m }) => (
+                            <option key={`tr-${t.trainerId}`} value={`trainer:${t.trainerId}`}>{label(t, m)}</option>
+                          ))}
+                        </optgroup>
+                      </>
+                    );
+                  })()}
                   <optgroup label="Department Heads of Training">
                     {headsOfTrainer.map(h => {
                       const matched = matchHeadOfTrainerForStudent(assigning, headsOfTrainer);

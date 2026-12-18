@@ -42,6 +42,7 @@ const studentSchema = new mongoose.Schema({
   college: { type: String, default: '' },
   company: { type: String, default: '' },
   batchType: { type: String, default: '' }, // Weekdays | Weekends | Both
+  preferredLanguages: { type: [String], default: [] }, // multi-select on the registration form
   leadCameFor: { type: String, default: '' },
   registeredAt: { type: Date, default: null },
   paymentReference: { type: String, default: '' },
