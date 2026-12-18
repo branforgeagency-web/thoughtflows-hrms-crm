@@ -54,7 +54,7 @@ const normalizeMobile = (v) => {
 };
 
 // "02-11-2026", "2/11/2026", "2026-11-02", "Nov 2", "2 Nov", "November 2" → "YYYY-MM-DD"
-function parseSheetDate(v, defaultYear) {
+function parseSheetDateRaw(v, defaultYear) {
   const s = clean(v);
   if (!s) return '';
   let m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
@@ -69,6 +69,34 @@ function parseSheetDate(v, defaultYear) {
   m = s.match(/^(\d{1,2})\s*([A-Za-z]+)\.?(?:,?\s*(\d{4}))?$/);
   if (m && monthIndex(m[2]) >= 0) return `${m[3] || defaultYear}-${pad(monthIndex(m[2]) + 1)}-${pad(m[1])}`;
   return '';
+}
+
+// Only real calendar dates pass (31/02, month 13 or US-style 12/18 become empty, so the
+// DOJ falls back to the existing "not understood" warning instead of breaking the preview)
+function parseSheetDate(v, defaultYear, hintMonth = 0) {
+  // Slash dates can be day/month or month/day. Use whichever is a real date; when both are,
+  // prefer the reading whose month matches the sheet's MOJ column (hintMonth, 1-12).
+  const slash = clean(v).match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$/);
+  if (slash) {
+    const y = Number(slash[3].length === 2 ? `20${slash[3]}` : slash[3]);
+    const isReal = (mo, d) => {
+      const dt = new Date(Date.UTC(y, mo - 1, d));
+      return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+    };
+    const a = Number(slash[1]);
+    const b = Number(slash[2]);
+    const dm = isReal(b, a) ? [b, a] : null; // day/month reading -> [month, day]
+    const md = isReal(a, b) ? [a, b] : null; // month/day reading -> [month, day]
+    const pick = dm && md ? (hintMonth && md[0] === hintMonth && dm[0] !== hintMonth ? md : dm) : (dm || md);
+    if (!pick) return '';
+    return `${y}-${pad(pick[0])}-${pad(pick[1])}`;
+  }
+  const iso = parseSheetDateRaw(v, defaultYear);
+  if (!iso) return '';
+  const [y, mo, d] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  const valid = dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+  return valid ? iso : '';
 }
 
 // Quoted-cell aware parser for TSV (Google Sheets copy) and CSV
@@ -169,7 +197,7 @@ function mapRow(cells, colMap, opts, rowNo) {
   const branchRaw = r.branch || '';
   const mode = /online/i.test(branchRaw) ? 'Online' : 'Classroom';
   const branch = detectBranchFromText(branchRaw) || opts.defaultBranch || '';
-  const batchDate = parseSheetDate(r.doj, opts.year);
+  const batchDate = parseSheetDate(r.doj, opts.year, monthIndex(r.moj) + 1);
   const joinMonth = batchDate ? Number(batchDate.slice(5, 7)) - 1 : new Date().getMonth();
   const joinYear = batchDate ? Number(batchDate.slice(0, 4)) : Number(opts.year);
   const enqIdx = monthIndex(r.enquiryMonth);
