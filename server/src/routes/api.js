@@ -65,6 +65,7 @@ import { registerStaffChatRoutes } from './staffChat.js';
 import { registerTrainerHomeRoutes } from './trainerHome.js';
 import { registerTrainerAcademicsRoutes } from './trainerAcademics.js';
 import { registerCodiviaRoutes } from './codivia.js';
+import { registerBrandforgeShareRoutes } from './brandforgeShare.js';
 import ClassCover from '../models/ClassCover.js';
 import { syncStudentLogin } from '../utils/codiviaClient.js';
 import { courseDaysFor, batchEndFor, withDeadlines, clearCourseDurationCache, istDate as cdIstDate } from '../utils/courseDeadline.js';
@@ -24486,6 +24487,8 @@ registerStudentExploreRoutes(router, {
 });
 // Codivia live chart coding: one-click sign-in, scores, trainer chart access
 registerCodiviaRoutes(router, { findStudentByAnyId, trainerOwnsStudent, isTrainerLeader });
+// Share CPC cleared / placed students (with photos) with the BrandForge HRMS — routes/brandforgeShare.js
+registerBrandforgeShareRoutes(router, { trainerOwnsStudent, isTrainerLeader });
 // Student ⇄ student private messages (Student Portal → Messages)
 registerStudentMessageRoutes(router, { findPortalStudent, pushNotification });
 registerStudentSocialRoutes(router, { findPortalStudent, pushNotification });

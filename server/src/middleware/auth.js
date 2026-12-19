@@ -209,6 +209,8 @@ const STAFF_RULES = [
   ['*', /^\/training\/materials\/[^/]+\/(approval|submission)$/, ['training']],
   // Codivia: trainers give chart access / read scores (own-student checks are in routes/codivia.js)
   ['*', /^\/codivia(\/|$)/, ['training']],
+  // Share with BrandForge: trainers and CCCP share cleared / placed students (own-share checks are in routes/brandforgeShare.js)
+  ['*', /^\/brandforge(\/|$)/, ['training', 'cccp']],
   // Placement & marketing
   ['*', /^\/cccp\//, ['cccp']],
   ['*', /^\/marketing\/(campaigns|creatives|content)/, ['marketing']],

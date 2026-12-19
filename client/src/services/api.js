@@ -3152,6 +3152,15 @@ export const saveCodiviaAllocations = async (id, depts) => (await api.put(`/codi
 export const fetchMyCodiviaAccount = async () => (await api.get('/codivia/me/account')).data; // { appUrl, embedId, email, codiviaId }
 export const setMyCodiviaPassword = async (password) => (await api.put('/codivia/me/password', { password })).data;
 
+// Share with BrandForge — CPC cleared / placed students with photos (server: routes/brandforgeShare.js)
+export const getBrandforgeStatus = async (check = false) => (await api.get('/brandforge/status', { params: check ? { check: 1 } : {}, skipCache: true })).data;
+export const searchBrandforgeStudents = async (q) => (await api.get('/brandforge/students', { params: { q }, skipCache: true })).data;
+export const getBrandforgeShares = async (params = {}) => (await api.get('/brandforge/shares', { params, skipCache: true })).data;
+export const createBrandforgeShare = async (body) => (await api.post('/brandforge/shares', body)).data;
+export const updateBrandforgeShare = async (id, body) => (await api.put(`/brandforge/shares/${encodeURIComponent(id)}`, body)).data;
+export const resendBrandforgeShare = async (id) => (await api.post(`/brandforge/shares/${encodeURIComponent(id)}/resend`)).data;
+export const deleteBrandforgeShare = async (id) => (await api.delete(`/brandforge/shares/${encodeURIComponent(id)}`)).data;
+
 // ---- Class cover: trainer on approved leave → their classes go to free trainers ----
 export const getLeaveCovers = async (params) => (await api.get('/scheduling/leave-covers', { params })).data; // { classes: [{ date, batch, time, cover, available[] }] }
 export const saveLeaveCover = async (body) => (await api.post('/scheduling/leave-covers', body)).data;

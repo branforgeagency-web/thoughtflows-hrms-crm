@@ -128,6 +128,8 @@ import TopicClassesPanel from './trainer360/TopicClassesPanel';
 import NationalCalendarPanel from './trainer360/NationalCalendarPanel';
 import { TrainingModulesHome, TrainerMasterPanel, StudentMasterPanel, StudentAttendancePanel, MasteryLabPanel, AcademicAnalyticsPanel, DemoRegionsCard } from './trainer360/TrainingModules';
 import TrainerCodiviaPanel from './trainer360/TrainerCodiviaPanel';
+import BrandforgeSharePanel from './BrandforgeSharePanel';
+import { Share2 as BfShareIcon } from 'lucide-react';
 import MyLearning from './trainer360/MyLearning';
 import MaterialApprovalQueue from './trainer360/MaterialApprovalQueue';
 import { getMaterialApprovals } from '../services/api';
@@ -2000,6 +2002,7 @@ export default function TrainerHeadDashboard({
       { id: 'mock_interviews', label: 'Mock Interviews', icon: Users, hint: 'Cross-trainer mock interviews' },
       { id: 'demos', label: 'Demo Desk', icon: MenuDemoIcon, alert: unassignedDemos.length, count: scopedDemos.length, hint: 'Demo details · amber = awaiting a trainer' },
       { id: 'codivia', label: 'Codivia', icon: MenuSyllabusIcon, hint: 'Assigned charts · accuracy · audit feedback' },
+      { id: 'brandforge_share', label: 'Share with BrandForge', icon: BfShareIcon, hint: 'CPC cleared & placed students with photos → BrandForge' },
       { id: 'my_learning', label: 'My Learning', icon: MenuHoursIcon, hint: 'Learning & development · documents · pods · experts', tabs: [['my_learning', 'Learning & Development'], ['trainer_docs', 'Trainer Documents'], ['pods', 'Subject Pods'], ['experts', 'Expert Network']] },
       { id: 'performance_ranking', label: 'Scorecard & Rankings', icon: MenuHoursIcon, hint: 'Performance score & ranking of trainers' },
       { id: 'hours_scorecard', label: 'Hours & Incentives', icon: MenuShiftIcon, hint: 'Class hours vs target · incentive payouts', tabs: [['hours_scorecard', 'Hours Scorecard'], ['incentives', 'Incentive Payouts']] },
@@ -5686,6 +5689,7 @@ export default function TrainerHeadDashboard({
           {activeTab === 'tf_connect' && <TfConnect isLeader myStudents={scopedStudents} />}
           {activeTab === 'revision' && <RevisionRecoveryDesk isLeader myStudents={scopedStudents} />}
           {activeTab === 'codivia' && <TrainerCodiviaPanel isLeader myStudents={scopedStudents} />}
+          {activeTab === 'brandforge_share' && <BrandforgeSharePanel team="trainer" />}
           {activeTab === 'trainer_eod' && <TrainerEodPanel isLeader />}
           {/* Six Sigma · DMAIC removed from the dashboard (2026-12-17) */}
           {activeTab === 'training_modules' && (

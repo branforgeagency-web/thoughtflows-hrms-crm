@@ -32,6 +32,15 @@ const payslipSchema = new mongoose.Schema(
       bonus: { type: Number, default: 0 },
       arrears: { type: Number, default: 0 },
       otherEarning: { type: Number, default: 0 },
+      recharge: { type: Number, default: 0 },
+      convWorkingDays: { type: Number, default: 0 }, // Conv. Allow. Working Days (₹)
+      medical: { type: Number, default: 0 }, // Medical Expenses
+      mediWorking: { type: Number, default: 0 }, // Medi Working (₹)
+      feminine: { type: Number, default: 0 }, // Feminine Products
+      variablePay: { type: Number, default: 0 },
+      ta: { type: Number, default: 0 }, // Travel allowance
+      healthInsurance: { type: Number, default: 0 }, // Health insurance deduction
+      tds: { type: Number, default: null }, // this month's TDS (null = salary structure's monthly TDS)
       advance: { type: Number, default: 0 },
       otherDeduction: { type: Number, default: 0 },
       lopOverride: { type: Number, default: null }, // manual LOP days (null = from attendance)

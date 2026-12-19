@@ -207,10 +207,16 @@ function RunTab({ access, onOpenSheet }) {
             { label: 'Employee', key: 'employeeName' }, { label: 'Code', key: 'employeeCode' }, { label: 'Email', key: 'email' }, { label: 'Department', key: 'deptLabel' },
             { label: 'Designation', key: 'designation' }, { label: 'Branch', key: 'branch' }, { label: 'Days in month', get: (s) => s.attendance?.daysInMonth },
             { label: 'Present', get: (s) => s.attendance?.present }, { label: 'Paid leave', get: (s) => s.attendance?.paidLeave }, { label: 'LOP days', get: (s) => s.attendance?.lopDays },
-            { label: 'Paid days', get: (s) => s.attendance?.paidDays }, { label: 'Monthly salary', key: 'fullGross' }, { label: 'LOP amount', key: 'lopAmount' }, ...['BASIC', 'DA', 'HRA', 'CONV', 'SPL', 'OTH', 'INC', 'BON', 'ARR', 'OE'].map((c) => ({ label: c, get: (s) => s.earnings.find((e) => e.code === c)?.amount || '' })),
-            { label: 'Gross', key: 'gross' }, ...['PF', 'ESI', 'PT', 'TDS', 'ADV', 'OD'].map((c) => ({ label: c, get: (s) => s.deductions.find((d) => d.code === c)?.amount || '' })),
-            { label: 'Total deductions', key: 'totalDeductions' }, { label: 'Net pay', key: 'net' }, { label: 'PF wage', get: (s) => s.pf?.wage || '' },
-            ...['EPF_ER', 'EPS', 'EDLI', 'PFADM', 'ESI_ER'].map((c) => ({ label: `Employer ${c}`, get: (s) => (s.employer || []).find((e) => e.code === c)?.amount || '' })), { label: 'Pay mode', get: (s) => s.structure?.payMode }, { label: 'Status', key: 'status' }, { label: 'Paid on', key: 'paidOn' }, { label: 'Payment ref', key: 'paymentRef' }
+            { label: 'Worked days', get: (s) => s.attendance?.paidDays }, { label: 'CTC', key: 'ctc' }, { label: 'CTC for month', get: (s) => ['BASIC', 'CONV', 'HRA'].reduce((t, c) => t + (s.earnings.find((e) => e.code === c)?.amount || 0), 0) },
+            ...[['BASIC', 'Basic salary'], ['CONV', 'Conveyance'], ['HRA', 'HRA']].map(([c, label]) => ({ label, get: (s) => s.earnings.find((e) => e.code === c)?.amount || 0 })),
+            { label: 'Gross pay', get: (s) => ['BASIC', 'CONV', 'HRA'].reduce((t, c) => t + (s.earnings.find((e) => e.code === c)?.amount || 0), 0) },
+            ...[['RCH', 'Recharge'], ['CAWD', 'Conv. Allow. Working Days'], ['MED', 'Medical Expenses'], ['MEDW', 'Medi Working'], ['INC', 'Incentives'], ['BON', 'Bonus'], ['FEM', 'Feminine Products'], ['VAR', 'Variable pay'], ['TA', 'TA'], ['ARR', 'Arrears'], ['OE', 'Other earning']].map(([c, label]) => ({ label, get: (s) => s.earnings.find((e) => e.code === c)?.amount || 0 })),
+            { label: 'TOTAL', key: 'gross' },
+            { label: 'Contribution to PF', get: (s) => s.deductions.find((d) => d.code === 'PF')?.amount || 0 },
+            { label: 'Health Insurance/ESI', get: (s) => ['ESI', 'HI'].reduce((t, c) => t + (s.deductions.find((d) => d.code === c)?.amount || 0), 0) },
+            ...[['TDS', 'TDS'], ['ADV', 'Salary Advance'], ['PT', 'Professional tax'], ['OD', 'Other deduction']].map(([c, label]) => ({ label, get: (s) => s.deductions.find((d) => d.code === c)?.amount || 0 })),
+            { label: 'Total', key: 'totalDeductions' }, { label: 'Net Payable Salary', key: 'net' },
+            { label: 'Pay mode', get: (s) => s.structure?.payMode }, { label: 'Status', key: 'status' }, { label: 'Paid on', key: 'paidOn' }, { label: 'Payment ref', key: 'paymentRef' }
           ], filtered)} className={`${inputCls} font-semibold flex items-center gap-1.5 cursor-pointer`}><Download className="w-4 h-4" />Excel</button>
         </div>
       </div>
@@ -325,7 +331,7 @@ function RunTab({ access, onOpenSheet }) {
 
 // ---------------------------------------------------------------- one payslip (side panel)
 function SlipPanel({ slip, access, onClose, onChanged }) {
-  const [adj, setAdj] = useState(() => ({ ...{ incentive: 0, bonus: 0, arrears: 0, otherEarning: 0, advance: 0, otherDeduction: 0, lopOverride: null, note: '' }, ...(slip.adjustments || {}) }));
+  const [adj, setAdj] = useState(() => ({ ...{ recharge: 0, convWorkingDays: 0, medical: 0, mediWorking: 0, incentive: 0, bonus: 0, feminine: 0, variablePay: 0, ta: 0, arrears: 0, otherEarning: 0, healthInsurance: 0, tds: null, advance: 0, otherDeduction: 0, lopOverride: null, note: '' }, ...(slip.adjustments || {}) }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [current, setCurrent] = useState(slip);
@@ -371,8 +377,16 @@ function SlipPanel({ slip, access, onClose, onChanged }) {
         <Card className="p-4 mt-3">
           <div className="text-sm font-bold text-slate-700 mb-2">Adjustments {draft ? '' : '(locked — send back to draft to change)'}</div>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            {field('incentive', 'Incentive (+)')}{field('bonus', 'Bonus (+)')}{field('arrears', 'Arrears (+)')}{field('otherEarning', 'Other earning (+)')}
-            {field('advance', 'Advance recovery (−)')}{field('otherDeduction', 'Other deduction (−)')}
+            <div className="col-span-full text-[11px] font-black uppercase tracking-wide text-emerald-700">Earnings this month (+)</div>
+            {field('recharge', 'Recharge')}{field('convWorkingDays', 'Conv. allow. working days')}{field('medical', 'Medical expenses')}{field('mediWorking', 'Medi working')}
+            {field('incentive', 'Incentives')}{field('bonus', 'Bonus')}{field('feminine', 'Feminine products')}{field('variablePay', 'Variable pay')}{field('ta', 'TA')}
+            {field('arrears', 'Arrears')}{field('otherEarning', 'Other earning')}
+            <div className="col-span-full text-[11px] font-black uppercase tracking-wide text-rose-700 mt-1">Deductions this month (−)</div>
+            {field('healthInsurance', 'Health insurance')}
+            <label className="text-xs font-bold text-slate-500">TDS
+              <input type="number" min="0" disabled={!draft} value={adj.tds ?? ''} placeholder={`auto: ${current.structure?.tdsMonthly || 0}`} onChange={(e) => setAdj({ ...adj, tds: e.target.value === '' ? null : e.target.value })} className={`${inputCls} block mt-1 w-full disabled:bg-slate-50`} />
+            </label>
+            {field('advance', 'Salary advance')}{field('otherDeduction', 'Other deduction')}
             <label className="text-xs font-bold text-slate-500">LOP days (override)
               <input type="number" min="0" step="0.5" disabled={!draft} value={adj.lopOverride ?? ''} placeholder={`auto: ${current.attendance?.attendanceLop ?? 0}`} onChange={(e) => setAdj({ ...adj, lopOverride: e.target.value === '' ? null : e.target.value })} className={`${inputCls} block mt-1 w-full disabled:bg-slate-50`} />
             </label>
@@ -405,7 +419,7 @@ function SlipPanel({ slip, access, onClose, onChanged }) {
 }
 
 // ---------------------------------------------------------------- Salary structures
-const EMPTY = { payType: 'monthly', employeeCode: '', designation: '', joiningDate: '', gender: '', basic: 0, da: 0, hra: 0, conveyance: 0, special: 0, otherAllowance: 0, pfApplicable: true, esiApplicable: false, ptApplicable: true, tdsMonthly: 0, payMode: 'Bank transfer', active: true, note: '' };
+const EMPTY = { payType: 'monthly', employeeCode: '', designation: '', joiningDate: '', gender: '', ctc: 0, basic: 0, da: 0, hra: 0, conveyance: 0, special: 0, otherAllowance: 0, pfApplicable: false, esiApplicable: false, ptApplicable: false, tdsMonthly: 0, payMode: 'Bank transfer', active: true, note: '' };
 
 function StructuresTab({ access }) {
   const [branch, setBranch] = useState('all');
@@ -426,7 +440,7 @@ function StructuresTab({ access }) {
   const list = (rows || []).filter((r) => (!only || (only === 'missing' ? !r.structure : !!r.structure)) && (!ql || `${r.name} ${r.email} ${r.role} ${r.branch}`.toLowerCase().includes(ql)));
   const { pageRows, bar } = usePaged(list);
   const missing = (rows || []).filter((r) => !r.structure).length;
-  const monthlyGross = (s) => (s ? ['basic', 'da', 'hra', 'conveyance', 'special', 'otherAllowance'].reduce((t, k) => t + (Number(s[k]) || 0), 0) : 0);
+  const monthlyGross = (s) => (s ? Number(s.ctc) || ['basic', 'da', 'hra', 'conveyance', 'special', 'otherAllowance'].reduce((t, k) => t + (Number(s[k]) || 0), 0) : 0);
 
   return (
     <div className="space-y-3">
@@ -445,9 +459,8 @@ function StructuresTab({ access }) {
         </div>
         <button onClick={() => downloadCsv('salary-structures.csv', [
           { label: 'Employee', key: 'name' }, { label: 'Email', key: 'email' }, { label: 'Department', key: 'deptLabel' }, { label: 'Role', key: 'role' }, { label: 'Branch', key: 'branch' },
-          { label: 'Basic', get: (r) => r.structure?.basic ?? '' }, { label: 'DA', get: (r) => r.structure?.da ?? '' }, { label: 'HRA', get: (r) => r.structure?.hra ?? '' },
-          { label: 'Conveyance', get: (r) => r.structure?.conveyance ?? '' }, { label: 'Special', get: (r) => r.structure?.special ?? '' }, { label: 'Other', get: (r) => r.structure?.otherAllowance ?? '' },
-          { label: 'Monthly salary', get: (r) => monthlyGross(r.structure) || '' }, { label: 'PF', get: (r) => (r.structure?.pfApplicable ? 'Yes' : '') }, { label: 'ESI', get: (r) => (r.structure?.esiApplicable ? 'Yes' : '') }
+          { label: 'CTC', get: (r) => monthlyGross(r.structure) || '' }, { label: 'Basic (60%)', get: (r) => r.structure?.basic ?? '' }, { label: 'HRA (30%)', get: (r) => r.structure?.hra ?? '' },
+          { label: 'Conveyance (10%)', get: (r) => r.structure?.conveyance ?? '' }, { label: 'PF', get: (r) => (r.structure?.pfApplicable ? 'Yes' : '') }, { label: 'ESI', get: (r) => (r.structure?.esiApplicable ? 'Yes' : '') }
         ], list)} className={`${inputCls} font-semibold flex items-center gap-1.5 cursor-pointer`}><Download className="w-4 h-4" />Excel</button>
       </div>
       <Err e={error} />
@@ -456,7 +469,7 @@ function StructuresTab({ access }) {
         <Card className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
-              <tr><th className="p-3 text-left">Employee</th><th className="p-3 text-left">Branch</th><th className="p-3 text-right">Basic + DA</th><th className="p-3 text-right">Monthly salary</th><th className="p-3 text-left">Statutory</th><th className="p-3 text-left">Updated</th><th className="p-3" /></tr>
+              <tr><th className="p-3 text-left">Employee</th><th className="p-3 text-left">Branch</th><th className="p-3 text-right">Basic (60%)</th><th className="p-3 text-right">Monthly CTC</th><th className="p-3 text-left">Statutory</th><th className="p-3 text-left">Updated</th><th className="p-3" /></tr>
             </thead>
             <tbody>
               {list.length === 0 && <tr><td colSpan={7} className="p-8 text-center text-slate-500">No employees here.</td></tr>}
@@ -466,9 +479,9 @@ function StructuresTab({ access }) {
                   <tr key={r.email} className="border-t border-slate-100 hover:bg-slate-50">
                     <td className="p-3"><div className="font-semibold text-slate-800">{r.name}</div><div className="text-xs text-slate-500">{r.role} · {r.deptLabel}</div></td>
                     <td className="p-3 text-slate-600">{r.branch || '—'}</td>
-                    <td className="p-3 text-right">{s ? rupees((s.basic || 0) + (s.da || 0)) : <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 text-[11px] font-bold">Not set</span>}</td>
+                    <td className="p-3 text-right">{s ? rupees(Math.round(monthlyGross(s) * 0.6)) : <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 text-[11px] font-bold">Not set</span>}</td>
                     <td className="p-3 text-right font-semibold">{s ? rupees(monthlyGross(s)) : '—'}</td>
-                    <td className="p-3 text-xs text-slate-600">{s ? [s.pfApplicable && 'PF', s.esiApplicable && 'ESI', s.ptApplicable && 'PT', s.tdsMonthly ? 'TDS' : ''].filter(Boolean).join(' · ') || '—' : ''}</td>
+                    <td className="p-3 text-xs text-slate-600">{s ? [s.pfApplicable && 'PF', s.esiApplicable && 'ESI', s.tdsMonthly ? 'TDS' : ''].filter(Boolean).join(' · ') || '—' : ''}</td>
                     <td className="p-3 text-xs text-slate-500">{s?.updatedBy || ''}</td>
                     <td className="p-3 text-right"><button onClick={() => setEdit(r)} className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer hover:bg-white flex items-center gap-1 ml-auto">{s ? <><Pencil className="w-3 h-3" />Edit</> : <><Plus className="w-3 h-3" />Set salary</>}</button></td>
                   </tr>
@@ -485,24 +498,23 @@ function StructuresTab({ access }) {
 }
 
 function StructureForm({ row, settings, onClose, onSaved }) {
-  const [f, setF] = useState(() => ({ ...EMPTY, ...(row.structure || {}), designation: row.structure?.designation || row.role || '' }));
+  const [f, setF] = useState(() => {
+    const st0 = row.structure || {};
+    const ctc0 = Number(st0.ctc) || ['basic', 'da', 'hra', 'conveyance', 'special', 'otherAllowance'].reduce((t, k) => t + (Number(st0[k]) || 0), 0);
+    return { ...EMPTY, ...st0, ctc: ctc0, designation: st0.designation || row.role || '' };
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
-  const gross = ['basic', 'da', 'hra', 'conveyance', 'special', 'otherAllowance'].reduce((t, k) => t + (Number(f[k]) || 0), 0);
+  // Monthly CTC → Basic 60% · HRA 30% · Conveyance 10% (same rule as the server)
+  const gross = Math.round(Number(f.ctc) || 0);
+  const pBasic = Math.round(gross * 0.6), pHra = Math.round(gross * 0.3), pConv = Math.max(0, gross - pBasic - pHra);
   // PF preview for a full month (same rule as the server)
   const st = settings || {};
-  const basicDa = (Number(f.basic) || 0) + (Number(f.da) || 0);
+  const basicDa = gross * 0.6;
   const pfWageFull = st.pf50Rule !== false ? Math.max(basicDa, gross / 2) : basicDa;
   const pfWage = Math.round(st.pfRestrictToCeiling !== false ? Math.min(pfWageFull, Number(st.pfWageCap) || Infinity) : pfWageFull);
   const empPf = f.pfApplicable ? Math.round(pfWage * (Number(st.pfRate) || 12) / 100) : 0;
-  // Quick split: Basic 50% · HRA 20% · Special 30%
-  const split = () => {
-    const g = Number(window.prompt('Monthly gross salary (₹)?', gross || '')) || 0;
-    if (!g) return;
-    const basic = Math.round(g * 0.5), hra = Math.round(g * 0.2);
-    setF((x) => ({ ...x, basic, da: 0, hra, conveyance: 0, otherAllowance: 0, special: g - basic - hra }));
-  };
   const save = async () => {
     setBusy(true); setError('');
     try { await saveSalaryStructure(row.email, f); onSaved(); } catch (e) { setError(errMsg(e)); setBusy(false); }
@@ -536,18 +548,21 @@ function StructureForm({ row, settings, onClose, onSaved }) {
           {num('tdsMonthly', 'TDS per month (₹)')}
         </div>
         <div className="mt-4">
-          <div className="flex items-center justify-between"><div className="text-sm font-bold text-slate-700">Monthly salary (full month)</div><button onClick={split} className="text-xs font-bold text-teal-700 cursor-pointer">Split a gross amount…</button></div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-2">
-            {num('basic', 'Basic')}{num('da', 'DA (if any)')}{num('hra', 'HRA')}{num('conveyance', 'Conveyance')}{num('special', 'Special allowance')}{num('otherAllowance', 'Other allowance')}
+          <div className="text-sm font-bold text-slate-700">Monthly CTC (full month)</div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-2">
+            {num('ctc', 'CTC per month (₹)')}
+            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200"><div className="text-[10px] font-bold uppercase text-slate-500">Basic (60%)</div><div className="text-sm font-black text-slate-800">{rupees(pBasic)}</div></div>
+            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200"><div className="text-[10px] font-bold uppercase text-slate-500">HRA (30%)</div><div className="text-sm font-black text-slate-800">{rupees(pHra)}</div></div>
+            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200"><div className="text-[10px] font-bold uppercase text-slate-500">Conveyance (10%)</div><div className="text-sm font-black text-slate-800">{rupees(pConv)}</div></div>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-3">
-            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200"><div className="text-[10px] font-bold uppercase text-emerald-700">Monthly salary</div><div className="text-lg font-black text-emerald-800">{rupees(gross)}</div></div>
+            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200"><div className="text-[10px] font-bold uppercase text-emerald-700">Monthly CTC</div><div className="text-lg font-black text-emerald-800">{rupees(gross)}</div></div>
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200"><div className="text-[10px] font-bold uppercase text-slate-500">PF wage (full month)</div><div className="text-lg font-black text-slate-800">{f.pfApplicable ? rupees(pfWage) : '—'}</div></div>
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200"><div className="text-[10px] font-bold uppercase text-slate-500">Employee PF</div><div className="text-lg font-black text-slate-800">{f.pfApplicable ? rupees(empPf) : '—'}</div></div>
           </div>
-          <div className="text-xs text-slate-500 mt-1">LOP cut = monthly salary ÷ days × LOP days. PF = {st.pfRate || 12}% of PF wage (Basic + DA, at least 50% of salary), capped at ₹{Number(st.pfWageCap || 25000).toLocaleString('en-IN')}; reduced in LOP months.</div>
+          <div className="text-xs text-slate-500 mt-1">Pay for the month = CTC × worked days ÷ days in month (e.g. ₹18,000 × 29 ÷ 30 = ₹17,400). PF = {st.pfRate || 12}% of Basic, capped at ₹{Number(st.pfWageCap || 25000).toLocaleString('en-IN')}; reduced in LOP months.</div>
         </div>
-        <div className="mt-4 flex flex-wrap gap-4">{check('pfApplicable', 'PF')}{check('esiApplicable', 'ESI')}{check('ptApplicable', 'Professional tax')}{check('active', 'Include in payroll')}</div>
+        <div className="mt-4 flex flex-wrap gap-4">{check('pfApplicable', 'PF')}{check('esiApplicable', 'ESI')}{settings?.ptEnabled && check('ptApplicable', 'Professional tax')}{check('active', 'Include in payroll')}</div>
         <label className="text-xs font-bold text-slate-500 block mt-3">Reason for change (optional)<input value={f.note || ''} onChange={(e) => set('note', e.target.value)} placeholder="e.g. Increment from Nov 2026" className={`${inputCls} block mt-1 w-full`} /></label>
         <div className="mt-4 flex justify-end gap-2">
           <button onClick={onClose} className="px-3.5 py-2 rounded-xl border border-slate-200 text-sm cursor-pointer">Cancel</button>
@@ -625,6 +640,7 @@ function SettingsTab({ settings, onSaved }) {
             <select value={f.defaultState} onChange={(e) => set('defaultState', e.target.value)} className={inputCls}>{states.filter((s) => !/\(women\)$/.test(s)).map((s) => <option key={s}>{s}</option>)}</select>
           </label>
         </div>
+        <label className="flex items-center gap-2 text-sm text-slate-700 mb-2"><input type="checkbox" checked={f.ptEnabled === true} onChange={(e) => set('ptEnabled', e.target.checked)} />Deduct professional tax (off = no PT, as in the salary sheet)</label>
         <div className="text-xs text-amber-700 mb-3">These are starting values — please confirm the current slabs with your accountant before running payroll.</div>
         <div className="grid sm:grid-cols-2 gap-3">
           {states.map((st) => (

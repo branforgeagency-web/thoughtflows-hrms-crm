@@ -154,6 +154,8 @@ const TRAINER_MODULE_ROUTES = {
   mastery_lab: 'mastery_lab', pending_syllabus: 'revision', demo_management: 'demos', academic_analytics: 'academic_analytics'
 };
 import TrainerCodiviaPanel from './trainer360/TrainerCodiviaPanel';
+import BrandforgeSharePanel from './BrandforgeSharePanel';
+import { Share2 as BfShareIcon } from 'lucide-react';
 import MyLearning from './trainer360/MyLearning';
 import MaterialApprovalQueue from './trainer360/MaterialApprovalQueue';
 import TrainerRequestsDesk from './trainer360/TrainerRequestsDesk';
@@ -184,6 +186,7 @@ const T360_NAV = [
   { id: 'tf_connect', label: 'TF Connect', title: 'TF Connect · Batch & Study Groups', sub: 'Group chat · questions · verified answers · escalation' },
   { id: 'revision', label: 'Revision & Recovery', title: 'Revision, Recovery & Interview Excellence', sub: 'Weak students · missed-topic classes · recovery plans' },
   { id: 'codivia', label: 'Codivia', title: 'Codivia · Live Chart Coding', sub: 'Assigned charts · accuracy · audit feedback · bonus charts · practical assignments' },
+  { id: 'brandforge_share', label: 'Share with BrandForge', title: 'Share with BrandForge', sub: 'CPC cleared and placed students with photos · the BrandForge marketing team receives them' },
   { id: 'trainer_eod', label: 'Daily EOD', title: 'Daily EOD', sub: 'Counted automatically from your work today · you write only Other work' },
   { id: 'topic_classes', label: 'Topic Classes', title: 'Topic Classes', sub: 'Combined classes you teach for several batches at once' },
   { id: 'my_learning', label: 'My Learning', title: 'My Learning', sub: 'Induction · internal assessments · certifications · development plan' },
@@ -230,6 +233,7 @@ const TRAINER_NAV_GROUPS = [
     { id: 'mock_interviews', label: 'Mock Interviews', icon: Mic },
     { id: 'demos', label: 'Demo Desk', icon: Star },
     { id: 'codivia', label: 'Codivia', icon: Sparkles },
+    { id: 'brandforge_share', label: 'Share with BrandForge', icon: BfShareIcon },
     { id: 'my_learning', label: 'My Learning', icon: Award, tabs: [['my_learning', 'My Learning'], ['skills', 'Skills & Courses'], ['my_pod', 'Subject Pod'], ['experts', 'Expert Network']] },
     { id: 'scorecard', label: 'Scorecard & Rankings', icon: Target },
     { id: 'incentives', label: 'Hours & Incentives', icon: DollarSign },
@@ -2300,6 +2304,7 @@ export default function TrainingDepartmentDashboard({
           {activeNav === 'tf_connect' && <TfConnect myStudents={myStudents} />}
           {activeNav === 'revision' && <RevisionRecoveryDesk myStudents={myStudents} />}
           {activeNav === 'codivia' && <TrainerCodiviaPanel myStudents={myStudents} />}
+          {activeNav === 'brandforge_share' && <BrandforgeSharePanel team="trainer" />}
           {activeNav === 'trainer_eod' && <TrainerEodPanel />}
           {activeNav === 'topic_classes' && <TopicClassesPanel />}
           {activeNav === 'training_modules' && <TrainingModulesHome onOpen={setActiveNav} routes={TRAINER_MODULE_ROUTES} />}

@@ -71,7 +71,18 @@ const MyPayslips = React.lazy(() => import('./staffdesk/MyPayslips'));
 // HR Portal: IJP, Grievance, Increments (every HR desk role)
 const HrPortal = React.lazy(() => import('./staffdesk/HrPortal'));
 const MyProfileModal = React.lazy(() => import('./staffdesk/MyProfileModal'));
-import { Inbox as InboxIcon } from 'lucide-react';
+import { Inbox as InboxIcon, Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
+
+// Side menu sections (tabs not listed fall under "More")
+const HR_NAV_SECTIONS = ['Overview', 'Team', 'Sales Desk', 'My Work', 'HR Portal', 'More'];
+const HR_NAV_SECTION_OF = {
+  Home: 'Overview', Scoreboard: 'Overview',
+  'HR-wise Data': 'Team', 'HR Attendance': 'Team', 'HR Roster': 'Team', Payroll: 'Team', 'Team Attendance': 'Team',
+  'Pipeline & Follow-ups': 'Sales Desk', 'Demo Desk': 'Sales Desk', 'Admitted Students': 'Sales Desk', 'Call Recordings': 'Sales Desk',
+  Fees: 'Sales Desk', Handover: 'Sales Desk', 'Student Requests': 'Sales Desk',
+  'My Targets': 'My Work', 'My Schedule': 'My Work', Meetings: 'My Work', 'EOD Report': 'My Work', LMS: 'My Work',
+  'My Payslips': 'HR Portal', 'IJP / Increments': 'HR Portal', Grievance: 'HR Portal'
+};
 import LeadCallModal from './LeadCallModal';
 import BookNewDemoModal from './BookNewDemoModal';
 import AddLeadModal from './AddLeadModal';
@@ -120,6 +131,10 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
   const isHrHeadDesk = viewScope?.mode === 'all' || isAdminViewing;
   // My Profile (navbar): own photo on the avatar + the profile editor
   const [profileOpen, setProfileOpen] = useState(false);
+  // Side menu: drawer on small screens, collapsible (icons only) on desktop
+  const [sideOpen, setSideOpen] = useState(false);
+  const [sideCollapsed, setSideCollapsed] = useState(() => { try { return localStorage.getItem('hr_side_collapsed') === '1'; } catch (_) { return false; } });
+  const toggleSideCollapsed = () => setSideCollapsed((v) => { try { localStorage.setItem('hr_side_collapsed', v ? '0' : '1'); } catch (_) {} return !v; });
   const [myPhoto, setMyPhoto] = useState('');
   useEffect(() => {
     if (isAdminViewing) return;
@@ -1851,9 +1866,9 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-[#f0faf8] font-sans text-slate-800 animate-fadeIn">
+    <div className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#f0faf8] font-sans text-slate-800 animate-fadeIn">
       {/* Top Main Navigation Bar */}
-      <header className={`sticky top-0 z-30 transition-colors duration-200 px-4 sm:px-6 lg:px-8 py-2.5 shadow-md flex items-center justify-between gap-3 flex-wrap ${
+      <header className={`relative flex-shrink-0 z-30 transition-colors duration-200 px-4 sm:px-6 lg:px-8 py-2.5 shadow-md flex items-center justify-between gap-3 flex-wrap ${
         barTheme === 'clay'
           ? 'bg-white text-[#073734] border-b border-[#cce8e4] shadow-[0_6px_20px_rgba(7,55,52,0.06),inset_0_2px_4px_rgba(255,255,255,0.95)]'
           : barTheme === 'turquoise'
@@ -1865,9 +1880,13 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
                 : 'bg-white/95 backdrop-blur-md text-slate-800 border-b border-slate-200/90'
       }`}>
         {/* Left: Logo Pill */}
-        <div className="flex items-center gap-2.5 sm:gap-3">
+        <div className="flex items-center gap-2.5 sm:gap-3 flex-shrink-0">
+          <button type="button" onClick={() => setSideOpen(true)} title="Menu"
+            className={`lg:hidden w-9 h-9 rounded-xl flex items-center justify-center border ${barTheme === 'slate' || barTheme === 'teal' ? 'bg-white/15 border-white/20 text-white' : 'bg-white/90 border-white/70 text-[#073138] shadow-xs'}`}>
+            <MenuIcon className="w-4 h-4" />
+          </button>
 
-          <div className={`flex items-center gap-2 px-3 py-1.5 rounded-xl shadow-xs border ${
+          <div className={`flex items-center gap-2 px-3 h-9 rounded-xl shadow-xs border ${
             barTheme === 'clay'
               ? 'clay-pill text-[#073734]'
               : barTheme === 'turquoise'
@@ -1900,8 +1919,8 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
         </div>
 
         {/* Center: Search & Add Lead */}
-        <div className="flex items-center gap-2 flex-1 max-w-md mx-auto justify-center">
-          <div className="relative w-full max-w-xs">
+        <div className="flex items-center gap-2 flex-1 min-w-0 justify-start">
+          <div className="relative flex-1 min-w-[150px] max-w-xs">
             <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${
               barTheme === 'clay' ? 'text-teal-600' : barTheme === 'turquoise' ? 'text-[#1e606a]' : 'text-slate-400'
             }`} />
@@ -1914,7 +1933,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
               onBlur={() => setTimeout(() => setSearchOpen(false), 150)}
               onKeyDown={(e) => { if (e.key === 'Enter' && searchResults[0]) openSearchResult(searchResults[0]); }}
               placeholder="Search leads, students, demos..."
-              className={`w-full rounded-xl pl-8 pr-12 py-1.5 text-xs outline-none transition-all ${
+              className={`w-full rounded-xl pl-8 pr-14 h-9 text-xs outline-none transition-all ${
                 barTheme === 'clay'
                   ? 'clay-input text-[#073138] placeholder-[#1e606a]/70'
                   : barTheme === 'turquoise'
@@ -1961,7 +1980,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
 
           <button 
             onClick={() => { setAddLeadModalMode('single'); setShowAddLeadModal(true); }}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold transition-all flex-shrink-0 active:scale-95 cursor-pointer ${
+            className={`flex items-center gap-1.5 px-3.5 h-9 whitespace-nowrap text-xs font-bold transition-all flex-shrink-0 active:scale-95 cursor-pointer ${
             barTheme === 'clay'
               ? 'clay-btn clay-btn-primary'
               : barTheme === 'turquoise'
@@ -1979,7 +1998,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
           <button 
             onClick={() => { setAddLeadModalMode('bulk'); setShowAddLeadModal(true); }}
             title="Bulk Upload Enquiries from Google Sheets or CSV"
-            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold transition-all flex-shrink-0 active:scale-95 cursor-pointer ${
+            className={`flex items-center gap-1.5 px-3 h-9 whitespace-nowrap text-xs font-bold transition-all flex-shrink-0 active:scale-95 cursor-pointer ${
             barTheme === 'clay'
               ? 'clay-btn clay-btn-secondary text-[#073734]'
               : barTheme === 'turquoise'
@@ -1998,7 +2017,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             type="button"
             onClick={() => setShowCallAllocateModal(true)}
             title="Allocate a call to a present HR"
-            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold transition-all flex-shrink-0 active:scale-95 cursor-pointer ${
+            className={`flex items-center gap-1.5 px-3 h-9 whitespace-nowrap text-xs font-bold transition-all flex-shrink-0 active:scale-95 cursor-pointer ${
             barTheme === 'clay'
               ? 'clay-btn clay-btn-secondary text-[#073734]'
               : barTheme === 'turquoise'
@@ -2014,7 +2033,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
           </button>
 
           <div className="relative flex-shrink-0">
-          <button onClick={() => setShowHrNotifs(v => !v)} title="Updates from Training" className={`p-2 rounded-xl transition-colors relative flex-shrink-0 ${
+          <button onClick={() => setShowHrNotifs(v => !v)} title="Updates from Training" className={`w-9 h-9 flex items-center justify-center rounded-xl transition-colors relative flex-shrink-0 ${
             barTheme === 'clay'
               ? 'clay-btn clay-btn-secondary text-[#073734]'
               : barTheme === 'turquoise'
@@ -2025,7 +2044,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
                     ? 'border bg-white/15 hover:bg-white/25 border-white/20 text-white'
                     : 'border bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-600'
           }`}>
-            <Bell className="w-3.5 h-3.5" />
+            <Bell className="w-4 h-4" />
             {unreadHrNotifs.length > 0 && (
               <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-black flex items-center justify-center">{unreadHrNotifs.length}</span>
             )}
@@ -2073,14 +2092,14 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
         </div>
 
         {/* Right: Quick Controls & Session Actions */}
-        <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
+        <div className="flex items-center gap-2 flex-shrink-0">
 
 
 
           {/* Theme Switcher Button */}
           <button
             onClick={handleCycleTheme}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all ${
+            className={`flex items-center gap-1.5 px-3 h-9 whitespace-nowrap rounded-xl text-xs font-semibold transition-all ${
               barTheme === 'clay'
                 ? 'clay-btn clay-btn-secondary text-[#0b6b66] border-teal-100'
                 : barTheme === 'turquoise'
@@ -2094,7 +2113,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             title={`Current theme: ${barTheme}. Click to switch theme.`}
           >
             <Palette className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline capitalize">{barTheme} Theme</span>
+            <span className="hidden 2xl:inline capitalize">{barTheme} Theme</span>
           </button>
 
           {/* My Profile button — personal details & photo */}
@@ -2102,7 +2121,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             onClick={() => !isAdminViewing && setProfileOpen(true)}
             disabled={isAdminViewing}
             title={isAdminViewing ? 'Admin view: each person updates their own profile' : 'My Profile — update your personal details & photo'}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${isAdminViewing ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'} ${
+            className={`flex items-center gap-1.5 px-3 h-9 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${isAdminViewing ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'} ${
               barTheme === 'clay'
                 ? 'clay-btn clay-btn-secondary text-[#0b6b66] border-teal-100'
                 : barTheme === 'turquoise'
@@ -2118,7 +2137,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
           </button>
 
           {/* User Profile — click to open My Profile (personal details & photo) */}
-          <button type="button" onClick={() => !isAdminViewing && setProfileOpen(true)} disabled={isAdminViewing} title={isAdminViewing ? '' : 'My Profile — update your personal details & photo'} className={`flex items-center gap-2.5 px-3 py-1 rounded-xl text-left transition-all ${isAdminViewing ? 'cursor-default' : 'cursor-pointer hover:ring-2 hover:ring-teal-300/60'} ${
+          <button type="button" onClick={() => !isAdminViewing && setProfileOpen(true)} disabled={isAdminViewing} title={isAdminViewing ? '' : 'My Profile — update your personal details & photo'} className={`flex items-center gap-2 px-2.5 h-9 rounded-xl text-left whitespace-nowrap transition-all ${isAdminViewing ? 'cursor-default' : 'cursor-pointer hover:ring-2 hover:ring-teal-300/60'} ${
             barTheme === 'clay'
               ? 'clay-pill text-[#073734]'
               : barTheme === 'turquoise'
@@ -2138,39 +2157,27 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             }`}>
               {myPhoto ? <img src={myPhoto} alt="" className="w-6 h-6 rounded-lg object-cover" /> : userFirstName[0]}
             </div>
-            <div className="text-left text-[11px] leading-tight hidden sm:block">
-              <div className="font-bold">{userName}</div>
-              {currentUser?.role && (
-                <div className={`text-[10px] font-semibold mt-0.5 ${
-                  barTheme === 'clay'
-                    ? 'text-teal-800'
-                    : barTheme === 'turquoise'
-                      ? 'text-[#0b4a54]'
-                      : barTheme === 'light'
-                        ? 'text-slate-600'
-                        : 'text-slate-300'
-                }`}>
-                  {currentUser.role}
-                </div>
-              )}
-              <div className={`text-[9.5px] uppercase tracking-wider flex items-center gap-1 mt-0.5 ${
+            <div className="text-left leading-tight hidden sm:block">
+              <div className="text-[11px] font-bold">{userName}</div>
+              <div className={`text-[9.5px] font-semibold uppercase tracking-wide flex items-center gap-1 mt-0.5 ${
                 barTheme === 'clay'
-                  ? 'text-teal-700 font-semibold'
+                  ? 'text-teal-700'
                   : barTheme === 'turquoise'
                     ? 'text-[#185d68]'
                     : barTheme === 'light'
                       ? 'text-slate-500'
-                      : 'text-slate-400'
+                      : 'text-slate-300'
               }`}>
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                {(branchShort || currentUser?.department || 'HR').toUpperCase()}
+                {currentUser?.role && <><span>{currentUser.role}</span><span className="opacity-50">•</span></>}
+                <span>{(branchShort || currentUser?.department || 'HR').toUpperCase()}</span>
               </div>
             </div>
           </button>
 
 {isAdminViewing && (
           <button type="button" disabled title="Admin view: breaks are recorded for the person who is logged in, so this is a preview only"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border border-dashed border-slate-300 bg-slate-50 text-slate-400 cursor-not-allowed whitespace-nowrap">
+            className="flex items-center gap-1.5 px-3 h-9 rounded-xl text-xs font-bold border border-dashed border-slate-300 bg-slate-50 text-slate-400 cursor-not-allowed whitespace-nowrap">
             <Coffee className="w-3.5 h-3.5" />
             <span>Start Break</span>
             <span className="text-[10px] hidden sm:inline">(preview)</span>
@@ -2249,7 +2256,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
 )}
 {!isHrHeadDesk && (<>
           {/* Work Session Status Pill */}
-          <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/90 border border-slate-200/80 text-xs shadow-2xs">
+          <div className="hidden md:flex items-center gap-2 px-3 h-9 whitespace-nowrap rounded-xl bg-white/90 border border-slate-200/80 text-xs shadow-2xs">
             <span className={`w-2 h-2 rounded-full ${
               sessionStatus === 'Completed'
                 ? 'bg-emerald-500'
@@ -2281,7 +2288,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
           {/* Logout Button: triggers "Are you sure you want to close today's work?" */}
           <button
             onClick={handleLogoutClick}
-            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all ${
+            className={`flex items-center gap-1.5 px-3 h-9 whitespace-nowrap rounded-xl text-xs font-semibold transition-all ${
               barTheme === 'clay'
                 ? 'clay-btn clay-btn-danger'
                 : barTheme === 'turquoise'
@@ -2300,107 +2307,69 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
         </div>
       </header>
 
-      {/* Sub-Header Navigation Tabs Bar */}
-      <div className={`border-b px-4 sm:px-6 lg:px-8 py-2 relative z-20 transition-all ${
-        barTheme === 'clay'
-          ? 'bg-[#f4fcfb] border-teal-100 shadow-[inset_0_2px_4px_rgba(255,255,255,0.9)]'
-          : barTheme === 'turquoise'
-            ? 'bg-[#f0fafb] border-[#c2e8ee] shadow-xs'
-            : barTheme === 'teal'
-              ? 'bg-[#f0faf8] border-teal-200/80 shadow-xs'
-              : 'bg-white border-slate-200/90 shadow-xs'
-      }`}>
-        <div className="w-full flex items-center gap-2">
-          {/* Scroll Left */}
-          <button 
-            onClick={() => {
-              const el = document.getElementById('hr-nav-tabs-container');
-              if (el) el.scrollLeft -= 220;
-            }}
-            className={`w-7 h-7 flex items-center justify-center text-xs flex-shrink-0 transition-colors ${
-              barTheme === 'clay'
-                ? 'clay-btn clay-btn-secondary'
-                : 'rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800'
-            }`}
-            title="Scroll Left"
-          >
-            ◀
-          </button>
+      {/* Body: left side menu + content */}
+      <div className="flex flex-1 min-h-0 relative">
+      {sideOpen && <div onClick={() => setSideOpen(false)} className="fixed inset-0 bg-black/40 backdrop-blur-[1px] z-40 lg:hidden" />}
+      {(() => {
+        const mini = sideCollapsed && !sideOpen;
+        const dark = barTheme === 'slate' || barTheme === 'teal';
+        const activeCls = barTheme === 'turquoise' ? 'bg-[#08363e] text-white font-bold shadow-sm'
+          : barTheme === 'clay' ? 'bg-teal-600 text-white font-bold shadow-sm'
+          : barTheme === 'teal' ? 'bg-[#00897b] text-white font-bold shadow-sm'
+          : barTheme === 'slate' ? 'bg-teal-500/15 text-teal-300 font-bold ring-1 ring-teal-500/30'
+          : 'bg-slate-900 text-white font-bold shadow-sm';
+        const idleCls = dark ? 'text-slate-300 hover:bg-white/5 hover:text-white font-semibold' : 'text-slate-600 hover:bg-[#e8f6f8] hover:text-[#08363e] font-semibold';
+        return (
+          <aside className={`fixed lg:static inset-y-0 left-0 z-50 lg:z-auto w-64 ${mini ? 'lg:w-[72px]' : 'lg:w-60'} flex flex-col flex-shrink-0 border-r transition-all duration-200 ${sideOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'} ${
+            barTheme === 'slate' ? 'bg-[#0b1220] border-slate-800' : barTheme === 'teal' ? 'bg-[#032423] border-teal-900' : barTheme === 'turquoise' ? 'bg-[#f7fcfd] border-[#c2e8ee]' : 'bg-white border-slate-200/80'
+          }`}>
+            <div className={`flex items-center h-12 px-3 border-b flex-shrink-0 ${mini ? 'justify-center' : 'justify-between'} ${dark ? 'border-white/10' : 'border-slate-200/70'}`}>
+              {!mini && <span className={`text-[10px] font-black uppercase tracking-[0.18em] ${dark ? 'text-slate-400' : 'text-slate-400'}`}>HR Workspace</span>}
+              <button type="button" onClick={toggleSideCollapsed} title={mini ? 'Expand menu' : 'Collapse menu'}
+                className={`hidden lg:flex w-8 h-8 rounded-lg items-center justify-center ${dark ? 'text-slate-400 hover:bg-white/10 hover:text-white' : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'}`}>
+                {mini ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+              </button>
+              <button type="button" onClick={() => setSideOpen(false)} title="Close menu"
+                className={`lg:hidden w-8 h-8 rounded-lg flex items-center justify-center ${dark ? 'text-slate-400 hover:bg-white/10' : 'text-slate-500 hover:bg-slate-100'}`}>
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-4" style={{ scrollbarWidth: 'thin' }}>
+              {HR_NAV_SECTIONS.map((section) => {
+                const items = NAV_TABS.filter((t) => (HR_NAV_SECTION_OF[t.name] || 'More') === section);
+                if (!items.length) return null;
+                return (
+                  <div key={section}>
+                    {mini
+                      ? <div className={`mx-3 mb-2 border-t ${dark ? 'border-white/10' : 'border-slate-200'}`} />
+                      : <div className={`px-2.5 pb-1.5 text-[10px] font-black uppercase tracking-widest ${dark ? 'text-slate-500' : 'text-slate-400'}`}>{section}</div>}
+                    <div className="space-y-0.5">
+                      {items.map((tab) => {
+                        const isActive = activeTab === tab.name;
+                        const IconComp = tab.icon;
+                        return (
+                          <button key={tab.name} type="button" title={mini ? `${tab.name}${tab.badge ? ` (${tab.badge})` : ''}` : undefined}
+                            onClick={() => { handleTabChange(tab.name); setSideOpen(false); }}
+                            className={`relative w-full flex items-center gap-2.5 rounded-xl text-[13px] transition-all cursor-pointer ${mini ? 'justify-center h-10' : 'px-2.5 h-9'} ${isActive ? activeCls : idleCls}`}>
+                            {IconComp && <IconComp className={`w-4 h-4 flex-shrink-0 ${isActive ? (barTheme === 'turquoise' ? 'text-[#73C1CC]' : '') : (dark ? 'text-slate-400' : 'text-slate-400')}`} />}
+                            {!mini && <span className="flex-1 text-left truncate">{tab.name}</span>}
+                            {tab.badge && (mini
+                              ? <span className={`absolute top-1.5 right-2 w-2 h-2 rounded-full ${tab.badgeBg || 'bg-slate-400'}`} />
+                              : <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold leading-none ${isActive ? 'bg-white/20 text-white' : tab.isPillBadge ? 'bg-amber-100 text-amber-800' : tab.badgeBg ? `${tab.badgeBg} text-white` : (dark ? 'bg-white/10 text-slate-200' : 'bg-slate-200 text-slate-700')}`}>{tab.badge}</span>)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </nav>
+          </aside>
+        );
+      })()}
 
-          {/* Scrollable Tabs */}
-          <div 
-            id="hr-nav-tabs-container"
-            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar scrollbar-none scroll-smooth flex-1 py-0.5"
-            style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-          >
-            {NAV_TABS.map((tab) => {
-              const isActive = activeTab === tab.name;
-              const IconComp = tab.icon;
-              return (
-                <button
-                  key={tab.name}
-                  onClick={() => handleTabChange(tab.name)}
-                  className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs transition-all flex-shrink-0 ${
-                    isActive
-                      ? barTheme === 'clay'
-                        ? 'clay-btn clay-btn-primary text-white font-bold'
-                        : barTheme === 'turquoise'
-                          ? 'bg-[#08363e] text-white font-bold shadow-xs border border-[#08363e]'
-                          : barTheme === 'teal'
-                            ? 'bg-[#00796b] text-white font-bold shadow-xs border border-[#00695c]'
-                            : 'bg-slate-900 text-white font-bold shadow-xs border border-slate-900'
-                      : barTheme === 'clay'
-                        ? 'clay-btn clay-btn-secondary text-[#073734] hover:text-[#0b6b66] font-semibold'
-                        : barTheme === 'turquoise'
-                          ? 'bg-white/90 hover:bg-[#e4f5f8] text-slate-700 hover:text-[#08363e] border border-slate-200/70 font-semibold'
-                          : 'bg-slate-50/90 hover:bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200/70 font-semibold'
-                  }`}
-                >
-                  {/* Clean Unified Icon */}
-                  {IconComp && (
-                    <IconComp className={`w-3.5 h-3.5 ${
-                      isActive 
-                        ? barTheme === 'clay'
-                          ? 'text-teal-200 stroke-[2.4]'
-                          : barTheme === 'turquoise'
-                            ? 'text-[#73C1CC] stroke-[2.4]'
-                            : 'text-teal-400 stroke-[2.4]' 
-                        : 'text-slate-400 group-hover:text-slate-600 stroke-[2]'
-                    }`} />
-                  )}
-                  <span>{tab.name}</span>
-
-                  {/* Clean Unified Badge */}
-                  {tab.badge && (
-                    <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${
-                      isActive 
-                        ? 'bg-white/20 text-white' 
-                        : tab.isPillBadge
-                          ? 'bg-amber-100 text-amber-800'
-                          : tab.badgeBg || 'bg-slate-200 text-slate-700'
-                    }`}>
-                      {tab.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Scroll Right */}
-          <button 
-            onClick={() => {
-              const el = document.getElementById('hr-nav-tabs-container');
-              if (el) el.scrollLeft += 220;
-            }}
-            className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 flex items-center justify-center text-xs flex-shrink-0 transition-colors"
-            title="Scroll Right"
-          >
-            ▶
-          </button>
-        </div>
-      </div>
-
+      {/* Right: page content (scrolls on its own) */}
+      <div className="flex-1 min-w-0 overflow-y-auto">
       {/* Main Content Body */}
       <main className="w-full px-4 sm:px-6 lg:px-8 py-5 space-y-5">
         {(loading || admittedLoading) && (
@@ -3393,6 +3362,8 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
           myKey={String(currentUser?._id || currentUser?.id || currentUser?.sub || '')}
         />
       </div>
+      </div>{/* end content */}
+      </div>{/* end side menu + content */}
 
       {/* Home KPI card drill-down */}
       {kpiDrill && kpiDrillData && (

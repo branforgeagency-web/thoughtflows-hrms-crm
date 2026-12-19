@@ -46,6 +46,7 @@ export const DEFAULT_PAYROLL_SETTINGS = {
   epsRate: 8.33,
   edliRate: 0.5,
   pfAdminRate: 0.5,
+  ptEnabled: false, // Professional tax is not deducted unless turned on
   esiRate: 0.75,
   esiEmployerRate: 3.25,
   esiGrossLimit: 21000,
@@ -194,17 +195,27 @@ export function computePay(structure, att, adjustments = {}, settings = DEFAULT_
   const paidDays = Math.max(0, basisDays - lopDays);
   const f = paidDays / basisDays;
 
-  const parts = [['BASIC', 'Basic', s.basic], ['DA', 'Dearness allowance', s.da], ['HRA', 'HRA', s.hra], ['CONV', 'Conveyance', s.conveyance], ['SPL', 'Special allowance', s.special], ['OTH', 'Other allowance', s.otherAllowance]];
+  // Sheet method: month's CTC × paid days ÷ days, split Basic 60% · HRA 30% ·
+  // Conveyance 10% (conveyance takes the rounding so the parts add up exactly).
+  // Older structures without a CTC use the sum of their components as CTC.
+  const ctcFull = money(num(s.ctc) || (num(s.basic) + num(s.da) + num(s.hra) + num(s.conveyance) + num(s.special) + num(s.otherAllowance)));
+  const fullGross = ctcFull;
+  const earnedCtc = money(ctcFull * f);
+  const eBasic = money(ctcFull * f * 0.6);
+  const eHra = money(ctcFull * f * 0.3);
+  const eConv = Math.max(0, earnedCtc - eBasic - eHra);
   const earnings = [];
-  let fullGross = 0;
-  for (const [code, label, full] of parts) {
-    if (!num(full)) continue;
-    fullGross += money(full);
-    earnings.push({ code, label, amount: money(num(full) * f) });
+  if (ctcFull) {
+    earnings.push({ code: 'BASIC', label: 'Basic (60%)', amount: eBasic });
+    earnings.push({ code: 'CONV', label: 'Conveyance (10%)', amount: eConv });
+    earnings.push({ code: 'HRA', label: 'HRA (30%)', amount: eHra });
   }
-  const fixedEarned = earnings.reduce((t, e) => t + e.amount, 0);
-  const lopAmount = Math.max(0, fullGross - fixedEarned);
-  for (const [code, label, key] of [['INC', 'Incentive', 'incentive'], ['BON', 'Bonus', 'bonus'], ['ARR', 'Arrears', 'arrears'], ['OE', 'Other earning', 'otherEarning']]) {
+  const lopAmount = Math.max(0, fullGross - earnedCtc);
+  for (const [code, label, key] of [
+    ['RCH', 'Recharge', 'recharge'], ['CAWD', 'Conv. allowance (working days)', 'convWorkingDays'], ['MED', 'Medical expenses', 'medical'],
+    ['MEDW', 'Medical (working)', 'mediWorking'], ['INC', 'Incentives', 'incentive'], ['BON', 'Bonus', 'bonus'], ['FEM', 'Feminine products', 'feminine'],
+    ['VAR', 'Variable pay', 'variablePay'], ['TA', 'TA', 'ta'], ['ARR', 'Arrears', 'arrears'], ['OE', 'Other earning', 'otherEarning']
+  ]) {
     if (num(adj[key])) earnings.push({ code, label, amount: money(adj[key]) });
   }
   const gross = earnings.reduce((t, e) => t + e.amount, 0);
@@ -215,7 +226,7 @@ export function computePay(structure, att, adjustments = {}, settings = DEFAULT_
   const employer = [];
   let pf = { wage: 0, wageFull: 0, employee: 0 };
   if (s.pfApplicable) {
-    const basicDa = num(s.basic) + num(s.da);
+    const basicDa = ctcFull * 0.6; // Basic is 60% of CTC
     const wageFull = settings.pf50Rule !== false ? Math.max(basicDa, fullGross / 2) : basicDa;
     const earnedWage = money(wageFull * f);
     const ceiling = num(settings.pfWageCap) || Infinity;
@@ -242,18 +253,21 @@ export function computePay(structure, att, adjustments = {}, settings = DEFAULT_
     const esiEr = Math.ceil(gross * (erRate / 100));
     if (esiEr) employer.push({ code: 'ESI_ER', label: `Employer ESI (${erRate}%)`, amount: esiEr });
   }
-  if (s.ptApplicable) {
+  if (num(adj.healthInsurance)) deductions.push({ code: 'HI', label: 'Health insurance', amount: money(adj.healthInsurance) });
+  // Professional tax only when turned on in Payroll → Settings (off by default)
+  if (settings.ptEnabled === true && s.ptApplicable) {
     const pt = ptFor(gross, ptSlabsFor(settings, state, s.gender), { month, gender: s.gender });
     if (pt) deductions.push({ code: 'PT', label: `Professional tax${state ? ` (${state})` : ''}`, amount: pt });
   }
-  if (num(s.tdsMonthly)) deductions.push({ code: 'TDS', label: 'TDS', amount: money(s.tdsMonthly) });
-  if (num(adj.advance)) deductions.push({ code: 'ADV', label: 'Advance recovery', amount: money(adj.advance) });
+  const tds = adj.tds !== null && adj.tds !== undefined && adj.tds !== '' ? num(adj.tds) : num(s.tdsMonthly);
+  if (tds) deductions.push({ code: 'TDS', label: 'TDS', amount: money(tds) });
+  if (num(adj.advance)) deductions.push({ code: 'ADV', label: 'Salary advance', amount: money(adj.advance) });
   if (num(adj.otherDeduction)) deductions.push({ code: 'OD', label: 'Other deduction', amount: money(adj.otherDeduction) });
   const totalDeductions = deductions.reduce((t, d) => t + d.amount, 0);
   const employerTotal = employer.reduce((t, e) => t + e.amount, 0);
   return {
     basisDays, lopDays, paidDays, perDay: money(fullGross / basisDays), lopAmount, earnings, deductions, employer, employerTotal, pf,
-    fullGross, gross, totalDeductions, net: Math.max(0, gross - totalDeductions), ctc: fullGross + employerTotal
+    fullGross, gross, totalDeductions, net: Math.max(0, gross - totalDeductions), ctc: ctcFull
   };
 }
 
@@ -368,7 +382,7 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
     if (att.pendingLeaveDays > 0) warnings.push(`${att.pendingLeaveDays} absent day(s) have a leave request still waiting for approval.`);
     if (att.mlExcess > 0) warnings.push(`${att.mlExcess} ML day(s) over the ${settings.mlPerYear ?? 12}-day yearly limit (${att.mlUsedBefore} already used this year) — counted as LOP.`);
     if (att.extraWeekOffs > 0) warnings.push(`${att.extraWeekOffs} week off(s) more than this month's ${att.weekOffsAllowed} — counted as LOP.`);
-    const snap = { payType: 'monthly', basic: structure.basic, da: structure.da || 0, hra: structure.hra, conveyance: structure.conveyance, special: structure.special, otherAllowance: structure.otherAllowance, rate: structure.rate, pfApplicable: structure.pfApplicable, esiApplicable: structure.esiApplicable, ptApplicable: structure.ptApplicable, tdsMonthly: structure.tdsMonthly, payMode: structure.payMode, gender: structure.gender || '' };
+    const snap = { payType: 'monthly', ctc: structure.ctc || 0, basic: structure.basic, da: structure.da || 0, hra: structure.hra, conveyance: structure.conveyance, special: structure.special, otherAllowance: structure.otherAllowance, rate: structure.rate, pfApplicable: structure.pfApplicable, esiApplicable: structure.esiApplicable, ptApplicable: structure.ptApplicable, tdsMonthly: structure.tdsMonthly, payMode: structure.payMode, gender: structure.gender || '' };
     return {
       month, email: emp.email, employeeName: emp.name, employeeCode: structure.employeeCode || '', department: emp.dept, role: emp.role,
       designation: structure.designation || emp.role, branch: emp.branch || structure.branch || '', payType: 'monthly',
@@ -421,6 +435,7 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
         pfRestrictToCeiling: b.pfRestrictToCeiling !== false, pf50Rule: b.pf50Rule !== false,
         epsRate: num(b.epsRate, 30), edliRate: num(b.edliRate, 10), pfAdminRate: num(b.pfAdminRate, 10),
         esiRate: num(b.esiRate, 10), esiEmployerRate: b.esiEmployerRate === undefined || b.esiEmployerRate === '' ? 3.25 : num(b.esiEmployerRate, 10), esiGrossLimit: num(b.esiGrossLimit, 1e6),
+        ptEnabled: b.ptEnabled === true,
         defaultState: String(b.defaultState || DEFAULT_PAYROLL_SETTINGS.defaultState).slice(0, 40),
         ptSlabs: Object.keys(slabs).length ? slabs : DEFAULT_PAYROLL_SETTINGS.ptSlabs
       };
@@ -454,11 +469,14 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
         employeeCode: String(b.employeeCode || '').trim().slice(0, 30), designation: String(b.designation || '').trim().slice(0, 60),
         joiningDate: /^\d{4}-\d{2}-\d{2}$/.test(String(b.joiningDate || '')) ? b.joiningDate : '',
         gender: ['female', 'male', 'other'].includes(String(b.gender || '').toLowerCase()) ? String(b.gender).toLowerCase() : '',
-        basic: num(b.basic), da: num(b.da), hra: num(b.hra), conveyance: num(b.conveyance), special: num(b.special), otherAllowance: num(b.otherAllowance),
-        rate: 0, pfApplicable: Boolean(b.pfApplicable), esiApplicable: Boolean(b.esiApplicable), ptApplicable: b.ptApplicable !== false,
+        rate: 0, pfApplicable: Boolean(b.pfApplicable), esiApplicable: Boolean(b.esiApplicable), ptApplicable: Boolean(b.ptApplicable),
         tdsMonthly: num(b.tdsMonthly), payMode: String(b.payMode || 'Bank transfer').slice(0, 40), active: b.active !== false, updatedBy: v.name
       };
-      if (!set.basic) throw httpErr(400, 'Enter the monthly Basic salary.');
+      // Monthly CTC → Basic 60% · HRA 30% · Conveyance 10%
+      const ctc = money(num(b.ctc) || (num(b.basic) + num(b.da) + num(b.hra) + num(b.conveyance) + num(b.special) + num(b.otherAllowance)));
+      if (!ctc) throw httpErr(400, 'Enter the monthly CTC.');
+      const basic = money(ctc * 0.6), hra = money(ctc * 0.3);
+      Object.assign(set, { ctc, basic, hra, conveyance: Math.max(0, ctc - basic - hra), da: 0, special: 0, otherAllowance: 0 });
       const doc = await SalaryStructure.findOneAndUpdate(
         { email: emp.email },
         { $set: set, $push: { history: { $each: [{ by: v.name, byEmail: v.email, at: new Date(), note: String(b.note || '').slice(0, 200), snapshot: set }], $slice: -24 } } },
@@ -566,7 +584,10 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
       const b = req.body || {};
       const adj = {
         incentive: num(b.incentive), bonus: num(b.bonus), arrears: num(b.arrears), otherEarning: num(b.otherEarning),
-        advance: num(b.advance), otherDeduction: num(b.otherDeduction),
+        recharge: num(b.recharge), convWorkingDays: num(b.convWorkingDays), medical: num(b.medical), mediWorking: num(b.mediWorking),
+        feminine: num(b.feminine), variablePay: num(b.variablePay), ta: num(b.ta),
+        advance: num(b.advance), otherDeduction: num(b.otherDeduction), healthInsurance: num(b.healthInsurance),
+        tds: b.tds === null || b.tds === '' || b.tds === undefined ? null : num(b.tds),
         lopOverride: b.lopOverride === null || b.lopOverride === '' || b.lopOverride === undefined ? null : num(b.lopOverride, 31),
         note: String(b.note || '').slice(0, 300)
       };

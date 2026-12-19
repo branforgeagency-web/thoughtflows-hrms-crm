@@ -66,6 +66,8 @@ import WorkSessionCard, { WorkSessionStatusPill } from './WorkSessionCard';
 import { StartWorkConfirmationModal, CloseWorkConfirmationModal } from './WorkSessionModals';
 import { useWorkSession, formatWorkTimeDisplay } from '../hooks/useWorkSession';
 import TeamRosterBoard from './TeamRosterBoard';
+import BrandforgeSharePanel from './BrandforgeSharePanel';
+import { Share2 as BfShareIcon } from 'lucide-react';
 import { TodayTab as StaffTodayAttendance, LogTab as StaffLoginLog } from './staffdesk/AttendanceLeaveDesk';
 
 // Readiness comes from the Training dashboard (tests + attendance + mock +
@@ -1006,6 +1008,25 @@ export default function CccpDashboard({
                   <Clock className="w-4 h-4 text-teal-600" />
                 </div>
                 <span className="text-sm font-semibold tracking-tight">Attendance</span>
+              </div>
+            </button>
+
+            {/* Share with BrandForge (CPC cleared / placed students with photos) */}
+            <button
+              onClick={() => setActiveNav('brandforge')}
+              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition-all ${
+                activeNav === 'brandforge'
+                  ? 'bg-[#102a45] text-white shadow-md'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${
+                  activeNav === 'brandforge' ? 'bg-[#1d3d60] text-rose-300' : 'bg-slate-100 text-slate-600'
+                }`}>
+                  <BfShareIcon className="w-4 h-4 text-rose-500" />
+                </div>
+                <span className="text-sm font-semibold tracking-tight">Share with BrandForge</span>
               </div>
             </button>
 
@@ -2750,6 +2771,8 @@ export default function CccpDashboard({
               </div>
             </div>
           )}
+
+          {activeNav === 'brandforge' && <BrandforgeSharePanel team="cccp" />}
 
           {activeNav === 'roster' && (
             <TeamRosterBoard

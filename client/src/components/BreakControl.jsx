@@ -107,7 +107,7 @@ const BreakControl = forwardRef(function BreakControl({ branch, idleClassName = 
     <>
       <button type="button" disabled={busy || !rec} onClick={() => (onBreak ? resume() : setPicker(true))}
         title={`Breaks used today: ${Math.round(usedSecs / 60)} of ${DAILY_BREAK_MINS} min`}
-        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all disabled:opacity-60 whitespace-nowrap ${onBreak ? (overtime ? 'bg-rose-600 hover:bg-rose-700 border border-rose-500 text-white ring-2 ring-rose-300/60' : 'bg-amber-400 hover:bg-amber-500 border border-amber-300 text-amber-950 ring-2 ring-amber-300/60') : idleClassName || 'border bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700'}`}>
+        className={`flex items-center gap-1.5 px-3 h-9 rounded-xl text-xs font-bold transition-all disabled:opacity-60 whitespace-nowrap ${onBreak ? (overtime ? 'bg-rose-600 hover:bg-rose-700 border border-rose-500 text-white ring-2 ring-rose-300/60' : 'bg-amber-400 hover:bg-amber-500 border border-amber-300 text-amber-950 ring-2 ring-amber-300/60') : idleClassName || 'border bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700'}`}>
         {onBreak ? <PlayCircle className="w-3.5 h-3.5" /> : <Coffee className="w-3.5 h-3.5" />}
         <span>{onBreak ? 'End Break' : 'Start Break'}</span>
         {onBreak

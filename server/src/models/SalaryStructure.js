@@ -22,6 +22,9 @@ const salaryStructureSchema = new mongoose.Schema(
     // monthly = fixed salary prorated by paid days · daily = rate × days worked
     // hourly = rate × hours logged (part-time trainers)
     payType: { type: String, enum: ['monthly', 'daily', 'hourly'], default: 'monthly' },
+    // Monthly CTC (₹, full month). Pay = CTC × worked days ÷ days in month,
+    // split Basic 60% · HRA 30% · Conveyance 10%. Components below are derived.
+    ctc: { type: Number, default: 0 },
     // Monthly components (₹ per month, full attendance)
     basic: { type: Number, default: 0 },
     da: { type: Number, default: 0 }, // dearness allowance (counts in PF wages)
@@ -33,7 +36,7 @@ const salaryStructureSchema = new mongoose.Schema(
     rate: { type: Number, default: 0 },
     pfApplicable: { type: Boolean, default: true },
     esiApplicable: { type: Boolean, default: false },
-    ptApplicable: { type: Boolean, default: true },
+    ptApplicable: { type: Boolean, default: false },
     tdsMonthly: { type: Number, default: 0 },
     payMode: { type: String, default: 'Bank transfer' },
     active: { type: Boolean, default: true },

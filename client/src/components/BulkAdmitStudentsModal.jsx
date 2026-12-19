@@ -99,6 +99,26 @@ function parseSheetDate(v, defaultYear, hintMonth = 0) {
   return valid ? iso : '';
 }
 
+// Check if a quote at `start` has a matching closing quote before a newline
+// (or in a multi-line cell that has no delimiters before the first newline).
+// Prevents a stray/unclosed `"` in one cell from swallowing the rest of the sheet.
+function hasClosingQuote(text, start, delim) {
+  let sawDelim = false;
+  for (let j = start + 1; j < text.length; j++) {
+    const ch = text[j];
+    if (ch === '"') {
+      if (text[j + 1] === '"') { j++; continue; }
+      const next = text[j + 1];
+      if (next === undefined || next === delim || next === '\n' || next === '\r') return true;
+    } else if (ch === delim) {
+      sawDelim = true;
+    } else if (ch === '\n' || ch === '\r') {
+      if (sawDelim) return false;
+    }
+  }
+  return false;
+}
+
 // Quoted-cell aware parser for TSV (Google Sheets copy) and CSV
 function parseTable(text) {
   const firstLine = text.split(/\r?\n/).find((l) => l.trim()) || '';
@@ -113,7 +133,7 @@ function parseTable(text) {
       if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
       else if (ch === '"') inQ = false;
       else cell += ch;
-    } else if (ch === '"' && cell === '') inQ = true;
+    } else if (ch === '"' && cell === '' && hasClosingQuote(text, i, delim)) inQ = true;
     else if (ch === delim) { row.push(cell); cell = ''; }
     else if (ch === '\n' || ch === '\r') {
       if (ch === '\r' && text[i + 1] === '\n') i++;
@@ -224,7 +244,7 @@ function mapRow(cells, colMap, opts, rowNo) {
     name: clean(r.name).toUpperCase(),
     phone: clean(r.phone),
     whatsappNumber: clean(r.whatsappNumber || r.phone),
-    email: clean(r.email).toLowerCase(),
+    email: clean(r.email).toLowerCase().replace(/^"+|"+$/g, ''),
     course: normalizeCourse(r.course, mode),
     hrName: clean(r.hrName),
     branch,
