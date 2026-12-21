@@ -95,5 +95,7 @@ const batchSchema = new mongoose.Schema(
 
 batchSchema.index({ trainerId: 1, course: 1, scheduledTime: 1 });
 batchSchema.index({ status: 1 });
+batchSchema.index({ batchKey: 1 });
+batchSchema.index({ createdAt: -1 });
 
 export default mongoose.models.Batch || mongoose.model('Batch', batchSchema);

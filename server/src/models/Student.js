@@ -487,10 +487,13 @@ const studentSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
-  // Student digital/uploaded signature (PNG data URL) reflected on the Registration Form PDF
+  // Student digital/uploaded signature (PNG data URL) reflected on the Registration Form PDF.
+  // A whole image per student — NOT loaded by list queries (select: false); the
+  // registration form code asks for it by name ('+studentSignature' / FORM_SELECT).
   studentSignature: {
     type: String,
-    default: ''
+    default: '',
+    select: false
   },
   // Registration Form PDF stored in AWS S3 (utils/registrationFormStore.js): the
   // current copy + earlier versions (a new one is stored when the form's details change)
@@ -504,7 +507,8 @@ const studentSchema = new mongoose.Schema({
   },
   registrationFormHistory: {
     type: [{ key: String, size: Number, generatedAt: Date, generatedBy: String, hash: String, version: String, _id: false }],
-    default: []
+    default: [],
+    select: false // only the Form PDF button needs it
   },
   profilePhoto: {
     key: { type: String, default: '' },
@@ -608,6 +612,9 @@ studentSchema.index({ phone: 1 });
 addContactKeys(studentSchema);
 // Hot filters: batch pages / tests / live classes, lead link, trainer desks
 studentSchema.index({ batchName: 1 });
+studentSchema.index({ batchId: 1 });
+// Duplicate transaction-ID check on the registration form (payment screenshot)
+studentSchema.index({ paymentReference: 1 });
 studentSchema.index({ leadId: 1 });
 studentSchema.index({ email: 1 });
 // HR dashboard, branch desk, leaderboard & fee filters

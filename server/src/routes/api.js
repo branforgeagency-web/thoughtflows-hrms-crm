@@ -6667,6 +6667,8 @@ async function studentOverviewStats(query) {
     { $match: query },
     { $project: {
       statusGroup: 1,
+      // Handover desk: not yet handed over to training (same rule as the desk's "Handed Over")
+      handedOver: { $in: [{ $ifNull: ['$handoverStatus', ''] }, ['Handed Over to Department Head of Training', 'Handed Over to Head of Trainer', 'Sent to Training']] },
       // Same admission date as the "Admitted Month" column (registeredAt → admissionDate → createdAt)
       thisMonth: { $and: [{ $gte: [STUDENT_ADMISSION_DATE, monthStart] }, { $lt: [STUDENT_ADMISSION_DATE, monthEnd] }] },
       ob: { $regexFind: { input: { $toString: { $ifNull: ['$onboardStatus', ''] } }, regex: /^(\d+)\s*\/\s*(\d+)/ } },
@@ -6677,7 +6679,7 @@ async function studentOverviewStats(query) {
       paid: { $ifNull: [num('$paidAmount'), 0] }
     } },
     { $project: {
-      statusGroup: 1, thisMonth: 1, interviewing: 1,
+      statusGroup: 1, thisMonth: 1, interviewing: 1, handedOver: 1,
       obDone: { $and: [{ $ne: ['$ob', null] }, { $eq: [{ $arrayElemAt: ['$ob.captures', 0] }, { $arrayElemAt: ['$ob.captures', 1] }] }] },
       feePending: { $or: ['$feeWord', { $gt: [{ $ifNull: ['$pend', { $max: [0, { $subtract: ['$fee', '$paid'] }] }] }, 0] }] }
     } },
@@ -6690,7 +6692,8 @@ async function studentOverviewStats(query) {
       placed: { $sum: { $cond: [{ $eq: ['$statusGroup', 'placed'] }, 1, 0] } },
       onHold: { $sum: { $cond: [{ $eq: ['$statusGroup', 'on_hold'] }, 1, 0] } },
       interviewing: { $sum: { $cond: ['$interviewing', 1, 0] } },
-      feePending: { $sum: { $cond: ['$feePending', 1, 0] } }
+      feePending: { $sum: { $cond: ['$feePending', 1, 0] } },
+      handoverPending: { $sum: { $cond: ['$handedOver', 0, 1] } }
     } }
   ]);
   const out = r || { total: 0, admittedThisMonth: 0, onboardingDone: 0, inCourse: 0, placed: 0, onHold: 0, interviewing: 0, feePending: 0 };
@@ -6934,10 +6937,10 @@ router.get('/students', async (req, res) => {
     const projection = req.query.includeDocuments === 'true'
       ? ''
       : trainingScope
-        ? '-documents -receipts -certificates -mockInterviewAttempts -batchHistory -studentModuleProgress -interviews -address -preferredLocations -skills'
+        ? '-documents -receipts -certificates -mockInterviewAttempts -batchHistory -studentModuleProgress -interviews -address -preferredLocations -skills -feeReminderLog -portalPrefs -practiceStats -socialBio'
         : cccpScope
           ? CCCP_STUDENT_FIELDS
-          : '-documents';
+          : '-documents -feeReminderLog -portalPrefs -practiceStats -socialBio -batchHistory';
 
     let students;
     let totalCount = null;
@@ -7126,7 +7129,8 @@ router.get('/students/next-id', async (req, res) => {
 router.get('/students/:id/registration-form', async (req, res) => {
   try {
     const isObjectId = mongoose.isValidObjectId(req.params.id);
-    const student = await Student.findOne({ $or: [...(isObjectId ? [{ _id: req.params.id }] : []), { studentId: req.params.id }] });
+    const student = await Student.findOne({ $or: [...(isObjectId ? [{ _id: req.params.id }] : []), { studentId: req.params.id }] })
+      .select('+studentSignature +registrationFormHistory');
     if (!student) return res.status(404).json({ error: 'Student not found' });
     if (!ownsStudent(req, student)) return res.status(403).json(NOT_YOURS);
     const plain = student.toObject();
@@ -15297,7 +15301,7 @@ router.get('/batches', async (req, res) => {
 
     const [batchDocs, allStudents, allBatchSyllabi] = await Promise.all([
       Batch.find(batchQuery).sort({ createdAt: -1 }).lean(),
-      Student.find(studentMatch).lean(),
+      Student.find(studentMatch).select('-documents -receipts -certificates -mockInterviewAttempts -interviews -address -preferredLocations -skills -feeReminderLog -portalPrefs -practiceStats -socialBio -batchHistory').lean(),
       BatchSyllabus.find().lean()
     ]);
 

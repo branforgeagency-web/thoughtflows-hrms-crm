@@ -1654,7 +1654,12 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
     const pipelineCount = trueLeadsCount.toString();
     const followUpCount = scopedLeads.filter(l => l.stage !== 'admitted' && l.stage !== 'closed').length.toString();
     const admittedCount = trueStudentsCount.toString();
-    const handoverCount = scopedStudents.filter(s => s.handoverStatus !== 'Sent to Training' && s.handoverStatus !== 'Handed Over to Head of Trainer').length.toString();
+    // Students not yet handed over — from the full Handover list once it is loaded, else the
+    // server's count for this desk (the dashboard itself only holds one page of 50 students)
+    const notHandedOver = (s) => !['Sent to Training', 'Handed Over to Head of Trainer', 'Handed Over to Department Head of Training'].includes(s.handoverStatus);
+    const handoverCount = String(handoverAll
+      ? handoverStudents.filter(notHandedOver).length
+      : (typeof studentsStats?.handoverPending === 'number' ? studentsStats.handoverPending : scopedStudents.filter(notHandedOver).length));
 
     return [
       { name: 'Home', badge: null, icon: Home, iconBg: 'bg-[#0e6977]', color: 'teal' },
@@ -1688,7 +1693,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
       { name: 'IJP / Increments', badge: null, icon: Briefcase, iconBg: 'bg-indigo-700', color: 'indigo' },
       { name: 'Grievance', badge: null, icon: MessageSquareWarning, iconBg: 'bg-rose-600', color: 'pink' },
     ];
-  }, [scopedLeads, scopedStudents, scopedDemos, studentInboxCount, pendingFeesStats.count, recordingsBadgeCount, scopeKind]);
+  }, [scopedLeads, scopedStudents, scopedDemos, studentInboxCount, pendingFeesStats.count, recordingsBadgeCount, scopeKind, handoverAll, handoverStudents, studentsStats]);
 
   // Today's Priority Queue: overdue follow-ups first, then today's, then
   // fee-due admitted students, then fee-stage leads, then brand-new leads.
@@ -1958,8 +1963,8 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
           </div>
         </div>
 
-        {/* Center: Search & Add Lead */}
-        <div className="flex items-center gap-2 flex-1 min-w-0 justify-start">
+        {/* Center: Search & Add Lead — wraps to a second line instead of overlapping the right side */}
+        <div className="flex items-center gap-2 flex-1 min-w-0 justify-start flex-wrap">
           <div className="relative flex-1 min-w-[150px] max-w-xs">
             <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${
               barTheme === 'clay' ? 'text-teal-600' : barTheme === 'turquoise' ? 'text-[#1e606a]' : 'text-slate-400'
@@ -2050,7 +2055,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
                     : 'rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700'
           }`}>
             <FileSpreadsheet className="w-3.5 h-3.5 stroke-[2.2] text-emerald-600" />
-            <span>Bulk Upload</span>
+            <span className="hidden min-[1700px]:inline">Bulk Upload</span>
           </button>
 
           <button
@@ -2069,7 +2074,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
                     : 'rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700'
           }`}>
             <PhoneCall className="w-3.5 h-3.5 stroke-[2.2] text-[#0d9488]" />
-            <span>Call Allocate</span>
+            <span className="hidden min-[1600px]:inline">Call Allocate</span>
           </button>
 
           <div className="relative flex-shrink-0">
@@ -2132,7 +2137,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
         </div>
 
         {/* Right: Quick Controls & Session Actions */}
-        <div className="flex items-center gap-2 flex-shrink-0">
+        <div className="flex items-center gap-2 flex-shrink-0 flex-wrap justify-end ml-auto">
 
 
 
@@ -2153,7 +2158,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             title={`Current theme: ${barTheme}. Click to switch theme.`}
           >
             <Palette className="w-3.5 h-3.5" />
-            <span className="hidden 2xl:inline capitalize">{barTheme} Theme</span>
+            <span className="sr-only">{barTheme} theme</span>
           </button>
 
           {/* My Profile button — personal details & photo */}
@@ -2173,7 +2178,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
                       : 'border bg-teal-50 hover:bg-teal-100 border-teal-200 text-teal-800'
             }`}>
             <UserCircle className="w-4 h-4" />
-            <span>Profile</span>
+            <span className="hidden min-[1800px]:inline">Profile</span>
           </button>
 
           {/* User Profile — click to open My Profile (personal details & photo) */}
