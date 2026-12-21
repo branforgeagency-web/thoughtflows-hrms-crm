@@ -70,12 +70,38 @@ export default function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll
       if (!el) return;
       const r = el.getBoundingClientRect();
       const off = r.right < 0 || r.bottom < 0 || r.left > window.innerWidth || r.top > window.innerHeight;
-      const hidden = Boolean(el.closest('[aria-hidden="true"]')) || el.offsetParent === null || off;
+      // Something else is full screen (LMS slides, a PDF…): the call isn't visible then
+      const fs = document.fullscreenElement || document.webkitFullscreenElement;
+      const otherFullscreen = Boolean(fs && !fs.contains(el));
+      const hidden = otherFullscreen || Boolean(el.closest('[aria-hidden="true"]')) || el.offsetParent === null || off;
       setCallHidden((h) => (h === hidden ? h : hidden));
     };
     check();
     const t = setInterval(check, 700);
-    return () => clearInterval(t);
+    document.addEventListener('fullscreenchange', check);
+    document.addEventListener('webkitfullscreenchange', check);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener('fullscreenchange', check);
+      document.removeEventListener('webkitfullscreenchange', check);
+    };
+  }, []);
+  // In full screen the browser shows only the full-screen element, so the mini panel
+  // must live inside it (not on <body>) to stay visible.
+  const [fsHost, setFsHost] = useState(null);
+  useEffect(() => {
+    const onFs = () => {
+      const fs = document.fullscreenElement || document.webkitFullscreenElement;
+      const canHold = fs && !/^(IFRAME|VIDEO|IMG|CANVAS|EMBED|OBJECT)$/.test(fs.tagName);
+      setFsHost(canHold ? fs : null);
+    };
+    onFs();
+    document.addEventListener('fullscreenchange', onFs);
+    document.addEventListener('webkitfullscreenchange', onFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFs);
+      document.removeEventListener('webkitfullscreenchange', onFs);
+    };
   }, []);
   // New chat while the mini panel is collapsed → count it
   const [miniSeen, setMiniSeen] = useState(0);
@@ -221,7 +247,7 @@ export default function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll
             </div>
           )}
         </div>,
-        document.body
+        fsHost || document.body
       )}
 
       {/* Pop-out button in the class tab (under the hands button) */}
