@@ -1448,6 +1448,12 @@ export const createBatch = async (data) => {
   return res.data;
 };
 
+// Delete an EMPTY batch (duplicate created by mistake); batches with students must be archived instead
+export const deleteBatch = async (id) => {
+  const res = await api.delete(`/batches/${encodeURIComponent(id)}`);
+  notifyDataUpdate('batches');
+  return res.data;
+};
 export const updateBatch = async (id, data) => {
   const res = await api.put(`/batches/${encodeURIComponent(id)}`, data);
   notifyDataUpdate('batches');
@@ -3199,3 +3205,16 @@ export const getAcademicStudents = (params = {}) => t360('get', '/trainer/academ
 
 // Live room host controls — mute a participant's mic / camera (identity '*' = everyone else)
 export const moderateLiveParticipant = async ({ token, identity, what }) => (await api.post('/live/moderate', { token, identity, what })).data;
+
+// Bulk trainer allocation upload (Head / Manager / TL) — match sheet rows to HR-admitted students + trainers, then allocate
+export const previewBulkTrainerAllocation = async (rows) => {
+  const res = await api.post('/training/bulk-allocation/preview', { rows });
+  return res.data;
+};
+export const commitBulkTrainerAllocation = async (rows) => {
+  const res = await api.post('/training/bulk-allocation/commit', { rows });
+  notifyDataUpdate('students');
+  notifyDataUpdate('batches');
+  notifyDataUpdate('notifications');
+  return res.data;
+};

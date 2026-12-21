@@ -19,6 +19,7 @@ import {
 import {
   createBatch,
   updateBatch,
+  deleteBatch,
   getBatchDetail,
   assignStudentsToBatch,
   removeStudentFromBatch,
@@ -645,6 +646,19 @@ export function BatchDetailModal({
   const studentsList = detail?.students || [];
   const badge = b ? capBadge(b.enrolledCount, b.minStudents, b.maxStudents) : null;
 
+  const removeEmptyBatch = async () => {
+    if (!b) return;
+    if (!window.confirm(`Delete batch "${b.batchName || b.name}"${b.batchCode ? ` (${b.batchCode})` : ''}? It has no students. This cannot be undone.`)) return;
+    try {
+      await deleteBatch(b._id || b.id || b.batchName);
+      flashToast?.(`✓ Batch "${b.batchName || b.name}" deleted`);
+      onUpdated?.();
+      onClose?.();
+    } catch (err) {
+      flashToast?.(`⚠ ${err?.response?.data?.error || err.message}`);
+    }
+  };
+
   const saveBatchEdit = async () => {
     if (!b) return;
     setSavingEdit(true);
@@ -767,6 +781,16 @@ export function BatchDetailModal({
                   >
                     <Edit3 className="w-3.5 h-3.5" /> {editing ? 'Close Edit' : 'Edit Course / Trainer / Time'}
                   </button>
+                  {studentsList.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={removeEmptyBatch}
+                      title="Delete this batch — only possible while it has no students (e.g. a duplicate)"
+                      className="px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 font-bold text-rose-700 flex items-center gap-1.5 cursor-pointer"
+                    >
+                      🗑 Delete batch
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setAddingStudents((v) => !v)}

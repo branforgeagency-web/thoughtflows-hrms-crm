@@ -674,7 +674,9 @@ export default function TrainingDepartmentDashboard({
     const tNameNorm = String(trainerName || '').trim().toLowerCase();
     return students.filter(st => {
       if (st.trainerId) {
-        return String(st.trainerId).trim().toLowerCase() === tIdNorm;
+        if (String(st.trainerId).trim().toLowerCase() === tIdNorm) return true;
+        // Saved under another roster record of the same trainer → match on the exact name
+        return Boolean(tNameNorm) && String(st.trainerName || '').trim().toLowerCase() === tNameNorm;
       }
       const stTrName = String(st.trainerName || st.trainer || '').trim().toLowerCase();
       if (stTrName && tNameNorm && (stTrName === tNameNorm || stTrName.includes(tNameNorm) || tNameNorm.includes(stTrName))) {
@@ -1022,7 +1024,9 @@ export default function TrainingDepartmentDashboard({
     }));
     const keyOf = (n) => String(n || '').toLowerCase().replace(/[^a-z0-9]/g, '');
     // Batch records I own: fill in missing batch ids, and show batches that have no students yet
-    const myDocs = (myBatchDocs || []).filter((d) => !trainerId || !d.trainerId || String(d.trainerId) === String(trainerId))
+    const myNameKey = String(trainerName || '').trim().toLowerCase();
+    const myDocs = (myBatchDocs || []).filter((d) => !trainerId || !d.trainerId || String(d.trainerId) === String(trainerId)
+      || (myNameKey && String(d.trainerName || d.trainer || '').trim().toLowerCase() === myNameKey))
       .filter((d) => !['Completed', 'Archived'].includes(d.status));
     myDocs.forEach((d) => {
       const hit = own.find((b) => keyOf(b.name) === keyOf(d.batchName || d.name));
@@ -1089,7 +1093,7 @@ export default function TrainingDepartmentDashboard({
         };
       });
     return [...own, ...guest, ...covers];
-  }, [myStudents, students, guestAssignments, coverAssignments, myBatchDocs, trainerId, trainerProfile?.classZoomLink]);
+  }, [myStudents, students, guestAssignments, coverAssignments, myBatchDocs, trainerId, trainerName, trainerProfile?.classZoomLink]);
 
   useEffect(() => {
     if (!attendanceBatchId && batches[0]) setAttendanceBatchId(batches[0].id);

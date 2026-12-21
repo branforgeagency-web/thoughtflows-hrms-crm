@@ -6801,7 +6801,8 @@ async function studentRoleScope(req, q = req.query) {
       andConditions.push({
         $or: [
           { trainerId: req.user.trainerId },
-          { trainer: new RegExp(`^${escapeRegex(req.user.name || '')}$`, 'i') }
+          { trainer: new RegExp(`^${escapeRegex(req.user.name || '')}$`, 'i') },
+          ...(req.user.name ? [{ trainerName: new RegExp(`^\\s*${escapeRegex(String(req.user.name).trim())}\\s*$`, 'i') }] : [])
         ]
       });
     } else if (isTrainerTLUser(req) || isTrainerManagerUser(req)) {
@@ -10597,17 +10598,23 @@ router.get('/trainer/heads', async (req, res) => {
 // Give each active one a roster record (linked by email when one exists), and mark
 // roster trainers whose login is part-time so the pickers can group them.
 const PART_TIME_RX = /part.?time/i;
+// Roster record made automatically for a part-time login (trainerId = the login's _id)
+const isAutoPartTimeRecord = (t) => t?.experienceLevel === 'part_time' && /^[0-9a-f]{24}$/i.test(String(t?.trainerId || '')) && /part.?time/i.test(t?.role || '');
 async function syncPartTimeTrainers() {
   const users = await User.find({ role: PART_TIME_RX }).select('name email role branch status').lean();
   const active = users.filter((u) => !/inactive|disabled|suspended|relieved/i.test(u.status || ''));
   if (!active.length) return new Set();
-  const roster = await Trainer.find({}).select('trainerId email trainerName').lean();
-  const byEmail = new Map(roster.filter((t) => t.email).map((t) => [String(t.email).trim().toLowerCase(), t]));
+  const roster = await Trainer.find({}).select('trainerId email zoomEmail trainerName').lean();
+  const byEmail = new Map();
+  roster.forEach((t) => [t.email, t.zoomEmail].forEach((e) => { const k = String(e || '').trim().toLowerCase(); if (k && !byEmail.has(k)) byEmail.set(k, t); }));
   const byId = new Map(roster.map((t) => [String(t.trainerId), t]));
+  // Existing roster record with the same name (no email on it) is the same person — never make a second one
+  const byName = new Map();
+  roster.filter((t) => String(t.trainerId) !== '' && !isAutoPartTimeRecord(t)).forEach((t) => { const k = normName(t.trainerName); if (k && !byName.has(k)) byName.set(k, t); });
   const partTimeIds = new Set();
   for (const u of active) {
     const email = String(u.email || '').trim().toLowerCase();
-    let t = (email && byEmail.get(email)) || byId.get(String(u._id));
+    let t = (email && byEmail.get(email)) || byName.get(normName(u.name)) || byId.get(String(u._id));
     if (!t) {
       try {
         t = await Trainer.create({
@@ -10627,6 +10634,10 @@ router.get('/trainer/settings', async (req, res) => {
     const partTimeIds = await syncPartTimeTrainers().catch(() => new Set());
     let trainers = (await Trainer.find().sort({ trainerName: 1 }).lean())
       .map((t) => ((partTimeIds.has(String(t.trainerId)) || PART_TIME_RX.test(t.role || '') || t.experienceLevel === 'part_time') ? { ...t, partTime: true } : t));
+    // Duplicate made by the part-time sync next to the person's real record → hide it from pickers
+    const realNames = new Set(trainers.filter((t) => !isAutoPartTimeRecord(t)).map((t) => normName(t.trainerName)).filter(Boolean));
+    trainers = trainers.filter((t) => !(isAutoPartTimeRecord(t) && realNames.has(normName(t.trainerName))))
+      .map((t) => (partTimeIds.has(String(t.trainerId)) || /part.?time/i.test(t.role || '') ? { ...t, partTime: true } : t));
     if (isIndividualTrainerUser(req)) {
       trainers = trainers.filter((t) => t.trainerId === req.user.trainerId || (req.user.email && t.email === req.user.email));
     } else if (isTrainerTLUser(req) || isTrainerManagerUser(req)) {
@@ -15368,8 +15379,10 @@ router.get('/batches', async (req, res) => {
     const batchQuery = {};
     const studentMatch = { batchName: { $nin: ['', null] } };
     if (isIndividualTrainerUser(req)) {
-      batchQuery.trainerId = String(req.user.trainerId);
-      studentMatch.trainerId = String(req.user.trainerId);
+      // Their own trainer id, or their name (a batch saved under another roster record of the same person)
+      const nameRx = req.user.name ? new RegExp(`^\\s*${escapeRegex(String(req.user.name).trim())}\\s*$`, 'i') : null;
+      batchQuery.$or = [{ trainerId: String(req.user.trainerId) }, ...(nameRx ? [{ trainerName: nameRx }] : [])];
+      studentMatch.$or = [{ trainerId: String(req.user.trainerId) }, ...(nameRx ? [{ trainerName: nameRx }] : [])];
     } else if (isTrainerTLUser(req) || isTrainerManagerUser(req)) {
       // Managers and TLs see every batch (like the Head and HR) — including batches
       // they created for trainers outside their team or for themselves. Their
@@ -15600,6 +15613,44 @@ async function rosterTrainerFor(id) {
   });
 }
 
+// "02:00PM- 04:00PM", "2:00 PM – 4:00 PM", "2 pm to 4pm" → "840-960" (minutes); '' if unreadable
+function timeSlotKey(t) {
+  const toks = [...String(t || '').toLowerCase().matchAll(/(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?/g)].slice(0, 2);
+  if (toks.length < 2) return '';
+  const end = toks[1];
+  const at = (tk, ap) => {
+    let h = Number(tk[1]) % 12;
+    if (ap === 'pm') h += 12;
+    return h * 60 + Number(tk[2] || 0);
+  };
+  const endMin = at(end, end[3] || '');
+  // Start without am/pm takes the end's ("2:00 – 4:00 PM"), unless that puts it after the end ("11 – 1 PM")
+  let startMin = at(toks[0], toks[0][3] || end[3] || '');
+  if (!toks[0][3] && startMin > endMin) startMin = at(toks[0], 'am');
+  return `${startMin}-${endMin}`;
+}
+
+// Delete a batch that has no students (e.g. a duplicate created by mistake).
+// Batches with students are closed with status "Archived" instead (history kept).
+router.delete('/batches/:id', async (req, res) => {
+  try {
+    if (!(await isHeadOfTrainerUser(req))) return res.status(403).json({ error: 'Only the Head of Trainer, Managers and Team Leads can delete batches.' });
+    const id = String(req.params.id || '');
+    const batchDoc = mongoose.isValidObjectId(id)
+      ? await Batch.findById(id)
+      : await Batch.findOne({ $or: [{ batchKey: batchMatchKey(id) }, { batchCode: id }] });
+    if (!batchDoc) return res.status(404).json({ error: 'Batch not found' });
+    const linked = await Student.countDocuments({ $or: [{ batchId: String(batchDoc._id) }, { batchName: new RegExp(`^\\s*${escapeRegex(batchDoc.batchName)}\\s*$`, 'i') }] });
+    if (linked > 0) {
+      return res.status(409).json({ error: `This batch has ${linked} student${linked === 1 ? '' : 's'}. Move them to another batch first, or set the batch status to Archived.` });
+    }
+    await Batch.deleteOne({ _id: batchDoc._id });
+    res.json({ ok: true, deleted: batchDoc.batchName });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 router.post('/batches', async (req, res) => {
   try {
     const authorized = await isHeadOfTrainerUser(req);
@@ -15647,6 +15698,17 @@ router.post('/batches', async (req, res) => {
     const existing = await Batch.findOne({ batchKey: bKey });
     if (existing) {
       return res.status(400).json({ error: `A batch named "${existing.batchName}" already exists.` });
+    }
+    // Same trainer + course + class time, however the time was typed
+    // ("02:00PM- 04:00PM" = "2:00 PM – 4:00 PM") → it is the same batch
+    const slot = timeSlotKey(cleanTime);
+    if (slot) {
+      const sameTrainer = await Batch.find({ trainerId: trainer.trainerId, status: { $nin: ['Completed', 'Archived'] } })
+        .select('batchName batchCode course scheduledTime').lean();
+      const twin = sameTrainer.find((b) => timeSlotKey(b.scheduledTime) === slot && batchMatchKey(b.course) === batchMatchKey(cleanCourse));
+      if (twin) {
+        return res.status(400).json({ error: `${trainer.trainerName} already has this batch: "${twin.batchName}"${twin.batchCode ? ` (${twin.batchCode})` : ''} — same course and time. Add the students to that batch instead.` });
+      }
     }
 
     const capMax = Math.max(1, Number(maxStudents) || 15);
@@ -16338,6 +16400,322 @@ export const isHeadOfTrainerUser = async (req) => {
 };
 
 // Head of Trainer assigns students to respective trainers & batches
+// ==========================================
+// BULK TRAINER ALLOCATION UPLOAD (Head / Manager / TL)
+// The training allocation sheet (STUDENT ID, NAME, CONTACT, COURSE, MAIL ID,
+// BATCH TIMINGS, CONVERTED BATCH TIMINGS, BATCH TYPE, BRANCH, DOJ,
+// BATCH ALLOCATED TO …) never creates students. Each row is matched to the
+// student HR already admitted — Student ID, then mobile + course, then
+// email + course (never by name alone) — and the "BATCH ALLOCATED TO" trainer
+// name is matched to a trainer who has a login. On confirm every student is
+// allocated to that trainer exactly like a single allocation: trainerId /
+// trainerName / batch set, batch history kept, student + trainer notified —
+// so the student appears on that trainer's dashboard.
+// ==========================================
+const baCourseFamily = (c = '') => String(c).toUpperCase()
+  .replace(/\((ONLINE|OFFLINE|CLASSROOM|HYBRID)\)/g, ' ')
+  .replace(/\b(ONLINE|OFFLINE|CLASSROOM|HYBRID|COURSE)\b/g, ' ')
+  .replace(/[^A-Z0-9]/g, '');
+const baNameKey = (n = '') => String(n).toLowerCase()
+  .replace(/\b(dr|mr|mrs|ms|miss|prof)\b\.?/g, ' ')
+  .replace(/\(.*?\)/g, ' ')
+  .replace(/[^a-z]/g, '');
+const baDays = (d = '') => (/week\s*end|sat|sun/i.test(String(d)) ? 'Weekends' : 'Weekdays');
+const baStudentView = (s) => s ? ({
+  _id: String(s._id), studentId: s.studentId, name: s.name, phone: s.phone, email: s.email,
+  course: s.course, branch: s.branch, mode: s.mode, hrName: s.hrName,
+  trainerId: s.trainerId || '', trainerName: s.trainerName || '', batchName: s.batchName || '', batchTiming: s.batchTiming || ''
+}) : null;
+
+// Trainers with a login (training User accounts), each linked to its roster record
+async function baTrainerDirectory() {
+  const users = await User.find({
+    $or: [{ role: /trainer|training|faculty/i }, { department: /training|faculty/i }],
+    active: { $ne: false },
+    status: { $not: /inactive|disabled|deleted|relieved/i }
+  }).select('name email role branch').lean();
+  const roster = await Trainer.find({}).select('trainerId trainerName email zoomEmail branchName active').lean();
+  const byEmail = new Map();
+  const byId = new Map();
+  const byName = new Map();
+  roster.forEach((t) => {
+    [t.email, t.zoomEmail].filter(Boolean).forEach((e) => byEmail.set(String(e).trim().toLowerCase(), t));
+    byId.set(String(t.trainerId), t);
+    const k = baNameKey(t.trainerName);
+    if (k && !byName.has(k)) byName.set(k, t);
+  });
+  return users.filter((u) => u.name).map((u) => {
+    const email = String(u.email || '').trim().toLowerCase();
+    const t = (email && byEmail.get(email)) || byId.get(String(u._id)) || byName.get(baNameKey(u.name)) || null;
+    return {
+      userId: String(u._id),
+      trainerId: t?.trainerId || '',
+      name: u.name,
+      email: u.email || '',
+      role: u.role || 'Trainer',
+      branch: u.branch || t?.branchName || '',
+      key: baNameKey(u.name)
+    };
+  });
+}
+
+// "Aruna Shree" / "arunashree" are the same person; two people with one name are split by branch
+function baResolveTrainer(rawName, branch, directory) {
+  const name = String(rawName || '').trim();
+  if (!name) return { status: 'blank', candidates: [] };
+  const key = baNameKey(name);
+  if (!key) return { status: 'not_found', candidates: [] };
+  const exact = directory.filter((t) => t.key === key);
+  const loose = key.length >= 3
+    ? directory.filter((t) => t.key && t.key !== key && (t.key.startsWith(key) || key.startsWith(t.key) || t.key.includes(key)))
+    : [];
+  const all = [...exact, ...loose];
+  if (!all.length) return { status: 'not_found', candidates: [] };
+  // Same name, different people (e.g. "Pavithra" / "Pavithra N"): the row's branch decides
+  const b = String(branch || '').toLowerCase().split(/[\s(]/)[0];
+  if (all.length > 1 && b) {
+    const sameBranch = all.filter((t) => String(t.branch || '').toLowerCase().includes(b));
+    if (sameBranch.length === 1) return { status: 'matched', trainer: sameBranch[0], fuzzy: sameBranch[0].key !== key, candidates: all };
+  }
+  if (exact.length === 1) return { status: 'matched', trainer: exact[0], fuzzy: false, candidates: all };
+  if (all.length === 1) return { status: 'matched', trainer: all[0], fuzzy: true, candidates: all };
+  return { status: 'ambiguous', candidates: all };
+}
+
+async function baMatchStudent(row) {
+  const fam = baCourseFamily(row.course);
+  const sameCourse = (s) => !fam || baCourseFamily(s.course) === fam;
+  const sid = String(row.studentId || '').trim();
+  if (sid) {
+    const byId = await Student.findOne({ studentId: new RegExp(`^\\s*${escapeRegex(sid)}\\s*$`, 'i') }).lean();
+    if (byId) {
+      return sameCourse(byId)
+        ? { status: 'matched', by: 'Student ID', student: byId }
+        : { status: 'review', by: 'Student ID', student: byId, reason: `Student ID found but course is "${byId.course}", sheet says "${row.course}"`, candidates: [byId] };
+    }
+  }
+  const phones = (Array.isArray(row.phones) ? row.phones : String(row.phone || '').split(/[\/,;|]+/)).map((p) => String(p).trim()).filter(Boolean);
+  if (phones.length) {
+    const found = await Student.find(contactFilter(Student, { phones })).lean();
+    const keys = new Set(phones.map(phoneKey).filter(Boolean));
+    const real = found.filter((s) => ['phone', 'whatsappNumber', 'alternatePhone', 'additionalNumber'].some((f) => keys.has(phoneKey(s[f]))));
+    const sc = real.filter(sameCourse);
+    if (sc.length === 1) return { status: 'matched', by: 'Mobile + course', student: sc[0] };
+    if (sc.length > 1) return { status: 'review', by: 'Mobile + course', reason: `${sc.length} admitted students share this mobile and course`, candidates: sc };
+    if (real.length) return { status: 'review', by: 'Mobile', reason: `Mobile found, but admitted for ${[...new Set(real.map((s) => s.course))].join(', ')} — not "${row.course}"`, candidates: real };
+  }
+  const mail = emailKeyOf(row.email);
+  if (mail) {
+    const found = (await Student.find(contactFilter(Student, { email: mail })).lean()).filter((s) => emailKeyOf(s.email) === mail);
+    const sc = found.filter(sameCourse);
+    if (sc.length === 1) return { status: 'matched', by: 'Email + course', student: sc[0] };
+    if (sc.length > 1) return { status: 'review', by: 'Email + course', reason: `${sc.length} admitted students share this email and course`, candidates: sc };
+    if (found.length) return { status: 'review', by: 'Email', reason: `Email found, but admitted for ${[...new Set(found.map((s) => s.course))].join(', ')}`, candidates: found };
+  }
+  // Name is only a hint for review — never an automatic match
+  const nm = String(row.name || '').trim();
+  if (nm.length >= 3) {
+    const byName = await Student.find({ name: new RegExp(`^\\s*${escapeRegex(nm)}\\s*$`, 'i') }).limit(5).lean();
+    const sc = byName.filter(sameCourse);
+    if (sc.length) return { status: 'review', by: 'Name only', reason: 'Only the name matches — check mobile before confirming', candidates: sc };
+  }
+  return { status: 'not_found', reason: 'Not found in HR admitted students (no matching Student ID, mobile or email)' };
+}
+
+router.post('/training/bulk-allocation/preview', async (req, res) => {
+  try {
+    if (!(await isHeadOfTrainerUser(req))) return res.status(403).json({ error: 'Only the Head of Trainer, Managers and Team Leads can upload trainer allocations.' });
+    const rows = Array.isArray(req.body?.rows) ? req.body.rows.slice(0, 1000) : [];
+    if (!rows.length) return res.status(400).json({ error: 'No rows to check.' });
+    const directory = await baTrainerDirectory();
+    const out = [];
+    const used = new Map(); // student _id → first sheet row using it
+    for (const row of rows) {
+      const m = await baMatchStudent(row);
+      const t = baResolveTrainer(row.trainerName, row.branch, directory);
+      const r = {
+        rowNo: row.rowNo,
+        match: {
+          status: m.status, by: m.by || '', reason: m.reason || '',
+          student: baStudentView(m.student),
+          candidates: (m.candidates || []).map(baStudentView)
+        },
+        trainer: {
+          status: t.status, fuzzy: Boolean(t.fuzzy),
+          trainer: t.trainer ? { userId: t.trainer.userId, trainerId: t.trainer.trainerId, name: t.trainer.name, branch: t.trainer.branch } : null,
+          candidates: (t.candidates || []).map((c) => ({ userId: c.userId, trainerId: c.trainerId, name: c.name, branch: c.branch }))
+        }
+      };
+      if (m.student) {
+        const k = String(m.student._id);
+        if (used.has(k)) { r.match.status = 'review'; r.match.reason = `Same student as sheet row ${used.get(k)}`; }
+        else used.set(k, row.rowNo);
+      }
+      out.push(r);
+    }
+    res.json({
+      rows: out,
+      trainers: directory.map(({ userId, trainerId, name, branch, role }) => ({ userId, trainerId, name, branch, role }))
+        .sort((a, b) => a.name.localeCompare(b.name))
+    });
+  } catch (e) {
+    console.error('POST /training/bulk-allocation/preview', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Find (or create) this trainer's batch for course + timing + days + mode/branch
+async function baBatchFor(trainer, g, actor) {
+  const slot = timeSlotKey(g.timing);
+  const fam = baCourseFamily(g.course);
+  const open = await Batch.find({ trainerId: trainer.trainerId, status: { $in: ['Forming', 'Active'] } });
+  const hit = open.find((b) => baCourseFamily(b.course) === fam
+    && timeSlotKey(b.scheduledTime) === slot
+    && baDays(b.days) === g.days
+    && (b.mode || 'Online') === g.mode
+    && (g.mode !== 'Classroom' || !g.branch || !b.branch || batchMatchKey(b.branch).startsWith(batchMatchKey(g.branch).slice(0, 4))));
+  if (hit) return { batch: hit, created: false };
+  const place = g.mode === 'Classroom' ? (String(g.branch || '').split('(')[0].trim() || 'Classroom') : 'Online';
+  let batchName = tidyBatchName(`${g.course} · ${g.timing} · ${g.days} · ${place} · ${trainer.trainerName}`);
+  if (await Batch.exists({ batchKey: batchMatchKey(batchName) })) batchName = `${batchName} · ${Date.now().toString().slice(-4)}`;
+  const startDate = /^\d{4}-\d{2}-\d{2}$/.test(g.startDate || '') ? g.startDate : cdIstDate();
+  const batch = await Batch.create({
+    batchCode: await generateBatchCode(g.course),
+    batchName,
+    batchKey: batchMatchKey(batchName),
+    course: g.course,
+    trainerId: trainer.trainerId,
+    trainerName: trainer.trainerName,
+    scheduledTime: g.timing,
+    mode: g.mode,
+    branch: g.mode === 'Classroom' ? g.branch : 'Online',
+    days: g.days,
+    startDate,
+    endDate: batchEndFor(startDate, await courseDaysFor(g.course)),
+    minStudents: 3,
+    maxStudents: 15,
+    status: 'Active',
+    notes: 'Created from bulk trainer allocation upload',
+    createdBy: actor,
+    updatedBy: actor
+  });
+  await ensureBatchSyllabusDoc(batch.batchName, batch.course, trainer.trainerId, trainer.trainerName).catch(() => {});
+  await syncTrainerScheduledClass(trainer, { batchName: batch.batchName, course: batch.course, scheduledTime: batch.scheduledTime, days: batch.days }).catch(() => {});
+  return { batch, created: true };
+}
+
+router.post('/training/bulk-allocation/commit', async (req, res) => {
+  try {
+    if (!(await isHeadOfTrainerUser(req))) return res.status(403).json({ error: 'Only the Head of Trainer, Managers and Team Leads can upload trainer allocations.' });
+    const items = Array.isArray(req.body?.rows) ? req.body.rows.slice(0, 1000) : [];
+    if (!items.length) return res.status(400).json({ error: 'Nothing to allocate.' });
+    const actor = req.user?.name || 'Head of Trainer';
+    const results = [];
+    const trainerCache = new Map();
+    const getTrainer = async (it) => {
+      const k = String(it.trainerId || it.trainerUserId || '');
+      if (!trainerCache.has(k)) {
+        trainerCache.set(k, (it.trainerId && await Trainer.findOne({ trainerId: it.trainerId })) || (it.trainerUserId && await rosterTrainerFor(it.trainerUserId)) || null);
+      }
+      return trainerCache.get(k);
+    };
+    const groups = new Map(); // batch key → { trainer, g, items: [] }
+    for (const it of items) {
+      const base = { rowNo: it.rowNo, name: it.name || '' };
+      const st = it.studentRef ? await Student.findById(it.studentRef).catch(() => null) : null;
+      if (!st) { results.push({ ...base, ok: false, error: 'Student not found' }); continue; }
+      const trainer = await getTrainer(it);
+      if (!trainer) { results.push({ ...base, ok: false, error: 'Trainer not found' }); continue; }
+      const timing = String(it.timing || '').trim();
+      const slotKey = timeSlotKey(timing);
+      const [slotStart, slotEnd] = slotKey ? slotKey.split('-').map(Number) : [0, 0];
+      if (!slotKey || slotEnd <= slotStart || slotEnd - slotStart > 300) { results.push({ ...base, ok: false, error: `Batch timing "${timing}" is not a valid class time range` }); continue; }
+      const g = {
+        course: String(it.course || st.course || '').trim() || st.course,
+        timing,
+        days: baDays(it.days),
+        mode: it.mode === 'Classroom' ? 'Classroom' : 'Online',
+        branch: String(it.branch || '').trim(),
+        startDate: it.startDate || ''
+      };
+      const gk = [trainer.trainerId, baCourseFamily(g.course), timeSlotKey(timing), g.days, g.mode, g.mode === 'Classroom' ? batchMatchKey(g.branch) : ''].join('|');
+      if (!groups.has(gk)) groups.set(gk, { trainer, g, items: [] });
+      groups.get(gk).items.push({ it, st, base });
+    }
+
+    const batchesTouched = [];
+    for (const { trainer, g, items: list } of groups.values()) {
+      let batchInfo;
+      try { batchInfo = await baBatchFor(trainer, g, actor); } catch (e) {
+        list.forEach(({ base }) => results.push({ ...base, ok: false, error: `Batch could not be created: ${e.message}` }));
+        continue;
+      }
+      const { batch, created } = batchInfo;
+      const added = [];
+      for (const { it, st, base } of list) {
+        try {
+          const prevBatch = st.batchName || '';
+          const prevTrainerId = st.trainerId || '';
+          const prevTrainerName = st.trainerName || '';
+          st.trainerId = trainer.trainerId;
+          st.trainerName = trainer.trainerName;
+          st.batchId = String(batch._id);
+          st.batchName = batch.batchName;
+          st.batchTiming = batch.scheduledTime;
+          st.batchType = g.days;
+          if (g.startDate && !st.batchDate) st.batchDate = g.startDate;
+          if (!st.modeChangeUsed) st.mode = batch.mode;
+          if (g.mode === 'Classroom' && g.branch && !st.branch) st.branch = g.branch;
+          if (it.note) st.trainerNote = it.note;
+          st.handoverStatus = 'Sent to Training';
+          st.allocatedByHead = actor;
+          st.allocatedByHeadAt = new Date();
+          st.allocatedTrainerAt = new Date();
+          if (!st.handedOverAt) st.handedOverAt = new Date();
+          st.batchHistory = st.batchHistory || [];
+          st.batchHistory.push({
+            fromBatch: prevBatch, toBatch: batch.batchName,
+            fromTrainerId: prevTrainerId, fromTrainerName: prevTrainerName,
+            toTrainerId: trainer.trainerId, toTrainerName: trainer.trainerName,
+            transitionType: prevBatch ? 'batch_transfer' : 'initial_allocation',
+            transitionedAt: new Date(), transitionedBy: actor,
+            preservedSyllabusModule: st.syllabusModule, timing: batch.scheduledTime,
+            notes: it.note || 'Bulk trainer allocation upload'
+          });
+          await st.save();
+          added.push(st);
+          results.push({ ...base, ok: true, studentId: st.studentId, trainerName: trainer.trainerName, batchName: batch.batchName, reassigned: Boolean(prevTrainerId && prevTrainerId !== trainer.trainerId) });
+          notifyStudent(st.studentId, {
+            type: 'handover',
+            title: `Batch Assigned: ${batch.batchName}`,
+            message: `You have been assigned to trainer ${trainer.trainerName} in batch "${batch.batchName}" (${batch.course} · ${batch.scheduledTime}).`,
+            createdBy: actor
+          }).catch(() => {});
+        } catch (e) {
+          results.push({ ...base, ok: false, error: e.message });
+        }
+      }
+      if (added.length) {
+        batchesTouched.push({ batchName: batch.batchName, trainerName: trainer.trainerName, created, added: added.length });
+        pushNotification({
+          audience: 'trainer',
+          recipientId: trainer.trainerId,
+          recipientName: trainer.trainerName,
+          type: 'handover',
+          title: `${added.length} student${added.length === 1 ? '' : 's'} allocated to you`,
+          message: `${actor} allocated ${added.map((s) => s.name).join(', ')} to your batch "${batch.batchName}" (${batch.course} · ${batch.scheduledTime}).`,
+          createdBy: actor
+        }).catch(() => {});
+      }
+    }
+    results.sort((a, b) => Number(a.rowNo) - Number(b.rowNo));
+    res.json({ results, batches: batchesTouched, allocated: results.filter((r) => r.ok).length });
+  } catch (e) {
+    console.error('POST /training/bulk-allocation/commit', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 router.post('/students/:id/allocate-trainer', async (req, res) => {
   try {
     const authorized = await isHeadOfTrainerUser(req);

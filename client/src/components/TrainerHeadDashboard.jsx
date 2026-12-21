@@ -147,6 +147,8 @@ import { setWeakPass } from '../utils/weakStudents';
 import { UserCircle2 } from 'lucide-react';
 import TrainerHomeOverview from './trainer360/TrainerHomeOverview';
 import TodayBatchesCard from './TodayBatchesCard';
+import BulkTrainerAllocationModal from './BulkTrainerAllocationModal';
+import { Upload as SheetUploadIcon } from 'lucide-react';
 import {
   Hourglass as AcLifecycleIcon, BadgeCheck as AcCompletionIcon, CalendarPlus as AcRequestIcon, Repeat as AcRepeatIcon,
   Library as AcMaterialsIcon, FileCheck2 as AcMockIcon, ClipboardCheck as AcPracticeIcon, Medal as AcCertIcon,
@@ -298,6 +300,7 @@ export default function TrainerHeadDashboard({
   const [allocationBatchMode, setAllocationBatchMode] = useState('existing'); // 'existing' | 'new'
   const [selectedAllocationIds, setSelectedAllocationIds] = useState([]);
   const [bulkAllocatingOpen, setBulkAllocatingOpen] = useState(false);
+  const [sheetAllocOpen, setSheetAllocOpen] = useState(false);
   const [showCreateBatchModal, setShowCreateBatchModal] = useState(false);
   const [showAutoGroupModal, setShowAutoGroupModal] = useState(false);
   const [inspectBatchTarget, setInspectBatchTarget] = useState(null);
@@ -5799,6 +5802,20 @@ export default function TrainerHeadDashboard({
           {/* ================= SECTION: STUDENT HANDOVER & TRAINER ALLOCATION ================= */}
           {activeTab === 'allocation' && (
             <div className="space-y-6">
+              {canMapTrainers && (
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-sky-50 to-white border border-sky-200 rounded-2xl px-5 py-4">
+                  <div>
+                    <div className="text-sm font-extrabold text-sky-900">Bulk allocate from sheet</div>
+                    <div className="text-xs text-slate-600 mt-0.5">Upload the allocation sheet — each row is matched to the HR-admitted student and allocated to the trainer in &ldquo;BATCH ALLOCATED TO&rdquo;.</div>
+                  </div>
+                  <button
+                    onClick={() => setSheetAllocOpen(true)}
+                    className="flex items-center gap-1.5 bg-sky-700 hover:bg-sky-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-sm"
+                  >
+                    <SheetUploadIcon className="w-4 h-4" /> Bulk Upload Allocation
+                  </button>
+                </div>
+              )}
               {/* Metric Overview Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
                 <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs">
@@ -6318,6 +6335,11 @@ export default function TrainerHeadDashboard({
         </div>
       )}
       {/* ================= MODAL: ALLOCATE STUDENT(S) TO TRAINER & BATCH ================= */}
+      <BulkTrainerAllocationModal
+        isOpen={sheetAllocOpen}
+        onClose={() => setSheetAllocOpen(false)}
+        onDone={() => loadDashboardData()}
+      />
       {(allocatingStudent || bulkAllocatingOpen) && (
         <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full p-6 text-slate-800 space-y-4 animate-in zoom-in-95">
