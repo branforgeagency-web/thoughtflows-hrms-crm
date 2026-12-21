@@ -107,7 +107,7 @@ import { registerTrainingAlertRoutes } from './trainingAlerts.js';
 import { registerStudentHubRoutes } from './studentHub.js';
 import { registerDailyTargetRoutes } from './dailyTargets.js';
 import { isS3Configured, copyRemoteRecordingToS3, putRecordingBuffer, streamS3Object, signedUrlForStoredFile, streamS3File, getObjectBuffer, deleteObjectIn, s3Bucket, presignPutUrl, headObject, checkObject, streamRecording, checkRecordingObject } from '../utils/s3Storage.js';
-import { listLivekitParticipants } from '../utils/livekit.js';
+import { listLivekitParticipants, verifyLivekitToken, muteLivekitTracks } from '../utils/livekit.js';
 import { livekitConfigured, livekitUrl, livekitToken, classRoomName, endLivekitRoom, LIVEKIT_NOT_CONFIGURED, classRecordingEnabled, startRoomRecording, stopRoomRecording } from '../utils/livekit.js';
 import { randomInt as cryptoRandomInt } from 'crypto';
 import { NEW_YEAR_2027_OFFER, isOfferActive } from '../constants/feeOffers.js';
@@ -25066,6 +25066,33 @@ router.get('/meetings/:id/people', async (req, res) => {
     const co = new Set((m.coHosts || []).map((c) => c.key));
     res.json([...people.values()].filter((p) => p.key !== me).map((p) => ({ ...p, isOwner: p.key === m.hostKey, isCoHost: co.has(p.key) }))
       .sort((a, b) => Number(b.inCall) - Number(a.inCall) || a.name.localeCompare(b.name)));
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Live room host moderation (all LiveKit rooms: classes, meetings, demos, mock interviews)
+//   body: { token: <the LiveKit token this host joined with>, identity: '<participant>' | '*', what: 'mic' | 'camera' | 'both' }
+// Allowed when the token was issued as room admin, or — for meetings — when the
+// caller became host / co-host after joining (host handed over mid-meeting).
+router.post('/live/moderate', async (req, res) => {
+  try {
+    if (!livekitConfigured()) return res.status(503).json({ error: LIVEKIT_NOT_CONFIGURED });
+    const t = verifyLivekitToken(req.body?.token);
+    if (!t) return res.status(401).json({ error: 'Your classroom session has expired. Please rejoin.' });
+    let allowed = t.admin;
+    if (!allowed && t.metadata?.kind === 'meeting' && mongoose.isValidObjectId(t.metadata.meetingId)) {
+      const m = await StaffMeeting.findById(t.metadata.meetingId).lean();
+      allowed = Boolean(m && m.roomName === t.room && isMeetingHost(req, m));
+    }
+    if (!allowed) return res.status(403).json({ error: 'Only the host can mute participants' });
+    const identity = String(req.body?.identity || '').trim().slice(0, 200);
+    if (!identity) return res.status(400).json({ error: 'Pick a participant' });
+    if (identity === t.identity) return res.status(400).json({ error: 'Use your own mic / camera buttons' });
+    const what = String(req.body?.what || 'mic');
+    const kinds = what === 'both' ? ['mic', 'camera'] : what === 'camera' ? ['camera'] : ['mic'];
+    const muted = await muteLivekitTracks(t.room, identity, kinds, t.identity);
+    res.json({ ok: true, muted });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }

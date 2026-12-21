@@ -32,3 +32,6 @@
   width: auto;
   aspect-ratio: 16 / 9;
 }
+
+/* Participants button sits top-right; keep the chat panel's header below it */
+.tf-call .lk-chat { padding-top: 52px; }

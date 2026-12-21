@@ -166,3 +166,51 @@ export async function stopRoomRecording(egressId) {
     return null;
   }
 }
+
+// ---- Host moderation (participants list: mute mic / stop camera) ----------
+// The browser sends back the LiveKit token it joined with. We verify it with
+// our API secret, so the room and identity can't be faked, and only a token
+// issued as room admin (trainer / meeting host / interviewer) may moderate.
+export function verifyLivekitToken(token) {
+  try {
+    const c = cfg();
+    const p = jwt.verify(String(token || ''), c.secret, { algorithms: ['HS256'] });
+    if (!p?.video?.room) return null;
+    let metadata = {};
+    try { metadata = JSON.parse(p.metadata || '{}'); } catch (_) { /* ignore */ }
+    return { room: p.video.room, identity: p.sub, admin: Boolean(p.video.roomAdmin), metadata };
+  } catch (_) { return null; }
+}
+
+// Protobuf enums may come back as names or numbers depending on the server build
+const SRC = { 0: 'UNKNOWN', 1: 'CAMERA', 2: 'MICROPHONE', 3: 'SCREEN_SHARE', 4: 'SCREEN_SHARE_AUDIO' };
+const TYPE = { 0: 'AUDIO', 1: 'VIDEO', 2: 'DATA' };
+const norm = (v, map) => (typeof v === 'number' ? map[v] : String(v || '').toUpperCase()) || '';
+function trackKind(t) {
+  const src = norm(t.source, SRC);
+  const type = norm(t.type, TYPE);
+  if (src === 'MICROPHONE' || (src === 'UNKNOWN' || !src) && type === 'AUDIO') return 'mic';
+  if (src === 'CAMERA' || (src === 'UNKNOWN' || !src) && type === 'VIDEO') return 'camera';
+  if (src === 'SCREEN_SHARE' || src === 'SCREEN_SHARE_AUDIO') return 'screen';
+  return '';
+}
+
+// Mute the given kinds ('mic' | 'camera' | 'screen') of one participant, or of
+// everyone except `exceptIdentity` when identity is '*'. LiveKit lets a host
+// only turn things OFF; the participant turns them back on themselves.
+// Returns how many tracks were muted.
+export async function muteLivekitTracks(room, identity, kinds, exceptIdentity = '') {
+  const r = await roomService('ListParticipants', { room });
+  if (!r?.ok) throw new Error('Could not reach the live room. Please try again.');
+  const want = new Set(kinds);
+  let muted = 0;
+  for (const p of r.data?.participants || []) {
+    if (identity === '*' ? p.identity === exceptIdentity : p.identity !== identity) continue;
+    for (const t of p.tracks || []) {
+      if (t.muted || !want.has(trackKind(t))) continue;
+      const m = await roomService('MutePublishedTrack', { room, identity: p.identity, track_sid: t.sid, muted: true });
+      if (m?.ok) muted += 1;
+    }
+  }
+  return muted;
+}

@@ -7,7 +7,6 @@ import {
 import PaginationBar from '../PaginationBar';
 import { errMsg, downloadCsv, todayKey } from './deskUtils';
 import { rupees, monthLabel, prevMonth, thisMonth, SLIP_STATUS, printPayslip } from './payrollUtils';
-import AttendanceSheetTab from './AttendanceSheetTab';
 import PayrollTotalsDetail from './PayrollTotalsDetail';
 import PayslipDownloadRequests from './PayslipDownloadRequests';
 
@@ -44,7 +43,7 @@ export default function PayrollDesk() {
   if (error) return <Err e={error} />;
   if (!access) return <Loading />;
   if (!access.canPrepare) return <Err e={access.noBranch ? 'No branch is set on your account, so there is no branch payroll to show. Ask Admin to set your branch.' : 'Payroll is managed by Branch Heads, Business Leads and Department Heads.'} />;
-  const subs = [['run', 'Monthly Payroll'], ['sheet', 'Attendance Upload'], ['structures', 'Salary Structures'], ...(access.canDecideDownloads ? [['downloads', 'Download Requests']] : []), ...(access.canEditSettings ? [['settings', 'Payroll Settings']] : [])];
+  const subs = [['run', 'Monthly Payroll'], ['structures', 'Salary Structures'], ...(access.canDecideDownloads ? [['downloads', 'Download Requests']] : []), ...(access.canEditSettings ? [['settings', 'Payroll Settings']] : [])];
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -57,8 +56,7 @@ export default function PayrollDesk() {
           {access.canApprove ? 'All employees · you can approve and mark salaries paid' : 'All employees · you prepare and submit; a Department Head approves'}
         </div>
       </div>
-      {sub === 'run' && <RunTab access={access} onOpenSheet={() => setSub('sheet')} />}
-      {sub === 'sheet' && <AttendanceSheetTab />}
+      {sub === 'run' && <RunTab access={access} />}
       {sub === 'downloads' && <PayslipDownloadRequests />}
       {sub === 'structures' && <StructuresTab access={access} />}
       {sub === 'settings' && <SettingsTab settings={access.settings} onSaved={(s) => setAccess({ ...access, settings: s })} />}
@@ -147,7 +145,7 @@ export function PayslipBreakdown({ slip }) {
 }
 
 // ---------------------------------------------------------------- Monthly payroll
-function RunTab({ access, onOpenSheet }) {
+function RunTab({ access }) {
   const [month, setMonth] = useState(prevMonth());
   const [branch, setBranch] = useState('all');
   const [data, setData] = useState(null);
@@ -238,10 +236,9 @@ function RunTab({ access, onOpenSheet }) {
         <div className={`p-3 rounded-xl border text-sm flex flex-wrap items-center justify-between gap-2 ${data.sheet ? 'bg-teal-50 border-teal-200 text-teal-900' : 'bg-slate-50 border-slate-200 text-slate-700'}`}>
           <div>
             {data.sheet
-              ? <>Attendance source: <b>uploaded sheet</b> ({data.sheet.fileName || 'sheet'} · {data.sheet.mapped} employees · by {data.sheet.uploadedBy}). Employees not in the sheet use the app login register. Click <b>{slips.length ? 'Recalculate drafts' : 'Generate payroll'}</b> after a new upload.</>
-              : <>Attendance source: <b>app login register</b>. Upload the month's LOGIN / LOGOUT / LEAVE sheet to use it instead.</>}
+              ? <>Attendance source: <b>uploaded sheet</b> ({data.sheet.fileName || 'sheet'} · {data.sheet.mapped} employees · by {data.sheet.uploadedBy}). Employees not in the sheet use the app login register. </>
+              : <>Attendance source: <b>app login register</b>.</>}
           </div>
-          <button onClick={onOpenSheet} className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-bold cursor-pointer">{data.sheet ? 'View sheet' : 'Upload attendance sheet'}</button>
         </div>
       )}
 

@@ -1,0 +1,168 @@
+import jwt from 'jsonwebtoken';
+
+// ThoughtFlows Live Classroom — LiveKit video layer (replaces Zoom for classes).
+// Access tokens are plain HS256 JWTs in LiveKit's format, signed with the
+// project's API secret, so no extra server package is needed.
+//
+// .env:
+//   LIVEKIT_URL=wss://<your-project>.livekit.cloud
+//   LIVEKIT_API_KEY=...
+//   LIVEKIT_API_SECRET=...
+
+const cfg = () => ({
+  url: String(process.env.LIVEKIT_URL || '').trim(),
+  key: String(process.env.LIVEKIT_API_KEY || '').trim(),
+  secret: String(process.env.LIVEKIT_API_SECRET || '').trim()
+});
+
+export const livekitConfigured = () => {
+  const c = cfg();
+  return Boolean(c.url && c.key && c.secret);
+};
+
+export const livekitUrl = () => cfg().url;
+
+export const classRoomName = (sess) => `tf-class-${sess._id}`;
+
+export const LIVEKIT_NOT_CONFIGURED =
+  'The live classroom is not set up yet. Add LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET to the server environment.';
+
+// Join token for one person in one room.
+//   host=true  → trainer: room admin (can mute / remove others)
+//   host=false → student: can talk, share camera/screen when allowed, chat
+export function livekitToken({ room, identity, name = '', host = false, metadata = {}, ttlSeconds = 6 * 3600 }) {
+  const c = cfg();
+  const now = Math.floor(Date.now() / 1000);
+  return jwt.sign(
+    {
+      iss: c.key,
+      sub: identity,
+      jti: `${identity}-${now}`,
+      nbf: now - 10,
+      exp: now + ttlSeconds,
+      name,
+      metadata: JSON.stringify({ ...metadata, role: host ? 'trainer' : 'student' }),
+      video: {
+        room,
+        roomJoin: true,
+        roomAdmin: Boolean(host),
+        canPublish: true,
+        canSubscribe: true,
+        canPublishData: true,
+        canUpdateOwnMetadata: true
+      }
+    },
+    c.secret,
+    { algorithm: 'HS256' }
+  );
+}
+
+// Server-side admin token (RoomService API)
+function adminToken() {
+  const c = cfg();
+  const now = Math.floor(Date.now() / 1000);
+  return jwt.sign(
+    { iss: c.key, sub: 'thoughtflows-server', nbf: now - 10, exp: now + 300, video: { roomCreate: true, roomList: true, roomAdmin: true } },
+    c.secret,
+    { algorithm: 'HS256' }
+  );
+}
+
+async function roomService(method, body) {
+  if (!livekitConfigured()) return null;
+  const base = livekitUrl().replace(/^ws(s?):\/\//i, 'http$1://').replace(/\/+$/, '');
+  const res = await fetch(`${base}/twirp/livekit.RoomService/${method}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken()}` },
+    body: JSON.stringify(body || {})
+  });
+  const data = await res.json().catch(() => ({}));
+  return { ok: res.ok, status: res.status, data };
+}
+
+// Closes the room for everyone (End Class). Never throws — ending the class in
+// our DB must not fail because LiveKit is unreachable.
+export async function endLivekitRoom(room) {
+  if (!room) return;
+  try { await roomService('DeleteRoom', { room }); } catch (e) { console.warn('LiveKit DeleteRoom:', e.message); }
+}
+
+// Who is in the room right now: [{ identity, name }]
+export async function listLivekitParticipants(room) {
+  if (!room) return [];
+  try {
+    const r = await roomService('ListParticipants', { room });
+    return (r?.data?.participants || []).map((p) => ({ identity: p.identity, name: p.name || p.identity }));
+  } catch (_) { return []; }
+}
+
+// Trainer removes a participant from the room
+export async function removeLivekitParticipant(room, identity) {
+  return roomService('RemoveParticipant', { room, identity });
+}
+
+// ---- Class recording (LiveKit Egress → our S3 bucket) ---------------------
+// The whole room (speaker layout: trainer's screen/camera large, audio of
+// everyone) is recorded to one MP4 at `filepath` in the S3 bucket.
+// .env: CLASS_RECORDING=off disables it · CLASS_RECORDING_PRESET (default H264_720P_30)
+function recordToken() {
+  const c = cfg();
+  const now = Math.floor(Date.now() / 1000);
+  return jwt.sign(
+    { iss: c.key, sub: 'thoughtflows-recorder', nbf: now - 10, exp: now + 300, video: { roomRecord: true, roomCreate: true, roomAdmin: true } },
+    c.secret,
+    { algorithm: 'HS256' }
+  );
+}
+
+async function twirp(service, method, body) {
+  const base = livekitUrl().replace(/^ws(s?):\/\//i, 'http$1://').replace(/\/+$/, '');
+  const res = await fetch(`${base}/twirp/livekit.${service}/${method}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${recordToken()}` },
+    body: JSON.stringify(body || {})
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const e = new Error(data?.msg || data?.message || `LiveKit ${method} failed (${res.status})`);
+    e.status = res.status;
+    throw e;
+  }
+  return data;
+}
+
+export const classRecordingEnabled = () => livekitConfigured() && String(process.env.CLASS_RECORDING || 'on').toLowerCase() !== 'off';
+
+export async function startRoomRecording(room, filepath) {
+  const bucket = process.env.AWS_STORAGE_BUCKET_NAME || process.env.S3_BUCKET || '';
+  if (!bucket || !process.env.AWS_ACCESS_KEY_ID || !process.env.AWS_SECRET_ACCESS_KEY) {
+    throw new Error('S3 is not configured on the server (AWS_* keys) — class recording needs it.');
+  }
+  // The room must exist before a recorder can join it (the trainer may not have connected yet)
+  await twirp('RoomService', 'CreateRoom', { name: room, empty_timeout: 600 }).catch(() => {});
+  const data = await twirp('Egress', 'StartRoomCompositeEgress', {
+    room_name: room,
+    layout: process.env.CLASS_RECORDING_LAYOUT || 'speaker',
+    preset: process.env.CLASS_RECORDING_PRESET || 'H264_720P_30',
+    file_outputs: [{
+      file_type: 'MP4',
+      filepath,
+      s3: {
+        access_key: process.env.AWS_ACCESS_KEY_ID,
+        secret: process.env.AWS_SECRET_ACCESS_KEY,
+        region: process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION || 'ap-south-1',
+        bucket
+      }
+    }]
+  });
+  return { egressId: data.egress_id || data.egressId || '', status: data.status || '' };
+}
+
+export async function stopRoomRecording(egressId) {
+  if (!egressId) return null;
+  try { return await twirp('Egress', 'StopEgress', { egress_id: egressId }); } catch (e) {
+    // Already finished (room closed) is fine
+    console.warn('LiveKit StopEgress:', e.message);
+    return null;
+  }
+}

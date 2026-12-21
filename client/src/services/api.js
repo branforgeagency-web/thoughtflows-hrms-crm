@@ -3186,3 +3186,6 @@ export const getCertificationExcellence = (params = {}) => t360('get', '/trainer
 export const getSessionAudit = (params = {}) => t360('get', '/trainer/academics/session-audit', params);
 export const getLifetimeAchievement = (params = {}) => t360('get', '/trainer/academics/lifetime', params);
 export const getAcademicStudents = (params = {}) => t360('get', '/trainer/academics/my-students', params);
+
+// Live room host controls — mute a participant's mic / camera (identity '*' = everyone else)
+export const moderateLiveParticipant = async ({ token, identity, what }) => (await api.post('/live/moderate', { token, identity, what })).data;

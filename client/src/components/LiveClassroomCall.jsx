@@ -1,5 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { LiveKitRoom, VideoConference, useRoomContext } from '@livekit/components-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { LiveKitRoom, VideoConference, useRoomContext, useParticipants } from '@livekit/components-react';
+import { Users, Mic, MicOff, Video, VideoOff, MonitorUp, Search, X, Crown } from 'lucide-react';
+import { moderateLiveParticipant } from '../services/api';
 import { RoomEvent } from 'livekit-client';
 import '@livekit/components-styles';
 import './LiveClassroomCall.css';
@@ -33,6 +35,8 @@ export default function LiveClassroomCall({ serverUrl, token, isHost, startCamer
     >
       <VideoConference />
       <RecordingBadge />
+      <ParticipantsPanel isHost={Boolean(isHost)} token={token} />
+      <ModerationNotice />
       {(isHost || studentHand) && <HandRaise isHost={Boolean(isHost)} canRaise={studentHand} />}
     </LiveKitRoom>
   );
@@ -154,8 +158,176 @@ function RecordingBadge() {
   }, [room]);
   if (!rec) return null;
   return (
-    <div style={{ position: 'absolute', top: 10, right: 10, zIndex: 30 }} className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-600/90 text-white text-[11px] font-bold shadow-lg pointer-events-none">
+    <div style={{ position: 'absolute', top: 10, left: '50%', transform: 'translateX(-50%)', zIndex: 30 }} className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-600/90 text-white text-[11px] font-bold shadow-lg pointer-events-none">
       <span className="w-2 h-2 rounded-full bg-white animate-pulse" />REC
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Participants list — everyone sees who is in the room with their mic / camera
+// state. The host (trainer / meeting host / interviewer) can also mute anyone's
+// mic, stop anyone's camera, or mute everyone. The server does the muting
+// (POST /live/moderate) after checking this person's LiveKit token is a host
+// token. A host can only turn things OFF — the participant turns them back on.
+// ---------------------------------------------------------------------------
+const MOD_TOPIC = 'tf-mod';
+
+const roleOf = (p) => { try { return JSON.parse(p?.metadata || '{}').role || ''; } catch (_) { return ''; } };
+const nameOf = (p) => p?.name || p?.identity || 'Guest';
+
+function ParticipantsPanel({ isHost, token }) {
+  const room = useRoomContext();
+  const participants = useParticipants();
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState('');
+  const me = room?.localParticipant?.identity;
+
+  const list = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    return [...participants]
+      .filter((p) => !needle || nameOf(p).toLowerCase().includes(needle))
+      .sort((a, b) =>
+        Number(b.identity === me) - Number(a.identity === me)
+        || Number(roleOf(b) === 'trainer') - Number(roleOf(a) === 'trainer')
+        || Number(b.isSpeaking) - Number(a.isSpeaking)
+        || nameOf(a).localeCompare(nameOf(b)));
+  }, [participants, q, me]);
+
+  const flash = (t) => { setMsg(t); setTimeout(() => setMsg(''), 3500); };
+
+  const notify = (identity, what) => {
+    try {
+      const p = room?.localParticipant?.publishData(enc.encode(JSON.stringify({ type: 'muted', what })), {
+        reliable: true, topic: MOD_TOPIC, ...(identity !== '*' ? { destinationIdentities: [identity] } : {})
+      });
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch (_) { /* ignore */ }
+  };
+
+  const moderate = async (identity, what, label) => {
+    const k = `${identity}:${what}`;
+    setBusy(k);
+    try {
+      await moderateLiveParticipant({ token, identity, what });
+      notify(identity, what);
+      flash(label);
+    } catch (e) {
+      flash(e?.response?.data?.error || 'Could not do that. Please try again.');
+    } finally { setBusy(''); }
+  };
+
+  const others = participants.filter((p) => p.identity !== me);
+  const anyMicOn = others.some((p) => p.isMicrophoneEnabled);
+  const anyCamOn = others.some((p) => p.isCameraEnabled);
+  const iconBtn = (on, disabled) => ({
+    width: 30, height: 30, borderRadius: 9, border: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+    background: on ? 'rgba(20,184,166,.18)' : 'rgba(225,29,72,.16)', color: on ? '#5eead4' : '#fda4af',
+    cursor: disabled ? 'default' : 'pointer', opacity: disabled && !on ? 0.75 : 1
+  });
+
+  return (
+    <div style={{ position: 'absolute', top: 12, right: 12, zIndex: 25, display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 }}>
+      <button type="button" onClick={() => setOpen((o) => !o)} title="Participants"
+        style={{ background: open ? '#0d9488' : 'rgba(15,33,45,.85)', color: '#fff', border: 'none', borderRadius: 12, padding: '8px 14px', fontWeight: 700, fontSize: 13, cursor: 'pointer', boxShadow: '0 4px 14px rgba(0,0,0,.35)', display: 'flex', alignItems: 'center', gap: 6 }}>
+        <Users size={15} /> Participants ({participants.length})
+      </button>
+      {open && (
+        <div style={{ width: 'min(330px, 92vw)', maxHeight: 'min(70vh, 520px)', display: 'flex', flexDirection: 'column', background: 'rgba(7,21,28,.97)', color: '#fff', borderRadius: 14, boxShadow: '0 10px 30px rgba(0,0,0,.45)', overflow: 'hidden' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 12px', borderBottom: '1px solid rgba(255,255,255,.08)' }}>
+            <span style={{ fontWeight: 800, fontSize: 14 }}>In this room · {participants.length}</span>
+            <button type="button" onClick={() => setOpen(false)} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }} title="Close"><X size={16} /></button>
+          </div>
+          {isHost && others.length > 0 && (
+            <div style={{ display: 'flex', gap: 6, padding: '8px 12px', borderBottom: '1px solid rgba(255,255,255,.08)' }}>
+              <button type="button" disabled={!anyMicOn || Boolean(busy)} onClick={() => moderate('*', 'mic', 'Muted everyone')}
+                style={{ flex: 1, background: anyMicOn ? '#e11d48' : '#334155', color: '#fff', border: 'none', borderRadius: 9, padding: '7px 8px', fontWeight: 700, fontSize: 12, cursor: anyMicOn ? 'pointer' : 'default', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
+                <MicOff size={13} /> Mute all
+              </button>
+              <button type="button" disabled={!anyCamOn || Boolean(busy)} onClick={() => moderate('*', 'camera', 'Stopped everyone\u2019s video')}
+                style={{ flex: 1, background: anyCamOn ? '#475569' : '#334155', color: '#fff', border: 'none', borderRadius: 9, padding: '7px 8px', fontWeight: 700, fontSize: 12, cursor: anyCamOn ? 'pointer' : 'default', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
+                <VideoOff size={13} /> Stop all video
+              </button>
+            </div>
+          )}
+          {participants.length > 6 && (
+            <div style={{ padding: '8px 12px 0' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'rgba(255,255,255,.06)', borderRadius: 9, padding: '6px 9px' }}>
+                <Search size={13} color="#94a3b8" />
+                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name"
+                  style={{ flex: 1, background: 'transparent', border: 'none', outline: 'none', color: '#fff', fontSize: 12 }} />
+              </div>
+            </div>
+          )}
+          {msg && <div style={{ margin: '8px 12px 0', fontSize: 12, background: 'rgba(13,148,136,.2)', color: '#99f6e4', borderRadius: 8, padding: '6px 9px' }}>{msg}</div>}
+          <div style={{ overflowY: 'auto', padding: '6px 6px 10px' }}>
+            {list.length === 0 && <div style={{ fontSize: 12, opacity: 0.7, padding: 10 }}>No one matches “{q}”</div>}
+            {list.map((p) => {
+              const mine = p.identity === me;
+              const host = roleOf(p) === 'trainer';
+              const mic = p.isMicrophoneEnabled;
+              const cam = p.isCameraEnabled;
+              const canMod = isHost && !mine;
+              return (
+                <div key={p.identity} style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '7px 6px', borderRadius: 10, background: p.isSpeaking ? 'rgba(20,184,166,.10)' : 'transparent' }}>
+                  <div style={{ width: 30, height: 30, borderRadius: '50%', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 13, background: host ? '#f59e0b' : '#0f766e', boxShadow: p.isSpeaking ? '0 0 0 2px #2dd4bf' : 'none' }}>
+                    {nameOf(p).trim().charAt(0).toUpperCase()}
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {nameOf(p)}{mine && <span style={{ color: '#94a3b8', fontWeight: 500 }}> (You)</span>}
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 10.5, color: '#94a3b8' }}>
+                      {host && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: '#fbbf24', fontWeight: 700 }}><Crown size={10} />Host</span>}
+                      {p.isScreenShareEnabled && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: '#7dd3fc' }}><MonitorUp size={10} />Sharing screen</span>}
+                    </div>
+                  </div>
+                  <button type="button" style={iconBtn(mic, !canMod || !mic)} disabled={!canMod || !mic || busy === `${p.identity}:mic`}
+                    onClick={() => moderate(p.identity, 'mic', `Muted ${nameOf(p)}`)}
+                    title={mic ? (canMod ? `Mute ${nameOf(p)}` : 'Mic on') : (canMod ? 'Mic off — only they can turn it back on' : 'Mic off')}>
+                    {mic ? <Mic size={15} /> : <MicOff size={15} />}
+                  </button>
+                  <button type="button" style={iconBtn(cam, !canMod || !cam)} disabled={!canMod || !cam || busy === `${p.identity}:camera`}
+                    onClick={() => moderate(p.identity, 'camera', `Stopped ${nameOf(p)}\u2019s video`)}
+                    title={cam ? (canMod ? `Stop ${nameOf(p)}\u2019s video` : 'Camera on') : (canMod ? 'Camera off — only they can turn it back on' : 'Camera off')}>
+                    {cam ? <Video size={15} /> : <VideoOff size={15} />}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Tells a participant when the host has muted their mic / stopped their camera
+function ModerationNotice() {
+  const room = useRoomContext();
+  const [text, setText] = useState('');
+  useEffect(() => {
+    if (!room) return undefined;
+    let timer;
+    const onData = (payload, _participant, _kind, topic) => {
+      if (topic !== MOD_TOPIC) return;
+      let m;
+      try { m = JSON.parse(dec.decode(payload)); } catch (_) { return; }
+      if (m?.type !== 'muted') return;
+      setText(m.what === 'camera' ? 'The host turned off your camera. You can turn it back on when needed.' : 'The host muted your microphone. Unmute when you want to speak.');
+      clearTimeout(timer);
+      timer = setTimeout(() => setText(''), 5000);
+    };
+    room.on(RoomEvent.DataReceived, onData);
+    return () => { clearTimeout(timer); room.off(RoomEvent.DataReceived, onData); };
+  }, [room]);
+  if (!text) return null;
+  return (
+    <div style={{ position: 'absolute', bottom: 84, left: '50%', transform: 'translateX(-50%)', zIndex: 40, maxWidth: '90vw' }}
+      className="px-4 py-2 rounded-xl bg-slate-900/95 text-white text-xs font-semibold shadow-lg text-center">
+      {text}
     </div>
   );
 }
