@@ -19,6 +19,7 @@ import CorporatePartner from '../models/CorporatePartner.js';
 import AppSetting from '../models/AppSetting.js';
 import { loadPortalSettings } from './studentExplore.js';
 import { parseSlot, runsOn } from './topicAllocation.js';
+import { loadStudentPackageSeries } from '../utils/testPackages.js';
 
 // ============================================================================
 // STUDENT PORTAL — items that were missing from the 8 student sections
@@ -127,11 +128,12 @@ export function registerStudentHubRoutes(router, { findPortalStudent, studentBat
       // Today's tasks: pending tests, revision, practice
       const tasks = [];
       try {
+        await loadStudentPackageSeries(st);
         const series = (await TestSeries.find({ status: 'Published' }).lean()).filter((s) => seriesForStudent(s, st));
         const tests = series.length ? await TrainerAssessment.find({ seriesId: { $in: series.map((s) => String(s._id)) }, mode: 'online', status: { $ne: 'Inactive' }, 'questions.0': { $exists: true } })
-          .select('name level allocated openDate closeDate').lean() : [];
+          .select('name level allocated allocateOnly openDate closeDate').lean() : [];
         const done = new Set((await TestAttempt.find({ studentId: st.studentId, status: 'submitted' }).select('assessmentId').lean()).map((a) => String(a.assessmentId)));
-        const open = tests.filter((t) => !done.has(String(t._id)) && (!t.level || (t.allocated || []).some((x) => x.studentId === st.studentId))
+        const open = tests.filter((t) => !done.has(String(t._id)) && ((!t.level && !t.allocateOnly) || (t.allocated || []).some((x) => x.studentId === st.studentId))
           && (!t.openDate || String(t.openDate).slice(0, 10) <= today) && (!t.closeDate || String(t.closeDate).slice(0, 10) >= today));
         open.slice(0, 5).forEach((t) => tasks.push({ kind: 'test', title: `Take: ${t.name}${t.level ? ` (Level ${t.level})` : ''}`, go: 'test-series', due: t.closeDate ? String(t.closeDate).slice(0, 10) : '' }));
       } catch (_) { /* test series optional */ }

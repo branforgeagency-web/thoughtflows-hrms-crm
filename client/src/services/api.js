@@ -1085,6 +1085,7 @@ export const saveRecording = async (recordingData) => {
 
 // Test levels (1 Class Practice · 2 Exam 1 · 3 Exam 2): who has / can get a levelled test
 export const getLevelAllocation = async (testId) => (await api.get(`/test-series/tests/${encodeURIComponent(testId)}/allocation`)).data;
+export const getStudentSeriesReport = async (testId, studentId) => (await api.get(`/test-series/tests/${encodeURIComponent(testId)}/students/${encodeURIComponent(studentId)}/report`)).data;
 export const allocateLevelTest = async (testId, studentIds, action = 'allocate') => {
   const res = await api.post(`/test-series/tests/${encodeURIComponent(testId)}/allocate`, { studentIds, action });
   notifyDataUpdate('test_series');
@@ -2829,6 +2830,13 @@ export const submitStudentTest = async (id, answers) => {
 };
 // ---- Test Series (Head of Trainer manages; students take from the portal) ----
 export const getTestSeriesList = async () => (await api.get('/test-series')).data;
+// Test Packages: several test series combined and assigned to students
+export const getTestPackages = async () => (await api.get('/test-packages')).data;
+export const createTestPackage = async (body) => { const r = await api.post('/test-packages', body); notifyDataUpdate('test_series'); return r.data; };
+export const updateTestPackage = async (id, body) => { const r = await api.put(`/test-packages/${encodeURIComponent(id)}`, body); notifyDataUpdate('test_series'); return r.data; };
+export const deleteTestPackage = async (id) => { const r = await api.delete(`/test-packages/${encodeURIComponent(id)}`); notifyDataUpdate('test_series'); return r.data; };
+export const getTestPackageStudents = async (id) => (await api.get(`/test-packages/${encodeURIComponent(id)}/students`)).data;
+export const assignTestPackage = async (id, studentIds, action = 'assign') => { const r = await api.post(`/test-packages/${encodeURIComponent(id)}/assign`, { studentIds, action }); notifyDataUpdate('test_series'); return r.data; };
 export const createTestSeries = async (data) => (await api.post('/test-series', data)).data;
 export const updateTestSeries = async (id, data) => (await api.put(`/test-series/${encodeURIComponent(id)}`, data)).data;
 export const deleteTestSeries = async (id) => (await api.delete(`/test-series/${encodeURIComponent(id)}`)).data;

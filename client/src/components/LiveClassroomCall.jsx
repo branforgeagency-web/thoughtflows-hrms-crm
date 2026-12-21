@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { LiveKitRoom, VideoConference, useRoomContext, useParticipants } from '@livekit/components-react';
 import { Users, Mic, MicOff, Video, VideoOff, MonitorUp, Search, X, Crown } from 'lucide-react';
 import { moderateLiveParticipant } from '../services/api';
 import { RoomEvent } from 'livekit-client';
 import '@livekit/components-styles';
 import './LiveClassroomCall.css';
+import LivePresenterPanel from './LivePresenterPanel';
 
 // The actual video call (LiveKit prefab conference: video grid, screen share,
 // chat, mic/camera/leave controls) plus Wise-style "raise hand". Loaded lazily
@@ -33,11 +34,16 @@ export default function LiveClassroomCall({ serverUrl, token, isHost, startCamer
       onDisconnected={onDisconnected}
       onError={onError}
     >
-      <VideoConference />
-      <RecordingBadge />
-      <ParticipantsPanel isHost={Boolean(isHost)} token={token} />
-      <ModerationNotice />
-      {(isHost || studentHand) && <HandRaise isHost={Boolean(isHost)} canRaise={studentHand} />}
+      <HandProvider>
+        <VideoConference />
+        <RecordingBadge />
+        <ParticipantsPanel isHost={Boolean(isHost)} token={token} />
+        <ModerationNotice />
+        {(isHost || studentHand) && <HandRaise isHost={Boolean(isHost)} canRaise={studentHand} />}
+        {/* Trainer: chat, participants, raised hands and who is talking in a
+            floating window that stays on top while sharing the screen */}
+        {isHost && <PresenterPanelBridge />}
+      </HandProvider>
     </LiveKitRoom>
   );
 }
@@ -53,11 +59,14 @@ const TOPIC = 'tf-hand';
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
-function HandRaise({ isHost, canRaise }) {
+// The hand-raise state lives in one place so the class tab and the trainer's
+// floating panel show (and lower) the same queue.
+const HandContext = createContext(null);
+
+function HandProvider({ children }) {
   const room = useRoomContext();
   const [myHand, setMyHand] = useState(false);
   const [hands, setHands] = useState({}); // identity -> { name, at }
-  const [open, setOpen] = useState(false);
   const [pulse, setPulse] = useState(false);
   const myHandRef = useRef(false);
   myHandRef.current = myHand;
@@ -105,7 +114,19 @@ function HandRaise({ isHost, canRaise }) {
   const toggleMine = () => { const up = !myHand; setMyHand(up); send({ type: 'hand', up }); };
   const lowerOne = (identity) => { send({ type: 'lower', identity }); setHands((h) => { const n = { ...h }; delete n[identity]; return n; }); };
   const lowerAll = () => { send({ type: 'lower' }); setHands({}); };
-  const queue = Object.entries(hands).sort((a, b) => a[1].at - b[1].at);
+  const queue = useMemo(() => Object.entries(hands).sort((a, b) => a[1].at - b[1].at), [hands]);
+  const value = useMemo(() => ({ myHand, toggleMine, queue, lowerOne, lowerAll, pulse }), [myHand, queue, pulse]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <HandContext.Provider value={value}>{children}</HandContext.Provider>;
+}
+
+function PresenterPanelBridge() {
+  const { queue, lowerOne, lowerAll } = useContext(HandContext);
+  return <LivePresenterPanel hands={queue} onLowerHand={lowerOne} onLowerAll={lowerAll} />;
+}
+
+function HandRaise({ isHost, canRaise }) {
+  const { myHand, toggleMine, queue, lowerOne, lowerAll, pulse } = useContext(HandContext);
+  const [open, setOpen] = useState(false);
 
   const box = { position: 'absolute', top: 12, left: 12, zIndex: 20, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8 };
   const btn = (bg) => ({ background: bg, color: '#fff', border: 'none', borderRadius: 12, padding: '8px 14px', fontWeight: 700, fontSize: 13, cursor: 'pointer', boxShadow: '0 4px 14px rgba(0,0,0,.35)' });

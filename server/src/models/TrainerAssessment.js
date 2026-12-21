@@ -78,6 +78,9 @@ const trainerAssessmentSchema = new mongoose.Schema({
     type: [{ studentId: String, by: String, at: { type: Date, default: Date.now } }],
     default: []
   },
+  // A test with no level that a trainer allocated to chosen students: only those students
+  // see it (set on the first allocation; "Open to every student" clears it).
+  allocateOnly: { type: Boolean, default: false },
   mode: { type: String, enum: ['offline', 'online'], default: 'offline' },
   durationMin: { type: Number, default: null },
   questions: {

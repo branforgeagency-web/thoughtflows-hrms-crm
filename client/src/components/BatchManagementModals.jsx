@@ -52,10 +52,10 @@ const capBadge = (count, min = 10, max = 15) => {
 
 // Trainer picker grouped like the org: Trainers · Team Leads · Managers · Head of Trainer.
 // Each entry may carry `group`; anything without one is a regular trainer.
-const TRAINER_GROUP_ORDER = ['Trainers', 'Team Leads', 'Managers', 'Head of Trainer'];
+const TRAINER_GROUP_ORDER = ['Trainers', 'Part Time Trainers', 'Team Leads', 'Managers', 'Head of Trainer'];
 function TrainerOptions({ trainers = [], detail = 'full' }) {
   const groups = {};
-  trainers.forEach((t) => { const g = t.group || 'Trainers'; (groups[g] ||= []).push(t); });
+  trainers.forEach((t) => { const g = t.group || (t.partTime ? 'Part Time Trainers' : 'Trainers'); (groups[g] ||= []).push(t); });
   const order = [...TRAINER_GROUP_ORDER, ...Object.keys(groups).filter((g) => !TRAINER_GROUP_ORDER.includes(g))];
   return order.filter((g) => groups[g]?.length).map((g) => (
     <optgroup key={g} label={`${g} (${groups[g].length})`}>

@@ -79,6 +79,8 @@ import CourseSyllabus from '../models/CourseSyllabus.js';
 import BatchAnnouncement from '../models/BatchAnnouncement.js';
 import TestAttempt from '../models/TestAttempt.js';
 import TestSeries from '../models/TestSeries.js';
+import TestPackage from '../models/TestPackage.js';
+import { loadStudentPackageSeries, hasPackageSeries, packageStudentIdsForSeries } from '../utils/testPackages.js';
 import BankQuestion from '../models/BankQuestion.js';
 import SharedQuestionSet from '../models/SharedQuestionSet.js';
 import { contactFilter, startContactKeyBackfill, phoneKey, emailKeyOf } from '../utils/contactKeys.js';
@@ -10505,9 +10507,41 @@ router.get('/trainer/heads', async (req, res) => {
 });
 
 // Trainer Settings Endpoints — the admin-editable demo trainer roster
+// Part-time trainer logins (User role "Part Time Trainer") that were created without a
+// roster record never appeared in the trainer pickers (allocation, batches, transfers).
+// Give each active one a roster record (linked by email when one exists), and mark
+// roster trainers whose login is part-time so the pickers can group them.
+const PART_TIME_RX = /part.?time/i;
+async function syncPartTimeTrainers() {
+  const users = await User.find({ role: PART_TIME_RX }).select('name email role branch status').lean();
+  const active = users.filter((u) => !/inactive|disabled|suspended|relieved/i.test(u.status || ''));
+  if (!active.length) return new Set();
+  const roster = await Trainer.find({}).select('trainerId email trainerName').lean();
+  const byEmail = new Map(roster.filter((t) => t.email).map((t) => [String(t.email).trim().toLowerCase(), t]));
+  const byId = new Map(roster.map((t) => [String(t.trainerId), t]));
+  const partTimeIds = new Set();
+  for (const u of active) {
+    const email = String(u.email || '').trim().toLowerCase();
+    let t = (email && byEmail.get(email)) || byId.get(String(u._id));
+    if (!t) {
+      try {
+        t = await Trainer.create({
+          trainerId: String(u._id), trainerName: u.name || 'Part Time Trainer', email, zoomEmail: email,
+          branchName: u.branch || '', role: 'Part Time Trainer', experienceLevel: 'part_time',
+          leaderAccount: false, active: true, isExperienced: true
+        });
+      } catch (_) { continue; }
+    }
+    partTimeIds.add(String(t.trainerId));
+  }
+  return partTimeIds;
+}
+
 router.get('/trainer/settings', async (req, res) => {
   try {
-    let trainers = await Trainer.find().sort({ trainerName: 1 }).lean();
+    const partTimeIds = await syncPartTimeTrainers().catch(() => new Set());
+    let trainers = (await Trainer.find().sort({ trainerName: 1 }).lean())
+      .map((t) => ((partTimeIds.has(String(t.trainerId)) || PART_TIME_RX.test(t.role || '') || t.experienceLevel === 'part_time') ? { ...t, partTime: true } : t));
     if (isIndividualTrainerUser(req)) {
       trainers = trainers.filter((t) => t.trainerId === req.user.trainerId || (req.user.email && t.email === req.user.email));
     } else if (isTrainerTLUser(req) || isTrainerManagerUser(req)) {
@@ -22774,6 +22808,8 @@ const canManageTestSeries = (req) => {
   return isTrainerHeadUser(req) || isTrainerManagerUser(req);
 };
 const seriesForStudent = (series, st) => {
+  // Given to this student through a Test Package (loaded with loadStudentPackageSeries)
+  if (series?._id && hasPackageSeries(st, series._id)) return true;
   const list = (series.courses || []).map(courseMatchKey).filter(Boolean);
   if (!list.length) return true;
   const mine = courseMatchKey(st?.course || '');
@@ -22809,7 +22845,7 @@ const seriesTestSummary = (t) => ({
   status: t.status === 'Inactive' ? 'Inactive' : 'Active', publishResult: t.publishResult !== false,
   reportedCount: (t.questions || []).filter((q) => (q.reports || []).length).length,
   createdAt: t.createdAt,
-  level: t.level || 0, allocatedCount: (t.allocated || []).length,
+  level: t.level || 0, allocateOnly: Boolean(t.allocateOnly), allocatedCount: (t.allocated || []).length,
   questionCount: (t.questions || []).length, totalMarks: t.totalMarks, passMark: t.passMark,
   durationMin: t.durationMin || minutesOf(t.timeLimit), mode: t.mode, timeLimit: t.timeLimit,
   // Full test fields for the question builder (staff only)
@@ -23016,7 +23052,6 @@ async function levelTestOr404(req, res) {
   if (!mongoose.isValidObjectId(req.params.testId)) { res.status(400).json({ error: 'Invalid test' }); return null; }
   const test = await TrainerAssessment.findById(req.params.testId);
   if (!test || !test.seriesId) { res.status(404).json({ error: 'Test not found' }); return null; }
-  if (!test.level) { res.status(400).json({ error: 'Set this test\'s Level (Class Practice / Exam 1 / Exam 2) first — tests without a level are open to every student.' }); return null; }
   const series = mongoose.isValidObjectId(test.seriesId) ? await TestSeries.findById(test.seriesId).lean() : null;
   if (!series) { res.status(404).json({ error: 'Course / series not found' }); return null; }
   return { test, series };
@@ -23026,8 +23061,9 @@ async function levelTestOr404(req, res) {
 async function levelStudentPool(req, series) {
   const scope = await studentRoleScope(req, {});
   const q = scope.andConditions.length ? { $and: scope.andConditions } : {};
-  const list = await Student.find(q).select('studentId name phone course batchName branch trainerName trainer statusGroup').lean();
-  return list.filter((st) => st.studentId && !/dropped|discontinued|refund/i.test(st.statusGroup || '') && seriesForStudent(series, st));
+  const list = await Student.find(q).select('studentId name phone course batchName branch trainerName trainer statusGroup email admissionDate createdAt').lean();
+  const viaPackage = await packageStudentIdsForSeries(series._id);
+  return list.filter((st) => st.studentId && !/dropped|discontinued|refund/i.test(st.statusGroup || '') && (seriesForStudent(series, st) || viaPackage.has(st.studentId)));
 }
 
 // Allocation sheet for one levelled test: every student in scope with allocated / previous-level status
@@ -23045,7 +23081,7 @@ router.get('/test-series/tests/:testId/allocation', async (req, res) => {
     const mine = await levelResults([test], ids);
     const allocated = new Map((test.allocated || []).map((a) => [a.studentId, a]));
     res.json({
-      test: { id: test._id.toString(), name: test.name, level: test.level, levelName: LEVEL_NAMES[test.level], seriesName: series.name, passMark: test.passMark, totalMarks: test.totalMarks },
+      test: { id: test._id.toString(), name: test.name, level: test.level || 0, levelName: LEVEL_NAMES[test.level] || '', allocateOnly: Boolean(test.allocateOnly), seriesName: series.name, passMark: test.passMark, totalMarks: test.totalMarks },
       previous: test.level > 1 ? { level: test.level - 1, levelName: LEVEL_NAMES[test.level - 1], tests: prevTests.map((t) => t.name) } : null,
       students: students.map((st) => {
         const p = prev[st.studentId];
@@ -23054,13 +23090,206 @@ router.get('/test-series/tests/:testId/allocation', async (req, res) => {
         return {
           studentId: st.studentId, name: st.name, phone: st.phone || '', batch: studentBatchOf(st), branch: st.branch || '',
           trainer: st.trainerName || st.trainer || '',
+          email: st.email || '', course: st.course || '', regDate: st.admissionDate || st.createdAt || null, studentStatus: st.statusGroup || '',
           allocated: Boolean(a), allocatedBy: a?.by || '', allocatedAt: a?.at || null,
           previous: test.level > 1 ? (p ? { status: p.passed ? 'passed' : 'failed', score: p.score, passMark: p.passMark, totalMarks: p.totalMarks } : { status: 'not_taken' }) : null,
-          eligible: test.level === 1 || Boolean(p?.passed),
+          eligible: !(test.level > 1) || Boolean(p?.passed),
           result: r ? { score: r.score, passed: r.passed } : null
         };
       }).sort((x, y) => String(x.batch).localeCompare(String(y.batch)) || String(x.name).localeCompare(String(y.name)))
     });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// One student's participated tests in this test's course (series) — the "All participated tests"
+// report opened from the Allocate students page. Same scope as the allocation sheet.
+router.get('/test-series/tests/:testId/students/:studentId/report', async (req, res) => {
+  try {
+    if (!canAllocateLevels(req)) return res.status(403).json({ error: 'Only trainers and the training team can see this.' });
+    if (!mongoose.isValidObjectId(req.params.testId)) return res.status(400).json({ error: 'Invalid test' });
+    const test = await TrainerAssessment.findById(req.params.testId).select('seriesId').lean();
+    if (!test?.seriesId || !mongoose.isValidObjectId(test.seriesId)) return res.status(404).json({ error: 'Test not found' });
+    const series = await TestSeries.findById(test.seriesId).lean();
+    if (!series) return res.status(404).json({ error: 'Course / series not found' });
+    const sid = String(req.params.studentId || '');
+    const st = (await levelStudentPool(req, series)).find((x) => x.studentId === sid);
+    if (!st) return res.status(403).json({ error: 'This student is not in your list for this course.' });
+    const tests = await TrainerAssessment.find({ seriesId: test.seriesId }).select('name level totalMarks passMark questions._id').lean();
+    const byId = Object.fromEntries(tests.map((t) => [t._id.toString(), t]));
+    const attempts = await TestAttempt.find({ studentId: sid, assessmentId: { $in: Object.keys(byId) } })
+      .select('assessmentId status score totalMarks correct answers submittedAt attemptHistory').lean();
+    const rows = attempts.filter((a) => a.status === 'submitted' || (a.attemptHistory || []).length).map((a) => {
+      const t = byId[a.assessmentId] || {};
+      const answered = (a.answers || []).filter((x) => x !== -1 && x != null).length;
+      const max = a.totalMarks || t.totalMarks || (t.questions || []).length || 0;
+      const done = a.status === 'submitted';
+      const last = (a.attemptHistory || []).slice(-1)[0] || {};
+      const score = done ? (a.score || 0) : (last.score || 0);
+      const correct = done ? (a.correct || 0) : (last.correct || 0);
+      return {
+        testId: a.assessmentId, test: t.name || 'Test', level: t.level || 0, levelName: LEVEL_NAMES[t.level] || '',
+        correct, incorrect: done ? Math.max(0, answered - correct) : null, maxScore: max, score,
+        percent: max ? Math.round((score / max) * 1000) / 10 : 0, passMark: t.passMark ?? null,
+        attempts: (a.attemptHistory || []).length + (done ? 1 : 0), submittedAt: a.submittedAt || last.submittedAt || null
+      };
+    }).sort((x, y) => new Date(y.submittedAt || 0) - new Date(x.submittedAt || 0));
+    res.json({ student: { studentId: st.studentId, name: st.name, email: st.email || '', phone: st.phone || '', batch: studentBatchOf(st) }, seriesName: series.name, rows });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Test Packages — combine several Test Series into one package and assign it to
+// students. Head of Trainer / Managers / Admin create and edit packages;
+// trainers and the training team assign them to students in their scope.
+// ---------------------------------------------------------------------------
+const pkgOut = (p, seriesById, testsBySeries) => ({
+  id: p._id.toString(), name: p.name, description: p.description || '', status: p.status || 'Active',
+  seriesIds: (p.seriesIds || []).map(String),
+  series: (p.seriesIds || []).map((id) => seriesById[id]).filter(Boolean).map((s) => ({ id: s._id.toString(), name: s.name, status: s.status })),
+  testCount: (p.seriesIds || []).reduce((n, id) => n + (testsBySeries[id] || 0), 0),
+  studentCount: (p.students || []).length,
+  createdBy: p.createdBy || '', createdAt: p.createdAt, updatedAt: p.updatedAt
+});
+const cleanPkgBody = (b = {}) => {
+  const out = {};
+  if ('name' in b) out.name = String(b.name || '').trim().slice(0, 160);
+  if ('description' in b) out.description = String(b.description || '').slice(0, 2000);
+  if ('seriesIds' in b) out.seriesIds = [...new Set((Array.isArray(b.seriesIds) ? b.seriesIds : []).map(String).filter((x) => mongoose.isValidObjectId(x)))].slice(0, 200);
+  if ('status' in b) out.status = b.status === 'Inactive' ? 'Inactive' : 'Active';
+  return out;
+};
+
+router.get('/test-packages', async (req, res) => {
+  try {
+    if (!canAllocateLevels(req)) return res.status(403).json({ error: 'Only trainers and the training team can see test packages.' });
+    const [pkgs, series, counts] = await Promise.all([
+      TestPackage.find({}).sort({ createdAt: -1 }).lean(),
+      TestSeries.find({}).select('name status courses').sort({ name: 1 }).lean(),
+      TrainerAssessment.aggregate([{ $match: { seriesId: { $nin: ['', null] } } }, { $group: { _id: '$seriesId', n: { $sum: 1 } } }])
+    ]);
+    const seriesById = Object.fromEntries(series.map((s) => [s._id.toString(), s]));
+    const testsBySeries = Object.fromEntries(counts.map((c) => [String(c._id), c.n]));
+    res.json({
+      canManage: canManageTestSeries(req), canAssign: canAllocateLevels(req),
+      packages: pkgs.map((p) => pkgOut(p, seriesById, testsBySeries)),
+      series: series.map((s) => ({ id: s._id.toString(), name: s.name, status: s.status, courses: s.courses || [], testCount: testsBySeries[s._id.toString()] || 0 }))
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.post('/test-packages', async (req, res) => {
+  try {
+    if (!canManageTestSeries(req)) return res.status(403).json({ error: 'Only the Head of Trainer and Managers can create packages.' });
+    const b = cleanPkgBody(req.body);
+    if (!b.name) return res.status(400).json({ error: 'Package name is required.' });
+    if (!b.seriesIds?.length) return res.status(400).json({ error: 'Pick at least one test series for this package.' });
+    const p = await TestPackage.create({ ...b, createdBy: req.user?.name || '', updatedBy: req.user?.name || '' });
+    res.json({ id: p._id.toString() });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.put('/test-packages/:id', async (req, res) => {
+  try {
+    if (!canManageTestSeries(req)) return res.status(403).json({ error: 'Only the Head of Trainer and Managers can change packages.' });
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid package' });
+    const b = cleanPkgBody(req.body);
+    if ('name' in b && !b.name) return res.status(400).json({ error: 'Package name is required.' });
+    if ('seriesIds' in b && !b.seriesIds.length) return res.status(400).json({ error: 'Pick at least one test series for this package.' });
+    const p = await TestPackage.findByIdAndUpdate(req.params.id, { $set: { ...b, updatedBy: req.user?.name || '' } }, { new: true }).lean();
+    if (!p) return res.status(404).json({ error: 'Package not found' });
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.delete('/test-packages/:id', async (req, res) => {
+  try {
+    if (!canManageTestSeries(req)) return res.status(403).json({ error: 'Only the Head of Trainer and Managers can delete packages.' });
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid package' });
+    await TestPackage.findByIdAndDelete(req.params.id);
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Students this person may assign a package to (their own scope, active students)
+async function packageStudentPool(req) {
+  const scope = await studentRoleScope(req, {});
+  const q = { studentId: { $nin: [null, ''] }, ...(scope.andConditions.length ? { $and: scope.andConditions } : {}) };
+  const list = await Student.find(q).select('studentId name phone email course batchName branch trainerName trainer statusGroup admissionDate createdAt').lean();
+  return list.filter((st) => !/dropped|discontinued|refund/i.test(st.statusGroup || ''));
+}
+
+router.get('/test-packages/:id/students', async (req, res) => {
+  try {
+    if (!canAllocateLevels(req)) return res.status(403).json({ error: 'Only trainers and the training team can assign packages.' });
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid package' });
+    const p = await TestPackage.findById(req.params.id).lean();
+    if (!p) return res.status(404).json({ error: 'Package not found' });
+    const series = await TestSeries.find({ _id: { $in: (p.seriesIds || []).filter((x) => mongoose.isValidObjectId(x)) } }).select('name status').lean();
+    const students = await packageStudentPool(req);
+    const assigned = new Map((p.students || []).map((a) => [a.studentId, a]));
+    const counts = await TestPackage.aggregate([{ $match: { status: 'Active' } }, { $unwind: '$students' }, { $group: { _id: '$students.studentId', n: { $sum: 1 } } }]);
+    const pkgCount = Object.fromEntries(counts.map((c) => [String(c._id), c.n]));
+    res.json({
+      package: { id: p._id.toString(), name: p.name, status: p.status, series: series.map((s) => ({ id: s._id.toString(), name: s.name, status: s.status })) },
+      students: students.map((st) => {
+        const a = assigned.get(st.studentId);
+        return {
+          studentId: st.studentId, name: st.name, phone: st.phone || '', email: st.email || '', course: st.course || '',
+          batch: studentBatchOf(st), branch: st.branch || '', trainer: st.trainerName || st.trainer || '',
+          regDate: st.admissionDate || st.createdAt || null, packages: pkgCount[st.studentId] || 0,
+          assigned: Boolean(a), assignedBy: a?.by || '', assignedAt: a?.at || null
+        };
+      }).sort((x, y) => Number(y.assigned) - Number(x.assigned) || new Date(y.regDate || 0) - new Date(x.regDate || 0))
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.post('/test-packages/:id/assign', async (req, res) => {
+  try {
+    if (!canAllocateLevels(req)) return res.status(403).json({ error: 'Only trainers and the training team can assign packages.' });
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid package' });
+    const p = await TestPackage.findById(req.params.id);
+    if (!p) return res.status(404).json({ error: 'Package not found' });
+    const wanted = [...new Set((Array.isArray(req.body?.studentIds) ? req.body.studentIds : []).map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 3000);
+    if (!wanted.length) return res.status(400).json({ error: 'Select at least one student.' });
+    const pool = new Map((await packageStudentPool(req)).map((s) => [s.studentId, s]));
+    const skipped = [];
+    const ids = wanted.filter((id) => { if (pool.has(id)) return true; skipped.push({ studentId: id, reason: 'Not one of your students' }); return false; });
+    if (req.body?.action === 'remove') {
+      const before = (p.students || []).length;
+      p.students = (p.students || []).filter((a) => !ids.includes(a.studentId));
+      await p.save();
+      return res.json({ removed: before - p.students.length, skipped, studentCount: p.students.length });
+    }
+    const have = new Set((p.students || []).map((a) => a.studentId));
+    const fresh = ids.filter((id) => !have.has(id));
+    p.students = [...(p.students || []), ...fresh.map((studentId) => ({ studentId, by: req.user?.name || '', at: new Date() }))];
+    await p.save();
+    if (p.status === 'Active') {
+      for (const id of fresh) {
+        pushNotification({
+          audience: 'student', recipientId: id, studentId: id, type: 'test',
+          title: `Test package assigned: ${p.name}`,
+          message: 'New test series are open for you in Test Series.',
+          createdBy: req.user?.name || ''
+        }).catch(() => {});
+      }
+    }
+    res.json({ assigned: fresh.length, alreadyAssigned: ids.length - fresh.length, skipped, studentCount: p.students.length });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -23072,6 +23301,12 @@ router.post('/test-series/tests/:testId/allocate', async (req, res) => {
     const ok = await levelTestOr404(req, res);
     if (!ok) return;
     const { test, series } = ok;
+    // A test with no level: "Open to every student" again (keeps the list, stops restricting)
+    if (req.body?.action === 'open_all') {
+      test.allocateOnly = false;
+      await test.save();
+      return res.json({ opened: true, allocatedCount: (test.allocated || []).length });
+    }
     const wanted = [...new Set((Array.isArray(req.body?.studentIds) ? req.body.studentIds : []).map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 2000);
     if (!wanted.length) return res.status(400).json({ error: 'Select at least one student.' });
     const remove = req.body?.action === 'remove';
@@ -23107,12 +23342,14 @@ router.post('/test-series/tests/:testId/allocate', async (req, res) => {
     const have = new Set((test.allocated || []).map((a) => a.studentId));
     const fresh = ids.filter((id) => !have.has(id));
     test.allocated = [...(test.allocated || []), ...fresh.map((studentId) => ({ studentId, by: req.user?.name || '', at: new Date() }))];
+    // No level: from now on only the allocated students see this test
+    if (!test.level && ids.length) test.allocateOnly = true;
     await test.save();
     // Tell each newly allocated student
     for (const id of fresh) {
       pushNotification({
         audience: 'student', recipientId: id, studentId: id, type: 'test',
-        title: `New test unlocked: Level ${test.level} · ${LEVEL_NAMES[test.level]}`,
+        title: test.level ? `New test unlocked: Level ${test.level} · ${LEVEL_NAMES[test.level]}` : `New test allocated: ${test.name}`,
         message: `${test.name} (${series.name}) is now open for you in Test Series.`,
         createdBy: req.user?.name || ''
       }).catch(() => {});
@@ -23136,8 +23373,9 @@ router.post('/test-series/:id/tests/:testId/notify', async (req, res) => {
     if (series.status !== 'Published') return res.status(400).json({ error: `Publish "${series.name}" first — students can't see a Draft series.` });
     if (test.status === 'Inactive') return res.status(400).json({ error: 'This test is Inactive. Activate it before notifying students.' });
     if (!(test.questions || []).length) return res.status(400).json({ error: 'Add questions to this test before notifying students.' });
+    const viaPackage = await packageStudentIdsForSeries(series._id);
     const students = (await Student.find({ studentId: { $nin: [null, ''] } }).select('studentId name course').lean())
-      .filter((st) => seriesForStudent(series, st));
+      .filter((st) => seriesForStudent(series, st) || viaPackage.has(String(st.studentId)));
     const win = test.openDate ? ` · opens ${test.openDate.replace('T', ' ')}` : '';
     const close = test.closeDate ? ` · closes ${test.closeDate.replace('T', ' ')}` : '';
     if (students.length) {
@@ -23783,10 +24021,11 @@ router.get('/student-portal/test-series', async (req, res) => {
     if (req.user?.department !== 'student' || !req.user?.studentId) return res.status(403).json({ error: 'Please sign in with your student account.' });
     const st = await findStudentByAnyId(req.user.studentId);
     if (!st) return res.status(404).json({ error: 'Student not found' });
+    await loadStudentPackageSeries(st);
     const series = (await TestSeries.find({ status: 'Published' }).sort({ createdAt: -1 }).lean()).filter((s) => seriesForStudent(s, st));
     if (!series.length) return res.json([]);
     const tests = await TrainerAssessment.find({ seriesId: { $in: series.map((s) => s._id.toString()) }, mode: 'online', status: { $ne: 'Inactive' }, 'questions.0': { $exists: true } })
-      .select('name topic seriesId seriesOrder totalMarks passMark durationMin timeLimit questions.marks createdAt openDate closeDate publishResult status level allocated.studentId')
+      .select('name topic seriesId seriesOrder totalMarks passMark durationMin timeLimit questions.marks createdAt openDate closeDate publishResult status level allocateOnly allocated.studentId')
       .sort({ seriesOrder: 1, createdAt: 1 }).lean();
     const attempts = await TestAttempt.find({ studentId: st.studentId, assessmentId: { $in: tests.map((t) => t._id.toString()) } }).lean();
     const myAtt = Object.fromEntries(attempts.map((a) => [a.assessmentId, a]));
@@ -23799,10 +24038,10 @@ router.get('/student-portal/test-series', async (req, res) => {
         // Levelled tests open only once a trainer allocated them to this student
         const level = t.level || 0;
         // (a test already taken stays open so the student can still see the result)
-        const locked = level > 0 && !a && !(t.allocated || []).some((x) => x.studentId === st.studentId);
+        const locked = (level > 0 || t.allocateOnly) && !a && !(t.allocated || []).some((x) => x.studentId === st.studentId);
         return {
           level, levelName: LEVEL_NAMES[level] || '', locked,
-          lockReason: locked ? (level === 1 ? 'Your trainer will unlock this level for you.' : `Unlocks after you pass Level ${level - 1} (${LEVEL_NAMES[level - 1]}) — your trainer allocates it.`) : '',
+          lockReason: locked ? (!level ? 'Your trainer will allocate this test to you.' : level === 1 ? 'Your trainer will unlock this level for you.' : `Unlocks after you pass Level ${level - 1} (${LEVEL_NAMES[level - 1]}) — your trainer allocates it.`) : '',
           availability: seriesTestWindow(t), openDate: t.openDate || '', closeDate: t.closeDate || '', resultHidden: hidden,
           id: t._id.toString(), name: t.name, topic: t.topic || '',
           questionCount: (t.questions || []).length, totalMarks: t.totalMarks, passMark: t.passMark,
@@ -23836,10 +24075,12 @@ async function loadStudentTest(req, res) {
   if (!test || test.mode !== 'online' || !(test.questions || []).length) { res.status(404).json({ error: 'This online test is not available.' }); return null; }
   if (test.seriesId) {
     const series = mongoose.isValidObjectId(test.seriesId) ? await TestSeries.findById(test.seriesId).lean() : null;
+    await loadStudentPackageSeries(st);
     if (!series || series.status !== 'Published' || !seriesForStudent(series, st)) { res.status(403).json({ error: 'This test series is not open for your course.' }); return null; }
     if (test.status === 'Inactive') { res.status(404).json({ error: 'This test is not available right now.' }); return null; }
-    if (test.level > 0 && !(test.allocated || []).some((a) => a.studentId === st.studentId)
+    if ((test.level > 0 || test.allocateOnly) && !(test.allocated || []).some((a) => a.studentId === st.studentId)
       && !(await TestAttempt.exists({ assessmentId: test._id.toString(), studentId: st.studentId }))) {
+      if (!test.level) { res.status(403).json({ error: 'This test has not been allocated to you yet — your trainer allocates it.' }); return null; }
       res.status(403).json({ error: `Level ${test.level} (${LEVEL_NAMES[test.level]}) has not been allocated to you yet — your trainer unlocks it after you pass the level before.` });
       return null;
     }

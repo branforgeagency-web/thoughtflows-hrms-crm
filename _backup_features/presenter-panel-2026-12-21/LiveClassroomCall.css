@@ -1,0 +1,37 @@
+/* ThoughtFlows overrides for the LiveKit call (meetings + live classes).
+   Every camera is shown as a landscape (16:9) tile with the FULL camera
+   picture visible (letterboxed, never cropped). */
+
+/* Full camera view: no cropping of anyone's camera */
+.tf-call .lk-participant-media-video[data-lk-source=camera],
+.tf-call .lk-participant-media-video[data-lk-orientation=landscape],
+.tf-call .lk-participant-media-video[data-lk-orientation=portrait] {
+  object-fit: contain;
+  background-color: #000;
+}
+.tf-call .lk-participant-tile { background-color: #000; }
+
+/* Side strip next to a shared screen: wider column, landscape tiles stacked */
+@media (min-width: 601px) {
+  .tf-call .lk-focus-layout {
+    grid-template-columns: minmax(260px, 1.3fr) 4fr;
+  }
+}
+.tf-call .lk-carousel[data-lk-orientation=vertical] {
+  justify-content: flex-start;
+}
+.tf-call .lk-carousel[data-lk-orientation=vertical] > * {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+}
+
+/* Bottom strip on small screens: landscape tiles too */
+.tf-call .lk-carousel[data-lk-orientation=horizontal] > * {
+  height: 100%;
+  width: auto;
+  aspect-ratio: 16 / 9;
+}
+
+/* Participants button sits top-right; keep the chat panel's header below it */
+.tf-call .lk-chat { padding-top: 52px; }

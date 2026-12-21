@@ -1,0 +1,344 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useChat, useLocalParticipant, useParticipants } from '@livekit/components-react';
+import { MessageSquare, Users, Mic, MicOff, MonitorOff, Send, X, PictureInPicture2, Crown, MonitorUp } from 'lucide-react';
+
+// ---------------------------------------------------------------------------
+// Floating presenter panel (trainer / host only).
+//
+// When the trainer shares their screen they usually switch to the PPT / code
+// editor / other window, so the class tab (with chat, participants and the
+// "who is talking" highlight) is hidden behind it. This panel pops those
+// things out into a small always-on-top window (Chrome / Edge "Document
+// Picture-in-Picture") that floats over every other app while sharing:
+//   • Talking now   – who is speaking, live
+//   • Raised hands  – queue, with Lower / Lower all
+//   • Chat          – full chat of the class, can reply from the panel
+//   • People        – everyone in the room with mic / screen status
+//   • My mic on/off and Stop sharing
+// Browsers without Document PiP (Firefox, Safari) get a normal popup window
+// instead, which the trainer can keep on a second monitor or at the side.
+//
+// The window is opened automatically when sharing starts if the browser
+// allows it; otherwise a prompt asks the trainer to click once to open it.
+// The chat history is kept from the moment the trainer joins (this component
+// is always mounted), so the panel shows earlier messages too.
+// ---------------------------------------------------------------------------
+
+const hasDocPip = () => typeof window !== 'undefined' && Boolean(window.documentPictureInPicture?.requestWindow);
+const roleOf = (p) => { try { return JSON.parse(p?.metadata || '{}').role || ''; } catch (_) { return ''; } };
+const nameOf = (p) => p?.name || p?.identity || 'Guest';
+const timeOf = (ts) => { try { return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch (_) { return ''; } };
+
+// Copy the page's CSS into the floating window so fonts / resets match
+function copyStyles(fromDoc, toDoc) {
+  [...fromDoc.styleSheets].forEach((ss) => {
+    try {
+      const css = [...ss.cssRules].map((r) => r.cssText).join('\n');
+      const el = toDoc.createElement('style');
+      el.textContent = css;
+      toDoc.head.appendChild(el);
+    } catch (_) {
+      if (ss.href) {
+        const link = toDoc.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = ss.href;
+        toDoc.head.appendChild(link);
+      }
+    }
+  });
+}
+
+export default function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll }) {
+  const { localParticipant, isScreenShareEnabled, isMicrophoneEnabled } = useLocalParticipant();
+  const participants = useParticipants();
+  const { chatMessages, send, isSending } = useChat();
+
+  const [win, setWin] = useState(null);        // the floating window
+  const [mount, setMount] = useState(null);    // element inside it we portal into
+  const [prompt, setPrompt] = useState(false); // "open floating panel?" card in the class tab
+  const winRef = useRef(null);
+  const wasSharing = useRef(false);
+
+  const closePanel = useCallback(() => {
+    const w = winRef.current;
+    winRef.current = null;
+    setWin(null);
+    setMount(null);
+    try { if (w && !w.closed) w.close(); } catch (_) { /* ignore */ }
+  }, []);
+
+  // Must be called straight from a click (browsers only open these windows
+  // after a user gesture). `auto` = tried without a click: fails quietly.
+  const openPanel = useCallback(async (auto = false) => {
+    const existing = winRef.current;
+    if (existing && !existing.closed) { try { existing.focus(); } catch (_) { /* ignore */ } return true; }
+    let w = null;
+    try {
+      if (hasDocPip()) {
+        w = await window.documentPictureInPicture.requestWindow({ width: 360, height: 580 });
+      } else if (!auto) {
+        w = window.open('', 'tf-live-presenter-panel', 'width=380,height=620,left=40,top=80');
+      }
+    } catch (_) { w = null; }
+    if (!w) return false;
+
+    const d = w.document;
+    d.title = 'Class – chat & participants';
+    d.body.innerHTML = '';
+    copyStyles(document, d);
+    Object.assign(d.body.style, { margin: '0', background: '#07151c', color: '#fff', fontFamily: 'Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif', height: '100vh', overflow: 'hidden' });
+    const root = d.createElement('div');
+    root.style.height = '100%';
+    d.body.appendChild(root);
+
+    const onGone = () => {
+      if (winRef.current !== w) return;
+      winRef.current = null;
+      setWin(null);
+      setMount(null);
+    };
+    w.addEventListener('pagehide', onGone);
+    w.addEventListener('beforeunload', onGone);
+
+    winRef.current = w;
+    setWin(w);
+    setMount(root);
+    setPrompt(false);
+    return true;
+  }, []);
+
+  // Screen share started → try to open the panel; if the browser blocks it,
+  // ask the trainer to click once. Share stopped → hide the prompt.
+  useEffect(() => {
+    if (isScreenShareEnabled && !wasSharing.current) {
+      wasSharing.current = true;
+      if (!winRef.current) {
+        openPanel(true).then((ok) => { if (!ok) setPrompt(true); });
+      }
+    } else if (!isScreenShareEnabled && wasSharing.current) {
+      wasSharing.current = false;
+      setPrompt(false);
+    }
+  }, [isScreenShareEnabled, openPanel]);
+
+  // Leaving the class closes the floating window
+  useEffect(() => () => { try { if (winRef.current && !winRef.current.closed) winRef.current.close(); } catch (_) { /* ignore */ } }, []);
+
+  const toggleMic = () => { localParticipant?.setMicrophoneEnabled(!isMicrophoneEnabled).catch?.(() => {}); };
+  const stopShare = () => { localParticipant?.setScreenShareEnabled(false).catch?.(() => {}); };
+
+  const btn = (bg) => ({ background: bg, color: '#fff', border: 'none', borderRadius: 12, padding: '8px 14px', fontWeight: 700, fontSize: 13, cursor: 'pointer', boxShadow: '0 4px 14px rgba(0,0,0,.35)', display: 'inline-flex', alignItems: 'center', gap: 6 });
+
+  return (
+    <>
+      {/* Pop-out button in the class tab (under the hands button) */}
+      <div style={{ position: 'absolute', top: 58, left: 12, zIndex: 19 }}>
+        <button type="button" onClick={() => (win ? closePanel() : openPanel(false))} style={btn(win ? '#0d9488' : 'rgba(15,33,45,.85)')}
+          title={win ? 'Close the floating chat & participants window' : 'Open chat, participants and who is talking in a small window that stays on top while you share your screen'}>
+          <PictureInPicture2 size={15} /> {win ? 'Close floating panel' : 'Pop-out chat & people'}
+        </button>
+      </div>
+
+      {/* Asked once when screen share starts and the window could not open by itself */}
+      {prompt && !win && (
+        <div style={{ position: 'absolute', top: 48, left: '50%', transform: 'translateX(-50%)', zIndex: 45, width: 'min(420px, 92vw)', background: 'rgba(7,21,28,.97)', color: '#fff', borderRadius: 14, padding: 14, boxShadow: '0 10px 30px rgba(0,0,0,.5)', border: '1px solid rgba(45,212,191,.35)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 800, fontSize: 14 }}><MonitorUp size={16} color="#2dd4bf" /> You are sharing your screen</div>
+          <div style={{ fontSize: 12.5, color: '#cbd5e1', marginTop: 6, lineHeight: 1.45 }}>
+            Open a small floating window with <b>chat</b>, <b>participants</b>, <b>raised hands</b> and <b>who is talking</b>. It stays on top of your slides / other apps, so you don't need to come back to this tab.
+          </div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+            <button type="button" onClick={() => openPanel(false)} style={{ ...btn('#0d9488'), flex: 1, justifyContent: 'center' }}><PictureInPicture2 size={15} /> Open floating panel</button>
+            <button type="button" onClick={() => setPrompt(false)} style={{ ...btn('#334155'), boxShadow: 'none' }}>Not now</button>
+          </div>
+        </div>
+      )}
+
+      {win && mount && createPortal(
+        <FloatingContent
+          participants={participants}
+          me={localParticipant?.identity}
+          chatMessages={chatMessages}
+          send={send}
+          isSending={isSending}
+          hands={hands}
+          onLowerHand={onLowerHand}
+          onLowerAll={onLowerAll}
+          micOn={isMicrophoneEnabled}
+          sharing={isScreenShareEnabled}
+          onToggleMic={toggleMic}
+          onStopShare={stopShare}
+          onClose={closePanel}
+        />,
+        mount
+      )}
+    </>
+  );
+}
+
+function FloatingContent({ participants, me, chatMessages, send, isSending, hands, onLowerHand, onLowerAll, micOn, sharing, onToggleMic, onStopShare, onClose }) {
+  const [tab, setTab] = useState('chat');
+  const [text, setText] = useState('');
+  const [seen, setSeen] = useState(chatMessages.length);
+  const listRef = useRef(null);
+
+  const speaking = participants.filter((p) => p.isSpeaking);
+  const people = useMemo(() => [...participants].sort((a, b) =>
+    Number(b.isSpeaking) - Number(a.isSpeaking)
+    || Number(b.identity === me) - Number(a.identity === me)
+    || Number(roleOf(b) === 'trainer') - Number(roleOf(a) === 'trainer')
+    || Number(b.isMicrophoneEnabled) - Number(a.isMicrophoneEnabled)
+    || nameOf(a).localeCompare(nameOf(b))), [participants, me]);
+
+  // Unread count on the Chat tab while looking at People
+  useEffect(() => { if (tab === 'chat') setSeen(chatMessages.length); }, [tab, chatMessages.length]);
+  const unread = Math.max(0, chatMessages.length - seen);
+
+  // Keep chat scrolled to the newest message
+  useEffect(() => {
+    const el = listRef.current;
+    if (el && tab === 'chat') el.scrollTop = el.scrollHeight;
+  }, [chatMessages.length, tab]);
+
+  const submit = async (e) => {
+    e?.preventDefault?.();
+    const t = text.trim();
+    if (!t) return;
+    setText('');
+    try { await send(t); } catch (_) { setText(t); }
+  };
+
+  const tabBtn = (id, label, icon, badge) => (
+    <button type="button" onClick={() => setTab(id)}
+      style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '9px 6px', border: 'none', cursor: 'pointer', fontWeight: 700, fontSize: 13, color: tab === id ? '#fff' : '#94a3b8', background: tab === id ? 'rgba(13,148,136,.25)' : 'transparent', borderBottom: tab === id ? '2px solid #2dd4bf' : '2px solid transparent' }}>
+      {icon}{label}
+      {badge > 0 && <span style={{ background: '#e11d48', color: '#fff', borderRadius: 999, fontSize: 10.5, padding: '1px 6px', fontWeight: 800 }}>{badge}</span>}
+    </button>
+  );
+  const ctl = (bg) => ({ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, background: bg, color: '#fff', border: 'none', borderRadius: 10, padding: '8px 6px', fontWeight: 700, fontSize: 12, cursor: 'pointer' });
+
+  return (
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', background: '#07151c', color: '#fff', fontSize: 13 }}>
+      {/* Talking now */}
+      <div style={{ padding: '10px 12px', borderBottom: '1px solid rgba(255,255,255,.08)', background: 'rgba(15,33,45,.9)' }}>
+        <div style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: '.06em', color: '#5eead4', textTransform: 'uppercase', marginBottom: 6 }}>Talking now</div>
+        {speaking.length === 0 ? (
+          <div style={{ fontSize: 12, color: '#64748b' }}>No one is speaking</div>
+        ) : (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            {speaking.map((p) => (
+              <span key={p.identity} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: 'rgba(20,184,166,.18)', border: '1px solid rgba(45,212,191,.5)', borderRadius: 999, padding: '3px 10px', fontSize: 12.5, fontWeight: 700 }}>
+                <SpeakingBars />{nameOf(p)}{p.identity === me ? ' (You)' : ''}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Raised hands */}
+      {hands.length > 0 && (
+        <div style={{ padding: '8px 12px', borderBottom: '1px solid rgba(255,255,255,.08)', background: 'rgba(245,158,11,.10)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+            <span style={{ fontWeight: 800, fontSize: 12.5, color: '#fbbf24' }}>✋ {hands.length} hand{hands.length > 1 ? 's' : ''} raised</span>
+            {onLowerAll && <button type="button" onClick={onLowerAll} style={{ background: '#e11d48', color: '#fff', border: 'none', borderRadius: 8, padding: '3px 9px', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>Lower all</button>}
+          </div>
+          <div style={{ maxHeight: 92, overflowY: 'auto' }}>
+            {hands.map(([id, h], i) => (
+              <div key={id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '3px 0', fontSize: 12.5 }}>
+                <span>{i + 1}. {h.name}</span>
+                {onLowerHand && <button type="button" onClick={() => onLowerHand(id)} style={{ background: '#334155', color: '#fff', border: 'none', borderRadius: 7, padding: '2px 8px', fontSize: 11, cursor: 'pointer' }}>Lower</button>}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Tabs */}
+      <div style={{ display: 'flex', borderBottom: '1px solid rgba(255,255,255,.08)' }}>
+        {tabBtn('chat', 'Chat', <MessageSquare size={14} />, tab === 'chat' ? 0 : unread)}
+        {tabBtn('people', `People (${participants.length})`, <Users size={14} />, 0)}
+      </div>
+
+      {/* Chat */}
+      {tab === 'chat' && (
+        <>
+          <div ref={listRef} style={{ flex: 1, overflowY: 'auto', padding: '8px 12px' }}>
+            {chatMessages.length === 0 && <div style={{ fontSize: 12, color: '#64748b', textAlign: 'center', marginTop: 24 }}>No messages yet</div>}
+            {chatMessages.map((m, i) => {
+              const mine = m.from?.identity === me;
+              return (
+                <div key={`${m.id || i}-${m.timestamp}`} style={{ display: 'flex', flexDirection: 'column', alignItems: mine ? 'flex-end' : 'flex-start', margin: '6px 0' }}>
+                  <div style={{ fontSize: 10.5, color: '#94a3b8', marginBottom: 2 }}>{mine ? 'You' : nameOf(m.from)} · {timeOf(m.timestamp)}</div>
+                  <div style={{ maxWidth: '88%', background: mine ? '#0d9488' : 'rgba(255,255,255,.08)', borderRadius: 10, padding: '6px 10px', fontSize: 13, lineHeight: 1.4, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.message}</div>
+                </div>
+              );
+            })}
+          </div>
+          <form onSubmit={submit} style={{ display: 'flex', gap: 6, padding: '8px 10px', borderTop: '1px solid rgba(255,255,255,.08)' }}>
+            <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Message everyone…"
+              style={{ flex: 1, background: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.12)', borderRadius: 10, padding: '8px 10px', color: '#fff', fontSize: 13, outline: 'none' }} />
+            <button type="submit" disabled={!text.trim() || isSending} title="Send"
+              style={{ background: text.trim() ? '#0d9488' : '#334155', color: '#fff', border: 'none', borderRadius: 10, padding: '0 12px', cursor: text.trim() ? 'pointer' : 'default', display: 'flex', alignItems: 'center' }}>
+              <Send size={15} />
+            </button>
+          </form>
+        </>
+      )}
+
+      {/* People */}
+      {tab === 'people' && (
+        <div style={{ flex: 1, overflowY: 'auto', padding: '6px 8px' }}>
+          {people.map((p) => {
+            const host = roleOf(p) === 'trainer';
+            return (
+              <div key={p.identity} style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '6px 6px', borderRadius: 10, background: p.isSpeaking ? 'rgba(20,184,166,.12)' : 'transparent' }}>
+                <div style={{ width: 28, height: 28, borderRadius: '50%', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 12, background: host ? '#f59e0b' : '#0f766e', boxShadow: p.isSpeaking ? '0 0 0 2px #2dd4bf' : 'none' }}>
+                  {nameOf(p).trim().charAt(0).toUpperCase()}
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {nameOf(p)}{p.identity === me && <span style={{ color: '#94a3b8', fontWeight: 500 }}> (You)</span>}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 10.5, color: '#94a3b8' }}>
+                    {host && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: '#fbbf24', fontWeight: 700 }}><Crown size={10} />Host</span>}
+                    {p.isSpeaking && <span style={{ color: '#5eead4', fontWeight: 700 }}>Speaking</span>}
+                    {p.isScreenShareEnabled && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: '#7dd3fc' }}><MonitorUp size={10} />Sharing</span>}
+                  </div>
+                </div>
+                <span title={p.isMicrophoneEnabled ? 'Mic on' : 'Mic off'} style={{ color: p.isMicrophoneEnabled ? '#5eead4' : '#fda4af', display: 'inline-flex' }}>
+                  {p.isMicrophoneEnabled ? <Mic size={15} /> : <MicOff size={15} />}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* My controls */}
+      <div style={{ display: 'flex', gap: 6, padding: '8px 10px', borderTop: '1px solid rgba(255,255,255,.08)', background: 'rgba(15,33,45,.9)' }}>
+        <button type="button" onClick={onToggleMic} style={ctl(micOn ? '#334155' : '#e11d48')} title={micOn ? 'Mute my mic' : 'Unmute my mic'}>
+          {micOn ? <Mic size={14} /> : <MicOff size={14} />} {micOn ? 'Mute' : 'Unmute'}
+        </button>
+        {sharing && (
+          <button type="button" onClick={onStopShare} style={ctl('#b45309')} title="Stop sharing my screen">
+            <MonitorOff size={14} /> Stop share
+          </button>
+        )}
+        <button type="button" onClick={onClose} style={{ ...ctl('#1e293b'), flex: '0 0 auto', padding: '8px 10px' }} title="Close this window">
+          <X size={14} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// Small animated "sound" bars shown next to whoever is talking
+function SpeakingBars() {
+  const bar = (delay) => ({ width: 3, borderRadius: 2, background: '#2dd4bf', animation: `tfTalk .9s ${delay}s ease-in-out infinite` });
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'flex-end', gap: 2, height: 12 }}>
+      <style>{'@keyframes tfTalk{0%,100%{height:3px}50%{height:12px}}'}</style>
+      <span style={bar(0)} /><span style={bar(0.15)} /><span style={bar(0.3)} />
+    </span>
+  );
+}

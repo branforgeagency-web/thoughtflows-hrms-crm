@@ -1489,7 +1489,7 @@ export default function TrainerHeadDashboard({
   // Managers and Team Leads (their roster record is created on first use).
   const batchTrainerOptions = useMemo(() => {
     const groupOfRole = (role = '') => (/head|chief|director/i.test(role) ? 'Head of Trainer' : /manager/i.test(role) ? 'Managers' : 'Team Leads');
-    const list = scopedTrainers.map((t) => ({ ...t, group: t.leaderAccount ? groupOfRole(t.role) : 'Trainers' }));
+    const list = scopedTrainers.map((t) => ({ ...t, group: t.leaderAccount ? groupOfRole(t.role) : t.partTime ? 'Part Time Trainers' : 'Trainers' }));
     const add = (people, group, label) => (people || []).forEach((l) => {
       const id = String(l.id || l.leaderId || '');
       const email = String(l.email || '').trim().toLowerCase();

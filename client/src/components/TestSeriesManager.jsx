@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus, Trash2, RefreshCw, ListChecks, Eye, EyeOff, Pencil, AlertCircle, X, Search, Send, ChevronDown,
-  FileQuestion, BarChart3, Power, BookOpen, Flag, ChevronLeft, ChevronRight, Unlock
+  FileQuestion, BarChart3, Power, BookOpen, Flag, ChevronLeft, ChevronRight, Unlock, Package
 } from 'lucide-react';
 import {
   getTestSeriesList,
@@ -16,7 +16,9 @@ import {
 import { ALL_COURSES } from '../constants/courses';
 import OnlineTestBuilder from './OnlineTestBuilder';
 import TestQuestionBank from './TestQuestionBank';
-import LevelAllocationModal, { LEVELS, levelInfo } from './LevelAllocationModal';
+import { LEVELS, levelInfo } from './LevelAllocationModal';
+import TestAllocationPage from './TestAllocationPage';
+import TestPackagesPanel from './TestPackagesPanel';
 
 // Test Series — course-wide mock / practice tests (Head of Trainer & Managers).
 //   Test List  : every test of every course / series in one table (ID, dates,
@@ -187,7 +189,7 @@ export default function TestSeriesManager() {
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
   const [saving, setSaving] = useState(false);
-  const [tab, setTab] = useState('tests'); // tests | questions | courses
+  const [tab, setTab] = useState('tests'); // tests | questions | courses | packages
   // Test list
   const [search, setSearch] = useState('');
   const [pageSize, setPageSize] = useState(10);
@@ -202,6 +204,7 @@ export default function TestSeriesManager() {
   const [bankTestId, setBankTestId] = useState('');
   const [canAllocate, setCanAllocate] = useState(false);
   const [allocTestId, setAllocTestId] = useState(''); // levelled test whose student allocation is open
+  const [levelFor, setLevelFor] = useState(null); // test without a level: pick one before allocating
   // Courses (series)
   const [creating, setCreating] = useState(false);
   const [editingId, setEditingId] = useState('');
@@ -349,6 +352,10 @@ export default function TestSeriesManager() {
     );
   }
 
+  if (allocTestId) {
+    return <TestAllocationPage testId={allocTestId} onBack={() => { setAllocTestId(''); load(); }} />;
+  }
+
   const allOnPage = rows.length > 0 && rows.every((t) => selected.includes(t.id));
   const toggleAll = (on) => setSelected(on ? [...new Set([...selected, ...rows.map((t) => t.id)])] : selected.filter((id) => !rows.some((t) => t.id === id)));
 
@@ -357,6 +364,7 @@ export default function TestSeriesManager() {
     <div style={style} className={`${style ? 'fixed' : 'absolute right-0'} z-50 w-52 bg-white border border-slate-200 rounded-xl shadow-xl py-1 text-sm ${placement}`}>
       {[
         { label: canManage ? 'Questions' : 'View questions', icon: FileQuestion, on: () => setBankTestId(t.id) },
+        canAllocate && { label: 'Allocate to students', icon: Unlock, on: () => setAllocTestId(t.id) },
         canManage && { label: 'Edit test', icon: Pencil, on: () => setTestForm({ initial: t }) },
         { label: 'Results & attempts', icon: BarChart3, on: () => setBuilderTest(t) },
         canManage && { label: t.status === 'Active' ? 'Deactivate' : 'Activate', icon: Power, on: () => patchTest(t, { status: t.status === 'Active' ? 'Inactive' : 'Active' }, t.status === 'Active' ? 'Test deactivated — hidden from students' : '✓ Test active') },
@@ -385,7 +393,7 @@ export default function TestSeriesManager() {
           <p className="text-xs text-slate-500 mt-0.5">Mock tests, question bank and courses for the Student Portal</p>
         </div>
         <div className="flex gap-1 bg-white border border-slate-200 p-1 rounded-xl">
-          {[{ id: 'tests', label: 'Test List', icon: ListChecks }, { id: 'questions', label: 'Question Bank', icon: FileQuestion }, { id: 'courses', label: `Courses (${series.length})`, icon: BookOpen }].map((x) => {
+          {[{ id: 'tests', label: 'Test List', icon: ListChecks }, { id: 'questions', label: 'Question Bank', icon: FileQuestion }, { id: 'courses', label: `Courses (${series.length})`, icon: BookOpen }, ...(canAllocate ? [{ id: 'packages', label: 'Packages', icon: Package }] : [])].map((x) => {
             const Icon = x.icon;
             return (
               <button key={x.id} type="button" onClick={() => setTab(x.id)}
@@ -613,7 +621,7 @@ export default function TestSeriesManager() {
                         {menuId === t.id && (
                           <div className="absolute right-0 bottom-11 z-30 w-52 bg-white border border-slate-200 rounded-xl shadow-xl py-1 text-sm">
                             {[
-                              canAllocate && t.level > 0 && { label: 'Allocate students', icon: Unlock, on: () => setAllocTestId(t.id) },
+                              canAllocate && { label: 'Allocate to students', icon: Unlock, on: () => setAllocTestId(t.id) },
                               canManage && { label: 'Edit test', icon: Pencil, on: () => setTestForm({ initial: t }) },
                               { label: 'Results & attempts', icon: BarChart3, on: () => setBuilderTest(t) },
                               canManage && { label: t.status === 'Active' ? 'Deactivate' : 'Activate', icon: Power, on: () => patchTest(t, { status: t.status === 'Active' ? 'Inactive' : 'Active' }, t.status === 'Active' ? 'Test deactivated — hidden from students' : '✓ Test active') },
@@ -656,6 +664,8 @@ export default function TestSeriesManager() {
       )}
 
       {tab === 'questions' && <TestQuestionBank canManage={canManage} />}
+
+      {tab === 'packages' && <TestPackagesPanel />}
 
       {tab === 'courses' && (
         <div className="space-y-3">
@@ -706,7 +716,19 @@ export default function TestSeriesManager() {
         </div>
       )}
 
-      {allocTestId && <LevelAllocationModal testId={allocTestId} onClose={() => setAllocTestId('')} onChanged={load} />}
+
+      {levelFor && (
+        <SetLevelModal
+          test={levelFor}
+          canManage={canManage}
+          onClose={() => setLevelFor(null)}
+          onSave={async (level) => {
+            const t = levelFor;
+            const ok = await patchTest(t, { level }, `✓ ${levelInfo(level)?.label || 'Level'} set — now allocate students`);
+            if (ok) { setLevelFor(null); setAllocTestId(t.id); }
+          }}
+        />
+      )}
 
       {testForm && (
         <TestForm series={series} initial={testForm.initial} defaultSeriesId={courseFilter}
@@ -721,6 +743,48 @@ export default function TestSeriesManager() {
           onSaved={() => load()}
         />
       )}
+    </div>
+  );
+}
+
+// "Allocate students" on a test that has no Level yet. Tests without a level are open to
+// every student of the course; to give it to chosen students it needs a level first.
+// Trainer Head / Manager / Admin can set it here; others are told who can.
+function SetLevelModal({ test, canManage, onClose, onSave }) {
+  const [level, setLevel] = React.useState(1);
+  const [busy, setBusy] = React.useState(false);
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+      <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
+          <div className="font-extrabold text-slate-900 text-sm">Allocate students — {test.name}</div>
+          <button type="button" onClick={onClose} className="p-1 rounded-lg text-slate-400 hover:bg-slate-100"><X className="w-4 h-4" /></button>
+        </div>
+        <div className="p-5 space-y-3 text-sm text-slate-700">
+          <p>This test has <b>no level</b>, so right now it is open to <b>every student</b> of the course.</p>
+          {canManage ? (
+            <>
+              <p>To allocate it only to chosen students, pick its level:</p>
+              <select value={level} onChange={(e) => setLevel(Number(e.target.value))} className="w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:outline-none focus:border-teal-500">
+                {LEVELS.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}
+              </select>
+              {level > 1 && <p className="text-[11px] text-slate-500">Level {level} can be allocated only to students who passed Level {level - 1}.</p>}
+              <p className="text-[11px] text-amber-700 bg-amber-50 rounded-lg px-2.5 py-1.5">After this, students see the test only once it is allocated to them.</p>
+            </>
+          ) : (
+            <p className="text-[12px] text-amber-700 bg-amber-50 rounded-lg px-2.5 py-2">To allocate it to specific students, ask your Trainer Head / Manager to set a Level for this test (Edit test → Level).</p>
+          )}
+        </div>
+        <div className="flex justify-end gap-2 px-5 py-4 border-t border-slate-100">
+          <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg text-sm font-semibold text-slate-600 hover:bg-slate-100">{canManage ? 'Cancel' : 'OK'}</button>
+          {canManage && (
+            <button type="button" disabled={busy} onClick={async () => { setBusy(true); try { await onSave(level); } finally { setBusy(false); } }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-bold bg-[#009688] hover:bg-[#00897b] text-white disabled:opacity-50">
+              <Unlock className="w-4 h-4" />Set level &amp; allocate
+            </button>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
