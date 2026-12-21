@@ -123,7 +123,47 @@ const router = express.Router();
 // cleared on any successful write to HR/CRM collections.
 const HR_CACHE_TTL_MS = 25000;
 const hrDashboardCache = new Map();
-const clearHrDashboardCache = () => { hrDashboardCache.clear(); };
+// Which students a Branch Head / HR team / HR desk may see is a big OR of name and
+// branch patterns that MongoDB can only answer by checking every student — seconds
+// per query, and each students request ran it 2–3 times (rows, count, card totals).
+// The matching _ids are worked out once, kept 90 s, shared by requests that arrive
+// together, and dropped on any student / lead / user change (same as the HR cache).
+const studentScopeIdCache = new Map();
+const STUDENT_SCOPE_IDS_TTL_MS = 90000;
+// Stale-while-revalidate cache for heavy, shared lists (branch stats, team with
+// workload). A save anywhere only marks entries old: the next request still gets
+// the last result at once, and a fresh one is built in the background.
+const swrCache = new Map(); // key → { at, data, stale, building }
+async function swrGet(key, build, { freshMs = 60000, maxStaleMs = 30 * 60000 } = {}) {
+  const e = swrCache.get(key);
+  const age = e ? Date.now() - e.at : Infinity;
+  const rebuild = () => {
+    if (e?.building) return e.building;
+    const p = (async () => {
+      try {
+        const data = await build();
+        swrCache.set(key, { at: Date.now(), data, stale: false, building: null });
+        return data;
+      } catch (err) {
+        const cur = swrCache.get(key);
+        if (cur) cur.building = null;
+        throw err;
+      }
+    })();
+    if (e) e.building = p; else swrCache.set(key, { at: 0, data: undefined, stale: true, building: p });
+    return p;
+  };
+  if (e && e.data !== undefined && age < maxStaleMs) {
+    if (e.stale || age >= freshMs) rebuild().catch((err) => console.warn('[swr]', key, err.message));
+    return e.data;
+  }
+  return rebuild();
+}
+const clearHrDashboardCache = () => {
+  hrDashboardCache.clear();
+  studentScopeIdCache.clear();
+  swrCache.forEach((v) => { v.stale = true; });
+};
 const getHrCache = (key) => {
   const hit = hrDashboardCache.get(key);
   if (!hit) return null;
@@ -159,6 +199,10 @@ async function groupedRows(Model, keys, match = {}) {
   return rows.map((r) => ({ ...(r._id || {}), n: r.n }));
 }
 router.use((req, res, next) => {
+  // Adding / editing a branch: the branch list must change at once (not one request later)
+  if (req.method !== 'GET' && /^\/branches/i.test(req.path)) {
+    res.on('finish', () => { if (res.statusCode < 400) swrCache.delete('branches-live'); });
+  }
   if (req.method !== 'GET' && /^\/(leads|students|demos|team|users|hr\/targets|closures|calls|branches|admin\/users)/i.test(req.path)) {
     res.on('finish', () => { if (res.statusCode < 400) clearHrDashboardCache(); });
   }
@@ -3313,8 +3357,14 @@ router.get('/branches', async (req, res) => {
     // Counted in the database (grouped by branch text) instead of loading every
     // student and lead into memory, and cached for a few seconds — this list is
     // read by every dashboard on open.
-    const cachedBranches = getHrCache('branches-live');
-    if (cachedBranches) return res.json(cachedBranches);
+    res.json(await swrGet('branches-live', buildBranchesLive));
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+async function buildBranchesLive() {
+  {
     const monthStart = monthStartIST();
     const [list, studentGroups, leadGroups, users] = await Promise.all([
       branchList(),
@@ -3361,7 +3411,7 @@ router.get('/branches', async (req, res) => {
       x.staffCount += 1;
       if (/branch manager/i.test(u.role || '')) x.managers.push(u.name);
     }
-    res.json(setHrCache('branches-live', list.map((b) => {
+    return (list.map((b) => {
       const { managers, ...x } = stats.get(String(b._id));
       return {
         ...b,
@@ -3369,11 +3419,9 @@ router.get('/branches', async (req, res) => {
         manager: managers[0] || b.manager || '',
         conversionPct: x.leadCount ? Math.round((x.admittedLeads / x.leadCount) * 100) : null
       };
-    })));
-  } catch (e) {
-    res.status(500).json({ error: e.message });
+    }));
   }
-});
+}
 
 const BRANCH_FIELDS = ['name', 'code', 'city', 'state', 'aliases', 'manager', 'managerEmail', 'managerPassword', 'phone', 'image', 'capacity', 'status'];
 const pickBranch = (body = {}) => Object.fromEntries(Object.entries(body).filter(([k]) => BRANCH_FIELDS.includes(k)));
@@ -4093,8 +4141,13 @@ router.get('/leadership/team', async (req, res) => {
       team = team.filter((m) => !isDeptHeadRole(m.role) && !heads.has(normName(m.name)));
     }
     if (lite) return res.json(team);
-    const withMetrics = await teamMetrics(team);
-    withMetrics.sort((a, b) => (b.quality ?? -1) - (a.quality ?? -1));
+    // Workload metrics scan leads / students: built once per team view, refreshed in the background
+    const metricsKey = `team-metrics:${JSON.stringify(req.query)}|${isBM ? `bm:${req.user?.branch || ''}` : ''}`;
+    const withMetrics = await swrGet(metricsKey, async () => {
+      const rows = await teamMetrics(team);
+      rows.sort((a, b) => (b.quality ?? -1) - (a.quality ?? -1));
+      return rows;
+    });
     res.json(withMetrics);
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -6702,6 +6755,32 @@ async function studentOverviewStats(query) {
   return setHrCache(cacheKey, out);
 }
 
+async function studentScopeIds(conds) {
+  const key = JSON.stringify(conds, (_, v) => (v instanceof RegExp ? `/${v.source}/${v.flags}` : v));
+  const hit = studentScopeIdCache.get(key);
+  if (hit?.ids && Date.now() - hit.at < STUDENT_SCOPE_IDS_TTL_MS) return hit.ids;
+  if (hit?.promise) return hit.promise;
+  const promise = Student.find({ $and: conds }).select('_id').lean().then((rows) => rows.map((r) => r._id));
+  if (studentScopeIdCache.size >= 300) studentScopeIdCache.clear();
+  studentScopeIdCache.set(key, { promise });
+  try {
+    const ids = await promise;
+    if (studentScopeIdCache.get(key)?.promise === promise) studentScopeIdCache.set(key, { at: Date.now(), ids });
+    return ids;
+  } catch (e) {
+    studentScopeIdCache.delete(key);
+    throw e;
+  }
+}
+// Scope conditions → one indexed {_id: {$in}} condition (HR / Branch Head / team desks).
+// Trainer roles keep their own conditions (they depend on trainer allocation).
+async function fastStudentScope(req, scope) {
+  if (!scope?.andConditions?.length) return scope?.andConditions || [];
+  if (isIndividualTrainerUser(req) || isTrainerTLUser(req) || isTrainerManagerUser(req)) return scope.andConditions;
+  const ids = await studentScopeIds(scope.andConditions);
+  return [{ _id: { $in: ids } }];
+}
+
 // Who may see which admitted students (role scope + the desk's branch / HR pick).
 // Shared by GET /students and GET /students/filter-options so both see the same rows.
 async function studentRoleScope(req, q = req.query) {
@@ -6867,7 +6946,7 @@ router.get('/students', async (req, res) => {
       andConditions.push({ statusGroup });
     }
     const scope = await studentRoleScope(req);
-    andConditions.push(...scope.andConditions);
+    andConditions.push(...(await fastStudentScope(req, scope)));
     andConditions.push(...studentTableFilters(req.query));
     // branchOnly=true (Fees desk of a branch): only students whose own branch is
     // this branch (branch → leadBranch → location), not other branches' students
@@ -7018,7 +7097,8 @@ router.get('/students/filter-options', async (req, res) => {
     const cached = getHrCache(cacheKey);
     if (cached) return res.json(cached);
     const scope = await studentRoleScope(req, { branch: req.query.branch });
-    const base = scope.andConditions.length ? { $and: scope.andConditions } : {};
+    const fastConds = await fastStudentScope(req, scope);
+    const base = fastConds.length ? { $and: fastConds } : {};
     const scopedHr = isScopedHr(req);
     const canFilterBranch = !scopedHr && !scope.isBM && !req.hrTeamNames && scope.isLeadershipOrHead;
     const canFilterHr = !scopedHr;
