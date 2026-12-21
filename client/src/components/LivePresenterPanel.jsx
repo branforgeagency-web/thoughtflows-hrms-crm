@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useChat, useLocalParticipant, useParticipants } from '@livekit/components-react';
-import { MessageSquare, Users, Mic, MicOff, MonitorOff, Send, X, PictureInPicture2, Crown, MonitorUp } from 'lucide-react';
+import { MessageSquare, Users, Mic, MicOff, MonitorOff, Send, X, PictureInPicture2, Crown, MonitorUp, ChevronUp, ChevronDown } from 'lucide-react';
 
 // ---------------------------------------------------------------------------
 // Floating presenter panel (trainer / host only).
@@ -59,6 +59,28 @@ export default function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll
   const [prompt, setPrompt] = useState(false); // "open floating panel?" card in the class tab
   const winRef = useRef(null);
   const wasSharing = useRef(false);
+  // The call is still running but not on screen (meeting "Minimize", or the trainer
+  // moved to another section like LMS). Then show an in-page mini panel instead.
+  const anchorRef = useRef(null);
+  const [callHidden, setCallHidden] = useState(false);
+  const [miniOpen, setMiniOpen] = useState(false);
+  useEffect(() => {
+    const check = () => {
+      const el = anchorRef.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      const off = r.right < 0 || r.bottom < 0 || r.left > window.innerWidth || r.top > window.innerHeight;
+      const hidden = Boolean(el.closest('[aria-hidden="true"]')) || el.offsetParent === null || off;
+      setCallHidden((h) => (h === hidden ? h : hidden));
+    };
+    check();
+    const t = setInterval(check, 700);
+    return () => clearInterval(t);
+  }, []);
+  // New chat while the mini panel is collapsed → count it
+  const [miniSeen, setMiniSeen] = useState(0);
+  useEffect(() => { if (miniOpen) setMiniSeen(chatMessages.length); }, [miniOpen, chatMessages.length]);
+  const miniUnread = Math.max(0, chatMessages.length - miniSeen);
 
   const closePanel = useCallback(() => {
     const w = winRef.current;
@@ -70,14 +92,17 @@ export default function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll
 
   // Must be called straight from a click (browsers only open these windows
   // after a user gesture). `auto` = tried without a click: fails quietly.
-  const openPanel = useCallback(async (auto = false) => {
+  // `auto` = no click of our own: only the Document PiP window is tried (a popup
+  // would be blocked); `fromShare` = right after the screen-share picker, where
+  // Chrome 139+ counts the "Share" click as a user action.
+  const openPanel = useCallback(async (auto = false, fromShare = false) => {
     const existing = winRef.current;
     if (existing && !existing.closed) { try { existing.focus(); } catch (_) { /* ignore */ } return true; }
     let w = null;
     try {
       if (hasDocPip()) {
-        w = await window.documentPictureInPicture.requestWindow({ width: 360, height: 580 });
-      } else if (!auto) {
+        w = await window.documentPictureInPicture.requestWindow({ width: 360, height: 580, preferInitialWindowPlacement: true });
+      } else if (!auto || fromShare) {
         w = window.open('', 'tf-live-presenter-panel', 'width=380,height=620,left=40,top=80');
       }
     } catch (_) { w = null; }
@@ -108,14 +133,37 @@ export default function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll
     return true;
   }, []);
 
+  // Zoom-like: the moment the trainer clicks "Share" in the browser's screen
+  // picker, open the floating panel. The browser only allows opening it right
+  // after a click, so we hook the screen-share request itself instead of waiting
+  // for the shared screen to reach the call (that can be too late).
+  const autoTried = useRef(false);
+  useEffect(() => {
+    const md = typeof navigator !== 'undefined' ? navigator.mediaDevices : null;
+    if (!md?.getDisplayMedia) return undefined;
+    const original = md.getDisplayMedia;
+    const wrapped = function wrappedGetDisplayMedia(...args) {
+      return original.apply(this, args).then((stream) => {
+        if (!winRef.current) {
+          autoTried.current = true;
+          openPanel(true, true).then((ok) => { if (!ok) setPrompt(true); });
+        }
+        return stream;
+      });
+    };
+    md.getDisplayMedia = wrapped;
+    return () => { if (md.getDisplayMedia === wrapped) md.getDisplayMedia = original; };
+  }, [openPanel]);
+
   // Screen share started → try to open the panel; if the browser blocks it,
   // ask the trainer to click once. Share stopped → hide the prompt.
   useEffect(() => {
     if (isScreenShareEnabled && !wasSharing.current) {
       wasSharing.current = true;
-      if (!winRef.current) {
+      if (!winRef.current && !autoTried.current) {
         openPanel(true).then((ok) => { if (!ok) setPrompt(true); });
       }
+      autoTried.current = false;
     } else if (!isScreenShareEnabled && wasSharing.current) {
       wasSharing.current = false;
       setPrompt(false);
@@ -130,8 +178,52 @@ export default function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll
 
   const btn = (bg) => ({ background: bg, color: '#fff', border: 'none', borderRadius: 12, padding: '8px 14px', fontWeight: 700, fontSize: 13, cursor: 'pointer', boxShadow: '0 4px 14px rgba(0,0,0,.35)', display: 'inline-flex', alignItems: 'center', gap: 6 });
 
+  const speakingNow = participants.filter((p) => p.isSpeaking);
+  const showMini = callHidden && !win;
+
   return (
     <>
+      <span ref={anchorRef} style={{ position: 'absolute', top: 0, left: 0, width: 1, height: 1, pointerEvents: 'none' }} />
+
+      {/* Zoom-like mini panel on top of whatever section the trainer is in */}
+      {showMini && typeof document !== 'undefined' && createPortal(
+        <div style={{ position: 'fixed', left: 16, bottom: 16, zIndex: 2147483000, width: miniOpen ? 'min(360px, 92vw)' : 'auto', maxWidth: '92vw', fontFamily: 'Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif', boxShadow: '0 12px 36px rgba(0,0,0,.45)', borderRadius: 16, overflow: 'hidden', border: '1px solid rgba(45,212,191,.45)', background: '#07151c', color: '#fff' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', background: '#0c1921' }}>
+            <span style={{ width: 8, height: 8, borderRadius: 99, background: '#f43f5e', flexShrink: 0 }} />
+            <div style={{ minWidth: 0, flex: 1, fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: miniOpen ? 'none' : 260 }}>
+              {speakingNow.length ? <>🔊 {speakingNow.map((p) => (p.identity === localParticipant?.identity ? 'You' : nameOf(p))).join(', ')}</> : <span style={{ color: '#94a3b8', fontWeight: 600 }}>No one is speaking</span>}
+            </div>
+            {hands.length > 0 && <span style={{ background: '#f59e0b', borderRadius: 99, padding: '2px 8px', fontSize: 11, fontWeight: 800 }}>✋ {hands.length}</span>}
+            {!miniOpen && miniUnread > 0 && <span style={{ background: '#e11d48', borderRadius: 99, padding: '2px 8px', fontSize: 11, fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 4 }}><MessageSquare size={11} />{miniUnread}</span>}
+            <span style={{ fontSize: 11, color: '#94a3b8', display: 'inline-flex', alignItems: 'center', gap: 3 }}><Users size={12} />{participants.length}</span>
+            <button type="button" onClick={() => openPanel(false)} title="Open as a window that stays on top of other apps" style={{ background: 'rgba(255,255,255,.08)', border: 'none', color: '#fff', borderRadius: 8, padding: 5, cursor: 'pointer', display: 'inline-flex' }}><PictureInPicture2 size={14} /></button>
+            <button type="button" onClick={() => setMiniOpen((o) => !o)} title={miniOpen ? 'Collapse' : 'Show chat & people'} style={{ background: '#0d9488', border: 'none', color: '#fff', borderRadius: 8, padding: '5px 8px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, fontWeight: 700 }}>
+              {miniOpen ? <ChevronDown size={14} /> : <><ChevronUp size={14} />Chat &amp; people</>}
+            </button>
+          </div>
+          {miniOpen && (
+            <div style={{ height: 'min(460px, 70vh)' }}>
+              <FloatingContent
+                participants={participants}
+                me={localParticipant?.identity}
+                chatMessages={chatMessages}
+                send={send}
+                isSending={isSending}
+                hands={hands}
+                onLowerHand={onLowerHand}
+                onLowerAll={onLowerAll}
+                micOn={isMicrophoneEnabled}
+                sharing={isScreenShareEnabled}
+                onToggleMic={toggleMic}
+                onStopShare={stopShare}
+                onClose={() => setMiniOpen(false)}
+              />
+            </div>
+          )}
+        </div>,
+        document.body
+      )}
+
       {/* Pop-out button in the class tab (under the hands button) */}
       <div style={{ position: 'absolute', top: 58, left: 12, zIndex: 19 }}>
         <button type="button" onClick={() => (win ? closePanel() : openPanel(false))} style={btn(win ? '#0d9488' : 'rgba(15,33,45,.85)')}

@@ -14,9 +14,42 @@ import LivePresenterPanel from './LivePresenterPanel';
 // Many classes run at the same time on one LiveKit server, so every room
 // only sends each viewer the video size they actually display (adaptiveStream)
 // and stops sending video layers nobody is watching (dynacast).
-const ROOM_OPTIONS = { adaptiveStream: true, dynacast: true };
+// Microphone: echo cancellation, noise suppression and auto volume on for everyone
+// (browsers usually default to this, but some laptops / headsets turn it off).
+const ROOM_OPTIONS = {
+  adaptiveStream: true,
+  dynacast: true,
+  audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+  publishDefaults: { dtx: true, red: true }
+};
+
+// Screen share sound without echo. The share button also captures sound; sharing the
+// whole screen with "system audio", or this meeting's own tab, sends everyone's voices
+// back into the call (people hear themselves / others twice, the host's voice is
+// drowned). So: the meeting tab itself can't be picked, whole-screen system audio is not
+// offered, and the call's own sound is kept out of shared-tab audio. Sound from another
+// tab (e.g. a YouTube video) is still shared.
+function useSafeScreenShareAudio() {
+  useEffect(() => {
+    const md = typeof navigator !== 'undefined' ? navigator.mediaDevices : null;
+    if (!md?.getDisplayMedia) return undefined;
+    const original = md.getDisplayMedia;
+    const guarded = function guardedGetDisplayMedia(constraints = {}, ...rest) {
+      const c = { ...(constraints || {}) };
+      c.selfBrowserSurface = 'exclude';
+      c.systemAudio = 'exclude';
+      if (c.audio) {
+        c.audio = { ...(typeof c.audio === 'object' ? c.audio : {}), restrictOwnAudio: true, suppressLocalAudioPlayback: false };
+      }
+      return original.call(this, c, ...rest);
+    };
+    md.getDisplayMedia = guarded;
+    return () => { if (md.getDisplayMedia === guarded) md.getDisplayMedia = original; };
+  }, []);
+}
 
 export default function LiveClassroomCall({ serverUrl, token, isHost, startCamera, canRaiseHand, onDisconnected, onError }) {
+  useSafeScreenShareAudio();
   const studentHand = canRaiseHand ?? !isHost;
   const cameraOn = Boolean(isHost) && startCamera !== false;
   return (
