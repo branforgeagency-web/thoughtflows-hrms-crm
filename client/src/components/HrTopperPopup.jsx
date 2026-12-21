@@ -3,7 +3,7 @@ import { Trophy, Crown, X, MapPin, Target, GraduationCap, Sparkles, Camera, Tras
 import { getHrToppers, setStaffPhoto, onDataUpdate, congratulateTopper } from '../services/api';
 
 // 🏆 Daily "Topper of the Day" popup — shown on every HR dashboard after login.
-//  Photo: the topper (or Admin / HR heads / Branch Head) can add, change or remove it here.
+//  Photo: only the topper themselves (or Admin) can add, change or remove it here.
 //  • Before today's first admission: yesterday's final topper ("Yesterday's Topper").
 //  • Once admissions start: today's leader.
 // Pops up every time an HR dashboard is opened / refreshed / logged into, again whenever

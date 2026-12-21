@@ -133,10 +133,11 @@ export const matchHeadOfTrainerForStudent = (stu, heads = DEFAULT_HEADS_OF_TRAIN
   return list.find(h => /manoj/i.test(h.name)) || list[0];
 };
 
-export default function HrHandoverDesk({ students: propStudents, onRefreshStudents, currentUser }) {
+export default function HrHandoverDesk({ students: propStudents, onRefreshStudents, currentUser, loadingAll = false }) {
   const [toastMsg, setToastMsg] = useState(null);
   const [activeTabFilter, setActiveTabFilter] = useState('ALL'); // ALL, PENDING, READY, SENT
   const [searchQuery, setSearchQuery] = useState('');
+  const [visibleCount, setVisibleCount] = useState(30); // cards drawn at a time (the list can hold every student)
   const [editingStudent, setEditingStudent] = useState(null);
   const [students, setStudents] = useState(propStudents || []);
   const [headsOfTrainer, setHeadsOfTrainer] = useState(DEFAULT_HEADS_OF_TRAINER);
@@ -339,10 +340,14 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
         (s.course || '').toLowerCase().includes(q) ||
         (s.branch || '').toLowerCase().includes(q) ||
         (s.trainerName || '').toLowerCase().includes(q) ||
-        (s.headOfTrainer || '').toLowerCase().includes(q)
+        (s.headOfTrainer || '').toLowerCase().includes(q) ||
+        String(s.phone || '').includes(q) ||
+        (s.hrName || '').toLowerCase().includes(q) ||
+        (s.batchName || '').toLowerCase().includes(q)
       );
     });
   }, [students, activeTabFilter, searchQuery]);
+  useEffect(() => { setVisibleCount(30); }, [activeTabFilter, searchQuery]);
 
   return (
     <div className="w-full space-y-5 pb-16">
@@ -480,6 +485,13 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
       </div>
 
       {/* Student Handover Cards List */}
+      <div className="flex items-center justify-between text-xs text-slate-500 px-1">
+        <span>
+          Showing <b className="text-slate-800">{Math.min(visibleCount, filteredStudents.length)}</b> of <b className="text-slate-800">{filteredStudents.length}</b> students
+          {filteredStudents.length !== students.length ? ` (${students.length} in total)` : ''}
+        </span>
+        {loadingAll && <span className="font-semibold text-teal-700">Loading every student…</span>}
+      </div>
       <div className="space-y-4">
         {filteredStudents.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-200/90 p-12 text-center text-slate-400 space-y-2">
@@ -490,7 +502,7 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
             </p>
           </div>
         ) : (
-          filteredStudents.map((stu) => {
+          filteredStudents.slice(0, visibleCount).map((stu) => {
           const isAllGreen = allGreen(stu);
           const isSent = isHandedOver(stu);
 
@@ -532,6 +544,22 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
                           : 'Pending Handover'}
                   </span>
                 </div>
+              </div>
+
+              {/* Student details */}
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11.5px] text-slate-600">
+                {stu.phone && <span>📞 <b className="text-slate-800">{stu.phone}</b></span>}
+                {(stu.branch || stu.location) && <span>Branch: <b className="text-slate-800">{stu.branch || stu.location}</b></span>}
+                {stu.hrName && <span>HR: <b className="text-slate-800">{stu.hrName}</b></span>}
+                {(stu.admissionDate || stu.batchDate) && <span>Joined: <b className="text-slate-800">{String(stu.admissionDate || stu.batchDate).slice(0, 10)}</b></span>}
+                {(stu.mode || stu.batchTiming) && <span>{[stu.mode, stu.batchTiming].filter(Boolean).join(' · ')}</span>}
+                {stu.batchName && <span>Batch: <b className="text-slate-800">{stu.batchName}</b></span>}
+                {Number(stu.courseFee) > 0 && (
+                  <span>Fees: <b className="text-slate-800">₹{Number(stu.paidAmount || 0).toLocaleString('en-IN')} / ₹{Number(stu.courseFee).toLocaleString('en-IN')}</b>
+                    {Number(stu.pendingBalance) > 0 && <b className="text-amber-700"> · ₹{Number(stu.pendingBalance).toLocaleString('en-IN')} due</b>}
+                  </span>
+                )}
+                {stu.headOfTrainer && <span>Handed to: <b className="text-slate-800">{stu.headOfTrainer}</b></span>}
               </div>
 
               {/* Checklist Badges Row (10 items) */}
@@ -616,6 +644,16 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
             </div>
           );
         }))}
+        {filteredStudents.length > visibleCount && (
+          <div className="flex items-center justify-center gap-2 pt-1">
+            <button type="button" onClick={() => setVisibleCount((n) => n + 30)} className="px-4 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-700">
+              Show 30 more ({filteredStudents.length - visibleCount} left)
+            </button>
+            <button type="button" onClick={() => setVisibleCount(filteredStudents.length)} className="px-4 py-2 rounded-xl bg-[#005a54] hover:bg-[#00473f] text-white text-xs font-bold">
+              Show all {filteredStudents.length}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Checklist Completion Modal */}

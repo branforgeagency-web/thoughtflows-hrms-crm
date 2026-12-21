@@ -146,6 +146,7 @@ import { getTrainer360Policy } from '../services/api';
 import { setWeakPass } from '../utils/weakStudents';
 import { UserCircle2 } from 'lucide-react';
 import TrainerHomeOverview from './trainer360/TrainerHomeOverview';
+import TodayBatchesCard from './TodayBatchesCard';
 import {
   Hourglass as AcLifecycleIcon, BadgeCheck as AcCompletionIcon, CalendarPlus as AcRequestIcon, Repeat as AcRepeatIcon,
   Library as AcMaterialsIcon, FileCheck2 as AcMockIcon, ClipboardCheck as AcPracticeIcon, Medal as AcCertIcon,
@@ -733,16 +734,31 @@ export default function TrainerHeadDashboard({
   }, [roleType, currentUser, scopedBranchNames, scopedTrainers]);
 
   // 3. Scoped Batches (batches handled by scoped trainers or in scoped branches)
+  // Batches this leader created or teaches always belong to their own view
+  const myBatchKeys = useMemo(() => {
+    const ids = [currentUser?._id, currentUser?.id, currentUser?.trainerId, currentUser?.leaderId, activeLeaderId].filter(Boolean).map(String);
+    const name = String(currentUser?.name || currentUser?.userName || '').trim().toLowerCase();
+    return { ids, name };
+  }, [currentUser, activeLeaderId]);
+  const isMyBatch = useCallback((b) => {
+    if (b.trainerId && myBatchKeys.ids.includes(String(b.trainerId))) return true;
+    const by = String(b.createdBy || '').trim().toLowerCase();
+    return Boolean(myBatchKeys.name && by && by === myBatchKeys.name);
+  }, [myBatchKeys]);
+  // Manager / TL batch screen: "My team" (default) or "All batches"
+  const [batchScopeAll, setBatchScopeAll] = useState(false);
+
   const scopedBatches = useMemo(() => {
     if (roleType === 'head') return batches;
     return batches.filter((b) => {
+      if (isMyBatch(b)) return true;
       const bTrainer = String(b.trainer || b.faculty || '').toLowerCase();
       if (scopedTrainerNames.some((stn) => bTrainer.includes(stn.toLowerCase()))) return true;
       if (b.trainerId && scopedTrainerIds.includes(b.trainerId)) return true;
       const bBranch = String(b.branch || '').toLowerCase();
       return scopedBranchNames.some((sbn) => sbn.toLowerCase() === bBranch);
     });
-  }, [batches, roleType, scopedTrainerNames, scopedTrainerIds, scopedBranchNames]);
+  }, [batches, roleType, scopedTrainerNames, scopedTrainerIds, scopedBranchNames, isMyBatch]);
 
   // 4. Scoped Students (students handled by scoped trainers or in scoped batches/branches)
   // Who "me" is for a handover: HR picks a Department Head of Training / Manager
@@ -1030,10 +1046,12 @@ export default function TrainerHeadDashboard({
 
   // 2. Batch-Wise Details
   const batchWiseReport = useMemo(() => {
-    return scopedBatches.map((b) => {
+    const source = roleType !== 'head' && batchScopeAll ? batches : scopedBatches;
+    const pool = roleType !== 'head' && batchScopeAll ? students : scopedStudents;
+    return source.map((b) => {
       const bKey = String(b.name || b.batchName || b.batchId || '').toLowerCase();
       const bObjId = String(b._id || b.id || '');
-      const batchStudents = scopedStudents.filter(
+      const batchStudents = pool.filter(
         (s) => (bObjId && s.batchId === bObjId) || String(s.batch || s.batchName || s.batchId || '').toLowerCase() === bKey
       );
       const studentsWithAtt = batchStudents.filter((s) => s.attendancePct != null || s.attendancePercentage != null || s.attendance != null);
@@ -1066,7 +1084,8 @@ export default function TrainerHeadDashboard({
       return {
         ...b,
         batchName: b.name || b.batchName || b.batchId,
-        enrolledCount: batchStudents.length || b.enrolledCount || b.students || 0,
+        enrolledCount: batchStudents.length || b.enrolledCount || (typeof b.students === 'number' ? b.students : 0),
+        createdByMe: isMyBatch(b),
         students: batchStudents,
         avgAttendance,
         avgProgress,
@@ -1077,7 +1096,7 @@ export default function TrainerHeadDashboard({
         pendingSyllabusCount: Math.max(0, batchStudents.length - completedSyllabusCount)
       };
     });
-  }, [scopedBatches, scopedStudents]);
+  }, [scopedBatches, scopedStudents, batches, students, batchScopeAll, roleType, isMyBatch]);
 
   // 3. Weak Students Report
   // Weak = assessment average or mock interview score below the pass mark (utils/weakStudents.js)
@@ -2387,6 +2406,7 @@ export default function TrainerHeadDashboard({
                   onResumeWorkClick={workSession.handleConfirmStartWork}
                 />
               )}
+              <TodayBatchesCard scope="all" title="Today's Batches · All India" />
               <TrainerHomeOverview
                 team={!leaderHasOwnHome || isHeadRole}
                 trainerId={currentLeaderTrainerId}
@@ -3930,8 +3950,14 @@ export default function TrainerHeadDashboard({
                 <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
                   <div>
                     <h3 className="text-base font-extrabold text-slate-900">
-                      {roleType === 'head' ? 'All Academy Batches' : `${currentLeader.name}'s Assigned Batches`} ({filteredBatchList.length})
+                      {roleType === 'head' || batchScopeAll ? 'All Academy Batches' : `${currentLeader.name}'s Batches`} ({filteredBatchList.length})
                     </h3>
+                    {roleType !== 'head' && (
+                      <div className="inline-flex mt-1.5 bg-slate-100 rounded-lg p-0.5 text-[11px] font-bold">
+                        <button type="button" onClick={() => setBatchScopeAll(false)} className={`px-2.5 py-1 rounded-md ${!batchScopeAll ? 'bg-white shadow-xs text-slate-900' : 'text-slate-500'}`}>My team ({scopedBatches.length})</button>
+                        <button type="button" onClick={() => setBatchScopeAll(true)} className={`px-2.5 py-1 rounded-md ${batchScopeAll ? 'bg-white shadow-xs text-slate-900' : 'text-slate-500'}`}>All batches ({batches.length})</button>
+                      </div>
+                    )}
                     <p className="text-xs text-slate-400">
                       Batch-wise student grouping (10–15 students per batch) linked to a common course, trainer, and scheduled time with individual attendance &amp; progress tracking.
                     </p>

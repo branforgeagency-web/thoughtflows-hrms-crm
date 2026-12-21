@@ -46,6 +46,12 @@ const studentSchema = new mongoose.Schema({
   leadCameFor: { type: String, default: '' },
   registeredAt: { type: Date, default: null },
   paymentReference: { type: String, default: '' },
+  // Read from the payment screenshot the HR uploads on the registration form (HR can edit)
+  paymentPayerName: { type: String, default: '' },
+  paymentBank: { type: String, default: '' },
+  paymentApp: { type: String, default: '' },
+  paymentDateTime: { type: String, default: '' },
+  paymentProofKey: { type: String, default: '' }, // S3 key of the screenshot
   notes: { type: String, default: '' },
   course: {
     type: String,

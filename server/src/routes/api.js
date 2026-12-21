@@ -32,7 +32,7 @@ import IncentiveSlab from '../models/IncentiveSlab.js';
 import AuditLog from '../models/AuditLog.js';
 import CallRecording from '../models/CallRecording.js';
 import { getPerfStats, resetPerfStats } from '../middleware/timing.js';
-import { analyseRecording, isCallAiConfigured, MISTAKE_LABELS, OBJECTION_LABELS, SCORE_AREAS } from '../utils/callAnalysis.js';
+import { analyseRecording, isCallAiConfigured, isBusyError, MISTAKE_LABELS, OBJECTION_LABELS, SCORE_AREAS } from '../utils/callAnalysis.js';
 import { CALL_CATEGORIES, CATEGORY_KEYS, isCategory, effectiveCategory, publicCategories, ALL_RESULTS } from '../utils/callCategories.js';
 import DailyClosure from '../models/DailyClosure.js';
 import HrTarget from '../models/HrTarget.js';
@@ -108,6 +108,8 @@ import { registerNationalCalendarRoutes } from './nationalCalendar.js';
 import { registerTrainingAlertRoutes } from './trainingAlerts.js';
 import { registerStudentHubRoutes } from './studentHub.js';
 import { registerDailyTargetRoutes } from './dailyTargets.js';
+import { putObjectBuffer } from '../utils/s3Storage.js';
+import { readPaymentProof } from '../utils/paymentProof.js';
 import { isS3Configured, copyRemoteRecordingToS3, putRecordingBuffer, streamS3Object, signedUrlForStoredFile, streamS3File, getObjectBuffer, deleteObjectIn, s3Bucket, presignPutUrl, headObject, checkObject, streamRecording, checkRecordingObject } from '../utils/s3Storage.js';
 import { listLivekitParticipants, verifyLivekitToken, muteLivekitTracks } from '../utils/livekit.js';
 import { livekitConfigured, livekitUrl, livekitToken, classRoomName, endLivekitRoom, LIVEKIT_NOT_CONFIGURED, classRecordingEnabled, startRoomRecording, stopRoomRecording } from '../utils/livekit.js';
@@ -2469,6 +2471,9 @@ router.get('/hr/targets', async (req, res) => {
 
 // Who may assign HR targets / monthly tasks: Branch Head (own branch only),
 // HR Department Head / HR heads, Admin & Leadership. Counsellors and Team Leads cannot.
+// Someone else's staff photo (Topper of the Day card): only Admin may change / remove it.
+// Everyone else can change only their own photo.
+const canManageStaffPhotos = (req) => String(req.user?.department || '').toLowerCase() === 'admin' || /admin/i.test(String(req.user?.role || ''));
 const canAssignHrTargets = (req) => {
   const role = String(req.user?.role || '');
   const dept = String(req.user?.department || '').toLowerCase();
@@ -4415,7 +4420,7 @@ router.get('/hr/toppers', async (req, res) => {
     const myFeeBranch = feesBranchOf(req);
     const maskFees = (p) => (p && myFeeBranch && !sameFeeBranch(p.branch, myFeeBranch) ? { ...p, fees: null, feesHidden: true } : p);
     const shown = myFeeBranch ? { ...data, day: maskFees(data.day), yesterday: maskFees(data.yesterday), monthTopper: maskFees(data.monthTopper) } : data;
-    res.json({ ...shown, me: { name: req.user?.name || '', hasPhoto }, canSetPhotos: canAssignHrTargets(req) });
+    res.json({ ...shown, me: { name: req.user?.name || '', hasPhoto }, canSetPhotos: canManageStaffPhotos(req) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -4601,11 +4606,7 @@ router.put('/staff/photo', async (req, res) => {
     const forName = String(req.body?.name || '').trim();
     let target = null;
     if (forName && normName(forName) !== normName(req.user?.name || '')) {
-      if (!canAssignHrTargets(req)) return res.status(403).json({ error: "You can only change your own photo." });
-      if (isScopedBranchManager(req)) {
-        const staff = await branchHrNames(getBranchManagerBranch(req));
-        if (!staff.some((n) => normName(n) === normName(forName))) return res.status(403).json({ error: `${forName} is not an HR of your branch.` });
-      }
+      if (!canManageStaffPhotos(req)) return res.status(403).json({ error: 'You can only change your own photo.' });
       target = await User.findOne({ name: exactNameRx(forName) });
       if (!target) return res.status(404).json({ error: `${forName} has no login account yet — the photo is saved on the login account.` });
     } else {
@@ -15286,11 +15287,9 @@ router.get('/batches', async (req, res) => {
       batchQuery.trainerId = String(req.user.trainerId);
       studentMatch.trainerId = String(req.user.trainerId);
     } else if (isTrainerTLUser(req) || isTrainerManagerUser(req)) {
-      const allowedTrainers = req.user.supervisedTrainers || [];
-      if (allowedTrainers.length) {
-        batchQuery.trainerId = { $in: allowedTrainers.map(String) };
-        studentMatch.trainerId = { $in: allowedTrainers.map(String) };
-      }
+      // Managers and TLs see every batch (like the Head and HR) — including batches
+      // they created for trainers outside their team or for themselves. Their
+      // dashboard narrows it to "My team" on screen, with "All batches" one click away.
     } else if (req.query.trainerId) {
       batchQuery.trainerId = String(req.query.trainerId);
       studentMatch.trainerId = String(req.query.trainerId);
@@ -15359,6 +15358,8 @@ router.get('/batches', async (req, res) => {
         maxStudents,
         status: doc.status || 'Active',
         notes: doc.notes || '',
+        createdBy: doc.createdBy || '',
+        createdAt: doc.createdAt || null,
         students: count,
         enrolledCount: count,
         isOptimalSize: count >= minStudents && count <= maxStudents,
@@ -17113,6 +17114,50 @@ router.get('/hr/call-allocate/available', async (req, res) => {
       available: branchAvailable,
       suggestions: otherSuggestions
     });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// HR registration form: read a payment screenshot (UPI / bank / NEFT receipt) with AI.
+// Saves the image to S3 (proof) and returns transaction ID, payer name, bank, amount…
+// plus a warning when that transaction ID is already on another student.
+router.post('/hr/payment-proof/read', async (req, res) => {
+  try {
+    if (!req.user || req.user.department === 'student') return res.status(403).json({ error: 'Only staff can upload payment proof.' });
+    const m = String(req.body?.image || '').match(/^data:(image\/(?:png|jpe?g|webp|heic|heif));base64,([A-Za-z0-9+/=\s]+)$/i);
+    if (!m) return res.status(400).json({ error: 'Upload a photo or screenshot of the payment (JPG, PNG or WEBP).' });
+    const mime = m[1].toLowerCase().replace('image/jpg', 'image/jpeg');
+    const buf = Buffer.from(m[2], 'base64');
+    if (!buf.length) return res.status(400).json({ error: 'The image is empty.' });
+    if (buf.length > 10 * 1024 * 1024) return res.status(400).json({ error: 'The image is too large (max 10 MB).' });
+    let proofKey = '';
+    if (isS3Configured()) {
+      try {
+        const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/heic': 'heic', 'image/heif': 'heif' }[mime] || 'jpg';
+        const day = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+        proofKey = `payment-proofs/${day}/${crypto.randomUUID()}.${ext}`;
+        await putObjectBuffer(proofKey, buf, mime);
+      } catch (e) { console.warn('[pay-proof] could not store screenshot:', e.message); proofKey = ''; }
+    }
+    let fields;
+    try {
+      fields = await readPaymentProof(buf, mime);
+    } catch (e) {
+      const busy = isBusyError(e);
+      return res.status(e.status === 503 || busy ? 503 : 502).json({
+        error: busy ? 'The AI reader is busy right now. Please try again in a minute, or type the details.' : `Could not read the screenshot: ${e.message}`,
+        proofKey
+      });
+    }
+    let duplicate = null;
+    if (fields.transactionId && fields.transactionId.length >= 6) {
+      const rx = new RegExp(`^\\s*${escapeRegex(fields.transactionId)}\\s*$`, 'i');
+      const st = await Student.findOne({ $or: [{ paymentReference: rx }, { examTransactionId: rx }, { 'receipts.reference': rx }] })
+        .select('studentId name course branch hrName').lean();
+      if (st) duplicate = { studentId: st.studentId || '', name: st.name || '', course: st.course || '', branch: st.branch || '', hrName: st.hrName || '' };
+    }
+    res.json({ fields, proofKey, duplicate });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }

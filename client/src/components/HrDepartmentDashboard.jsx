@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import BranchSwitcher from './BranchSwitcher';
 import { localDateKey } from '../utils/dateUtils';
 import { 
@@ -96,6 +96,7 @@ import { useIncentivePolicy, progressiveIncentive } from '../utils/incentive';
 import { matchesHrOwnerName } from '../utils/hrNameMatch';
 import BreakControl from './BreakControl';
 import FestivalHomeSection from './FestivalHomeSection';
+import TodayBatchesCard from './TodayBatchesCard';
 
 // viewScope (optional, set by the HR hub for leadership desks):
 //   { mode: 'team', names: [...], label }  — HR Team Lead: their HRs' data
@@ -1115,6 +1116,45 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [students, viewAll, serverScoped, teamNames, myName, branchName]);
+
+  // Handover desk: EVERY student of this desk's scope (own HR / branch / team / all),
+  // not just the 50 on the current Admitted Students page. Loaded page by page (500 each).
+  const [handoverAll, setHandoverAll] = useState(null);
+  const [handoverLoading, setHandoverLoading] = useState(false);
+  const loadHandoverStudents = useCallback(async () => {
+    setHandoverLoading(true);
+    try {
+      const counselorFilter = currentUser?.name?.trim();
+      const shouldFilterOnServer = counselorFilter && !scopeKind && (!isElevatedUser || scopeMode === 'mine');
+      const deskBranch = viewScope?.branch || (scopeKind === 'branch' ? currentUser?.branch : '') || '';
+      const params = { ...(shouldFilterOnServer ? { hrName: counselorFilter } : {}), ...(scopeKind === 'branch' && deskBranch ? { branch: deskBranch } : {}) };
+      const all = [];
+      for (let page = 1; page <= 40; page++) {
+        const res = await getStudents({ ...params, page, limit: 500 });
+        const list = Array.isArray(res) ? res : (Array.isArray(res?.students) ? res.students : []);
+        all.push(...list);
+        const pages = res?.totalPages || 1;
+        if (Array.isArray(res) || page >= pages || !list.length) break;
+      }
+      setHandoverAll(all);
+    } catch (e) {
+      console.error('Handover students load failed:', e);
+    } finally {
+      setHandoverLoading(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser?.name, currentUser?.branch, scopeKind, isElevatedUser, scopeMode, viewScope?.branch]);
+  useEffect(() => { if (activeTab === 'Handover') loadHandoverStudents(); }, [activeTab, loadHandoverStudents]);
+  const handoverStudents = useMemo(() => {
+    const src = handoverAll || students;
+    if (viewAll || serverScoped) return src;
+    if (!myName && !teamNames) return src;
+    return src.filter(s => {
+      const rb = s.branch || s.leadBranch || s.location || '';
+      return ownerMatch(s.hrName, rb) || ownerMatch(s.counselor, rb) || ownerMatch(s.counselorName, rb) || ownerMatch(s.allocatedTo, rb);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handoverAll, students, viewAll, serverScoped, teamNames, myName, branchName]);
 
   // Desk scoping for a lead list (+ admitted students that have no lead yet)
   const scopeLeadList = (srcLeads, withSynthetic = true) => {
@@ -2531,8 +2571,9 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
         ) : activeTab === 'Handover' ? (
           <div className="space-y-6">
             <HrHandoverDesk 
-              students={scopedStudents} 
-              onRefreshStudents={loadAllData} 
+              students={handoverStudents} 
+              loadingAll={handoverLoading && !handoverAll}
+              onRefreshStudents={() => { loadAllData(); loadHandoverStudents(); }} 
               currentUser={currentUser} 
             />
             <TrainerQualityBoard title="Faculty roster & quality overview" />
@@ -2623,6 +2664,13 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             </div>
           </div>
         </div>
+
+        {/* Today's batches across the branch (Department Head: every branch) */}
+        <TodayBatchesCard
+          scope={scopeKind === 'all' || !(viewScope?.branch || branchName) ? 'all' : 'branch'}
+          branch={viewScope?.branch || branchName}
+          title="Today's Batches"
+        />
 
         {/* Today's combined daily-target achievement — target picked by the employee's role / individual assignment */}
         <DailyTargetCard hideWhenNone={isHrHeadDesk} />

@@ -457,3 +457,67 @@ export function startCallAnalysisWorker() {
   setTimeout(runBatch, 20 * 1000);
   setInterval(runBatch, 60 * 1000);
 }
+
+// ---------------------------------------------------------------------------
+// Generic "send these parts (text / image) and get JSON back" — used by other
+// features (e.g. reading payment screenshots). Same key / Vertex setup, retries
+// and fallback models as the call analysis.
+// ---------------------------------------------------------------------------
+async function jsonOnce(modelName, parts, schema, maxOutputTokens, tag) {
+  const vertex = useVertex();
+  const url = vertex ? vertexUrl(modelName) : `${API_BASE}/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
+  const auth = vertex ? { Authorization: `Bearer ${await vertexAccessToken()}` } : { 'x-goog-api-key': process.env.GEMINI_API_KEY };
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts }],
+      generationConfig: {
+        responseMimeType: 'application/json', responseSchema: schema, maxOutputTokens,
+        ...(!noThinkingConfig.has(modelName) ? { thinkingConfig: { thinkingLevel: 'low' } } : {})
+      }
+    })
+  });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok && r.status === 400 && /thinking/i.test(body?.error?.message || '') && !noThinkingConfig.has(modelName)) {
+    noThinkingConfig.add(modelName);
+    return jsonOnce(modelName, parts, schema, maxOutputTokens, tag);
+  }
+  if (!r.ok) {
+    const e = new Error(body?.error?.message || `Gemini request failed (${r.status})`);
+    e.status = r.status;
+    throw e;
+  }
+  const u = body?.usageMetadata;
+  if (u) console.log(`[${tag}] ${modelName} tokens — in ${u.promptTokenCount || 0}, out ${u.candidatesTokenCount || 0}, thinking ${u.thoughtsTokenCount || 0}`);
+  const text = (body?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
+  if (!text) throw new Error(`Gemini returned nothing (${body?.candidates?.[0]?.finishReason || body?.promptFeedback?.blockReason || 'empty'})`);
+  try { return JSON.parse(text); } catch (_) {
+    const m = text.match(/\{[\s\S]*\}/);
+    if (m) return JSON.parse(m[0]);
+    throw new Error('Gemini reply was not valid JSON');
+  }
+}
+
+export async function geminiJson({ parts, schema, maxOutputTokens = 2048, tag = 'ai' }) {
+  if (!isCallAiConfigured()) {
+    const e = new Error('AI reading is not set up on the server (GEMINI_API_KEY is missing).');
+    e.status = 503;
+    throw e;
+  }
+  const plan = [model(), model(), ...fallbackModels()];
+  const waits = [0, 3000, 0, 0, 0];
+  let lastErr;
+  for (let i = 0; i < plan.length; i++) {
+    if (waits[i]) await sleep(waits[i]);
+    try {
+      return await jsonOnce(plan[i], parts, schema, maxOutputTokens, tag);
+    } catch (e) {
+      lastErr = e;
+      if (e.status === 404 && i >= 2) continue;
+      if (!isBusyError(e)) throw e;
+      console.warn(`[${tag}] ${plan[i]} busy (${e.status || ''} ${e.message})`);
+    }
+  }
+  throw lastErr;
+}

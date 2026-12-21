@@ -168,6 +168,7 @@ import ExpertNetwork from './trainer360/ExpertNetwork';
 import PolicyConfig from './trainer360/PolicyConfig';
 import TrainerDocuments from './trainer360/TrainerDocuments';
 import TrainerHomeOverview from './trainer360/TrainerHomeOverview';
+import TodayBatchesCard from './TodayBatchesCard';
 import { DeadlineBadge, DeadlineLine } from './trainer360/DeadlineChip';
 import { TrainerGlobalSearch, TopClock, BranchPill, ChatButton, InboxButton, QuickActions, DarkToggle, AvatarMenu, useTrainerDarkMode } from './trainer360/TrainerTopBar';
 import { getTrainer360Policy } from '../services/api';
@@ -2398,6 +2399,12 @@ export default function TrainingDepartmentDashboard({
                     onResumeWorkClick={workSession.handleConfirmStartWork}
                   />
                 )}
+                <TodayBatchesCard
+                  scope="mine"
+                  trainerId={trainerId}
+                  trainerName={trainerName}
+                  onOpenClass={() => openNav('session_room')}
+                />
                 {/* 3. Demo Alert Banner - Prioritized for Course Subject Matter Expert */}
                 {newDemoAlerts.length > 0 ? (
                   <div className="bg-gradient-to-r from-amber-50 via-teal-50/70 to-emerald-50 border-2 border-teal-500 rounded-2xl p-5 shadow-md relative overflow-hidden animate-fadeIn">

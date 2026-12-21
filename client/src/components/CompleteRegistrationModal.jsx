@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { X, Sparkles, ArrowRight, Check, ShieldCheck, Copy, RotateCcw, AlertTriangle } from 'lucide-react';
+import { X, Sparkles, ArrowRight, Check, ShieldCheck, Copy, RotateCcw, AlertTriangle, ImagePlus, Loader2, ScanText } from 'lucide-react';
 import { COURSE_CATEGORIES } from '../constants/courses';
 import { QUALIFICATION_GROUPS } from '../constants/qualifications';
 import { LEAD_SOURCE_GROUPS } from '../constants/leadSources';
@@ -16,7 +16,7 @@ import {
   YEAR_MAP, 
   generateStudentIdDetails 
 } from '../utils/studentIdGenerator';
-import { getStudents } from '../services/api';
+import { getStudents, readPaymentProofImage } from '../services/api';
 import NewYearOfferToggle from './NewYearOfferToggle';
 import { NEW_YEAR_2027_OFFER, isOfferActive } from '../constants/feeOffers';
 
@@ -178,6 +178,16 @@ function CompleteRegistrationModalContent({
   const [examFeePaid, setExamFeePaid] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('UPI / GPay / PhonePe');
   const [transactionId, setTransactionId] = useState(initialData?.transactionId || initialData?.paymentReference || '');
+  // Payment screenshot → AI reads transaction ID, payer name, bank / app, amount
+  const [payerName, setPayerName] = useState(initialData?.paymentPayerName || '');
+  const [paymentBank, setPaymentBank] = useState(initialData?.paymentBank || '');
+  const [paymentApp, setPaymentApp] = useState(initialData?.paymentApp || '');
+  const [paymentDateTime, setPaymentDateTime] = useState(initialData?.paymentDateTime || '');
+  const [proofKey, setProofKey] = useState(initialData?.paymentProofKey || '');
+  const [proofPreview, setProofPreview] = useState('');
+  const [proofReading, setProofReading] = useState(false);
+  const [proofResult, setProofResult] = useState(null); // { fields, duplicate }
+  const [proofError, setProofError] = useState('');
   const [examPaidTogether, setExamPaidTogether] = useState(true);
   const [examTransactionId, setExamTransactionId] = useState('');
   const hasExamFee = (Number(examFeePaid) || 0) > 0;
@@ -276,6 +286,58 @@ function CompleteRegistrationModalContent({
     setIdSubtext(currentIdDetails.breakdownText);
   }, [currentIdDetails]);
 
+  // Shrink big phone photos before sending (faster, cheaper); HEIC etc. go as they are
+  const imageToDataUrl = (file) => new Promise((resolve, reject) => {
+    const raw = () => { const fr = new FileReader(); fr.onload = () => resolve(fr.result); fr.onerror = () => reject(new Error('Could not open the image')); fr.readAsDataURL(file); };
+    if (!/^image\/(png|jpe?g|webp)$/i.test(file.type)) { raw(); return; }
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const max = 1800;
+        const k = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        resolve(c.toDataURL('image/jpeg', 0.9));
+      } catch (_) { URL.revokeObjectURL(url); raw(); }
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); raw(); };
+    img.src = url;
+  });
+
+  const METHOD_OF_MODE = { UPI: 'UPI / GPay / PhonePe', NET_BANKING: 'Net Banking / NEFT', CARD: 'Credit / Debit Card', CASH: 'Cash at Branch' };
+  const readProof = async (file) => {
+    if (!file) return;
+    if (!/^image\//i.test(file.type)) { setProofError('Please upload an image (screenshot or photo) of the payment.'); return; }
+    if (file.size > 15 * 1024 * 1024) { setProofError('This image is too large. Please upload a screenshot under 15 MB.'); return; }
+    setProofError(''); setProofResult(null); setProofReading(true);
+    try {
+      const dataUrl = await imageToDataUrl(file);
+      setProofPreview(dataUrl);
+      const out = await readPaymentProofImage(dataUrl);
+      const f = out?.fields || {};
+      if (out?.proofKey) setProofKey(out.proofKey);
+      setProofResult({ fields: f, duplicate: out?.duplicate || null });
+      if (f.isPaymentProof === false) { setProofError('This does not look like a payment screenshot. Please check the image.'); return; }
+      if (f.transactionId) setTransactionId(f.transactionId);
+      if (f.payerName) setPayerName(f.payerName);
+      if (f.payerBank || f.app) setPaymentBank(f.payerBank || '');
+      if (f.app) setPaymentApp(f.app);
+      if (f.dateTime) setPaymentDateTime(f.dateTime);
+      if (METHOD_OF_MODE[f.paymentMode]) setPaymentMethod(METHOD_OF_MODE[f.paymentMode]);
+      if (f.amount > 0 && !String(amountPaidNow || '').trim()) setAmountPaidNow(String(f.amount));
+      showToast('✓ Payment details read from the screenshot — please check them');
+    } catch (err) {
+      setProofKey((k) => err?.response?.data?.proofKey || k);
+      setProofError(err?.response?.data?.error || err?.message || 'Could not read the screenshot. Please type the details.');
+    } finally {
+      setProofReading(false);
+    }
+  };
+  const clearProof = () => { setProofPreview(''); setProofResult(null); setProofError(''); setProofKey(''); };
+
   const showToast = (msg) => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(null), 3000);
@@ -349,6 +411,11 @@ function CompleteRegistrationModalContent({
       paymentMethod,
       paymentReference: transactionId.trim(),
       transactionId: transactionId.trim(),
+      paymentPayerName: payerName.trim(),
+      paymentBank: paymentBank.trim(),
+      paymentApp: paymentApp.trim(),
+      paymentDateTime: paymentDateTime.trim(),
+      paymentProofKey: proofKey,
       hrName: counselorName,
       onboardStatus: '0/7',
       syllabusModule: 'Module 1',
@@ -1090,6 +1157,85 @@ function CompleteRegistrationModalContent({
               </div>
             )}
 
+            {/* Payment screenshot → auto-read */}
+            <div
+              tabIndex={0}
+              onPaste={(e) => { const f = [...(e.clipboardData?.files || [])].find((x) => /^image\//.test(x.type)); if (f) { e.preventDefault(); readProof(f); } }}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => { e.preventDefault(); const f = [...(e.dataTransfer?.files || [])].find((x) => /^image\//.test(x.type)); if (f) readProof(f); }}
+              className="rounded-2xl border-2 border-dashed border-teal-300 bg-teal-50/40 p-3.5 outline-none focus:border-[#00897b]"
+            >
+              <div className="flex flex-wrap items-center gap-3">
+                {proofPreview ? (
+                  <img src={proofPreview} alt="Payment screenshot" className="w-16 h-20 object-cover rounded-lg border border-slate-200 bg-white" />
+                ) : (
+                  <div className="w-12 h-12 rounded-xl bg-white border border-teal-200 flex items-center justify-center text-teal-700"><ScanText className="w-6 h-6" /></div>
+                )}
+                <div className="flex-1 min-w-[180px]">
+                  <div className="text-xs sm:text-sm font-bold text-slate-900">Upload payment screenshot</div>
+                  <div className="text-[11px] text-slate-500">Transaction ID, payer name, bank / app and amount are filled in automatically. Drag, paste (Ctrl+V) or choose a file.</div>
+                </div>
+                <label className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer ${proofReading ? 'bg-slate-200 text-slate-500' : 'bg-[#00897b] hover:bg-[#00796b] text-white'}`}>
+                  {proofReading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImagePlus className="w-4 h-4" />}
+                  {proofReading ? 'Reading…' : proofPreview ? 'Change screenshot' : 'Upload screenshot'}
+                  <input type="file" accept="image/*" className="hidden" disabled={proofReading}
+                    onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; readProof(f); }} />
+                </label>
+                {proofPreview && !proofReading && <button type="button" onClick={clearProof} className="text-[11px] font-semibold text-slate-500 hover:text-rose-600">Remove</button>}
+              </div>
+
+              {proofError && (
+                <div className="mt-2.5 flex items-start gap-1.5 text-[11.5px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-2">
+                  <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />{proofError}
+                </div>
+              )}
+              {proofResult?.fields && proofResult.fields.isPaymentProof !== false && (() => {
+                const f = proofResult.fields;
+                const dup = proofResult.duplicate;
+                const paid = Number(amountPaidNow) || 0;
+                const amountDiffers = f.amount > 0 && paid > 0 && Math.abs(f.amount - paid) >= 1;
+                return (
+                  <div className="mt-2.5 space-y-1.5">
+                    {dup && (
+                      <div className="flex items-start gap-1.5 text-[11.5px] font-bold text-rose-800 bg-rose-100 border border-rose-300 rounded-lg px-2.5 py-2">
+                        <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                        This transaction ID is already used for {dup.name}{dup.studentId ? ` (${dup.studentId})` : ''}{dup.course ? ` · ${dup.course}` : ''}{dup.hrName ? ` · HR ${dup.hrName}` : ''}. Check before saving.
+                      </div>
+                    )}
+                    {['FAILED', 'PENDING'].includes(f.status) && (
+                      <div className="flex items-start gap-1.5 text-[11.5px] font-bold text-amber-800 bg-amber-50 border border-amber-300 rounded-lg px-2.5 py-2">
+                        <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />The screenshot shows the payment as {f.status === 'FAILED' ? 'FAILED' : 'PENDING'}. Confirm the money is received before admitting.
+                      </div>
+                    )}
+                    {amountDiffers && (
+                      <div className="flex items-start gap-1.5 text-[11.5px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2">
+                        <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                        Screenshot amount is ₹{f.amount.toLocaleString('en-IN')} but Amount Paid Now is ₹{paid.toLocaleString('en-IN')}.
+                        <button type="button" onClick={() => setAmountPaidNow(String(f.amount))} className="ml-1 underline font-bold">Use ₹{f.amount.toLocaleString('en-IN')}</button>
+                      </div>
+                    )}
+                    <div className="flex flex-wrap gap-1.5 text-[11px]">
+                      {f.amount > 0 && <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200 font-semibold">₹{f.amount.toLocaleString('en-IN')}</span>}
+                      {f.status === 'SUCCESS' && <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 font-bold">Payment successful</span>}
+                      {f.app && <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200">{f.app}</span>}
+                      {f.dateTime && <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200">{f.dateTime}</span>}
+                      {f.payeeName && <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200">To: {f.payeeName}</span>}
+                      {f.payerAccount && <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200 font-mono">{f.payerAccount}</span>}
+                    </div>
+                    {(f.otherIds || []).length > 0 && (
+                      <div className="text-[11px] text-slate-600">
+                        Other IDs on the screenshot (click to use):{' '}
+                        {f.otherIds.map((x) => (
+                          <button key={x.value} type="button" onClick={() => setTransactionId(x.value)} className="mr-1.5 underline decoration-dotted font-mono" title={x.label}>{x.label}: {x.value}</button>
+                        ))}
+                      </div>
+                    )}
+                    {f.note && <div className="text-[11px] text-slate-500 italic">{f.note}</div>}
+                  </div>
+                );
+              })()}
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
                 <label className="block text-[10.5px] font-bold font-mono tracking-wider text-slate-500 uppercase mb-1">
@@ -1124,6 +1270,33 @@ function CompleteRegistrationModalContent({
                   onChange={(e) => setTransactionId(e.target.value)}
                   placeholder="e.g. 428190384721 or IMPS..."
                   className="w-full bg-slate-50/70 hover:bg-slate-50 focus:bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 outline-none focus:border-[#00897b] transition-all font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className="block text-[10.5px] font-bold font-mono tracking-wider text-slate-500 uppercase mb-1">
+                  PAID BY (NAME)
+                </label>
+                <input
+                  type="text"
+                  value={payerName}
+                  onChange={(e) => setPayerName(e.target.value)}
+                  placeholder="Name on the payment (student / parent)"
+                  className="w-full bg-slate-50/70 hover:bg-slate-50 focus:bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 outline-none focus:border-[#00897b] transition-all"
+                />
+              </div>
+              <div>
+                <label className="block text-[10.5px] font-bold font-mono tracking-wider text-slate-500 uppercase mb-1">
+                  BANK / APP
+                </label>
+                <input
+                  type="text"
+                  value={[paymentBank, paymentApp].filter(Boolean).join(' · ')}
+                  onChange={(e) => { setPaymentBank(e.target.value); setPaymentApp(''); }}
+                  placeholder="e.g. State Bank of India · Google Pay"
+                  className="w-full bg-slate-50/70 hover:bg-slate-50 focus:bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 outline-none focus:border-[#00897b] transition-all"
                 />
               </div>
             </div>

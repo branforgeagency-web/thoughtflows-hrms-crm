@@ -293,17 +293,16 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
 
       {!live ? (
         <div className="space-y-5">
+          {batches.length > 1 && <BatchSections batches={batches} selectedId={batch.id} onPick={setBatchId} />}
           <div className="bg-[#0f212d] rounded-2xl p-6 sm:p-7 text-white border border-[#1b3446] shadow-sm space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
               <div>
                 <h2 className="text-xl font-bold tracking-tight">{batch.name}</h2>
                 <p className="text-xs text-slate-200 mt-1.5">{[batch.course, `${batch.students.length} students`, batch.mode, batch.timing].filter(Boolean).join(' · ')}</p>
               </div>
-              {batches.length > 1 && (
-                <select value={batch.id} onChange={(e) => setBatchId(e.target.value)} className="bg-[#172b38] border border-[#244255] rounded-xl px-3 py-2 text-xs text-white">
-                  {batches.map((b) => <option key={b.id} value={b.id}>{b.name}{b.cover ? ` · substitute for ${b.ownerTrainerName}` : ""}</option>)}
-                </select>
-              )}
+              <span className={`self-start px-2.5 py-1 rounded-full text-[11px] font-bold ${isClassroomBatch(batch) ? 'bg-amber-400/20 text-amber-200' : 'bg-sky-400/20 text-sky-200'}`}>
+                {isClassroomBatch(batch) ? '🏫 Classroom batch' : '💻 Online class'}
+              </span>
             </div>
             <label className="block">
               <span className="text-[11px] font-bold text-[#5aa8b7] uppercase tracking-wider">Today's topic</span>
@@ -879,6 +878,55 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
           onClose={() => setViewerMaterial(null)}
         />
       )}
+    </div>
+  );
+}
+
+// All my batches in two sections — Classroom and Online — so every batch is visible at a
+// glance (it used to be one batch at a time in a small dropdown). Click a card to open it.
+const minsOf = (t = '') => {
+  const m = String(t).match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
+  if (!m) return 9999;
+  let h = Number(m[1]) % 12;
+  if (/pm/i.test(m[3] || '')) h += 12;
+  return h * 60 + Number(m[2] || 0);
+};
+function BatchSections({ batches, selectedId, onPick }) {
+  const sorted = [...batches].sort((a, b) => minsOf(a.timing) - minsOf(b.timing) || String(a.name).localeCompare(String(b.name)));
+  const classroom = sorted.filter((b) => isClassroomBatch(b));
+  const online = sorted.filter((b) => !isClassroomBatch(b));
+  const card = (b) => {
+    const on = b.id === selectedId;
+    return (
+      <button key={b.id} type="button" onClick={() => onPick(b.id)}
+        className={`text-left rounded-xl border px-3.5 py-2.5 transition-all ${on ? 'border-teal-500 bg-teal-50 ring-2 ring-teal-200' : 'border-slate-200 bg-white hover:border-teal-300 hover:bg-slate-50'}`}>
+        <div className="text-sm font-bold text-slate-900 truncate">{b.name}</div>
+        <div className="text-[11px] text-slate-500 truncate">{[b.course, b.timing].filter(Boolean).join(' · ') || '—'}</div>
+        <div className="flex items-center gap-1.5 mt-1 text-[10.5px] font-semibold">
+          <span className="text-slate-600">{(b.students || []).length} students</span>
+          {b.guest && <span className="px-1.5 rounded bg-amber-100 text-amber-800">Handover</span>}
+          {b.cover && <span className="px-1.5 rounded bg-violet-100 text-violet-800">Substitute{b.ownerTrainerName ? ` for ${b.ownerTrainerName}` : ''}</span>}
+          {on && <span className="ml-auto text-teal-700">Selected</span>}
+        </div>
+      </button>
+    );
+  };
+  const section = (title, list, empty, tone) => (
+    <div className="space-y-2">
+      <div className="flex items-center gap-2">
+        <span className={`text-xs font-extrabold ${tone}`}>{title}</span>
+        <span className="text-[11px] text-slate-400">{list.length}</span>
+      </div>
+      {list.length
+        ? <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">{list.map(card)}</div>
+        : <div className="text-[11px] text-slate-400 px-1">{empty}</div>}
+    </div>
+  );
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-4 text-slate-900">
+      <div className="text-sm font-extrabold">My batches <span className="text-xs font-semibold text-slate-400">· pick a batch to start its class</span></div>
+      {section('💻 Online classes', online, 'No online batches.', 'text-sky-700')}
+      {section('🏫 Classroom batches', classroom, 'No classroom batches.', 'text-amber-700')}
     </div>
   );
 }

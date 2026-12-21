@@ -2832,6 +2832,8 @@ export const submitStudentTest = async (id, answers) => {
 export const getTestSeriesList = async () => (await api.get('/test-series')).data;
 // Test Packages: several test series combined and assigned to students
 export const getTestPackages = async () => (await api.get('/test-packages')).data;
+// HR registration form: AI reads a payment screenshot (data URL) → { fields, proofKey, duplicate }
+export const readPaymentProofImage = async (image) => (await api.post('/hr/payment-proof/read', { image }, { timeout: 90000 })).data;
 export const createTestPackage = async (body) => { const r = await api.post('/test-packages', body); notifyDataUpdate('test_series'); return r.data; };
 export const updateTestPackage = async (id, body) => { const r = await api.put(`/test-packages/${encodeURIComponent(id)}`, body); notifyDataUpdate('test_series'); return r.data; };
 export const deleteTestPackage = async (id) => { const r = await api.delete(`/test-packages/${encodeURIComponent(id)}`); notifyDataUpdate('test_series'); return r.data; };

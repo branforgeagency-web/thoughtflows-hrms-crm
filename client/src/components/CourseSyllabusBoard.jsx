@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { BookOpen, Plus, Trash2, ArrowUp, ArrowDown, RefreshCw, ShieldCheck, Eye, Lock, ChevronDown, Edit3 } from 'lucide-react';
+import { BookOpen, Plus, Trash2, ArrowUp, ArrowDown, RefreshCw, ShieldCheck, Eye, Lock, ChevronDown, Edit3, Search, Download, Table2 } from 'lucide-react';
 import { getCourseSyllabus, getAllCourseSyllabi, saveCourseSyllabus, publishCourseSyllabus } from '../services/api';
 import { COURSE_CATEGORIES, ALL_COURSES, TRAINER_COURSES } from '../constants/courses';
 
@@ -185,7 +185,7 @@ export default function CourseSyllabusBoard({
       )}
 
       {/* Header */}
-      <div className="flex items-center justify-between gap-3 flex-wrap border-b border-slate-100 pb-4">
+      <div id="course-syllabus-top" className="flex items-center justify-between gap-3 flex-wrap border-b border-slate-100 pb-4">
         <div>
           <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
             <BookOpen className="w-5 h-5 text-teal-600" />
@@ -440,40 +440,130 @@ export default function CourseSyllabusBoard({
         </div>
       )}
 
-      {/* Courses List Bar */}
+      {/* All courses and their modules — one clear table */}
       {existingCourses.length > 0 && (
-        <div className="pt-4 border-t border-slate-100 space-y-2">
-          <div className="flex items-center justify-between">
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider font-mono">
-              Courses with Syllabus Configured ({existingCourses.length})
-            </p>
-            <span className="text-[10px] text-slate-400">Click any course to inspect</span>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {existingCourses.map((c) => {
-              const isSelected = course.toLowerCase() === (c.course || '').toLowerCase();
+        <AllSyllabiTable
+          list={existingCourses}
+          current={course}
+          isManager={isManager}
+          onOpen={(name) => {
+            setIsCustomMode(false);
+            setCourse(name);
+            setTimeout(() => document.getElementById('course-syllabus-top')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+// Every course with its modules in order, status and last publish — searchable,
+// expandable, and downloadable as a sheet (opens in Excel / Google Sheets).
+function AllSyllabiTable({ list, current, isManager, onOpen }) {
+  const [q, setQ] = useState('');
+  const [showAll, setShowAll] = useState(true);
+  const fmt = (d) => { if (!d) return '—'; const x = new Date(d); return Number.isNaN(x.getTime()) ? '—' : x.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }); };
+  const rows = useMemo(() => list.map((c) => {
+    const published = (c.modules || []).map((m) => m.name).filter(Boolean);
+    const draft = (c.draftModules || []).map((m) => m.name).filter(Boolean);
+    // Not published yet: show the draft so the table is never empty for a configured course
+    const modules = published.length ? published : draft;
+    const status = !published.length ? 'Draft' : c.hasUnpublishedChanges ? 'Changes not published' : 'Published';
+    return { course: c.course, modules, status, at: c.publishedAt, by: c.publishedBy };
+  }), [list]);
+  const needle = q.trim().toLowerCase();
+  const shown = rows.filter((r) => !needle || r.course.toLowerCase().includes(needle) || r.modules.some((m) => m.toLowerCase().includes(needle)));
+  const totalModules = rows.reduce((n, r) => n + r.modules.length, 0);
+
+  const download = () => {
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = [['Course', 'Module No.', 'Module', 'Status', 'Last published', 'Published by']];
+    rows.forEach((r) => (r.modules.length ? r.modules : ['']).forEach((m, i) => lines.push([r.course, m ? i + 1 : '', m, r.status, fmt(r.at), r.by || ''])));
+    const blob = new Blob(['\ufeff' + lines.map((l) => l.map(esc).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'Course_Syllabus_All_Courses.csv';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+
+  const chip = (st) => (st === 'Published'
+    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+    : st === 'Draft' ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-sky-50 text-sky-800 border-sky-200');
+
+  return (
+    <div className="pt-5 border-t border-slate-100 space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2 mr-auto">
+          <Table2 className="w-4 h-4 text-teal-600" />
+          <h4 className="text-sm font-extrabold text-slate-900">All Courses &amp; Modules</h4>
+          <span className="text-[11px] text-slate-500">{rows.length} courses · {totalModules} modules</span>
+        </div>
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search course or module"
+            className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs w-56 focus:outline-none focus:border-teal-500" />
+        </div>
+        <button type="button" onClick={() => setShowAll((v) => !v)} className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50">
+          {showAll ? 'Show counts only' : 'Show all modules'}
+        </button>
+        <button type="button" onClick={download} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0f766e] hover:bg-[#115e59] text-white text-xs font-bold">
+          <Download className="w-3.5 h-3.5" />Download sheet
+        </button>
+      </div>
+
+      <div className="border border-slate-200 rounded-xl overflow-x-auto">
+        <table className="w-full text-xs min-w-[760px]">
+          <thead>
+            <tr className="bg-slate-50 text-left text-[11px] font-bold text-slate-600 uppercase tracking-wide">
+              <th className="px-3 py-2.5 w-10">#</th>
+              <th className="px-3 py-2.5 w-56">Course</th>
+              <th className="px-3 py-2.5">Modules (in teaching order)</th>
+              <th className="px-3 py-2.5 w-20 text-center">Modules</th>
+              <th className="px-3 py-2.5 w-36">Status</th>
+              <th className="px-3 py-2.5 w-24"></th>
+            </tr>
+          </thead>
+          <tbody>
+            {!shown.length && <tr><td colSpan={6} className="px-3 py-8 text-center text-slate-500">No course or module matches "{q}".</td></tr>}
+            {shown.map((r, i) => {
+              const isCurrent = String(current || '').toLowerCase() === String(r.course || '').toLowerCase();
               return (
-                <button
-                  key={c.courseKey || c.course}
-                  onClick={() => setCourse(c.course)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer flex items-center gap-1.5 ${
-                    isSelected
-                      ? 'bg-teal-50 text-teal-800 border-teal-300 font-bold shadow-xs'
-                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50 hover:border-slate-300'
-                  }`}
-                >
-                  <span>{c.course}</span>
-                  <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full ${
-                    isSelected ? 'bg-teal-200/60 text-teal-900' : 'bg-slate-100 text-slate-500'
-                  }`}>
-                    {(c.modules || []).length}
-                  </span>
-                </button>
+                <tr key={r.course} className={`border-t border-slate-100 align-top ${isCurrent ? 'bg-teal-50/50' : i % 2 ? 'bg-slate-50/40' : 'bg-white'}`}>
+                  <td className="px-3 py-3 font-bold text-slate-500">{i + 1}</td>
+                  <td className="px-3 py-3">
+                    <div className="font-bold text-slate-900">{r.course}</div>
+                    {r.at && <div className="text-[10.5px] text-slate-400 mt-0.5">Published {fmt(r.at)}{r.by ? ` · ${r.by}` : ''}</div>}
+                  </td>
+                  <td className="px-3 py-3">
+                    {!r.modules.length ? <span className="text-slate-400">No modules yet</span> : showAll ? (
+                      <ol className="space-y-1">
+                        {r.modules.map((m, k) => (
+                          <li key={k} className="flex gap-2">
+                            <span className="shrink-0 w-6 h-5 rounded bg-teal-50 text-teal-700 text-[10px] font-bold flex items-center justify-center">{k + 1}</span>
+                            <span className={`text-slate-800 ${needle && m.toLowerCase().includes(needle) ? 'bg-yellow-100 rounded px-0.5' : ''}`}>{m}</span>
+                          </li>
+                        ))}
+                      </ol>
+                    ) : (
+                      <span className="text-slate-600">{r.modules.slice(0, 3).join(' · ')}{r.modules.length > 3 ? ` · +${r.modules.length - 3} more` : ''}</span>
+                    )}
+                  </td>
+                  <td className="px-3 py-3 text-center font-extrabold text-slate-900">{r.modules.length}</td>
+                  <td className="px-3 py-3"><span className={`inline-block px-2 py-0.5 rounded-full border text-[10.5px] font-bold ${chip(r.status)}`}>{r.status}</span></td>
+                  <td className="px-3 py-3 text-right">
+                    <button type="button" onClick={() => onOpen(r.course)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-[11px] font-bold text-slate-700 hover:bg-slate-50">
+                      {isManager ? <><Edit3 className="w-3 h-3" />Edit</> : <><Eye className="w-3 h-3" />Open</>}
+                    </button>
+                  </td>
+                </tr>
               );
             })}
-          </div>
-        </div>
-      )}
+          </tbody>
+        </table>
+      </div>
+      {isManager && <p className="text-[10.5px] text-slate-500">"Draft" = saved but never published · "Changes not published" = the table shows what trainers see now; open the course to publish your latest changes.</p>}
     </div>
   );
 }
