@@ -130,7 +130,11 @@ userSchema.index({ createdAt: -1 }); // Admin → User Accounts list order
 // Bumped on every write to users, so cached user lists (Admin → User Accounts) know they are stale
 let userWriteVersion = 0;
 export const userDataVersion = () => userWriteVersion;
-const bump = () => { userWriteVersion += 1; };
+const bump = () => {
+  userWriteVersion += 1;
+  // New / removed logins change which trainers appear in trainer lists
+  import('./Trainer.js').then((m) => m.resetCredentialedTrainers?.()).catch(() => {});
+};
 ['save', 'insertMany', 'updateOne', 'updateMany', 'findOneAndUpdate', 'replaceOne',
   'deleteOne', 'deleteMany', 'findOneAndDelete', 'findOneAndReplace'].forEach((op) => userSchema.post(op, bump));
 

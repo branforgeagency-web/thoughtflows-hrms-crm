@@ -83,6 +83,7 @@ const formatBadgeStyle = (m) => {
 };
 
 const trainerKey = (t = {}) => String(t.trainerId || t.name || '').trim();
+const normPerson = (v) => String(v || '').toLowerCase().replace(/[^a-z]/g, '');
 const allocationCount = (m) => (m?.allocatedTrainers || []).length;
 
 function inferCanManage(currentUser = {}) {
@@ -247,7 +248,24 @@ export default function TrainingLibraryMaterials({
           branch: t.branchName || t.branch || ''
         };
         const key = trainerKey(entry);
-        if (!byKey.has(key)) byKey.set(key, entry);
+        if (byKey.has(key)) return;
+        // Same person saved twice (roster record + login record, different ids):
+        // same email, or same name in the same branch -> show once.
+        // Same name in a different branch stays separate (two different people).
+        const nm = normPerson(entry.name);
+        const br = normPerson(entry.branch);
+        const em = entry.email.toLowerCase();
+        const twin = Array.from(byKey.values()).find((e) =>
+          (em && e.email && e.email.toLowerCase() === em)
+          || (nm && normPerson(e.name) === nm && (!br || !normPerson(e.branch) || normPerson(e.branch) === br)));
+        if (twin) {
+          twin.aliases = Array.from(new Set([...(twin.aliases || []), key]));
+          if (!twin.email && entry.email) twin.email = entry.email;
+          if (!twin.role && entry.role) twin.role = entry.role;
+          if (!twin.branch && entry.branch) twin.branch = entry.branch;
+          return;
+        }
+        byKey.set(key, entry);
       });
       return Array.from(byKey.values()).sort((a, b) => a.name.localeCompare(b.name));
     };
@@ -264,9 +282,11 @@ export default function TrainingLibraryMaterials({
     if (!canManage || !targetMaterials.length) return;
     // Pre-tick trainers who already have every one of these files
     const counts = new Map();
+    const canonical = new Map();
+    trainerList.forEach((t) => (t.aliases || []).forEach((al) => canonical.set(al, trainerKey(t))));
     targetMaterials.forEach((m) =>
       (m.allocatedTrainers || []).forEach((a) => {
-        const k = trainerKey(a);
+        const k = canonical.get(trainerKey(a)) || trainerKey(a);
         counts.set(k, (counts.get(k) || 0) + 1);
       })
     );
@@ -283,7 +303,7 @@ export default function TrainingLibraryMaterials({
     try {
       for (const m of allocateFor.materials) {
         const keepUnknown = (m.allocatedTrainers || []).filter(
-          (a) => allocSelected.includes(trainerKey(a)) && !trainerList.some((t) => trainerKey(t) === trainerKey(a))
+          (a) => allocSelected.includes(trainerKey(a)) && !trainerList.some((t) => trainerKey(t) === trainerKey(a) || (t.aliases || []).includes(trainerKey(a)))
         );
         await allocateTrainingMaterial(
           m._id,

@@ -3356,7 +3356,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
         </React.Suspense>
       )}
 
-      <div className={activeTab === 'Meetings' ? '' : 'hidden'}>
+      <div className={activeTab === 'Meetings' ? 'w-full px-4 sm:px-6 lg:px-8 pb-5' : 'hidden'}>
         <MeetingsPanel
           roster={(teamNames || branchOwnerNames || []).map((n) => ({ id: n, name: n, role: 'HR Team' }))}
           myKey={String(currentUser?._id || currentUser?.id || currentUser?.sub || '')}

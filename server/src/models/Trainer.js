@@ -155,4 +155,103 @@ const trainerSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// ---------------------------------------------------------------------------
+// Only trainers with a login (user credentials) appear in trainer lists.
+// A roster record counts as credentialed when an active TRAINING User account matches
+// it by email / Zoom email, by id (leader records use the User _id as
+// trainerId), or by name (spaces / case ignored, so "arunashree" = "Aruna Shree").
+// Every Trainer.find() list is filtered to those records. Lookups of specific
+// trainers (trainerId / _id / email given in the query) are left untouched so
+// old batches, demos and reports still show their trainer's name.
+// Pass .setOptions({ allTrainers: true }) to get the full roster.
+// ---------------------------------------------------------------------------
+const normName = (v) => String(v || '').toLowerCase().replace(/[^a-z]/g, '');
+const normEmail = (v) => String(v || '').trim().toLowerCase();
+const CRED_TTL_MS = 30 * 1000;
+let credCache = { at: 0, ids: null, pending: null };
+
+async function computeCredentialedIds(TrainerModel) {
+  const User = mongoose.model('User');
+  const [users, trainers] = await Promise.all([
+    User.find({ active: { $ne: false } }).select('_id name email status role department').lean(),
+    TrainerModel.find({}).setOptions({ allTrainers: true }).select('_id trainerId trainerName email zoomEmail').lean()
+  ]);
+  // Only active TRAINING logins count — an HR / admin / other account that
+  // happens to share a trainer's name or email does not make them a trainer.
+  const isTrainingLogin = (u) => {
+    const role = String(u.role || '');
+    const dept = String(u.department || '');
+    if (/trainer|training|faculty/i.test(role)) return true;
+    if (/\bhr\b|counsel|admission|admin|placement|cccp|marketing|business|branch head|account|sales|leadership|founder/i.test(role)) return false;
+    return /training|faculty/i.test(dept);
+  };
+  const live = users.filter((u) => isTrainingLogin(u)
+    && !/inactive|disabled|suspended|deactivated|resigned|relieved/i.test(String(u.status || '')));
+  // One trainer record per login. If several roster records point to the same
+  // login (e.g. one saved with the email, another only with the name), keep the
+  // oldest one — the same record the login attaches to when the trainer signs in
+  // (Trainer.findOne in natural order) — so the person is listed only once.
+  const byEmail = new Map();
+  const byId = new Map();
+  const byName = new Map();
+  trainers.forEach((t) => {
+    [normEmail(t.email), normEmail(t.zoomEmail)].filter(Boolean).forEach((e) => {
+      if (!byEmail.has(e)) byEmail.set(e, []);
+      byEmail.get(e).push(t);
+    });
+    const tid = String(t.trainerId || '');
+    if (tid) { if (!byId.has(tid)) byId.set(tid, []); byId.get(tid).push(t); }
+    const nm = normName(t.trainerName);
+    if (nm) { if (!byName.has(nm)) byName.set(nm, []); byName.get(nm).push(t); }
+  });
+  const keep = new Map();
+  live.forEach((u) => {
+    // Email / login-id matches are certain; the name is only a fallback when the
+    // login has no email/id-linked record (two staff can share a name).
+    const matches = new Map();
+    [...(byEmail.get(normEmail(u.email)) || []), ...(byId.get(String(u._id)) || [])]
+      .forEach((t) => matches.set(String(t._id), t));
+    if (!matches.size) {
+      (byName.get(normName(u.name)) || [])
+        .filter((t) => !normEmail(t.email) || normEmail(t.email) === normEmail(u.email))
+        .forEach((t) => matches.set(String(t._id), t));
+    }
+    if (!matches.size) return;
+    const oldest = Array.from(matches.values()).sort((a, b) => String(a._id).localeCompare(String(b._id)))[0];
+    keep.set(String(oldest._id), oldest._id);
+  });
+  return Array.from(keep.values());
+}
+
+export async function credentialedTrainerIds(TrainerModel) {
+  const now = Date.now();
+  if (credCache.ids && now - credCache.at < CRED_TTL_MS) return credCache.ids;
+  if (!credCache.pending) {
+    credCache.pending = computeCredentialedIds(TrainerModel || mongoose.model('Trainer'))
+      .then((list) => { credCache = { at: Date.now(), ids: list, pending: null }; return list; })
+      .catch((err) => { credCache.pending = null; throw err; });
+  }
+  return credCache.pending;
+}
+export const resetCredentialedTrainers = () => { credCache = { at: 0, ids: null, pending: null }; };
+
+// A query that names specific trainers is a lookup, not a list.
+const isLookup = (filter = {}) => ['_id', 'trainerId', 'email', 'zoomEmail'].some((k) => filter[k] !== undefined);
+
+trainerSchema.pre('find', async function credentialedOnly() {
+  if (this.getOptions().allTrainers) return;
+  const filter = this.getFilter() || {};
+  if (isLookup(filter)) return;
+  try {
+    const ids = await credentialedTrainerIds(this.model);
+    this.where({ _id: { $in: ids } });
+  } catch (err) {
+    console.warn('Credentialed trainer filter skipped:', err.message);
+  }
+});
+
+// Roster changes show up in lists straight away
+['save', 'insertMany', 'updateOne', 'updateMany', 'findOneAndUpdate', 'deleteOne', 'deleteMany', 'findOneAndDelete']
+  .forEach((op) => trainerSchema.post(op, resetCredentialedTrainers));
+
 export default mongoose.models.Trainer || mongoose.model('Trainer', trainerSchema);
