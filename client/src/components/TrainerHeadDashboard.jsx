@@ -148,6 +148,8 @@ import { UserCircle2 } from 'lucide-react';
 import TrainerHomeOverview from './trainer360/TrainerHomeOverview';
 import TodayBatchesCard from './TodayBatchesCard';
 import BulkTrainerAllocationModal from './BulkTrainerAllocationModal';
+import HrTimingMatch from './HrTimingMatch';
+import { hrTimingText, hrTimingClock, slotKey, batchesForStudent, clearBatchFor } from '../utils/hrBatchTiming';
 import { Upload as SheetUploadIcon } from 'lucide-react';
 import {
   Hourglass as AcLifecycleIcon, BadgeCheck as AcCompletionIcon, CalendarPlus as AcRequestIcon, Repeat as AcRepeatIcon,
@@ -863,6 +865,41 @@ export default function TrainerHeadDashboard({
     return scopedStudents.filter((st) => isStudentHandedOver(st) || st.handoverStatus === 'Sent to Training' || Boolean(st.headOfTrainer));
   }, [scopedStudents, isStudentHandedOver]);
 
+  // Timings HR selected, for the filter: same time however it was typed
+  const [allocationTimingFilter, setAllocationTimingFilter] = useState('all');
+  const allocationTabList = allocationTabFilter === 'pending' ? pendingAllocationStudents : allocationTabFilter === 'allocated' ? allocatedStudents : allHandedOverStudents;
+  const allocationTimingOptions = useMemo(() => {
+    const by = new Map();
+    allocationTabList.forEach((st) => {
+      const key = slotKey(hrTimingText(st)) || 'none';
+      const row = by.get(key) || { key, label: key === 'none' ? 'Timing not selected' : hrTimingClock(st), n: 0 };
+      row.n += 1;
+      by.set(key, row);
+    });
+    return [...by.values()].sort((a, b) => (a.key === 'none') - (b.key === 'none') || parseInt(a.key, 10) - parseInt(b.key, 10));
+  }, [allocationTabList]);
+
+  // Open the allocate window for one or more students, starting from the timing HR selected
+  const openAllocation = (list, single = true) => {
+    const first = list[0];
+    if (!first) return;
+    const sameTime = list.every((s) => slotKey(hrTimingText(s)) === slotKey(hrTimingText(first)));
+    const fits = !first.batchId && sameTime ? list.map((s) => clearBatchFor(s, scopedBatches)) : [];
+    const match = fits.length && fits.every((f) => f && f.id === fits[0]?.id) ? fits[0].id : '';
+    const batchId = (single && first.batchId) || match;
+    setAllocatingStudent(single ? first : null);
+    setBulkAllocatingOpen(!single);
+    setAllocationBatchMode(batchId || (sameTime && batchesForStudent(first, scopedBatches).length) ? 'existing' : 'new');
+    setAllocationTargetBatchId(batchId || '');
+    setAllocationTargetTrainer(first.trainerId || '');
+    setAllocationTargetBatch(single ? (first.batchName || first.batch || '') : '');
+    setAllocationTargetTiming(sameTime ? hrTimingClock(first) : '');
+    setAllocationNote(single ? (first.trainerNote || first.handoverNote || '') : '');
+  };
+  const allocationTargets = bulkAllocatingOpen
+    ? scopedStudents.filter((s) => selectedAllocationIds.includes(s.studentId || s._id))
+    : (allocatingStudent ? [allocatingStudent] : []);
+
   const displayedAllocationList = useMemo(() => {
     let list = [];
     if (allocationTabFilter === 'pending') {
@@ -881,6 +918,8 @@ export default function TrainerHeadDashboard({
       });
     }
 
+    if (allocationTimingFilter !== 'all') list = list.filter((st) => (slotKey(hrTimingText(st)) || 'none') === allocationTimingFilter);
+
     if (allocationSearch.trim()) {
       const q = allocationSearch.toLowerCase();
       list = list.filter((st) => {
@@ -895,7 +934,7 @@ export default function TrainerHeadDashboard({
     }
 
     return list;
-  }, [allocationTabFilter, pendingAllocationStudents, allocatedStudents, allHandedOverStudents, allocationBranchFilter, allocationSearch]);
+  }, [allocationTabFilter, pendingAllocationStudents, allocatedStudents, allHandedOverStudents, allocationBranchFilter, allocationTimingFilter, allocationSearch]);
 
   const handleConfirmAllocation = async () => {
     const isBulk = bulkAllocatingOpen && selectedAllocationIds.length > 0;
@@ -907,6 +946,10 @@ export default function TrainerHeadDashboard({
     }
     if (allocationBatchMode === 'new' && !allocationTargetTrainer) {
       flashToast('⚠ Select a trainer');
+      return;
+    }
+    if (allocationBatchMode === 'new' && targets.length > 1 && !allocationTargetTiming.trim()) {
+      flashToast('⚠ Enter the batch time');
       return;
     }
     setAllocationSaving(true);
@@ -923,7 +966,7 @@ export default function TrainerHeadDashboard({
         const firstStudent = scopedStudents.find((s) => (s.studentId || s._id) === targets[0]);
         const tr = scopedTrainers.find((t) => (t.trainerId || t.id) === allocationTargetTrainer);
         const courseVal = firstStudent?.course || 'CPC';
-        const timeVal = allocationTargetTiming || firstStudent?.batchTiming || '11:00 AM – 1:00 PM';
+        const timeVal = allocationTargetTiming || hrTimingClock(firstStudent);
         await createBatch({
           batchName: allocationTargetBatch || `${courseVal} · ${timeVal} · ${tr?.trainerName || tr?.name || 'Trainer'}`,
           course: courseVal,
@@ -3868,13 +3911,7 @@ export default function TrainerHeadDashboard({
                                   {isHeadRole && (
                                     <button
                                       type="button"
-                                      onClick={() => {
-                                        setAllocatingStudent(st);
-                                        setAllocationTargetTrainer(scopedTrainers[0]?.trainerId || scopedTrainers[0]?.id || '');
-                                        setAllocationTargetBatch(st.batch || st.batchName || '');
-                                        setAllocationTargetTiming(st.batchTiming || '');
-                                        setAllocationNote(st.trainerNote || st.handoverNote || '');
-                                      }}
+                                      onClick={() => openAllocation([st])}
                                       className="px-2 py-0.5 rounded-md bg-[#00897b] hover:bg-[#00796b] text-white text-[10px] font-bold shadow-2xs cursor-pointer"
                                     >
                                       Allocate
@@ -5937,6 +5974,17 @@ export default function TrainerHeadDashboard({
                       <option key={b} value={b}>{b}</option>
                     ))}
                   </select>
+
+                  <select
+                    aria-label="Batch timing selected by HR"
+                    value={allocationTimingFilter}
+                    onChange={(e) => setAllocationTimingFilter(e.target.value)}
+                    className="bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700 rounded-xl px-3 py-2 outline-none focus:border-[#00897b]"
+                  >
+                    <option value="all">All timings (HR selected)</option>
+                    {allocationTimingFilter !== 'all' && !allocationTimingOptions.some((o) => o.key === allocationTimingFilter) && <option value={allocationTimingFilter}>Selected timing (0)</option>}
+                    {allocationTimingOptions.map((o) => <option key={o.key} value={o.key}>{o.label} ({o.n})</option>)}
+                  </select>
                 </div>
 
                 {selectedAllocationIds.length > 0 && (
@@ -5959,21 +6007,7 @@ export default function TrainerHeadDashboard({
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          const first = displayedAllocationList.find((s) =>
-                            selectedAllocationIds.includes(s.studentId || s._id)
-                          );
-                          setAllocatingStudent(null);
-                          setBulkAllocatingOpen(true);
-                          setAllocationBatchMode('new');
-                          setAllocationTargetTrainer(
-                            first?.trainerId || scopedTrainers[0]?.trainerId || scopedTrainers[0]?.id || ''
-                          );
-                          setAllocationTargetTiming(first?.batchTiming || '11:00 AM - 1:00 PM');
-                          setAllocationTargetBatch('');
-                          setAllocationTargetBatchId('');
-                          setAllocationNote('');
-                        }}
+                        onClick={() => openAllocation(scopedStudents.filter((s) => selectedAllocationIds.includes(s.studentId || s._id)), false)}
                         className="px-3.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold shadow-xs cursor-pointer"
                       >
                         Group Selected into Batch
@@ -6090,26 +6124,22 @@ export default function TrainerHeadDashboard({
                               )}
                             </td>
                             <td className="py-3 px-3">
-                              <span className="font-medium text-slate-800">
-                                {st.batchName || st.batch || '—'}
-                              </span>
-                              {st.batchTiming ? (
-                                <div className="text-[10px] text-slate-400 font-mono">{st.batchTiming}</div>
-                              ) : null}
+                              {st.batchId || (st.trainerId && st.batchName) ? (
+                                <>
+                                  <span className="font-medium text-slate-800">{st.batchName || st.batch}</span>
+                                  {st.batchTiming ? <div className="text-[10px] text-slate-500">{hrTimingText(st)}</div> : null}
+                                </>
+                              ) : hrTimingText(st) ? (
+                                <div className="inline-block px-2 py-1 rounded-lg bg-sky-50 border border-sky-200">
+                                  <div className="text-[10px] font-semibold text-sky-800">HR selected</div>
+                                  <div className="font-bold text-slate-900">{hrTimingText(st)}</div>
+                                </div>
+                              ) : <span className="text-slate-500">Timing not selected</span>}
                             </td>
                             <td className="py-3 px-3 text-right">
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setBulkAllocatingOpen(false);
-                                  setAllocatingStudent(st);
-                                  setAllocationBatchMode(st.batchId ? 'existing' : 'new');
-                                  setAllocationTargetBatchId(st.batchId || '');
-                                  setAllocationTargetTrainer(st.trainerId || scopedTrainers[0]?.trainerId || scopedTrainers[0]?.id || '');
-                                  setAllocationTargetBatch(st.batchName || st.batch || '');
-                                  setAllocationTargetTiming(st.batchTiming || '');
-                                  setAllocationNote(st.trainerNote || st.handoverNote || '');
-                                }}
+                                onClick={() => openAllocation([st], true)}
                                 className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all shadow-2xs cursor-pointer ${
                                   isPending
                                     ? 'bg-[#00897b] hover:bg-[#00796b] text-white'
@@ -6350,7 +6380,7 @@ export default function TrainerHeadDashboard({
       />
       {(allocatingStudent || bulkAllocatingOpen) && (
         <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full p-6 text-slate-800 space-y-4 animate-in zoom-in-95">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full max-h-[92vh] overflow-y-auto p-6 text-slate-800 space-y-4 animate-in zoom-in-95">
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
               <div className="flex items-center gap-2">
                 <UserPlus className="w-5 h-5 text-teal-700" />
@@ -6400,6 +6430,15 @@ export default function TrainerHeadDashboard({
                   </div>
                 )}
               </div>
+            )}
+
+            {allocationTargets.some((s) => !s.batchId) && (
+              <HrTimingMatch
+                students={allocationTargets.filter((s) => !s.batchId)}
+                batches={scopedBatches}
+                selectedId={allocationBatchMode === 'existing' ? String(allocationTargetBatchId) : ''}
+                onPick={(id) => { setAllocationBatchMode('existing'); setAllocationTargetBatchId(id); }}
+              />
             )}
 
             {/* Mode Switcher */}

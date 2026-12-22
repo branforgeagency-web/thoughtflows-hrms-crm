@@ -16150,13 +16150,13 @@ router.get('/batches/:id/candidates', async (req, res) => {
     const batchDoc = await findBatchByAnyId(decodeURIComponent(req.params.id || ''));
     if (!batchDoc) return res.status(404).json({ error: 'Batch not found' });
     const list = await Student.find({ studentId: { $nin: [null, ''] }, statusGroup: { $not: /dropped|discontinued|refund/i }, ...HANDED_OVER })
-      .select('studentId name phone course branch location mode batchId batchName trainerName').sort({ handedOverAt: -1, createdAt: -1 }).lean();
+      .select('studentId name phone course branch location mode batchId batchName batchTiming trainerName').sort({ handedOverAt: -1, createdAt: -1 }).lean();
     const branches = await branchList(); // "Gandhipuram (CBE)" and "Gandhipuram" are one branch
     const id = String(batchDoc._id);
     res.json({
       students: list.filter((s) => String(s.batchId || '') !== id && batchMatchKey(s.batchName || '') !== batchDoc.batchKey).map((s) => ({
         studentId: s.studentId, name: s.name, phone: s.phone || '', course: s.course || '', branch: matchBranch(s.branch || s.location, branches)?.name || s.branch || s.location || s.mode || '',
-        batchName: s.batchName || '', trainerName: s.trainerName || ''
+        batchName: s.batchName || '', batchTiming: s.batchTiming || '', trainerName: s.trainerName || ''
       }))
     });
   } catch (e) {

@@ -30,6 +30,7 @@ import {
   getCourseSyllabus
 } from '../services/api';
 import { BatchStagePanel, StagePlanEditor, newStagePlan } from './BatchStages';
+import { hrTimingText, slotKey } from '../utils/hrBatchTiming';
 import { useCourseDurations, courseDaysFrom, batchEndFor, fmtShortDate } from '../utils/courseDeadline';
 
 const TIME_PRESETS = [
@@ -1016,7 +1017,11 @@ function AddStudentsPanel({ batch, onCancel, onAdded }) {
   const matching = all.filter((s) => (!branch || s.branch === branch) && (!course || s.course === course)
     && (!needle || [s.name, s.studentId, s.phone, s.batchName, s.trainerName].some((v) => String(v || '').toLowerCase().includes(needle))));
   const inView = (v) => matching.filter((s) => (v === 'other') === Boolean(s.batchName));
-  const rows = inView(view).sort((x, y) => Number(same(y.course)) - Number(same(x.course)));
+  // Students whose HR-selected timing is this batch's time come first, then the same course
+  const batchSlot = slotKey(batch.scheduledTime);
+  const sameTime = (s) => Boolean(batchSlot) && slotKey(hrTimingText(s)) === batchSlot;
+  const fit = (s) => (sameTime(s) ? 2 : 0) + (same(s.course) ? 1 : 0);
+  const rows = inView(view).sort((x, y) => fit(y) - fit(x));
   const chosen = all.filter((s) => picked.includes(s.studentId));
 
   const add = async () => {
@@ -1058,6 +1063,7 @@ function AddStudentsPanel({ batch, onCancel, onAdded }) {
             <span className="flex items-center gap-2 min-w-0">
               <input type="checkbox" checked={picked.includes(s.studentId)} onChange={(e) => setPicked((p) => (e.target.checked ? [...p, s.studentId] : p.filter((x) => x !== s.studentId)))} className="accent-teal-600" />
               <span className="min-w-0"><span className="font-bold">{s.name}</span> <span className="font-mono text-[10px] text-teal-700">{s.studentId}</span>
+                {!s.batchName && hrTimingText(s) && <span className={`block text-[11px] ${sameTime(s) ? 'font-bold text-emerald-700' : 'text-slate-600'}`}>HR selected {hrTimingText(s)}{sameTime(s) ? ' · same time as this batch' : ''}</span>}
                 {s.batchName && <span className="block text-[11px] text-slate-600">Now in {s.batchName}{s.trainerName && !s.batchName.includes(s.trainerName) ? ` · ${s.trainerName}` : ''}</span>}</span>
             </span>
             <span className="text-[11px] text-slate-600 text-right">{s.course}<span className="block">{s.branch}</span></span>
