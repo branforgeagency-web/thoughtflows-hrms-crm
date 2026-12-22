@@ -15412,6 +15412,41 @@ async function syncBatchStudentsConsistency(batchDoc) {
   }
 }
 
+// Timings of running batches for the enquiry / registration forms. Also used by the public
+// registration page, so only time, course, mode and branch leave the server.
+let batchTimingsCache = { at: 0, rows: null };
+router.get('/batch-timings', async (req, res) => {
+  try {
+    if (batchTimingsCache.rows && Date.now() - batchTimingsCache.at < 30000) return res.json(batchTimingsCache.rows);
+    const [batches, trainers, branches] = await Promise.all([
+      Batch.find({ status: { $in: ['Forming', 'Active'] } }).select('course scheduledTime mode branch days trainerId').lean(),
+      Trainer.find({}).select('trainerId branchName scheduledClasses').lean(),
+      branchList()
+    ]);
+    const clock = (m) => `${Math.floor(m / 60) % 12 || 12}:${String(m % 60).padStart(2, '0')} ${m < 720 ? 'AM' : 'PM'}`;
+    const homeOf = new Map(trainers.map((t) => [t.trainerId, t.branchName || '']));
+    const rows = new Map();
+    const add = (time, course, mode, branch, days) => {
+      const [from, to] = timeSlotKey(time).split('-').map(Number);
+      if (!(to > from) || !String(course || '').trim()) return;
+      const row = {
+        timing: `${clock(from)} – ${clock(to)}`, course: String(course).trim(), mode,
+        branch: matchBranch(branch, branches)?.name || '', type: /weekend|^\s*sat/i.test(days || '') ? 'Weekends' : 'Weekdays'
+      };
+      rows.set(Object.values(row).join('|').toLowerCase(), { ...row, from });
+    };
+    batches.forEach((b) => add(b.scheduledTime, b.course, b.mode === 'Classroom' ? 'Classroom' : 'Online', b.branch || homeOf.get(b.trainerId), b.days));
+    // Classes typed into a branch trainer's timetable without making a batch
+    trainers.forEach((t) => (t.scheduledClasses || []).filter((c) => !c.batch && matchBranch(t.branchName, branches))
+      .forEach((c) => add(c.timeSlot, c.name, 'Classroom', t.branchName, c.days)));
+    const list = [...rows.values()].sort((a, b) => a.branch.localeCompare(b.branch) || a.from - b.from).map(({ from, ...r }) => r);
+    batchTimingsCache = { at: Date.now(), rows: list };
+    res.json(list);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // Existing batches (optionally one trainer's) with capacity, schedule, and individual student metrics
 router.get('/batches', async (req, res) => {
   try {
@@ -16101,14 +16136,21 @@ async function tellPreviousTrainers(moved, batchDoc, actor) {
 
 const canRunBatches = async (req) => req.user?.department !== 'student' && isHeadOfTrainerUser(req);
 
-// Students who can be added to this batch: every branch, with or without a batch.
+// Students who can be added to this batch: every branch, with or without a batch, but only
+// those HR has handed over to training (same rule as the dashboard's handed-over list).
+const HANDED_OVER = {
+  $or: [
+    { handoverStatus: { $in: ['Handed Over to Department Head of Training', 'Handed Over to Head of Trainer', 'Sent to Training'] } },
+    { headOfTrainer: { $nin: ['', null] } }
+  ]
+};
 router.get('/batches/:id/candidates', async (req, res) => {
   try {
     if (!(await canRunBatches(req))) return res.status(403).json({ error: 'Only the Head of Trainer, Managers and Team Leads can add students to a batch.' });
     const batchDoc = await findBatchByAnyId(decodeURIComponent(req.params.id || ''));
     if (!batchDoc) return res.status(404).json({ error: 'Batch not found' });
-    const list = await Student.find({ studentId: { $nin: [null, ''] }, statusGroup: { $not: /dropped|discontinued|refund/i } })
-      .select('studentId name phone course branch location mode batchId batchName trainerName').sort({ createdAt: -1 }).lean();
+    const list = await Student.find({ studentId: { $nin: [null, ''] }, statusGroup: { $not: /dropped|discontinued|refund/i }, ...HANDED_OVER })
+      .select('studentId name phone course branch location mode batchId batchName trainerName').sort({ handedOverAt: -1, createdAt: -1 }).lean();
     const branches = await branchList(); // "Gandhipuram (CBE)" and "Gandhipuram" are one branch
     const id = String(batchDoc._id);
     res.json({

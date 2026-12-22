@@ -104,6 +104,8 @@ const PUBLIC_ROUTES = [
   ['POST', /^\/students$/],
   ['GET', /^\/students\/check-duplicate$/],
   ['GET', /^\/students\/next-id$/],
+  // Class timings for the public registration form (time, course, mode and branch only)
+  ['GET', /^\/batch-timings$/],
   // Demo class join links (no login — candidates join from phone or lab PC)
   ['GET', /^\/public\/demo\/[A-Za-z0-9]{6,32}$/],
   ['POST', /^\/public\/demo\/[A-Za-z0-9]{6,32}\/join$/],

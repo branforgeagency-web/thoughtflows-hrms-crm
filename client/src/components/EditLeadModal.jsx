@@ -4,7 +4,8 @@ import { updateLead, deleteLead } from '../services/api';
 import { COURSE_CATEGORIES } from '../constants/courses';
 import { QUALIFICATION_GROUPS } from '../constants/qualifications';
 import { LEAD_SOURCE_GROUPS, ALL_CATEGORIES } from '../constants/leadSources';
-import { batchTimingText, getAvailableTimingSlots, BATCH_SCHEDULE, CANONICAL_TIMING_OPTIONS } from '../constants/batchTimings';
+import { batchTimingText, CANONICAL_TIMING_OPTIONS } from '../constants/batchTimings';
+import useTimingSlots from '../utils/useTimingSlots';
 import SearchableSelect from './SearchableSelect';
 import { BRANCH_OPTIONS, TIMING_OPTIONS } from './EditStudentModal';
 
@@ -42,9 +43,7 @@ function EditLeadModalContent({ isOpen, onClose, lead, onSuccess, onDelete }) {
   const [batchTiming, setBatchTiming] = useState(lead.batchTiming || CANONICAL_TIMING_OPTIONS[1]);
   const [budget, setBudget] = useState(lead.budget || '₹20K-30K');
 
-  const availableSlots = useMemo(() => {
-    return getAvailableTimingSlots({ course, branch });
-  }, [course, branch]);
+  const { availableSlots, otherSlots } = useTimingSlots({ course, branch });
   const [followUpDate, setFollowUpDate] = useState(lead.followUpDate || '');
   const [followUpTime, setFollowUpTime] = useState(lead.followUpTime || '11:00 AM');
   const [followUpNote, setFollowUpNote] = useState(lead.followUpNote || lead.notes || '');
@@ -402,7 +401,7 @@ function EditLeadModalContent({ isOpen, onClose, lead, onSuccess, onDelete }) {
                     ))}
                   </optgroup>
                   <optgroup label="📋 All Other Schedule Slots">
-                    {BATCH_SCHEDULE.filter(s => s.label !== 'Not Mentioned' && !availableSlots.some(a => a.label === s.label)).map((s, idx) => (
+                    {otherSlots.map((s, idx) => (
                       <option key={`other-${idx}`} value={s.label}>
                         {s.label}
                       </option>

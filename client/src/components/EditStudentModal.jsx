@@ -6,7 +6,8 @@ import { NEW_YEAR_2027_OFFER, isOfferActive } from '../constants/feeOffers';
 import { COURSE_CATEGORIES } from '../constants/courses';
 import { QUALIFICATION_GROUPS } from '../constants/qualifications';
 import { LEAD_SOURCE_GROUPS } from '../constants/leadSources';
-import { batchTimingText, getAvailableTimingSlots, BATCH_SCHEDULE, CANONICAL_TIMING_OPTIONS } from '../constants/batchTimings';
+import { batchTimingText, CANONICAL_TIMING_OPTIONS } from '../constants/batchTimings';
+import useTimingSlots from '../utils/useTimingSlots';
 import SearchableSelect from './SearchableSelect';
 
 export const BRANCH_OPTIONS = [
@@ -61,9 +62,7 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
   const [joinDate, setJoinDate] = useState(originalJoinDate);
   const todayLocal = istDay(new Date());
 
-  const availableSlots = useMemo(() => {
-    return getAvailableTimingSlots({ course, mode, branch });
-  }, [course, mode, branch]);
+  const { availableSlots, otherSlots } = useTimingSlots({ course, mode, branch });
   const [dob, setDob] = useState(student.dob || '');
   const [qualification, setQualification] = useState(student.qualification || '');
   const [collegeCompany, setCollegeCompany] = useState(student.collegeCompany || '');
@@ -537,7 +536,7 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
                     ))}
                   </optgroup>
                   <optgroup label="📋 All Other Schedule Slots">
-                    {BATCH_SCHEDULE.filter(s => !availableSlots.some(a => a.label === s.label)).map((s, idx) => (
+                    {otherSlots.map((s, idx) => (
                       <option key={`other-${idx}`} value={s.label}>
                         {s.label}
                       </option>

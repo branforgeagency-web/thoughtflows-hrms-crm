@@ -476,7 +476,13 @@ export function normBranch(branchStr = '') {
   if (b.includes('salem')) return 'Salem (Tamil Nadu)';
   if (b.includes('dilsukh') || b.includes('dsnr')) return 'Dilsukhnagar (Hyderabad)';
   if (b.includes('ameerpet')) return 'Ameerpet (Hyderabad)';
-  if (b.includes('kochi') || b.includes('kerala')) return 'Kochi (Kerala)';
+  if (/trivandrum|thiruvananthapuram/.test(b)) return 'Trivandrum (Kerala)';
+  if (/kochi|cochin|ernakulam|kerala/.test(b)) return 'Kochi (Kerala)';
+  if (/vizag|visakhapatnam|vizianagaram/.test(b)) return 'Vizag (Visakhapatnam)';
+  if (/tirupat|tripathi/.test(b)) return 'Tirupati (Andhra)';
+  if (/kol+h?apur/.test(b)) return 'Kollapur (Maharashtra)';
+  if (/\bpune\b/.test(b)) return 'Pune (Maharashtra)';
+  if (/\btheni\b/.test(b)) return 'Theni (Tamil Nadu)';
   return branchStr;
 }
 
@@ -492,55 +498,70 @@ export function matchCourse(courseStr = '', entryCourse = '') {
   if (c.includes('CPMA') && e.includes('CPMA')) return true;
   if ((c.includes('CIC') || c.includes('CCS') || c.includes('IPDRG') || c.includes('IP')) &&
       (e.includes('CIC') || e.includes('CCS') || e.includes('IPDRG') || e.includes('IP'))) return true;
-  return false;
+  const plain = (v) => v.replace(/\(.*?\)/g, '').replace(/[^A-Z0-9]/g, '');
+  return Boolean(plain(c)) && plain(c) === plain(e);
 }
 
-// Dynamic timing slots filtered strictly by course, mode, and branch
-export function getAvailableTimingSlots({ course = '', mode = '', branch = '' } = {}) {
-  const notMentionedItem = {
-    course: 'All Courses',
-    mode: 'All Modes',
-    branch: 'All Branches',
-    timing: 'Not Mentioned',
-    trainer: 'Not Mentioned',
-    value: 'Not Mentioned',
-    label: 'Not Mentioned'
-  };
+const NOT_MENTIONED = {
+  course: 'All Courses', mode: 'All Modes', branch: 'All Branches', timing: 'Not Mentioned', trainer: 'Not Mentioned', value: 'Not Mentioned', label: 'Not Mentioned'
+};
+const isNotMentioned = (s) => s.label === 'Not Mentioned';
 
-  const isClassroom = String(mode).toLowerCase().includes('class') || 
-                      String(mode).toLowerCase().includes('offline') ||
-                      (!mode && String(course).toLowerCase().includes('class'));
-  const isOnline = String(mode).toLowerCase().includes('online') ||
-                   (!mode && String(course).toLowerCase().includes('online'));
-  const normalizedBranch = normBranch(branch);
-
-  if (isClassroom || (!isOnline && branch && normBranch(branch) !== branch)) {
-    // Look up offline branch batches
-    const branchBatches = BATCH_SCHEDULE.filter(
-      item => item.mode === 'Classroom' && normBranch(item.branch) === normalizedBranch
-    );
-
-    if (branchBatches.length > 0) {
-      if (course) {
-        const courseFiltered = branchBatches.filter(item => matchCourse(course, item.course));
-        if (courseFiltered.length > 0) return [notMentionedItem, ...courseFiltered];
-      }
-      return [notMentionedItem, ...branchBatches];
-    }
+// The printed timetable above + running batches from the app ([{ timing, course, mode, branch, type }]).
+// A batch already in the timetable (same place, time and course) is not listed twice.
+export function withLiveSlots(live = []) {
+  const out = [...BATCH_SCHEDULE];
+  const labels = new Set(out.map((s) => s.label));
+  for (const b of live) {
+    if (!b?.timing) continue;
+    const branch = b.branch ? normBranch(b.branch) : '';
+    const weekend = b.type === 'Weekends';
+    const known = BATCH_SCHEDULE.some((s) => s.timing === b.timing && s.mode === b.mode && (s.type === 'Weekends') === weekend
+      && (b.mode === 'Online' || normBranch(s.branch) === branch) && matchCourse(b.course, s.course));
+    if (known) continue;
+    const place = b.branch && b.mode !== 'Online' ? `${b.branch} · ${b.course}` : `${b.branch ? `${b.branch} · ` : ''}${b.course}${/online/i.test(b.course) ? '' : ' Online'}`;
+    const label = `${b.timing}${weekend ? ' (Weekend)' : ''} (${place})`;
+    if (labels.has(label)) continue;
+    labels.add(label);
+    out.push({ course: b.course, mode: b.mode, branch, timing: b.timing, trainer: '', type: b.type || 'Weekdays', value: label, label, live: true });
   }
+  return out;
+}
 
-  // Look up Online batches
-  if (isOnline || !isClassroom) {
-    const onlineBatches = BATCH_SCHEDULE.filter(item => item.mode === 'Online');
-    if (course) {
-      const courseFiltered = onlineBatches.filter(item => matchCourse(course, item.course));
-      if (courseFiltered.length > 0) return [notMentionedItem, ...courseFiltered];
-    }
-    return [notMentionedItem, ...onlineBatches];
+const byCourse = (list, course) => {
+  const hit = course ? list.filter((s) => matchCourse(course, s.course)) : [];
+  return hit.length ? hit : list;
+};
+
+// Slots for the chosen course, mode and branch (always starts with "Not Mentioned")
+export function getAvailableTimingSlots({ course = '', mode = '', branch = '', slots = BATCH_SCHEDULE } = {}) {
+  const m = String(mode).toLowerCase(), c = String(course).toLowerCase();
+  const isClassroom = m.includes('class') || m.includes('offline') || (!mode && c.includes('class'));
+  const isOnline = m.includes('online') || (!mode && c.includes('online'));
+  const real = slots.filter((s) => !isNotMentioned(s));
+  const online = byCourse(real.filter((s) => s.mode === 'Online'), course);
+  const place = branch && !/not mentioned|online|virtual/i.test(branch) ? normBranch(branch) : '';
+  const here = place ? real.filter((s) => s.branch && normBranch(s.branch) === place) : [];
+  if (isClassroom && place) {
+    // Classroom batches first, then online ones run from the same branch
+    const room = byCourse(here.filter((s) => s.mode !== 'Online'), course);
+    const branchOnline = here.filter((s) => s.mode === 'Online' && (!course || matchCourse(course, s.course)));
+    return [NOT_MENTIONED, ...room, ...branchOnline];
   }
+  if (isClassroom) return [NOT_MENTIONED, ...byCourse(real.filter((s) => s.mode !== 'Online'), course)];
+  if (isOnline || !here.length) return [NOT_MENTIONED, ...online];
+  // Mode not chosen yet: this branch's batches, then online
+  const mine = byCourse(here, course);
+  return [NOT_MENTIONED, ...mine, ...online.filter((s) => !mine.includes(s))];
+}
 
-  // Fallback: full schedule
-  return [notMentionedItem, ...BATCH_SCHEDULE.filter(i => i.label !== 'Not Mentioned')];
+// Every remaining slot, the chosen branch's first
+export function otherTimingSlots(slots, available, branch = '') {
+  const shown = new Set(available.map((s) => s.label));
+  const place = branch ? normBranch(branch) : '';
+  const rest = slots.filter((s) => !isNotMentioned(s) && !shown.has(s.label));
+  const mine = (s) => Boolean(place && s.branch && normBranch(s.branch) === place);
+  return [...rest.filter(mine), ...rest.filter((s) => !mine(s))];
 }
 
 // Grouped categories for complete view across Online & Offline branches

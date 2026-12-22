@@ -1435,6 +1435,9 @@ export const getBatches = async (params = {}) => {
   return res.data;
 };
 
+// Timings of the running batches (time, course, mode, branch only) for enquiry / registration forms
+export const getBatchTimings = async () => (await api.get('/batch-timings')).data;
+
 // Students of every branch who can be added to this batch
 export const getBatchCandidates = async (id) => (await api.get(`/batches/${encodeURIComponent(id)}/candidates`, { skipCache: true })).data;
 

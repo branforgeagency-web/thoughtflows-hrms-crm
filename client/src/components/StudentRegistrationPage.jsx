@@ -23,7 +23,8 @@ import {
 import logoImg from '../assets/thoughtflows-logo.png';
 import { COURSE_CATEGORIES } from '../constants/courses';
 import { LEAD_SOURCE_GROUPS } from '../constants/leadSources';
-import { batchTimingText, getAvailableTimingSlots, BATCH_SCHEDULE } from '../constants/batchTimings';
+import { batchTimingText } from '../constants/batchTimings';
+import useTimingSlots from '../utils/useTimingSlots';
 import { ALL_BRANCH_OPTIONS } from '../constants/branches';
 import { createStudent, getNextStudentId, checkDuplicateStudent } from '../services/api';
 import { getCurrentMonthYear, getCurrentMonthName } from '../utils/dateUtils';
@@ -72,9 +73,7 @@ export default function StudentRegistrationPage({ onBack }) {
   const LANGUAGE_OPTIONS = ['Tamil', 'English', 'Malayalam', 'Telugu', 'Hindi', 'Kannada'];
   const [studentSignature, setStudentSignature] = useState('');
 
-  const availableSlots = useMemo(() => {
-    return getAvailableTimingSlots({ course, mode: courseType, branch });
-  }, [course, courseType, branch]);
+  const { availableSlots, otherSlots, allSlots } = useTimingSlots({ course, mode: courseType, branch });
 
   const allBranchValues = useMemo(() => {
     const set = new Set();
@@ -89,10 +88,10 @@ export default function StudentRegistrationPage({ onBack }) {
     const standardOptions = [
       'Not Mentioned',
       ...availableSlots.map((s) => s.label),
-      ...BATCH_SCHEDULE.map((s) => s.label)
+      ...allSlots.map((s) => s.label)
     ];
     return standardOptions.includes(preferredTimings);
-  }, [preferredTimings, availableSlots]);
+  }, [preferredTimings, availableSlots, allSlots]);
 
   // Submission State
   const [submitting, setSubmitting] = useState(false);
@@ -815,7 +814,7 @@ export default function StudentRegistrationPage({ onBack }) {
                       ))}
                     </optgroup>
                     <optgroup label="📋 All Other Schedule Slots">
-                      {BATCH_SCHEDULE.filter((s) => s.label !== 'Not Mentioned' && !availableSlots.some((a) => a.label === s.label)).map((s, idx) => (
+                      {otherSlots.map((s, idx) => (
                         <option key={`other-${idx}`} value={s.label}>
                           {s.label}
                         </option>

@@ -991,7 +991,7 @@ const batchKeyOf = (b) => b._id || b.id || b.batchName;
 const errText = (e) => e?.response?.data?.error || e?.message || 'Something went wrong';
 const SHOWN = 100;
 
-// Add students of any branch: those without a batch, or moved over from another batch
+// Add handed-over students of any branch: those without a batch, or moved over from another batch
 function AddStudentsPanel({ batch, onCancel, onAdded }) {
   const [list, setList] = useState(null);
   const [error, setError] = useState('');
@@ -1052,7 +1052,7 @@ function AddStudentsPanel({ batch, onCancel, onAdded }) {
       </div>
       <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 bg-white rounded-xl border border-slate-200">
         {!list && !error && <div className="p-4 text-center text-slate-500">Loading students…</div>}
-        {list && !rows.length && <div className="p-4 text-center text-slate-500">No students match.</div>}
+        {list && !rows.length && <div className="p-4 text-center text-slate-500">{needle || branch || course ? 'No handed-over students match.' : view === 'none' ? 'No handed-over students are waiting for a batch.' : 'No handed-over students are in another batch.'}</div>}
         {rows.slice(0, SHOWN).map((s) => (
           <label key={s.studentId} className="flex items-center justify-between gap-3 px-3 py-2 cursor-pointer hover:bg-slate-50">
             <span className="flex items-center gap-2 min-w-0">
@@ -1067,7 +1067,7 @@ function AddStudentsPanel({ batch, onCancel, onAdded }) {
       </div>
       {error && <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-semibold">{error}</div>}
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-slate-600">Students keep their own branch and their progress.</span>
+        <span className="text-slate-600">Only students HR has handed over to training. They keep their own branch and progress.</span>
         <button type="button" onClick={onCancel} className="ml-auto px-3 py-1.5 rounded-xl bg-white border border-slate-200 font-bold cursor-pointer">Cancel</button>
         <button type="button" disabled={!chosen.length || busy} onClick={add} className="px-4 py-1.5 rounded-xl bg-teal-600 text-white font-bold disabled:opacity-50 cursor-pointer">{busy ? 'Adding…' : `Add ${chosen.length} to Batch`}</button>
       </div>

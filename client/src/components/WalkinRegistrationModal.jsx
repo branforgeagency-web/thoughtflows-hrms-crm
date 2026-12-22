@@ -3,7 +3,8 @@ import { X, Sparkles, Check, ArrowRight, AlertTriangle } from 'lucide-react';
 import logoImg from '../assets/thoughtflows-logo.png';
 import { COURSE_CATEGORIES } from '../constants/courses';
 import { LEAD_SOURCE_GROUPS } from '../constants/leadSources';
-import { batchTimingText, getAvailableTimingSlots, BATCH_SCHEDULE } from '../constants/batchTimings';
+import { batchTimingText } from '../constants/batchTimings';
+import useTimingSlots from '../utils/useTimingSlots';
 
 import { getCurrentMonthYear, getCurrentMonthName } from '../utils/dateUtils';
 import { generateStudentIdDetails } from '../utils/studentIdGenerator';
@@ -44,9 +45,7 @@ function WalkinRegistrationModalContent({ isOpen, onClose, onRegister, currentUs
   const [preferredTimings, setPreferredTimings] = useState('');
   const [batchType, setBatchType] = useState('Both'); // 'Weekends', 'Weekdays', 'Both'
 
-  const availableSlots = useMemo(() => {
-    return getAvailableTimingSlots({ course, mode: courseType, branch });
-  }, [course, courseType, branch]);
+  const { availableSlots, otherSlots } = useTimingSlots({ course, mode: courseType, branch });
 
   const [toastMsg, setToastMsg] = useState(null);
 
@@ -561,7 +560,7 @@ function WalkinRegistrationModalContent({ isOpen, onClose, onRegister, currentUs
                   ))}
                 </optgroup>
                 <optgroup label="📋 All Other Schedule Slots">
-                  {BATCH_SCHEDULE.filter(s => !availableSlots.some(a => a.label === s.label)).map((s, idx) => (
+                  {otherSlots.map((s, idx) => (
                     <option key={`other-${idx}`} value={s.label}>
                       {s.label}
                     </option>

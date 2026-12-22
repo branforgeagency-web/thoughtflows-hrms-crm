@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import useFileToken from '../hooks/useFileToken';
-import { getAvailableTimingSlots, BATCH_SCHEDULE } from '../constants/batchTimings';
+import useTimingSlots from '../utils/useTimingSlots';
 import {
   Phone,
   Edit2,
@@ -130,9 +130,7 @@ export default function LeadCallModal({ isOpen, onClose, leadData, onSave, curre
     notes: ''
   });
 
-  const availableSlots = useMemo(() => {
-    return getAvailableTimingSlots({ course: leadForm.course, branch: leadForm.branch });
-  }, [leadForm.course, leadForm.branch]);
+  const { availableSlots, otherSlots } = useTimingSlots({ course: leadForm.course, branch: leadForm.branch });
 
   // Checklist of questions & talking points asked to candidate
   const [checklist, setChecklist] = useState([
@@ -822,7 +820,7 @@ export default function LeadCallModal({ isOpen, onClose, leadData, onSave, curre
                       {s.label}
                     </option>
                   ))}
-                  {BATCH_SCHEDULE.filter((s) => !availableSlots.some((a) => a.label === s.label)).map((s, idx) => (
+                  {otherSlots.map((s, idx) => (
                     <option key={`other-${idx}`} value={s.label}>
                       {s.label}
                     </option>

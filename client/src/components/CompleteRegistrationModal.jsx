@@ -3,7 +3,8 @@ import { X, Sparkles, ArrowRight, Check, ShieldCheck, Copy, RotateCcw, AlertTria
 import { COURSE_CATEGORIES } from '../constants/courses';
 import { QUALIFICATION_GROUPS } from '../constants/qualifications';
 import { LEAD_SOURCE_GROUPS } from '../constants/leadSources';
-import { batchTimingText, getAvailableTimingSlots, BATCH_SCHEDULE, CANONICAL_TIMING_OPTIONS } from '../constants/batchTimings';
+import { batchTimingText } from '../constants/batchTimings';
+import useTimingSlots from '../utils/useTimingSlots';
 import { ALL_BRANCH_OPTIONS } from '../constants/branches';
 import SignaturePadInput from './SignaturePadInput';
 import SearchableSelect from './SearchableSelect';
@@ -77,9 +78,7 @@ function CompleteRegistrationModalContent({
   const [dateOfJoining, setDateOfJoining] = useState(initialData?.dateOfJoining || '');
   const [studentSignature, setStudentSignature] = useState(initialData?.studentSignature || '');
 
-  const availableSlots = useMemo(() => {
-    return getAvailableTimingSlots({ course, mode: courseType, branch });
-  }, [course, courseType, branch]);
+  const { availableSlots, otherSlots, allSlots } = useTimingSlots({ course, mode: courseType, branch });
 
   const allBranchValues = useMemo(() => {
     const set = new Set();
@@ -164,10 +163,10 @@ function CompleteRegistrationModalContent({
     const standardOptions = [
       'Not Mentioned',
       ...availableSlots.map((s) => s.label),
-      ...BATCH_SCHEDULE.map((s) => s.label)
+      ...allSlots.map((s) => s.label)
     ];
     return standardOptions.includes(batchTiming);
-  }, [batchTiming, availableSlots]);
+  }, [batchTiming, availableSlots, allSlots]);
 
   // Fee Payment
   const [totalCourseFee, setTotalCourseFee] = useState(initialData?.courseFee ? String(initialData.courseFee) : '');
@@ -938,7 +937,7 @@ function CompleteRegistrationModalContent({
                     ))}
                   </optgroup>
                   <optgroup label="📋 All Other Schedule Slots">
-                    {BATCH_SCHEDULE.filter((s) => s.label !== 'Not Mentioned' && !availableSlots.some((a) => a.label === s.label)).map((s, idx) => (
+                    {otherSlots.map((s, idx) => (
                       <option key={`other-${idx}`} value={s.label}>
                         {s.label}
                       </option>
