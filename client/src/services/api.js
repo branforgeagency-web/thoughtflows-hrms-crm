@@ -761,6 +761,17 @@ export const createStudentsBulk = async (students) => {
   return res.data;
 };
 
+// Match a branch MIS sheet with the portal. apply=false only previews.
+// → { results: [{ rowNo, status, studentId, changes, notes }] }
+export const matchMisSheet = async ({ students, hrBranch, apply }) => {
+  const res = await api.post('/students/mis-match', { students, hrBranch, apply });
+  return res.data;
+};
+export const getMisExtras = async (payload) => {
+  const res = await api.post('/students/mis-extras', payload);
+  return res.data;
+};
+
 // Check for duplicate student/lead registration by phone or email
 export const checkDuplicateStudent = async (params) => {
   const res = await api.get('/students/check-duplicate', { params });

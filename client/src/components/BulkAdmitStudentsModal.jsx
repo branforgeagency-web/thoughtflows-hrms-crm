@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { X, Upload, Download, FileSpreadsheet, AlertTriangle, CheckCircle2, RefreshCw, Table } from 'lucide-react';
-import { detectBranchFromText } from '../constants/branches';
+import { detectBranchFromText, HR_BRANCH_FILTERS } from '../constants/branches';
 import { createStudentsBulk, notifyDataUpdate } from '../services/api';
+import MisMatchPanel from './MisMatchPanel';
 
 /**
  * Bulk upload of ADMITTED students — takes the branch admission sheet as-is
@@ -303,7 +304,7 @@ function downloadCsv(filename, rows) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export default function BulkAdmitStudentsModal({ isOpen, onClose, onDone }) {
+export default function BulkAdmitStudentsModal({ isOpen, onClose, onDone, currentUser = null }) {
   const [text, setText] = useState('');
   const [year, setYear] = useState(String(new Date().getFullYear()));
   const [parsed, setParsed] = useState(null); // { rows: [{payload, errors, warnings}], unknownHeaders }
@@ -312,15 +313,20 @@ export default function BulkAdmitStudentsModal({ isOpen, onClose, onDone }) {
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [results, setResults] = useState(null);
 
+  const [matching, setMatching] = useState(false);
+  // Admin / HR Department Head only (the server checks this again)
+  const role = String(currentUser?.role || '');
+  const canMatch = !/branch|business\s*(lead|head)/i.test(role)
+    && (/\badmin\b|director|founder|\bceo\b|\bhead\b|\bhod\b/i.test(role) || ['admin', 'leadership'].includes(String(currentUser?.department || '').toLowerCase()));
   const readyRows = useMemo(() => (parsed?.rows || []).filter((r) => !r.errors.length), [parsed]);
   const blockedRows = useMemo(() => (parsed?.rows || []).filter((r) => r.errors.length), [parsed]);
 
+  const matchStudents = useMemo(() => readyRows.map((r) => r.payload), [readyRows]);
+
   if (!isOpen) return null;
 
-  const handleParse = (content = text) => {
-    setParseError('');
-    setResults(null);
-    try {
+  // One sheet's text → checked rows (throws when it is not an admission sheet)
+  const readSheet = (content) => {
       const table = parseTable(String(content || ''));
       if (table.length < 2) throw new Error('Paste the header row and at least one student row.');
       const headerIdx = table.findIndex((r) => r.some((c) => /^(NAME|STUDENT NAME)$/i.test(clean(c))));
@@ -343,14 +349,53 @@ export default function BulkAdmitStudentsModal({ isOpen, onClose, onDone }) {
         if (hit) r.errors.push(`Same student and same course as row ${hit}`);
         else keys.forEach((k) => seen.set(`${k}|${course}`, r.payload.rowNo));
       });
-      setParsed({ rows });
+      return rows;
+  };
+
+  const handleParse = (content = text) => {
+    setParseError('');
+    setResults(null);
+    try {
+      setParsed({ rows: readSheet(content) });
     } catch (e) {
       setParsed(null);
       setParseError(e.message);
     }
   };
 
+  // Several branch files together ("Kochi_109_students.csv", …) → match them all in one run.
+  // The HRs' branch comes from each file's name.
+  const handleManyFiles = async (files) => {
+    setParseError(''); setResults(null); setParsed(null); setText('');
+    try {
+      const rows = [];
+      const used = new Set();
+      for (const file of files) {
+        if (/^check_/i.test(file.name)) continue; // the check list in the same folder is not a sheet
+        if (/\.xlsx?$/i.test(file.name)) throw new Error(`${file.name}: choose CSV files, not Excel.`);
+        const first = file.name.split(/[_\s.]/)[0].toLowerCase();
+        const branch = HR_BRANCH_FILTERS.find((b) => b.value !== 'Online' && b.value.toLowerCase() === first)?.value;
+        if (!branch) throw new Error(`${file.name}: the file name must start with the branch, e.g. Kochi_109_students.csv`);
+        if (used.has(branch)) throw new Error(`Two files for ${branch} — choose one file per branch.`);
+        used.add(branch);
+        let list;
+        try { list = readSheet(await file.text()); } catch (err) { throw new Error(`${file.name}: ${err.message}`); }
+        list.forEach((x) => { x.payload = { ...x.payload, rowNo: `${branch} ${x.payload.rowNo}`, misBranch: branch }; rows.push(x); });
+      }
+      if (!rows.length) throw new Error('No student rows found in these files.');
+      setParsed({ rows, many: used.size });
+    } catch (err) {
+      setParseError(err.message);
+    }
+  };
+
   const handleFile = (e) => {
+    if (e.target.files?.length > 1) {
+      const list = Array.from(e.target.files);
+      e.target.value = '';
+      if (canMatch) handleManyFiles(list); else setParseError('Choose one file at a time.');
+      return;
+    }
     const file = e.target.files?.[0];
     if (!file) return;
     if (/\.xlsx?$/i.test(file.name)) {
@@ -426,7 +471,7 @@ export default function BulkAdmitStudentsModal({ isOpen, onClose, onDone }) {
               Paste rows from your branch admission sheet (with the header row) or pick a CSV. Each row is admitted as given — any contact number; the same student may join a different course (same course is blocked) — with Student ID, fee receipts and portal login.
             </p>
           </div>
-          <button onClick={onClose} disabled={uploading} className="p-1.5 rounded-lg hover:bg-white/15 disabled:opacity-40" aria-label="Close">
+          <button onClick={onClose} disabled={uploading || matching} className="p-1.5 rounded-lg hover:bg-white/15 disabled:opacity-40" aria-label="Close">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -441,8 +486,8 @@ export default function BulkAdmitStudentsModal({ isOpen, onClose, onDone }) {
                 </label>
                 <div className="flex items-end gap-2">
                   <label className="flex-1 cursor-pointer flex items-center justify-center gap-1.5 border border-slate-300 hover:bg-slate-50 rounded-lg px-3 py-2 text-xs font-bold text-slate-800">
-                    <Upload className="w-4 h-4" /> Choose CSV
-                    <input type="file" accept=".csv,.tsv,.txt,.xlsx,.xls" onChange={handleFile} className="hidden" />
+                    <Upload className="w-4 h-4" /> {canMatch ? 'Choose CSV (one or all branches)' : 'Choose CSV'}
+                    <input type="file" multiple={canMatch} accept=".csv,.tsv,.txt,.xlsx,.xls" onChange={handleFile} className="hidden" />
                   </label>
                   <button
                     onClick={() => downloadCsv('Admitted_Students_Template.csv', [SHEET_TEMPLATE_HEADERS])}
@@ -476,10 +521,14 @@ export default function BulkAdmitStudentsModal({ isOpen, onClose, onDone }) {
                 </div>
               )}
 
+              {parsed && canMatch && (
+                <MisMatchPanel key={parsed.many ? `many-${parsed.rows.length}` : text.length} students={matchStudents} year={year} onBusy={setMatching} onApplied={(list) => onDone && onDone(list.filter((x) => x.status === 'added').map((x) => ({ ...x, ok: true })))} />
+              )}
+
               {parsed && (
                 <div className="space-y-2">
                   <div className="text-xs font-bold text-slate-700">
-                    {parsed.rows.length} rows · <span className="text-emerald-700">{readyRows.length} ready</span>
+                    {parsed.many ? `${parsed.many} branches · ` : ''}{parsed.rows.length} rows · <span className="text-emerald-700">{readyRows.length} ready</span>
                     {blockedRows.length > 0 && <> · <span className="text-rose-700">{blockedRows.length} can’t be admitted (fix in the sheet and re-paste)</span></>}
                   </div>
                   <div className="border border-slate-200 rounded-xl overflow-x-auto">
@@ -492,7 +541,7 @@ export default function BulkAdmitStudentsModal({ isOpen, onClose, onDone }) {
                         </tr>
                       </thead>
                       <tbody>
-                        {parsed.rows.map(({ payload: p, errors, warnings }) => (
+                        {(parsed.many ? [...blockedRows, ...readyRows].slice(0, 200) : parsed.rows).map(({ payload: p, errors, warnings }) => (
                           <tr key={p.rowNo} className={`border-t border-slate-100 ${errors.length ? 'bg-rose-50/60' : ''}`}>
                             <td className="px-2 py-1.5 text-slate-500">{p.rowNo}</td>
                             <td className="px-2 py-1.5 font-mono">{p.studentId || <span className="text-slate-400">auto</span>}</td>
@@ -570,13 +619,14 @@ export default function BulkAdmitStudentsModal({ isOpen, onClose, onDone }) {
               </>
             ) : (
               <>
-                <button onClick={onClose} disabled={uploading} className="text-xs font-bold px-4 py-2 rounded-xl border border-slate-300 hover:bg-white disabled:opacity-40">Cancel</button>
+                <button onClick={onClose} disabled={uploading || matching} className="text-xs font-bold px-4 py-2 rounded-xl border border-slate-300 hover:bg-white disabled:opacity-40">Cancel</button>
                 <button
                   onClick={handleImport}
-                  disabled={uploading || !readyRows.length}
+                  disabled={uploading || matching || !readyRows.length || Boolean(parsed?.many)}
+                  title={parsed?.many ? 'Use Match with portal for several branches' : undefined}
                   className="flex items-center gap-1.5 text-xs font-extrabold px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-amber-950 disabled:opacity-40"
                 >
-                  <Upload className="w-4 h-4" /> Admit {readyRows.length} student{readyRows.length === 1 ? '' : 's'}
+                  <Upload className="w-4 h-4" /> Add as new: {readyRows.length} student{readyRows.length === 1 ? '' : 's'}
                 </button>
               </>
             )}

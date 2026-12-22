@@ -49,7 +49,8 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
   const [course, setCourse] = useState(student.course || 'AMCT Beginner (Classroom)');
   const [mode, setMode] = useState(student.mode || 'Online');
   const [branch, setBranch] = useState(student.branch || BRANCH_OPTIONS[0]);
-  const [batchTiming, setBatchTiming] = useState(student.batchTiming || CANONICAL_TIMING_OPTIONS[1]);
+  const [batchTiming, setBatchTiming] = useState(student.batchTiming || '');
+  const [batchType, setBatchType] = useState(student.batchType || ''); // Weekdays | Weekends | Both
   const [batchDate, setBatchDate] = useState(student.batchDate || '');
   // Admission / joining date (the day the admission counts in reports) — IST day of registeredAt
   const istDay = (v) => {
@@ -62,7 +63,10 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
   const [joinDate, setJoinDate] = useState(originalJoinDate);
   const todayLocal = istDay(new Date());
 
-  const { availableSlots, otherSlots } = useTimingSlots({ course, mode, branch });
+  // Same timing list as the registration form (timetable + trainers' running batches)
+  const { availableSlots, otherSlots, allSlots } = useTimingSlots({ course, mode, branch });
+  const hasExactBatchTimingOption = !batchTiming || batchTiming === 'Not Mentioned'
+    || availableSlots.some((s) => s.label === batchTiming) || allSlots.some((s) => s.label === batchTiming);
   const [dob, setDob] = useState(student.dob || '');
   const [qualification, setQualification] = useState(student.qualification || '');
   const [collegeCompany, setCollegeCompany] = useState(student.collegeCompany || '');
@@ -127,7 +131,8 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
       setCourse(student.course || 'AMCT Beginner (Classroom)');
       setMode(student.mode || 'Online');
       setBranch(student.branch || BRANCH_OPTIONS[0]);
-      setBatchTiming(student.batchTiming || TIMING_OPTIONS[2]);
+      setBatchTiming(student.batchTiming || '');
+      setBatchType(student.batchType || '');
       setBatchDate(student.batchDate || '');
       setJoinDate(istDay(student.registeredAt || student.admissionDate || student.createdAt));
       setDob(student.dob || '');
@@ -184,6 +189,7 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
         mode,
         branch,
         batchTiming,
+        ...(batchType !== (student.batchType || '') ? { batchType } : {}),
         batchDate,
         dob,
         qualification,
@@ -514,18 +520,19 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
                 </select>
               </div>
 
-              <div className="sm:col-span-2">
+              <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  Batch Timing Slot
+                  Preferred Batch Timing
                 </label>
                 <select
                   value={batchTiming}
                   onChange={(e) => setBatchTiming(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 focus:bg-white rounded-xl px-3.5 py-2 text-xs text-slate-900 font-semibold outline-none focus:border-[#00897b] transition-all cursor-pointer"
                 >
+                  <option value="">— Select timing slot —</option>
                   <option value="Not Mentioned">Not Mentioned</option>
-                  {/* Preserve existing custom/legacy value if not matched */}
-                  {batchTiming && batchTiming !== 'Not Mentioned' && !availableSlots.some(s => s.label === batchTiming || s.value === batchTiming || s.timing === batchTiming) && (
+                  {/* Keep an older saved timing that is not in the list */}
+                  {!hasExactBatchTimingOption && (
                     <option value={batchTiming}>Current: {batchTimingText(batchTiming)}</option>
                   )}
                   <optgroup label={`🎯 Available for Selected Course & Branch (${availableSlots.filter(s => s.label !== 'Not Mentioned').length} Slots)`}>
@@ -542,6 +549,25 @@ function EditStudentModalContent({ isOpen, onClose, student, onSuccess, onDelete
                       </option>
                     ))}
                   </optgroup>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Batch Type
+                </label>
+                <select
+                  value={batchType}
+                  onChange={(e) => setBatchType(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 focus:bg-white rounded-xl px-3.5 py-2 text-xs text-slate-900 font-semibold outline-none focus:border-[#00897b] transition-all cursor-pointer"
+                >
+                  <option value="">— Select batch type —</option>
+                  {batchType && !['Weekdays', 'Weekends', 'Both'].includes(batchType) && (
+                    <option value={batchType}>{batchType}</option>
+                  )}
+                  <option value="Weekdays">Weekdays</option>
+                  <option value="Weekends">Weekends</option>
+                  <option value="Both">Both (Flexible)</option>
                 </select>
               </div>
 

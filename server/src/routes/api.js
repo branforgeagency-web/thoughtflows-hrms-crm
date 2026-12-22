@@ -84,6 +84,7 @@ import { packageHasTest, studentHasPackageTest, packageStudentIdsForTest, studen
 import BankQuestion from '../models/BankQuestion.js';
 import SharedQuestionSet from '../models/SharedQuestionSet.js';
 import { contactFilter, startContactKeyBackfill, phoneKey, emailKeyOf } from '../utils/contactKeys.js';
+import { matchRow as misMatchRow, pickHr as misPickHr, courseFamily as misCourseFamily } from '../utils/misSheetMatch.js';
 import { daysInclude } from '../utils/trainerAvailability.js';
 import { rosterDay, loadRosterSchedules, setRosterDays, rosterKindForLeave } from '../utils/rosterDays.js';
 import { applyEditsToRows } from '../utils/attendanceEdits.js';
@@ -8178,6 +8179,134 @@ router.post('/students/bulk', async (req, res) => {
     }
     const created = results.filter((r) => r.ok).length;
     res.json({ created, failed: results.length - created, results });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---- Match with portal (branch MIS sheet) ----
+// Makes the portal agree with a branch MIS sheet without creating duplicates:
+//   • student already here for that course → HR, branch, joining date (and an empty
+//     batch timing / type) are corrected from the sheet
+//   • not here → admitted like Bulk Upload
+//   • anything unclear → reported, never changed
+// Fees and receipts are only compared, never changed. apply=false is a preview.
+const canMatchMisSheet = (req) => isStaffCaller(req) && (isOrgWideViewer(req) || isHrDeptHeadUser(req));
+const misDay = (v) => {
+  const d = v ? new Date(v) : null;
+  return d && !Number.isNaN(d.getTime()) ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d) : '';
+};
+async function misStaffList() {
+  const users = await User.find({ $and: [{ $or: [HR_STAFF, { role: /branch\s*(head|manager)|branch\s*hr\s*head|business\s*(lead|head)/i }] }, ACTIVE_USER, { role: { $not: /student|scholar/i } }] })
+    .select('name branch').lean();
+  const seen = new Set();
+  return users.filter((u) => String(u.name || '').trim()).map((u) => ({ name: String(u.name).trim(), branch: u.branch || '', branchKey: resolveStaffBranchKey(u.branch) }))
+    .filter((u) => { const k = `${compactName(u.name)}|${u.branchKey}`; if (seen.has(k)) return false; seen.add(k); return true; });
+}
+router.post('/students/mis-match', async (req, res) => {
+  try {
+    if (!canMatchMisSheet(req)) return res.status(403).json({ error: 'Only Admin or the HR Department Head can match a sheet with the portal.' });
+    const rows = Array.isArray(req.body?.students) ? req.body.students : [];
+    const apply = req.body?.apply === true;
+    if (!rows.length) return res.status(400).json({ error: 'No students in the sheet.' });
+    if (rows.length > 50) return res.status(400).json({ error: 'Send at most 50 students per request.' });
+    await ensureStaffNamesLoaded();
+    const staff = await misStaffList();
+    const sheetBranchKey = resolveStaffBranchKey(req.body?.hrBranch || '');
+    const results = [];
+    for (let i = 0; i < rows.length; i++) {
+      const row = { ...(rows[i] || {}) };
+      const rowNo = row.rowNo || i + 1;
+      delete row.rowNo; delete row.leadId; delete row.sameContactLeadIds;
+      const out = { rowNo, name: row.name || '', phone: row.phone || '', course: row.course || '', family: misCourseFamily(row.course), studentId: '', changes: [], notes: [] };
+      try {
+        const hr = misPickHr(row.hrName, staff, sheetBranchKey);
+        const candidates = await Student.find(contactFilter(Student, { phones: [row.phone, row.whatsappNumber].filter(Boolean), email: row.email }))
+          .select('studentId name phone whatsappNumber email course hrName branch leadBranch location registeredAt createdAt batchTiming batchType courseFee paidAmount receipts').limit(20).lean();
+        const m = misMatchRow(row, candidates);
+        if (m.reason) out.notes.push(m.reason);
+        if (hr.problem) out.notes.push(hr.problem);
+        if (m.status === 'check') { results.push({ ...out, status: 'check', nearIds: candidates.map((c) => String(c._id)) }); continue; }
+
+        if (m.status === 'new') {
+          if (hr.problem) { results.push({ ...out, status: 'check' }); continue; }
+          if (!apply) { results.push({ ...out, status: 'new' }); continue; }
+          row.hrName = hr.user.name;
+          // HRs sharing a name are told apart by branch, so keep the HR's branch on the record too
+          if (hr.shared && hr.user.branch) row.leadBranch = hr.user.branch;
+          const openLeads = await findOpenLeadsByContact(row);
+          if (openLeads[0]) {
+            row.leadId = String(openLeads[0]._id);
+            row.sameContactLeadIds = openLeads.slice(1).map((l) => String(l._id));
+          }
+          const r = await admitStudentRecord(req, row, { bulk: true });
+          if (r.status === 201) results.push({ ...out, status: 'added', studentId: r.json.studentId, _id: String(r.json._id) });
+          else results.push({ ...out, status: 'failed', notes: [...out.notes, r.json?.error || 'Could not be added'] });
+          continue;
+        }
+
+        const st = m.student;
+        out.studentId = st.studentId; out._id = String(st._id);
+        const set = {};
+        const change = (field, label, from, to) => { set[field] = to; out.changes.push({ field, label, from: String(from || ''), to: String(to || '') }); };
+        if (!hr.problem && compactName(st.hrName) !== compactName(hr.user.name)) change('hrName', 'HR', st.hrName, hr.user.name);
+        if (hr.shared && hr.user.branch && resolveStaffBranchKey(st.leadBranch) !== hr.user.branchKey) change('leadBranch', 'HR branch', st.leadBranch, hr.user.branch);
+        if (row.branch && resolveStaffBranchKey(row.branch) !== resolveStaffBranchKey(st.branch)) {
+          change('branch', 'Branch', st.branch, row.branch);
+          // location doubles as the branch on older records; a real city stays as it is
+          if (!st.location || resolveStaffBranchKey(st.location) === resolveStaffBranchKey(st.branch)) set.location = row.branch;
+        }
+        const wantDay = /^\d{4}-\d{2}-\d{2}$/.test(String(row.batchDate || '')) ? row.batchDate : '';
+        const haveDay = misDay(st.registeredAt || st.createdAt);
+        if (wantDay && wantDay <= todayStr() && wantDay !== haveDay) {
+          change('registeredAt', 'Joining date', haveDay, wantDay);
+          set.registeredAt = new Date(`${wantDay}T12:00:00+05:30`);
+          const recs = Array.isArray(st.receipts) ? st.receipts : [];
+          if (recs.length && /admission payment/i.test(recs[0]?.label || '') && recs[0].date === haveDay) {
+            set.receipts = [{ ...recs[0], date: wantDay }, ...recs.slice(1)];
+          }
+        }
+        if (row.batchTiming && !String(st.batchTiming || '').trim()) change('batchTiming', 'Batch timing', '', row.batchTiming);
+        if (row.batchType && !String(st.batchType || '').trim()) change('batchType', 'Batch type', '', row.batchType);
+        const fee = Number(row.courseFee) || 0; const paid = Number(row.paidAmount) || 0;
+        if (fee > 0 && fee !== (Number(st.courseFee) || 0)) out.notes.push(`Fee differs: sheet ₹${fee}, portal ₹${Number(st.courseFee) || 0} (not changed)`);
+        if (paid !== (Number(st.paidAmount) || 0)) out.notes.push(`Paid differs: sheet ₹${paid}, portal ₹${Number(st.paidAmount) || 0} (not changed)`);
+        if (!out.changes.length) { results.push({ ...out, status: 'same' }); continue; }
+        if (apply) {
+          await Student.findByIdAndUpdate(st._id, { $set: set }, { runValidators: true });
+          storeRegistrationFormSoon(st._id, req.user?.name || 'Sheet match');
+        }
+        results.push({ ...out, status: apply ? 'updated' : 'update' });
+      } catch (e) {
+        results.push({ ...out, status: 'failed', notes: [...out.notes, e.message] });
+      }
+    }
+    res.json({ results });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+// Portal students of the sheet's HRs, joined in that year, that no sheet row matched (report only)
+router.post('/students/mis-extras', async (req, res) => {
+  try {
+    if (!canMatchMisSheet(req)) return res.status(403).json({ error: 'Only Admin or the HR Department Head can match a sheet with the portal.' });
+    await ensureStaffNamesLoaded();
+    const year = Number(req.body?.year) || new Date().getFullYear();
+    const names = [...new Set((req.body?.hrNames || []).map((n) => String(n || '').trim()).filter(Boolean))].slice(0, 60);
+    const staff = await misStaffList();
+    const key = resolveStaffBranchKey(req.body?.hrBranch || '');
+    const picked = names.map((n) => misPickHr(n, staff, key)).filter((x) => x.user);
+    if (!picked.length) return res.json({ extras: [] });
+    const matched = (req.body?.matchedIds || []).map(String).filter((id) => mongoose.isValidObjectId(id));
+    const list = await Student.find({
+      $and: [
+        // A name shared with another branch counts only where the record carries this branch
+        { $or: picked.map((x) => ownerQueryWithBranch(x.user.name, x.user.branch, ['hrName'], BRANCH_FIELDS_STUDENT)) },
+        { registeredAt: { $gte: new Date(`${year}-01-01T00:00:00+05:30`), $lt: new Date(`${year + 1}-01-01T00:00:00+05:30`) } },
+        { _id: { $nin: matched } }
+      ]
+    }).select('studentId name phone course hrName branch registeredAt').sort({ registeredAt: 1 }).limit(3000).lean();
+    res.json({ extras: list.map((s) => ({ studentId: s.studentId, name: s.name, phone: s.phone, course: s.course, hrName: s.hrName, branch: s.branch, joined: misDay(s.registeredAt) })) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
