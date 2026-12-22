@@ -1263,6 +1263,28 @@ export default function TrainingDepartmentDashboard({
     });
   }, [myExpertDemos]);
 
+  // A demo session is finished once every candidate has an outcome (attended / no-show …)
+  // and its classroom is not live today. Finished sessions are a record: no Start / Email /
+  // link / outcome buttons, unless the trainer opens "Change attendance".
+  const [editDemoKey, setEditDemoKey] = useState('');
+  const demoSessionCards = React.useMemo(() => {
+    const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+    const waiting = (d) => /^$|book|confirm|pending|sched|assign/.test(String(d.status || '').trim().toLowerCase());
+    const cards = myDemoSessions.map((session) => {
+      const count = (st) => session.students.filter((d) => String(d.status || '').toLowerCase() === st).length;
+      const past = /^\d{4}-\d{2}-\d{2}/.test(session.preferredDate) && session.preferredDate.slice(0, 10) < today;
+      const live = !past && session.students.some((d) => d.classroomLiveAt);
+      return {
+        session, past,
+        finished: !live && !session.students.some(waiting),
+        notConducted: session.students.every((d) => d.autoMissed && String(d.status || '').toLowerCase() === 'missed'),
+        attended: count('attended'), missed: count('missed')
+      };
+    });
+    return [...cards.filter((c) => !c.finished), ...cards.filter((c) => c.finished)]; // to-do first
+  }, [myDemoSessions]);
+  const openDemoCount = demoSessionCards.filter((c) => !c.finished).length;
+
   // New demo alerts — notified to me, not yet accepted by anyone
   const newDemoAlerts = React.useMemo(() => (
     myExpertDemos.filter(d => lc(d.status) === 'booked' && !d.notificationRead && d.notificationSent === true)
@@ -3215,7 +3237,7 @@ export default function TrainingDepartmentDashboard({
                       {showDemoBucket ? 'Toggle View' : 'Show All'}
                     </button>
                     <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-teal-50 text-teal-800 border border-teal-200 font-mono">
-                      {`${myExpertDemos.length} assigned to you`}
+                      {`${openDemoCount} to take · ${demoSessionCards.length - openDemoCount} completed`}
                     </span>
                   </div>
                 </div>
@@ -3261,7 +3283,10 @@ export default function TrainingDepartmentDashboard({
                     })()}
 
                     <div className="space-y-4 pt-1">
-                      {myDemoSessions.map((session) => {
+                      {demoSessionCards.map(({ session, past, finished, notConducted, attended, missed }) => {
+                        const editing = finished && editDemoKey === session.key;
+                        const canRun = !past && (!finished || editing); // Start / Email / link
+                        const canMark = !finished || editing;           // Attended / No-show
                         const hasBooked = session.students.some(s => lc(s.status) === 'booked');
                         const allAttended = session.students.length > 0 && session.students.every(s => lc(s.status) === 'attended');
                         return (
@@ -3278,11 +3303,11 @@ export default function TrainingDepartmentDashboard({
                                   </span>
                                   <span className="px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-teal-50 text-teal-800 border border-teal-200 flex items-center gap-1">
                                     <span>👥</span>
-                                    <span>{session.students.length} Candidates Booked (Capacity: 6 · All Taken at Once)</span>
+                                    <span>{finished ? `${session.students.length} candidate${session.students.length === 1 ? '' : 's'} · ${attended} attended · ${missed} no-show` : `${session.students.length} Candidates Booked (Capacity: 6 · All Taken at Once)`}</span>
                                   </span>
-                                  {allAttended && (
-                                    <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                      ✓ All Attended
+                                  {finished && (
+                                    <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${notConducted ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-emerald-100 text-emerald-800 border-emerald-200'}`}>
+                                      {notConducted ? 'Not conducted' : '✓ Demo completed'}
                                     </span>
                                   )}
                                 </div>
@@ -3293,6 +3318,15 @@ export default function TrainingDepartmentDashboard({
 
                               {/* Unified Session Action Buttons */}
                               <div className="flex items-center gap-2 flex-wrap">
+                                {finished && (
+                                  <button
+                                    onClick={() => setEditDemoKey(editing ? '' : session.key)}
+                                    className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold transition-all cursor-pointer"
+                                  >
+                                    {editing ? 'Done' : 'Change attendance'}
+                                  </button>
+                                )}
+                                {canRun && (<>
                                 <button
                                   onClick={() => handleJoinDemoSession(session)}
                                   className="px-3.5 py-2 rounded-xl bg-[#00897b] hover:bg-[#00796b] text-white text-xs font-bold shadow-sm flex items-center gap-1.5 cursor-pointer transition-all active:scale-95"
@@ -3307,7 +3341,8 @@ export default function TrainingDepartmentDashboard({
                                 >
                                   ✉️ Email All ({session.students.filter(s => s.email).length})
                                 </button>
-                                {hasBooked && (
+                                </>)}
+                                {canRun && hasBooked && (
                                   <button
                                     onClick={() => handleBatchAcknowledge(session)}
                                     className="px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold transition-all cursor-pointer"
@@ -3316,7 +3351,7 @@ export default function TrainingDepartmentDashboard({
                                     Accept Slot for All
                                   </button>
                                 )}
-                                {!allAttended && (
+                                {canMark && !allAttended && (
                                   <button
                                     onClick={() => handleMarkAllAttended(session)}
                                     className="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold transition-all cursor-pointer"
@@ -3329,7 +3364,7 @@ export default function TrainingDepartmentDashboard({
 
                               {/* Google Meet link — one link for the whole group session;
                                   paste it once, it's shared with every candidate below. */}
-                              <div className="flex items-center gap-2 flex-wrap w-full pt-1">
+                              {canRun && <div className="flex items-center gap-2 flex-wrap w-full pt-1">
                                 <input
                                   value={meetLinkDrafts[session.key] ?? session.link ?? ''}
                                   onChange={(e) => setMeetLinkDrafts((d) => ({ ...d, [session.key]: e.target.value }))}
@@ -3352,7 +3387,7 @@ export default function TrainingDepartmentDashboard({
                                     📋 Copy
                                   </button>
                                 )}
-                              </div>
+                              </div>}
                             </div>
 
                             {/* Candidate Attendees Grid */}
@@ -3400,8 +3435,8 @@ export default function TrainingDepartmentDashboard({
                                   )}
 
                                   {/* Per-candidate Actions */}
-                                  <div className="pt-1.5 border-t border-slate-200/70 flex flex-col gap-1.5">
-                                    <div className="flex gap-1.5">
+                                  {canMark && <div className="pt-1.5 border-t border-slate-200/70 flex flex-col gap-1.5">
+                                    {canRun && <div className="flex gap-1.5">
                                       <button
                                         onClick={() => handleSendDemoLink(lead)}
                                         title="Send this candidate's join link via WhatsApp"
@@ -3418,7 +3453,7 @@ export default function TrainingDepartmentDashboard({
                                           Email
                                         </button>
                                       )}
-                                    </div>
+                                    </div>}
 
                                     <div className="flex gap-1.5">
                                       <button
@@ -3442,7 +3477,7 @@ export default function TrainingDepartmentDashboard({
                                         ✕ No-show
                                       </button>
                                     </div>
-                                  </div>
+                                  </div>}
                                 </div>
                               ))}
                             </div>
@@ -4548,7 +4583,7 @@ export default function TrainingDepartmentDashboard({
           )}
 
           {activeNav === 'batch_desk' && (
-            <TrainerBatchDesk batches={batches} />
+            <TrainerBatchDesk batches={batches} trainers={trainerRoster} />
           )}
 
           {/* ================= TAB: STUDENT SUBMISSIONS & REQUESTS ================= */}

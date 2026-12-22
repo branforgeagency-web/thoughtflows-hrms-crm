@@ -270,7 +270,9 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
   const inviteText = () => {
     const b = liveBatch || batch;
     const link = live?.zoomJoinUrl || '';
-    return `🎓 *Thoughtflows Academy — Live Class*\n\n📚 *Batch:* ${b?.name || ''}\n${live?.topic ? `📖 *Topic:* ${live.topic}\n` : ''}👨‍🏫 *Trainer:* ${trainerName}\n${link ? `\n▶ Join the meeting: ${link}\n` : ''}\n▶ Or join from your *Student Portal → Dashboard → Join Class*.\n\n⚠ Please join from the portal link or the portal itself — that is how your attendance is recorded.`;
+    // Student Dashboard link (a trainer testing on localhost still shares the live site)
+    const portal = /localhost|127\.0\.0\.1/.test(window.location.hostname) ? 'https://main.d16vhnu5amcbsu.amplifyapp.com' : window.location.origin;
+    return `🎓 *Thoughtflows Academy — Live Class*\n\n📚 *Batch:* ${b?.name || ''}\n${live?.topic ? `📖 *Topic:* ${live.topic}\n` : ''}👨‍🏫 *Trainer:* ${trainerName}\n${link ? `\n▶️ Join the meeting: ${link}\n` : ''}\n▶️ ${link ? 'Or join' : 'Join'} from your Student Dashboard:\n${portal}\n\nSign in, then tap *Dashboard → Join Class*.\n\n⚠️ Please join only this way. That is how your attendance is recorded.`;
   };
 
   // ---------------------------------------------------------------------------

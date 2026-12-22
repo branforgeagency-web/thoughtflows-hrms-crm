@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowRightLeft, RefreshCw, Search, Undo2, CheckCircle2, Clock, UserCheck } from 'lucide-react';
+import { BatchStagePanel } from './BatchStages';
 import { getBatchSyllabus, assignSyllabusModules, getSyllabusHandoverOverview, onDataUpdate } from '../services/api';
 
 // Module handover
@@ -115,6 +116,9 @@ export function ModuleHandoverPanel({ batch, course, trainers = [], branches = [
           <button onClick={load} className="p-2 rounded-xl border border-slate-200 bg-white text-slate-500 hover:bg-slate-50" title="Refresh"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /></button>
         </div>
       </div>
+
+      {/* Whole-batch handover: Anatomy trainer → CPT trainer */}
+      <BatchStagePanel batch={batch} trainers={trainers} reloadKey={done} onChanged={() => { load(); onChanged?.(); }} />
 
       {/* Trainer contribution */}
       {(data?.contributions || []).length > 0 && (
@@ -244,7 +248,7 @@ export function ModuleHandoverPanel({ batch, course, trainers = [], branches = [
               <div key={i} className="py-2 text-[11px] text-slate-600 flex flex-wrap items-center gap-1.5">
                 <span className="text-slate-400 w-28 shrink-0">{fmtDateTime(l.at)}</span>
                 <b className="text-slate-800">{l.by}</b>
-                {l.action === 'returned' ? 'returned' : 'assigned'}
+                {l.action === 'returned' ? 'returned' : l.action === 'batch_handover' ? 'handed over the whole batch' : l.action === 'batch_handover_undo' ? 'took back the batch' : 'assigned'}
                 <span className="font-semibold text-slate-800">{(l.modules || []).join(', ')}</span>
                 {l.fromTrainerName && <>from {l.fromTrainerName} <BranchTag>{l.fromBranch}</BranchTag></>}
                 → <b className="text-slate-800">{l.toTrainerName}</b> <BranchTag>{l.toBranch}</BranchTag>

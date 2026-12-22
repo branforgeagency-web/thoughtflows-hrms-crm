@@ -102,6 +102,8 @@ import { registerTrainer360Routes } from './trainer360.js';
 import { registerTrainer360bRoutes } from './trainer360b.js';
 import { registerOperationalWasteRoutes } from './operationalWaste.js';
 import { registerTopicAllocationRoutes, topicPlanForBatch, topicFmtClock } from './topicAllocation.js';
+import { sendStudentLoginEmail } from '../utils/studentLoginEmail.js';
+import { registerBatchStageRoutes, buildStages, syncActiveStageTrainer, batchStageHooks } from './batchStages.js';
 import TopicClassPlan from '../models/TopicClassPlan.js';
 import { registerTrainingModuleRoutes } from './trainingModules.js';
 import { registerNationalCalendarRoutes } from './nationalCalendar.js';
@@ -8011,6 +8013,7 @@ async function admitStudentRecordNow(req, rawBody, opts = {}) {
 
     // Create student login user email + password in User collection upon student admission/registration
     let studentLogin = null;
+    let mailLogin = false;
     const email = String(payload.email || '').trim().toLowerCase();
     if (email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       const existing = await User.findOne({ email });
@@ -8021,6 +8024,7 @@ async function admitStudentRecordNow(req, rawBody, opts = {}) {
           await existing.save();
         }
         studentLogin = { email, existing: true };
+        mailLogin = existing.createdFrom === 'admitted_student'; // never for a staff login with this email
       } else {
         const password = generateStudentPassword();
         const name = payload.name || payload.fullName || 'Student Scholar';
@@ -8038,17 +8042,40 @@ async function admitStudentRecordNow(req, rawBody, opts = {}) {
           createdFrom: 'admitted_student'
         });
         studentLogin = { email, password, created: true };
+        mailLogin = true;
+      }
+    }
+
+    // Email the portal link + login to the student at once. Not for bulk uploads
+    // (old students in a sheet). An existing login keeps its password, so that
+    // email says to use it. If the mail fails, HR is told to share the login.
+    if (mailLogin && !bulk) {
+      const mail = await sendStudentLoginEmail({
+        name: newStudent.name, email, password: studentLogin.password || '',
+        studentId: newStudent.studentId, course: newStudent.course
+      });
+      studentLogin.emailed = mail.sent;
+      if (!mail.sent) {
+        studentLogin.emailError = mail.reason;
+        if (newStudent.hrName) {
+          await pushNotification({
+            audience: 'hr', recipientName: newStudent.hrName, type: 'handover', studentId: newStudent.studentId,
+            title: `Login email not sent: ${newStudent.name}`.slice(0, 180),
+            message: `The Student Portal login could not be emailed to ${email} (${mail.reason}). Use Reset login on the student and share it with them.`.slice(0, 500),
+            createdBy: 'System'
+          });
+        }
       }
     }
 
     if (staff) return __admitResult(201, { ...newStudent.toObject(), studentLogin });
-    // Self-registration: the login is created, but its password is handed over
-    // by the HR counsellor (Reset login) — never shown to whoever typed the email.
+    // Self-registration: the password goes only to the email address given —
+    // never shown on screen to whoever filled in the form.
     const o = newStudent.toObject();
     return __admitResult(201, {
       _id: o._id, studentId: o.studentId, name: o.name, course: o.course, mode: o.mode,
       branch: o.branch, batchTiming: o.batchTiming, hrName: o.hrName,
-      studentLogin: studentLogin ? { email: studentLogin.email, created: Boolean(studentLogin.created) } : null
+      studentLogin: studentLogin ? { email: studentLogin.email, created: Boolean(studentLogin.created), emailed: Boolean(studentLogin.emailed) } : null
     });
   } catch (err) {
     return { status: 400, json: { error: err.message } };
@@ -15235,6 +15262,9 @@ router.get('/trainer/utilization/report', async (req, res) => {
   }
 });
 
+// Who may plan which trainers take a batch: Head of Trainer, Managers, TLs, Admin / Leadership
+const canPlanBatchStages = (req) => isStrictTrainingHead(req) || ['manager', 'tl'].includes(trainingLeaderRole(req));
+
 // Helper: find a Batch document by _id, batchCode, or batchName/batchKey
 async function findBatchByAnyId(idOrName) {
   const raw = String(idOrName || '').trim();
@@ -15465,6 +15495,7 @@ router.get('/batches', async (req, res) => {
         avgProgress,
         syllabusDoneCount: sylDone,
         syllabusTotalCount: sylTotal,
+        stages: (doc.stages || []).map((s) => ({ name: s.name, trainerName: s.trainerName, status: s.status })),
         ...(includeStudents ? { studentList: list } : {})
       };
     };
@@ -15674,6 +15705,7 @@ router.post('/batches', async (req, res) => {
       maxStudents = 15,
       notes = '',
       studentIds = [],
+      stages: stagePlan = [],
       allowOverflow = false
     } = req.body || {};
 
@@ -15724,6 +15756,8 @@ router.post('/batches', async (req, res) => {
     }
 
     const actor = req.user?.name || (selfTrainer ? 'Trainer' : 'Head of Trainer');
+    // Stage plan (Anatomy → CPT …): only leaders decide who takes the batch next
+    const stages = !selfTrainer && canPlanBatchStages(req) && stagePlan.length ? await buildStages(stagePlan, { owner: trainer, rosterTrainerFor }) : [];
     const batchCode = await generateBatchCode(cleanCourse);
     const batchDoc = await Batch.create({
       batchCode,
@@ -15742,6 +15776,7 @@ router.post('/batches', async (req, res) => {
       maxStudents: capMax,
       status: uniqueStudentIds.length >= capMin ? 'Active' : 'Forming',
       notes,
+      stages,
       createdBy: actor,
       updatedBy: actor
     });
@@ -15808,6 +15843,14 @@ router.post('/batches', async (req, res) => {
         createdBy: actor
       }).catch(() => {});
     }
+    for (const s of stages.slice(1)) {
+      await pushNotification({
+        audience: 'trainer', recipientId: s.trainerId, recipientName: s.trainerName, type: 'handover',
+        title: `Upcoming batch: ${batchDoc.batchName}`.slice(0, 180),
+        message: `You will take "${s.name}" of ${batchDoc.batchName} (${batchDoc.scheduledTime}). It starts with ${stages[0].trainerName} for ${stages[0].name}.`.slice(0, 500),
+        createdBy: actor
+      });
+    }
 
     res.status(201).json({
       batch: batchDoc,
@@ -15856,6 +15899,7 @@ router.put('/batches/:id', async (req, res) => {
       if (!trainerDoc) return res.status(404).json({ error: 'Trainer not found in roster' });
       batchDoc.trainerId = trainerDoc.trainerId;
       batchDoc.trainerName = trainerDoc.trainerName;
+      syncActiveStageTrainer(batchDoc, trainerDoc);
     } else if (batchDoc.trainerId) {
       trainerDoc = await Trainer.findOne({ trainerId: batchDoc.trainerId });
     }
@@ -15900,7 +15944,8 @@ router.put('/batches/:id', async (req, res) => {
     if (oldName !== batchDoc.batchName || oldKey !== batchDoc.batchKey) {
       await Promise.all([
         BatchSyllabus.updateMany({ batchKey: oldKey }, { $set: { batch: batchDoc.batchName, batchKey: batchDoc.batchKey, course: batchDoc.course, trainerId: batchDoc.trainerId, trainerName: batchDoc.trainerName } }).catch(() => {}),
-        ClassAttendance.updateMany({ batch: oldName }, { $set: { batch: batchDoc.batchName, trainerId: batchDoc.trainerId, trainerName: batchDoc.trainerName } }).catch(() => {}),
+        // Trainer is left as saved: earlier classes may belong to the previous stage's trainer
+        ClassAttendance.updateMany({ batch: oldName }, { $set: { batch: batchDoc.batchName } }).catch(() => {}),
         LiveClassSession.updateMany({ batch: oldName }, { $set: { batch: batchDoc.batchName, course: batchDoc.course } }).catch(() => {}),
         BatchAnnouncement.updateMany({ batchKey: oldKey }, { $set: { batch: batchDoc.batchName, batchKey: batchDoc.batchKey } }).catch(() => {}),
         TrainerAssessment.updateMany({ batch: oldName }, { $set: { batch: batchDoc.batchName, course: batchDoc.course } }).catch(() => {})
@@ -23019,6 +23064,7 @@ router.put('/training/syllabus', async (req, res) => {
         message: `${doneCount} of ${doc.modules.length} modules covered (${pct}%).`, createdBy: by
       });
     }
+    if (newlyDone.length) await batchStageHooks.afterSyllabusSaved(batch).catch((e) => console.warn('stage check:', e.message));
     const view = await batchSyllabusView(req, batch, doc, doc.course || course);
     res.json({ ...view, blocked });
   } catch (e) {
@@ -25217,6 +25263,11 @@ registerTopicAllocationRoutes(router, {
   myTrainerId, isTrainerLeader, batchMatchKey, pushNotification, notifyBatch,
   livekitConfigured, LIVEKIT_NOT_CONFIGURED, classRoomName, endLivekitRoom, stopClassRecording, endZoomMeeting,
   isSessionLive, trainerSessionView
+});
+// Batch stages — Anatomy trainer → CPT trainer: plan, hand the batch over, undo
+registerBatchStageRoutes(router, {
+  canPlan: canPlanBatchStages, myTrainerId, batchMatchKey, findBatchByAnyId, rosterTrainerFor, ensureBatchSyllabusDoc,
+  syncTrainerScheduledClass, pushNotification, notifyBatch, notifyTrainingLeaders, escapeRegex
 });
 registerOperationalWasteRoutes(router, {
   trainerScope, batchMatchKey,

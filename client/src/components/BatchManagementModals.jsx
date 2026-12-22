@@ -24,8 +24,10 @@ import {
   assignStudentsToBatch,
   removeStudentFromBatch,
   autoGroupBatches,
-  updateStudentBatchProgress
+  updateStudentBatchProgress,
+  getCourseSyllabus
 } from '../services/api';
+import { BatchStagePanel, StagePlanEditor, newStagePlan } from './BatchStages';
 import { useCourseDurations, courseDaysFrom, batchEndFor, fmtShortDate } from '../utils/courseDeadline';
 
 const TIME_PRESETS = [
@@ -108,6 +110,24 @@ export function CreateBatchModal({
   const [allowOverflow, setAllowOverflow] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  // Anatomy → CPT: another trainer continues this batch ([] = one trainer for all of it)
+  const [stages, setStages] = useState([]);
+  const [courseModules, setCourseModules] = useState([]);
+  const staged = stages.length > 0;
+  useEffect(() => {
+    if (!isOpen || !staged || !course.trim()) return undefined;
+    let alive = true;
+    const t = setTimeout(() => {
+      getCourseSyllabus(course.trim()).catch(() => null).then((doc) => {
+        if (!alive) return;
+        const names = (doc?.modules || []).map((m) => m.name);
+        setCourseModules(names);
+        // New course → new module list: suggest the anatomy modules again
+        setStages((prev) => prev.map((s, i) => ({ ...s, modules: i === 0 && prev.length ? newStagePlan(names)[0].modules : [] })));
+      });
+    }, 300);
+    return () => { alive = false; clearTimeout(t); };
+  }, [isOpen, staged, course]);
 
   const selectedTrainer = useMemo(
     () => trainers.find((t) => (t.trainerId || t.id) === trainerId) || null,
@@ -123,6 +143,7 @@ export function CreateBatchModal({
     setSelectedIds([]);
     setNameEdited(false);
     setAllowOverflow(false);
+    setStages([]);
   }, [isOpen]);
 
   useEffect(() => {
@@ -196,6 +217,7 @@ export function CreateBatchModal({
         minStudents: Number(minStudents) || 10,
         maxStudents: Number(maxStudents) || 15,
         studentIds: selectedIds,
+        stages,
         allowOverflow
       });
       flashToast?.(`✓ Created batch "${res?.batch?.batchName || batchName}" with ${res?.assignedCount || 0} student(s)`);
@@ -352,6 +374,19 @@ export function CreateBatchModal({
               </div>
             </div>
           </div>
+
+          {!lockTrainer && (
+            <div className="border border-slate-200 rounded-2xl p-4 bg-slate-50/60 space-y-3">
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input type="checkbox" checked={staged} onChange={(e) => setStages(e.target.checked ? newStagePlan(courseModules) : [])} className="mt-0.5 accent-teal-600" />
+                <span>
+                  <span className="block font-extrabold text-slate-900">Another trainer continues this batch</span>
+                  <span className="block text-[11px] text-slate-500">For example, Anatomy first, then a different trainer for CPT. The first trainer hands the batch over when their part is completed.</span>
+                </span>
+              </label>
+              {staged && <StagePlanEditor stages={stages} onChange={setStages} trainers={trainers} moduleNames={courseModules} currentTrainerName={selectedTrainer?.trainerName || selectedTrainer?.name || ''} />}
+            </div>
+          )}
 
           {/* Group Students Picker */}
           <div className="border border-slate-200 rounded-2xl p-4 bg-slate-50/60 space-y-3">
@@ -800,6 +835,8 @@ export function BatchDetailModal({
                   </button>
                 </div>
               )}
+
+              <BatchStagePanel batch={b._id || b.id || b.batchName} trainers={trainers} onChanged={(r) => { flashToast?.(r?.handedOverTo ? `✓ Batch handed over to ${r.handedOverTo}` : '✓ Batch trainers updated'); onUpdated?.(); if (canManage) load(); else onClose?.(); }} />
 
               {editing && canManage && (
                 <div className="p-4 rounded-2xl border border-teal-200 bg-teal-50/40 space-y-3">

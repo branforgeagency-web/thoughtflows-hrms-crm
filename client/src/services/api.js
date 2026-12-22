@@ -2754,6 +2754,17 @@ export const assignSyllabusModules = async (data) => {
   notifyDataUpdate('syllabus');
   return res.data;
 };
+// Batch stages: Anatomy trainer → CPT trainer (the whole batch moves to the next trainer)
+export const getBatchStages = async (batch) => (await api.get('/training/batch-stages', { params: { batch } })).data;
+export const getMyBatchStages = async () => (await api.get('/training/batch-stages/mine')).data;
+const batchStageWrite = async (method, path, data) => {
+  const res = await api[method](path, data);
+  ['batches', 'students', 'syllabus', 'notifications'].forEach((t) => notifyDataUpdate(t));
+  return res.data;
+};
+export const saveBatchStages = (id, stages) => batchStageWrite('put', `/batches/${encodeURIComponent(id)}/stages`, { stages });
+export const handOverBatchStage = (id, data) => batchStageWrite('post', `/batches/${encodeURIComponent(id)}/stages/handover`, data);
+export const undoBatchStage = (id, data) => batchStageWrite('post', `/batches/${encodeURIComponent(id)}/stages/undo`, data);
 export const getSyllabusHandoverOverview = async () => (await api.get('/training/syllabus/handover-overview')).data;
 export const getMyModuleAssignments = async () => (await api.get('/training/module-assignments/mine')).data;
 export const saveBatchSyllabus = async (data) => {

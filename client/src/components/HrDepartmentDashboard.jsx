@@ -3571,6 +3571,8 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
           <div className="bg-white rounded-2xl w-full max-w-sm p-6 space-y-4 shadow-xl">
             <h3 className="text-base font-bold text-slate-900">Student login created</h3>
             <p className="text-xs text-slate-500">{studentLogin.name} has been added to Users. Share these dashboard credentials with the student.</p>
+            {studentLogin.emailed === true && <p className="text-xs font-semibold text-emerald-700">✓ Emailed to the student with the dashboard link.</p>}
+            {studentLogin.emailed === false && <p className="text-xs font-semibold text-rose-700">Email not sent{studentLogin.emailError ? ` (${studentLogin.emailError})` : ''}. Share these details with the student yourself.</p>}
             <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs space-y-1.5 font-mono">
               <div><span className="text-slate-400">Email: </span><span className="font-bold text-slate-900">{studentLogin.email}</span></div>
               <div><span className="text-slate-400">Password: </span><span className="font-bold text-slate-900">{studentLogin.password}</span></div>

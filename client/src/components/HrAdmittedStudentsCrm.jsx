@@ -113,7 +113,7 @@ export default function HrAdmittedStudentsCrm({
 
   // Show new / reset portal credentials in the persistent card owned by the HR dashboard
   const shareLogin = (st, login) => {
-    if (login?.password && onStudentLogin) onStudentLogin({ name: st.name, phone: st.phone, email: login.email, password: login.password });
+    if (login?.password && onStudentLogin) onStudentLogin({ name: st.name, phone: st.phone, email: login.email, password: login.password, emailed: login.emailed, emailError: login.emailError });
   };
   const handleResetLogin = async (e, st) => {
     e.stopPropagation();

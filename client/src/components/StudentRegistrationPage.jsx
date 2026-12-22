@@ -384,7 +384,10 @@ export default function StudentRegistrationPage({ onBack }) {
               </div>
               <ul className="space-y-1.5 list-disc list-inside text-teal-800 text-[12px] leading-relaxed">
                 <li>Your dedicated academic counselor will reach out via WhatsApp / Call.</li>
-                <li>You will receive your batch onboarding schedule and orientation login credentials.</li>
+                {submittedData.studentLogin?.emailed
+                  ? <li>Your Student Portal login has been sent to <strong>{submittedData.studentLogin.email}</strong>. If you don't see it, check your Spam folder.</li>
+                  : <li>Your counsellor will share your Student Portal login with you.</li>}
+                <li>You will receive your batch onboarding schedule.</li>
                 <li>Class mode confirmed: <strong>{submittedData.mode}</strong> ({submittedData.batchTiming || 'timing will be confirmed by your HR counsellor'}).</li>
               </ul>
             </div>

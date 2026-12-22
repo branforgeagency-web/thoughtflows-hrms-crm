@@ -13,6 +13,7 @@ import {
   saveLiveClassRemarks
 } from '../services/api';
 import CourseSyllabusBoard from './CourseSyllabusBoard';
+import { BatchStagePanel, MyStageBatches } from './BatchStages';
 import SessionRemarksForm, { emptyRemarks, hasRemarks, REMARK_COVERAGE_LABEL } from './SessionRemarksForm';
 
 // Trainer's per-batch desk:
@@ -25,7 +26,7 @@ const fmtDateTime = (d) => (d ? new Date(d).toLocaleString('en-IN', { day: 'nume
 const inputCls = 'w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600/20 bg-white';
 const card = 'bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-sm';
 
-export default function TrainerBatchDesk({ batches = [] }) {
+export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
   const [deskView, setDeskView] = useState('batch'); // 'batch' | 'master_syllabus'
   const [batchId, setBatchId] = useState('');
   const batch = batches.find((b) => b.id === batchId) || batches[0] || null;
@@ -99,7 +100,12 @@ export default function TrainerBatchDesk({ batches = [] }) {
   const [savingRemark, setSavingRemark] = useState(false);
 
   if (!batch) {
-    return <div className={`${card} text-center text-xs text-slate-500 py-10`}>No batch has been allocated to you yet. Head of Trainer allocates students to you from the Allocation Desk.</div>;
+    return (
+      <div className="space-y-4">
+        <div className={`${card} text-center text-xs text-slate-500 py-10`}>No batch has been allocated to you yet. Head of Trainer allocates students to you from the Allocation Desk.</div>
+        <MyStageBatches />
+      </div>
+    );
   }
 
   const doneCount = modules.filter((m) => m.done).length;
@@ -255,6 +261,9 @@ export default function TrainerBatchDesk({ batches = [] }) {
           <button onClick={load} className="p-2 rounded-xl border border-slate-200 bg-white text-slate-500 hover:bg-slate-50" title="Refresh"><RefreshCw className="w-4 h-4" /></button>
         </div>
       </div>
+
+      {!batch.guest && <BatchStagePanel batch={batch.batchId || batch.name} trainers={trainers} reloadKey={doneCount} />}
+      <MyStageBatches />
 
       {(batch.guest || sylMeta?.viewer?.isGuest) && (
         <div className="p-3 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-900">

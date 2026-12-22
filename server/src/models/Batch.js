@@ -81,6 +81,40 @@ const batchSchema = new mongoose.Schema(
       type: String,
       default: ''
     },
+    // Trainers who take this batch one after another (Anatomy → CPT …). trainerId /
+    // trainerName above are always the trainer of the ACTIVE stage. Empty = one
+    // trainer for the whole batch. See routes/batchStages.js.
+    stages: {
+      type: [{
+        name: { type: String, required: true },
+        trainerId: { type: String, required: true },
+        trainerName: { type: String, default: '' },
+        branch: { type: String, default: '' },
+        modules: { type: [String], default: [] }, // last stage: empty = all remaining modules
+        status: { type: String, enum: ['pending', 'active', 'completed'], default: 'pending' },
+        startedAt: { type: Date, default: null },
+        completedAt: { type: Date, default: null },
+        handedOverBy: { type: String, default: '' },
+        note: { type: String, default: '' },
+        readyNotifiedAt: { type: Date, default: null }
+      }],
+      default: []
+    },
+    handoverLog: {
+      type: [{
+        at: { type: Date, default: Date.now },
+        by: String,
+        action: String, // 'handover' | 'undo'
+        fromStage: String,
+        toStage: String,
+        fromTrainerId: String,
+        fromTrainerName: String,
+        toTrainerId: String,
+        toTrainerName: String,
+        note: String
+      }],
+      default: []
+    },
     createdBy: {
       type: String,
       default: ''
@@ -97,5 +131,6 @@ batchSchema.index({ trainerId: 1, course: 1, scheduledTime: 1 });
 batchSchema.index({ status: 1 });
 batchSchema.index({ batchKey: 1 });
 batchSchema.index({ createdAt: -1 });
+batchSchema.index({ 'stages.trainerId': 1 });
 
 export default mongoose.models.Batch || mongoose.model('Batch', batchSchema);
