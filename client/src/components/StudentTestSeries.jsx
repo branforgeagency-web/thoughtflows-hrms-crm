@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ListChecks, Clock, FileQuestion, Trophy, PlayCircle, RotateCcw, RefreshCw, AlertCircle, CheckCircle2, Lock, Flame, Target } from 'lucide-react';
 import { getMyTestSeries } from '../services/api';
 
-// Student Portal → Test Series. Published series for the student's course;
+// Student Portal → Test Series. The test packages this student is enrolled in;
 // each test opens in the existing online test screen (StudentOnlineTest)
 // through onOpenTest(testId). Mocks can be retaken from the result screen.
 export default function StudentTestSeries({ onOpenTest, refreshKey = 0 }) {
@@ -32,8 +32,8 @@ export default function StudentTestSeries({ onOpenTest, refreshKey = 0 }) {
     return (
       <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center">
         <ListChecks className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-        <div className="text-sm font-bold text-slate-700">No test series for your course yet</div>
-        <p className="text-xs text-slate-500 mt-1">When the training team publishes mock tests for your course, they appear here.</p>
+        <div className="text-sm font-bold text-slate-700">No test packages yet</div>
+        <p className="text-xs text-slate-500 mt-1">When your trainer enrols you in a test package, its tests appear here.</p>
       </div>
     );
   }
@@ -88,6 +88,7 @@ export default function StudentTestSeries({ onOpenTest, refreshKey = 0 }) {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-extrabold tracking-tight">{active.name}</h2>
+            {active.courses?.length > 0 && <div className="text-[11px] font-semibold text-[#8ccbd6] mt-0.5">{active.courses.join(', ')}</div>}
             {active.description && <p className="text-xs text-slate-300 mt-1 max-w-2xl">{active.description}</p>}
           </div>
           <div className="text-right flex-shrink-0">
@@ -148,7 +149,7 @@ export default function StudentTestSeries({ onOpenTest, refreshKey = 0 }) {
                     : t.state === 'submitted' ? 'bg-white border border-slate-200 text-slate-800 hover:bg-slate-50'
                       : 'bg-[#009688] hover:bg-[#00897b] text-white'}`}>
                 {t.state === 'in_progress' ? <><PlayCircle className="w-4 h-4" />Continue test</>
-                  : t.state === 'submitted' ? <><RotateCcw className="w-4 h-4" />{t.resultHidden ? 'View submission' : t.availability === 'open' ? 'View result · retake' : 'View result'}</>
+                  : t.state === 'submitted' ? <><RotateCcw className="w-4 h-4" />{t.resultHidden ? 'View submission' : t.availability === 'open' && t.canRetake !== false ? 'View result · retake' : 'View result'}</>
                     : t.availability === 'upcoming' ? <><Clock className="w-4 h-4" />Not open yet</>
                       : t.availability === 'closed' ? <>Closed</>
                         : <><PlayCircle className="w-4 h-4" />Start test</>}

@@ -60,7 +60,7 @@ function SeriesForm({ initial, onCancel, onSave, saving }) {
             className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
         </label>
         <label className="block">
-          <span className="text-[11px] font-bold text-slate-600">For student courses</span>
+          <span className="text-[11px] font-bold text-slate-600">Related student courses</span>
           <div className="mt-1 flex gap-2">
             <input list="ts-course-codes" value={pick} onChange={(e) => setPick(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addCourse(pick); } }}
@@ -72,13 +72,12 @@ function SeriesForm({ initial, onCancel, onSave, saving }) {
       </div>
       <div className="flex flex-wrap gap-1.5 items-center">
         {courses.length === 0
-          ? <span className="text-[11px] text-slate-500">No course picked → visible to <b>all admitted students</b>.</span>
+          ? <span className="text-[11px] text-slate-500">Optional label. Students get the tests only through a package they are enrolled in.</span>
           : courses.map((c) => (
             <span key={c} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-50 border border-teal-200 text-[11px] font-bold text-teal-800">
               {c}<button type="button" onClick={() => setCourses(courses.filter((x) => x !== c))}><X className="w-3 h-3" /></button>
             </span>
           ))}
-        {courses.length > 0 && <span className="text-[10px] text-slate-400">"CPC" also covers CPC Fast track, CPC+ED, CPC+CIC…</span>}
       </div>
       <label className="block">
         <span className="text-[11px] font-bold text-slate-600">Description (shown to students)</span>
@@ -133,7 +132,7 @@ function TestForm({ series, initial, defaultSeriesId, onCancel, onSave, saving }
           <label className="block sm:col-span-2">
             <span className="text-xs font-bold text-slate-600">Level</span>
             <select value={f.level} onChange={(e) => set({ level: Number(e.target.value) })} className={inp}>
-              <option value={0}>No level — open to every student of the course</option>
+              <option value={0}>No level — open to every student enrolled in its package</option>
               {LEVELS.map((l) => <option key={l.value} value={l.value}>{l.label} — trainer allocates to students</option>)}
             </select>
             {f.level > 1 && <span className="block mt-1 text-[11px] text-slate-500">Can be allocated only to students who passed Level {f.level - 1}.</span>}
@@ -305,7 +304,7 @@ export default function TestSeriesManager() {
     run(() => removeTestFromSeries(t.seriesId, t.id), 'Test deleted');
   };
   const sendTest = (t) => {
-    if (!window.confirm(`Notify all students of "${t.seriesName}" that "${t.name}" is ready?`)) return;
+    if (!window.confirm(`Notify every student enrolled in a package with "${t.name}" that it is ready?`)) return;
     run(() => notifySeriesTest(t.seriesId, t.id), (out) => `✓ Sent to ${out?.notified || 0} student${out?.notified === 1 ? '' : 's'}`);
   };
   const bulk = async (patch, label) => {
@@ -333,7 +332,7 @@ export default function TestSeriesManager() {
   const handleEdit = async (id, body) => { if (await run(() => updateTestSeries(id, body), '✓ Course updated')) setEditingId(''); };
   const togglePublish = (s) => run(
     () => updateTestSeries(s.id, { status: s.status === 'Published' ? 'Draft' : 'Published' }),
-    s.status === 'Published' ? 'Course hidden from students (Draft)' : '✓ Published — students of these courses can see it now'
+    s.status === 'Published' ? 'Course hidden from students (Draft)' : '✓ Published. Enrolled students of its packages can see it now'
   );
   const handleDeleteSeries = (s) => {
     if (!window.confirm(`Delete "${s.name}" and all its tests? This cannot be undone.`)) return;
@@ -670,7 +669,7 @@ export default function TestSeriesManager() {
       {tab === 'courses' && (
         <div className="space-y-3">
           <div className="bg-white rounded-lg border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <p className="text-xs text-slate-500">A course groups tests (e.g. "CPPM Vol 1", "Certification Mastery"). Pick which student courses see it, then Publish. Students only see Published courses with Active tests.</p>
+            <p className="text-xs text-slate-500">A course groups tests (e.g. "CPPM Vol 1", "Certification Mastery"). Publish it, then put its tests into a package and enrol students (Packages tab). Students only see tests of their own packages.</p>
             {canManage && !creating && (
               <button type="button" onClick={() => setCreating(true)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold flex-shrink-0">
                 <Plus className="w-4 h-4" />New course
@@ -694,7 +693,7 @@ export default function TestSeriesManager() {
                     <Pill tone={s.status === 'Published' ? 'green' : 'gray'}>{s.status}</Pill>
                   </div>
                   <div className="text-xs text-slate-500 mt-0.5">
-                    For: {(s.courses || []).length ? s.courses.join(', ') : 'All admitted students'} · {s.tests.length} test{s.tests.length === 1 ? '' : 's'}
+                    {(s.courses || []).length ? `${s.courses.join(', ')} · ` : ''}{s.tests.length} test{s.tests.length === 1 ? '' : 's'}
                   </div>
                   {s.description && <div className="text-xs text-slate-600 mt-1">{s.description}</div>}
                 </div>

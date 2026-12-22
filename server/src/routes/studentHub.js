@@ -7,7 +7,6 @@ import ClassJoinRequest from '../models/ClassJoinRequest.js';
 import RevisionSession from '../models/RevisionSession.js';
 import MockInterviewSession from '../models/MockInterviewSession.js';
 import TopicClassPlan from '../models/TopicClassPlan.js';
-import TestSeries from '../models/TestSeries.js';
 import TestAttempt from '../models/TestAttempt.js';
 import TrainerAssessment from '../models/TrainerAssessment.js';
 import BatchAnnouncement from '../models/BatchAnnouncement.js';
@@ -19,7 +18,7 @@ import CorporatePartner from '../models/CorporatePartner.js';
 import AppSetting from '../models/AppSetting.js';
 import { loadPortalSettings } from './studentExplore.js';
 import { parseSlot, runsOn } from './topicAllocation.js';
-import { loadStudentPackageSeries } from '../utils/testPackages.js';
+import { studentPackageTests } from '../utils/testPackages.js';
 
 // ============================================================================
 // STUDENT PORTAL — items that were missing from the 8 student sections
@@ -60,7 +59,7 @@ const SUBJECTS = [
 ];
 const subjectOf = (text = '') => (SUBJECTS.find(([, rx]) => rx.test(String(text))) || ['Other topics'])[0];
 
-export function registerStudentHubRoutes(router, { findPortalStudent, studentBatchOf, batchMatchKey, seriesForStudent, pushNotification, notifyStudent, canEditPolicies }) {
+export function registerStudentHubRoutes(router, { findPortalStudent, studentBatchOf, batchMatchKey, pushNotification, notifyStudent, canEditPolicies }) {
   const BookmarkSchema = new mongoose.Schema({
     studentId: { type: String, required: true, index: true },
     assessmentId: { type: String, required: true },
@@ -128,10 +127,7 @@ export function registerStudentHubRoutes(router, { findPortalStudent, studentBat
       // Today's tasks: pending tests, revision, practice
       const tasks = [];
       try {
-        await loadStudentPackageSeries(st);
-        const series = (await TestSeries.find({ status: 'Published' }).lean()).filter((s) => seriesForStudent(s, st));
-        const tests = series.length ? await TrainerAssessment.find({ seriesId: { $in: series.map((s) => String(s._id)) }, mode: 'online', status: { $ne: 'Inactive' }, 'questions.0': { $exists: true } })
-          .select('name level allocated allocateOnly openDate closeDate').lean() : [];
+        const { tests } = await studentPackageTests(st.studentId, 'name level allocated allocateOnly openDate closeDate');
         const done = new Set((await TestAttempt.find({ studentId: st.studentId, status: 'submitted' }).select('assessmentId').lean()).map((a) => String(a.assessmentId)));
         const open = tests.filter((t) => !done.has(String(t._id)) && ((!t.level && !t.allocateOnly) || (t.allocated || []).some((x) => x.studentId === st.studentId))
           && (!t.openDate || String(t.openDate).slice(0, 10) <= today) && (!t.closeDate || String(t.closeDate).slice(0, 10) >= today));

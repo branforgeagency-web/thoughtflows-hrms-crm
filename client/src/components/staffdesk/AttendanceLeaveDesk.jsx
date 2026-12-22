@@ -1,10 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { X, RefreshCw, Download, Search, MapPin, Check, Ban, Plus, Trash2, Users, LogIn, Clock, CalendarX, AlertTriangle, UserX } from 'lucide-react';
+import { X, RefreshCw, Download, Search, MapPin, Check, Ban, Plus, Trash2, Users, LogIn, Clock, CalendarX, AlertTriangle, UserX, Pencil } from 'lucide-react';
 import {
   getStaffDay, getStaffLog, getStaffRegister, getStaffBalances, getStaffLeaves, decideStaffLeave, cancelStaffLeave, saveLeavePolicy
 } from '../../services/api';
 import MyLeavePanel from './MyLeavePanel';
-const PayrollDesk = React.lazy(() => import('./PayrollDesk'));
 const MyPayslips = React.lazy(() => import('./MyPayslips'));
 import { todayKey, addDays, prettyDate, fmtTime, fmtMin, fmtHours, errMsg, CODE_STYLE, LEAVE_STATUS, downloadCsv } from './deskUtils';
 
@@ -14,7 +13,6 @@ export default function AttendanceLeaveDesk({ info, onClose, onChanged }) {
   const team = info?.scope !== 'self';
   const tabs = [
     ...(team ? [['today', 'Today'], ['log', 'Login / Logout'], ['register', 'Monthly Register'], ['approvals', 'Leave Approvals'], ['leaves', 'All Leave'], ['balances', 'Leave Balances']] : []),
-    ...(info?.payroll?.canPrepare ? [['payroll', 'Payroll']] : []),
     ...(info?.canEditPolicy ? [['policy', 'Policy & Holidays']] : []),
     // Trainers keep their own leave flow — they only get payslips here
     ...(info?.scope === 'self' && info?.usesTrainerLeave ? [] : [['mine', 'My Leave']]),
@@ -27,7 +25,7 @@ export default function AttendanceLeaveDesk({ info, onClose, onChanged }) {
     <div className="fixed inset-0 z-[90] bg-[#f4f8f8] flex flex-col">
       <div className="px-4 sm:px-6 py-3 bg-[#0f212d] text-white flex items-center justify-between gap-3">
         <div>
-          <div className="text-lg font-extrabold">Attendance, Leave &amp; Payroll</div>
+          <div className="text-lg font-extrabold">Attendance &amp; Leave</div>
           <div className="text-xs text-slate-300">{info?.me?.name} · {scopeLabel} · Trainers, HR, Marketing, CCCP &amp; all staff</div>
         </div>
         <button onClick={onClose} className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-sm font-bold flex items-center gap-1.5 cursor-pointer"><X className="w-4 h-4" />Close</button>
@@ -46,7 +44,6 @@ export default function AttendanceLeaveDesk({ info, onClose, onChanged }) {
           {tab === 'leaves' && <LeavesTab mode="all" onChanged={onChanged} canCancel={info?.isHrApprover} />}
           {tab === 'balances' && <BalancesTab />}
           {tab === 'policy' && <PolicyTab policy={info?.policy} />}
-          {tab === 'payroll' && <React.Suspense fallback={<div className="p-8 text-center text-sm text-slate-500">Opening payroll…</div>}><PayrollDesk /></React.Suspense>}
           {tab === 'payslips' && <React.Suspense fallback={<div className="p-8 text-center text-sm text-slate-500">Loading payslips…</div>}><MyPayslips /></React.Suspense>}
           {tab === 'mine' && <MyLeavePanel me={info?.me} policy={info?.policy} usesTrainerLeave={info?.usesTrainerLeave && info?.scope === 'self'} />}
         </div>
@@ -59,6 +56,12 @@ export default function AttendanceLeaveDesk({ info, onClose, onChanged }) {
 const Card = ({ children, className = '' }) => <div className={`bg-white rounded-2xl border border-slate-200 ${className}`}>{children}</div>;
 const Err = ({ e }) => (e ? <div className="mb-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm">{e}</div> : null);
 const Code = ({ code, title }) => <span title={title || CODE_STYLE[code]?.label} className={`inline-flex items-center justify-center min-w-[28px] px-1.5 h-6 rounded-md border text-[11px] font-black ${CODE_STYLE[code]?.cls || ''}`}>{code}</span>;
+
+// Admin's Attendance Sheet only (onEdit is passed there): opens the edit window
+const EditButton = ({ row, onEdit }) => (
+  <button type="button" onClick={() => onEdit({ email: row.email, name: row.name, date: row.date })} aria-label={`Edit attendance of ${row.name}, ${row.date}`} className="px-2.5 py-1.5 rounded-lg border border-indigo-200 text-indigo-700 hover:bg-indigo-50 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"><Pencil className="w-3 h-3" />Edit</button>
+);
+const EditedTag = ({ row }) => (row.edited ? <div className="text-[11px] font-semibold text-indigo-700">Edited by {row.editedBy || 'Admin'}</div> : null);
 
 function useFilters(rows) {
   const [q, setQ] = useState('');
@@ -91,7 +94,7 @@ function useFilters(rows) {
 
 // ---------------------------------------------------------------- Today
 // deptOnly: show just one department (e.g. 'cccp' on the CCCP dashboard)
-export function TodayTab({ deptOnly = '' } = {}) {
+export function TodayTab({ deptOnly = '', onEdit = null, refreshKey = 0 } = {}) {
   const [date, setDate] = useState(todayKey());
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -101,7 +104,7 @@ export function TodayTab({ deptOnly = '' } = {}) {
     setLoading(true);
     try { setData(await getStaffDay(date)); setError(''); } catch (e) { setError(errMsg(e)); } finally { setLoading(false); }
   }, [date]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, [load, refreshKey]);
   useEffect(() => { if (date !== todayKey()) return undefined; const t = setInterval(load, 60000); return () => clearInterval(t); }, [load, date]);
 
   const rows = (data?.rows || []).filter((r) => !deptOnly || r.dept === deptOnly);
@@ -109,14 +112,14 @@ export function TodayTab({ deptOnly = '' } = {}) {
   const count = (fn) => filtered.filter(fn).length;
   const kpis = [
     ['', 'Total staff', Users, 'text-slate-700', filtered.length],
-    ['in', 'Present', LogIn, 'text-emerald-600', count((r) => ['P', 'HD', 'HL'].includes(r.code) && r.login)],
+    ['in', 'Present', LogIn, 'text-emerald-600', count((r) => ['P', 'HD'].includes(r.code) || (r.code === 'HL' && r.login))],
     ['working', 'Working now', Clock, 'text-teal-600', count((r) => r.working)],
     ['late', 'Late', AlertTriangle, 'text-amber-600', count((r) => r.late)],
     ['leave', 'On leave', CalendarX, 'text-sky-600', count((r) => ['L', 'HL'].includes(r.code))],
     ['absent', 'Absent / not in', UserX, 'text-rose-600', count((r) => ['A', 'NY'].includes(r.code))]
   ];
   const chipFilter = {
-    in: (r) => ['P', 'HD', 'HL'].includes(r.code) && r.login, working: (r) => r.working, late: (r) => r.late,
+    in: (r) => ['P', 'HD'].includes(r.code) || (r.code === 'HL' && r.login), working: (r) => r.working, late: (r) => r.late,
     leave: (r) => ['L', 'HL'].includes(r.code), absent: (r) => ['A', 'NY'].includes(r.code)
   }[chip];
   const shown = chipFilter ? filtered.filter(chipFilter) : filtered;
@@ -134,7 +137,7 @@ export function TodayTab({ deptOnly = '' } = {}) {
           <button onClick={() => downloadCsv(`attendance-${date}.csv`, [
             { label: 'Name', key: 'name' }, { label: 'Department', key: 'deptLabel' }, { label: 'Role', key: 'role' }, { label: 'Branch', key: 'branch' },
             { label: 'Status', key: 'label' }, { label: 'Login', get: (r) => fmtTime(r.login) }, { label: 'Logout', get: (r) => fmtTime(r.logout) },
-            { label: 'Worked', get: (r) => fmtHours(r.minutes) }, { label: 'Late (min)', get: (r) => (r.late ? r.lateBy : '') }, { label: 'Login location', key: 'loginAddress' }
+            { label: 'Worked', get: (r) => fmtHours(r.minutes) }, { label: 'Break (min)', get: (r) => r.breakMinutes || '' }, { label: 'Late (min)', get: (r) => (r.late ? r.lateBy : '') }, { label: 'Login location', key: 'loginAddress' }
           ], shown)} className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm font-semibold flex items-center gap-1.5 cursor-pointer"><Download className="w-4 h-4" />Excel</button>
         </div>
       </div>
@@ -149,9 +152,9 @@ export function TodayTab({ deptOnly = '' } = {}) {
       </div>
       <Card className="overflow-x-auto">
         <table className="w-full text-sm min-w-[980px]">
-          <thead className="bg-slate-50 text-xs text-slate-600"><tr>{['Employee', 'Department', 'Branch', 'Login', 'Logout', 'Worked', 'Status'].map((h) => <th key={h} className="text-left px-4 py-2.5 font-bold">{h}</th>)}</tr></thead>
+          <thead className="bg-slate-50 text-xs text-slate-600"><tr>{['Employee', 'Department', 'Branch', 'Login', 'Logout', 'Worked', 'Status', ...(onEdit ? [''] : [])].map((h) => <th key={h} className="text-left px-4 py-2.5 font-bold">{h}</th>)}</tr></thead>
           <tbody>
-            {shown.length === 0 && !loading && <tr><td colSpan={7} className="py-10 text-center text-slate-400">Nobody here.</td></tr>}
+            {shown.length === 0 && !loading && <tr><td colSpan={onEdit ? 8 : 7} className="py-10 text-center text-slate-400">Nobody here.</td></tr>}
             {shown.map((r) => (
               <tr key={r.email} className="border-t border-slate-100 align-top">
                 <td className="px-4 py-2.5"><div className="font-semibold text-slate-900">{r.name}</div><div className="text-[11px] text-slate-500">{r.role}</div></td>
@@ -159,7 +162,7 @@ export function TodayTab({ deptOnly = '' } = {}) {
                 <td className="px-4 py-2.5 text-slate-600">{r.branch || '—'}</td>
                 <td className="px-4 py-2.5">
                   {r.login ? <>
-                    <div className={`font-semibold ${r.late ? 'text-amber-700' : 'text-slate-900'}`}>{fmtTime(r.login)}{r.late && <span className="ml-1 text-[10px] font-black px-1.5 py-0.5 rounded bg-amber-100">LATE {r.lateBy}m</span>}</div>
+                    <div className={`font-semibold ${r.late ? 'text-amber-700' : 'text-slate-900'}`}>{fmtTime(r.login)}{r.late && <span className="ml-1 text-[10px] font-black px-1.5 py-0.5 rounded bg-amber-100">LATE{r.lateBy ? ` ${r.lateBy}m` : ''}</span>}</div>
                     {(r.loginAddress || r.loginMap) && (r.loginMap
                       ? <a href={r.loginMap} target="_blank" rel="noreferrer" className="text-[11px] text-teal-700 hover:underline flex items-center gap-0.5 max-w-[220px] truncate"><MapPin className="w-3 h-3 shrink-0" />{r.loginAddress || 'View on map'}</a>
                       : <div className="text-[11px] text-slate-500 flex items-center gap-0.5 max-w-[220px] truncate"><MapPin className="w-3 h-3 shrink-0" />{r.loginAddress}</div>)}
@@ -167,7 +170,8 @@ export function TodayTab({ deptOnly = '' } = {}) {
                 </td>
                 <td className="px-4 py-2.5">{r.logout ? fmtTime(r.logout) : r.working ? <span className="text-teal-700 font-semibold text-xs">● Working</span> : <span className="text-slate-300">—</span>}</td>
                 <td className="px-4 py-2.5 text-slate-700">{fmtHours(r.minutes) || '—'}{r.breakMinutes ? <div className="text-[11px] text-slate-400">{r.breakMinutes}m break</div> : null}</td>
-                <td className="px-4 py-2.5"><Code code={r.code} /> <span className="text-xs text-slate-600 ml-1">{r.label}</span>{r.pendingLeave && <div className="text-[11px] text-amber-700">Leave request pending ({r.pendingLeave})</div>}</td>
+                <td className="px-4 py-2.5"><Code code={r.code} /> <span className="text-xs text-slate-600 ml-1">{r.label}</span>{r.pendingLeave && <div className="text-[11px] text-amber-700">Leave request pending ({r.pendingLeave})</div>}<EditedTag row={r} /></td>
+                {onEdit && <td className="px-4 py-2.5 text-right"><EditButton row={r} onEdit={onEdit} /></td>}
               </tr>
             ))}
           </tbody>
@@ -179,7 +183,7 @@ export function TodayTab({ deptOnly = '' } = {}) {
 }
 
 // ---------------------------------------------------------------- Login / Logout log
-export function LogTab({ deptOnly = '' } = {}) {
+export function LogTab({ deptOnly = '', onEdit = null, refreshKey = 0 } = {}) {
   const [from, setFrom] = useState(addDays(todayKey(), -6));
   const [to, setTo] = useState(todayKey());
   const [data, setData] = useState(null);
@@ -189,7 +193,7 @@ export function LogTab({ deptOnly = '' } = {}) {
     setLoading(true);
     try { setData(await getStaffLog({ from, to })); setError(''); } catch (e) { setError(errMsg(e)); } finally { setLoading(false); }
   }, [from, to]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, [load, refreshKey]);
   const { filtered, bar } = useFilters((data?.rows || []).filter((r) => !deptOnly || r.dept === deptOnly));
   return (
     <div className="space-y-4">
@@ -203,8 +207,8 @@ export function LogTab({ deptOnly = '' } = {}) {
         <div className="flex flex-wrap items-center gap-2">
           {bar}
           <button onClick={() => downloadCsv(`login-logout-${from}-to-${to}.csv`, [
-            { label: 'Date', key: 'date' }, { label: 'Name', key: 'name' }, { label: 'Department', key: 'deptLabel' }, { label: 'Branch', key: 'branch' },
-            { label: 'Login', get: (r) => fmtTime(r.login) }, { label: 'Logout', get: (r) => fmtTime(r.logout) }, { label: 'Worked', get: (r) => fmtHours(r.minutes) },
+            { label: 'Date', key: 'date' }, { label: 'Name', key: 'name' }, { label: 'Department', key: 'deptLabel' }, { label: 'Role', key: 'role' }, { label: 'Branch', key: 'branch' },
+            { label: 'Login', get: (r) => fmtTime(r.login) }, { label: 'Logout', get: (r) => fmtTime(r.logout) }, { label: 'Worked', get: (r) => fmtHours(r.minutes) }, { label: 'Break (min)', get: (r) => r.breakMinutes || '' },
             { label: 'Late (min)', get: (r) => (r.late ? r.lateBy : '') }, { label: 'Status', key: 'label' }, { label: 'Login location', key: 'loginAddress' }, { label: 'Logout location', key: 'logoutAddress' }
           ], filtered)} className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm font-semibold flex items-center gap-1.5 cursor-pointer"><Download className="w-4 h-4" />Excel</button>
         </div>
@@ -212,19 +216,20 @@ export function LogTab({ deptOnly = '' } = {}) {
       <Err e={error} />
       <Card className="overflow-x-auto">
         <table className="w-full text-sm min-w-[1000px]">
-          <thead className="bg-slate-50 text-xs text-slate-600"><tr>{['Date', 'Employee', 'Department', 'Login', 'Logout', 'Worked', 'Status', 'Location'].map((h) => <th key={h} className="text-left px-4 py-2.5 font-bold">{h}</th>)}</tr></thead>
+          <thead className="bg-slate-50 text-xs text-slate-600"><tr>{['Date', 'Employee', 'Department', 'Login', 'Logout', 'Worked', 'Status', 'Location', ...(onEdit ? [''] : [])].map((h) => <th key={h} className="text-left px-4 py-2.5 font-bold">{h}</th>)}</tr></thead>
           <tbody>
-            {filtered.length === 0 && !loading && <tr><td colSpan={8} className="py-10 text-center text-slate-400">No records in this period.</td></tr>}
+            {filtered.length === 0 && !loading && <tr><td colSpan={onEdit ? 9 : 8} className="py-10 text-center text-slate-400">No records in this period.</td></tr>}
             {filtered.map((r, i) => (
               <tr key={`${r.email}-${r.date}-${i}`} className="border-t border-slate-100">
                 <td className="px-4 py-2 whitespace-nowrap text-slate-700">{prettyDate(r.date, { weekday: 'short', day: 'numeric', month: 'short' })}</td>
                 <td className="px-4 py-2"><div className="font-semibold">{r.name}</div><div className="text-[11px] text-slate-500">{r.role}</div></td>
                 <td className="px-4 py-2 text-slate-600">{r.deptLabel}</td>
-                <td className={`px-4 py-2 ${r.late ? 'text-amber-700 font-semibold' : ''}`}>{fmtTime(r.login) || '—'}{r.late ? ` (+${r.lateBy}m)` : ''}</td>
+                <td className={`px-4 py-2 ${r.late ? 'text-amber-700 font-semibold' : ''}`}>{fmtTime(r.login) || '—'}{r.late ? (r.lateBy ? ` (+${r.lateBy}m)` : ' (late)') : ''}</td>
                 <td className="px-4 py-2">{fmtTime(r.logout) || (r.working ? 'Working' : '—')}</td>
-                <td className="px-4 py-2">{fmtHours(r.minutes) || '—'}</td>
-                <td className="px-4 py-2"><Code code={r.code} /> <span className="text-xs text-slate-600">{r.label}</span></td>
+                <td className="px-4 py-2">{fmtHours(r.minutes) || '—'}{r.breakMinutes ? <div className="text-[11px] text-slate-500">{r.breakMinutes}m break</div> : null}</td>
+                <td className="px-4 py-2"><Code code={r.code} /> <span className="text-xs text-slate-600">{r.label}</span><EditedTag row={r} /></td>
                 <td className="px-4 py-2 text-[11px] text-slate-500 max-w-[220px] truncate" title={r.loginAddress}>{r.loginAddress || '—'}</td>
+                {onEdit && <td className="px-4 py-2 text-right"><EditButton row={r} onEdit={onEdit} /></td>}
               </tr>
             ))}
           </tbody>
@@ -235,7 +240,7 @@ export function LogTab({ deptOnly = '' } = {}) {
 }
 
 // ---------------------------------------------------------------- Monthly register
-function RegisterTab() {
+export function RegisterTab({ onEdit = null, refreshKey = 0 } = {}) {
   const [month, setMonth] = useState(todayKey().slice(0, 7));
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -244,7 +249,7 @@ function RegisterTab() {
     setLoading(true);
     try { setData(await getStaffRegister(month)); setError(''); } catch (e) { setError(errMsg(e)); } finally { setLoading(false); }
   }, [month]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, [load, refreshKey]);
   const { filtered, bar } = useFilters(data?.rows || []);
   const dates = data?.dates || [];
   return (
@@ -257,7 +262,7 @@ function RegisterTab() {
         <div className="flex flex-wrap items-center gap-2">
           {bar}
           <button onClick={() => downloadCsv(`attendance-register-${month}.csv`, [
-            { label: 'Name', key: 'name' }, { label: 'Department', key: 'deptLabel' }, { label: 'Branch', key: 'branch' },
+            { label: 'Name', key: 'name' }, { label: 'Department', key: 'deptLabel' }, { label: 'Role', key: 'role' }, { label: 'Branch', key: 'branch' },
             ...dates.map((d, i) => ({ label: d.slice(8), get: (r) => r.days[i]?.code || '' })),
             { label: 'Present days', get: (r) => r.totals.present }, { label: 'Leave days', get: (r) => r.totals.leave }, { label: 'Absent', get: (r) => r.totals.A }, { label: 'Late', get: (r) => r.totals.late }
           ], filtered)} className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm font-semibold flex items-center gap-1.5 cursor-pointer"><Download className="w-4 h-4" />Excel</button>
@@ -267,6 +272,7 @@ function RegisterTab() {
       <div className="flex flex-wrap gap-2 text-[11px] text-slate-600">
         {['P', 'HD', 'L', 'HL', 'A', 'WO', 'H'].map((c) => <span key={c} className="flex items-center gap-1"><Code code={c} />{CODE_STYLE[c].label}</span>)}
         <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-500" />late</span>
+        {onEdit && <span className="flex items-center gap-1"><span className="w-3 h-3 rounded ring-2 ring-indigo-500" />edited by Admin</span>}
       </div>
       <Card className="overflow-x-auto">
         <table className="text-xs border-collapse">
@@ -281,10 +287,14 @@ function RegisterTab() {
             {filtered.length === 0 && !loading && <tr><td colSpan={dates.length + 5} className="py-10 text-center text-slate-400">No employees.</td></tr>}
             {filtered.map((r) => (
               <tr key={r.email} className="border-t border-slate-100">
-                <td className="sticky left-0 z-10 bg-white px-3 py-1.5"><div className="font-semibold text-slate-900 truncate max-w-[180px]">{r.name}</div><div className="text-[10px] text-slate-500">{r.deptLabel}</div></td>
+                <td className="sticky left-0 z-10 bg-white px-3 py-1.5"><div className="font-semibold text-slate-900 truncate max-w-[180px]">{r.name}</div><div className="text-[10px] font-semibold text-slate-600 truncate max-w-[180px]">{r.role || '—'}</div><div className="text-[10px] text-slate-500">{r.deptLabel}</div></td>
                 {r.days.map((d, i) => (
                   <td key={i} className="px-0.5 py-1 text-center relative">
-                    {d.code ? <Code code={d.code} title={`${dates[i]} · ${d.label}${d.late ? ' · late' : ''}`} /> : null}
+                    {onEdit && dates[i] <= todayKey() ? (
+                      <button type="button" onClick={() => onEdit({ email: r.email, name: r.name, date: dates[i] })} aria-label={`Edit ${r.name}, ${dates[i]}: ${d.label || 'no record'}`} className={`rounded-md cursor-pointer hover:ring-2 hover:ring-indigo-300 ${d.edited ? 'ring-2 ring-indigo-500' : ''}`}>
+                        <Code code={d.code} title={`${dates[i]} · ${d.label}${d.late ? ' · late' : ''}${d.edited ? ' · edited by Admin' : ''} · click to edit`} />
+                      </button>
+                    ) : d.code ? <Code code={d.code} title={`${dates[i]} · ${d.label}${d.late ? ' · late' : ''}`} /> : null}
                     {d.late && <span className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-amber-500" />}
                   </td>
                 ))}

@@ -6,7 +6,7 @@ import { rupees, monthLabel, SLIP_STATUS, printPayslip } from './payrollUtils';
 import { PayslipBreakdown } from './PayrollDesk';
 
 // Every employee (HR, trainers, everyone): their own approved / paid payslips.
-// View only. Downloading needs the Head of Department's approval (valid 48 h).
+// View only. Downloading needs Admin's approval (valid 48 h).
 // Copy, right-click, print and screenshot keys are blocked and the payslip is
 // hidden whenever the page loses focus; a name watermark covers it.
 export default function MyPayslips() {
@@ -29,7 +29,7 @@ export default function MyPayslips() {
       {list && list.length > 0 && (
         <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex gap-2">
           <ShieldCheck className="w-4 h-4 text-teal-600 shrink-0" />
-          Payslips are view-only. To download one, send a request — your Head of Department approves it and you can download it for 48 hours.
+          Payslips are view-only. To download one, send a request — Admin approves it and you can download it for 48 hours.
         </div>
       )}
       {list && list.length === 0 && (
@@ -93,7 +93,7 @@ function DownloadControl({ slip, onChange }) {
         </div>
       )}
       {d.status === 'pending' && (
-        <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-2"><Clock className="w-4 h-4" />Download requested on {fmt(d.requestedAt)} — waiting for your Head of Department to approve.</div>
+        <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-2"><Clock className="w-4 h-4" />Download requested on {fmt(d.requestedAt)} — waiting for Admin to approve.</div>
       )}
       {d.status === 'rejected' && (
         <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2"><XCircle className="w-4 h-4" />Not approved by {d.decidedBy}{d.note ? ` — "${d.note}"` : ''}. You can request again.</div>
@@ -108,7 +108,7 @@ function DownloadControl({ slip, onChange }) {
             <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} placeholder="e.g. bank loan, visa, rental agreement" className="mt-1 block w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white" />
           </label>
           <div className="flex gap-2">
-            <button disabled={busy || reason.trim().length < 3} onClick={send} className="px-3 py-2 rounded-xl bg-[#0f212d] text-white text-sm font-bold cursor-pointer disabled:opacity-50">Send to Head of Department</button>
+            <button disabled={busy || reason.trim().length < 3} onClick={send} className="px-3 py-2 rounded-xl bg-[#0f212d] text-white text-sm font-bold cursor-pointer disabled:opacity-50">Send to Admin</button>
             <button onClick={() => setAsking(false)} className="px-3 py-2 rounded-xl border border-slate-200 text-sm cursor-pointer">Cancel</button>
           </div>
         </div>

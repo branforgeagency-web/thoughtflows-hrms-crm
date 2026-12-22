@@ -197,6 +197,11 @@ export default function TrainerHeadDashboard({
     }
   });
 
+  // Old links to the separate Question Bank page open Test Series (it has the Question Bank tab)
+  useEffect(() => {
+    if (activeTab === 'question_bank' && roleType !== 'tl') setActiveTab('test_series');
+  }, [activeTab, roleType]);
+
   // Corner popups (meeting invites) ask to open Meetings
   useEffect(() => {
     const open = (e) => { if (e?.detail === 'meetings') setActiveTab('meetings'); };
@@ -2017,7 +2022,10 @@ export default function TrainerHeadDashboard({
       { id: 'syllabus_map', label: 'Student Syllabus Map', icon: MenuSyllabusIcon, hint: 'Syllabus map · progress · course syllabus', tabs: [['syllabus_map', 'Syllabus Map'], ['syllabus', `Syllabus Progress · ${syllabusReport.completionRate}%`]] },
       { id: 'trainer_attendance', label: 'Attendance', icon: MenuAttendanceIcon, hint: 'Trainer attendance · shifts & week-offs', tabs: [['trainer_attendance', 'Trainer Attendance'], ['shift_availability', 'Shifts & Week-offs']] },
       { id: 'lms_library', label: 'LMS – PPT & Materials', icon: MenuLmsIcon, alert: pendingPptCount, count: materials.length, hint: 'Materials · PPT approvals', tabs: [['lms_library', 'Materials'], ['ppt_approval', 'PPT Approvals']] },
-      { id: 'question_bank', label: 'Assessments & Question Bank', icon: MenuSeriesIcon, hint: 'Question bank · test series · question approvals', tabs: [['question_bank', 'Question Bank'], ['test_series', 'Test Series', roleType === 'tl'], ['question_approval', 'Question Approvals']] },
+      // The Question Bank is a tab inside Test Series; Team Leads have no Test Series, so they open it here
+      roleType === 'tl'
+        ? { id: 'question_bank', label: 'Assessments & Question Bank', icon: MenuSeriesIcon, hint: 'Question bank · question approvals', tabs: [['question_bank', 'Question Bank'], ['question_approval', 'Question Approvals']] }
+        : { id: 'test_series', label: 'Assessments & Question Bank', icon: MenuSeriesIcon, hint: 'Test series · question bank · packages · question approvals', tabs: [['test_series', 'Test Series'], ['question_approval', 'Question Approvals']] },
       { id: 'mastery_lab', label: 'Student Performance', icon: MenuWeakIcon, hint: 'TF Mastery Lab · practice and assessment progress' },
       { id: 'tf_connect', label: 'TF Connect & Doubts', icon: MenuDoubtIcon, alert: doubtsReport.pending.length, hint: 'Groups · doubt box', tabs: [['tf_connect', 'TF Connect'], ['doubts', 'Student Doubts']] },
       { id: 'revision', label: 'Revision & Interview Excellence', icon: MenuWeakIcon, hint: 'Recovery plans · missed-topic classes' },
@@ -6559,7 +6567,6 @@ export default function TrainerHeadDashboard({
         onClose={() => setInspectBatchTarget(null)}
         canManage={true}
         trainers={batchTrainerOptions}
-        allStudents={scopedStudents}
         onUpdated={loadDashboardData}
         flashToast={flashToast}
       />

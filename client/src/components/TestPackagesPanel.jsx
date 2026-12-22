@@ -1,17 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Package, Plus, Pencil, Trash2, Users, X, Loader2, AlertCircle, CheckCircle2, ArrowLeft, Search,
-  Download, RefreshCw, UserPlus, MinusCircle, Layers, Power
+  Package, Plus, Pencil, Trash2, X, Loader2, AlertCircle, CheckCircle2, ArrowLeft, Search,
+  Download, UserPlus, MinusCircle, Eye, EyeOff, FileQuestion, ChevronRight, Lock
 } from 'lucide-react';
 import {
-  getTestPackages, createTestPackage, updateTestPackage, deleteTestPackage, getTestPackageStudents, assignTestPackage
+  getTestPackages, createTestPackage, updateTestPackage, deleteTestPackage, getTestPackageStudents, assignTestPackage, updateTestSeries
 } from '../services/api';
 
-// Test Series → Packages. Combine several test series into one package and assign
-// the package to students. A student in an Active package gets every Published
-// series in it, even when it is not their own course.
+// Test Series → Packages. A package holds the tests of a course (or of several).
+// Students enrolled in a Published package see its tests in their portal; a test that
+// is in no published package is not visible to any student.
+//   cards → one package (Tests / Students) · Add / Edit: courses on the left, their tests on the right
 const errOf = (e) => e?.response?.data?.error || e?.message || 'Something went wrong';
 const fmtDate = (d) => { if (!d) return '—'; const x = new Date(d); return Number.isNaN(x.getTime()) ? '—' : x.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }); };
+const many = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 function downloadCsv(name, header, rows) {
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
@@ -24,229 +26,292 @@ function downloadCsv(name, header, rows) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+// #009688 / #00695c are turned into the dashboard's blue by styles/trainerTheme.css
+const primaryBtn = 'inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#009688] hover:bg-[#00897b] text-white text-sm font-bold disabled:opacity-50 cursor-pointer';
+const plainBtn = 'inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 text-sm font-bold disabled:opacity-50 cursor-pointer';
+const field = 'w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:border-[#00897b]';
+const th = 'px-4 py-3 text-left text-xs font-bold text-slate-600 whitespace-nowrap';
+const td = 'px-4 py-3 text-[13px] text-slate-700 align-middle';
+const CARDS = 12;
+
+const StatusPill = ({ on }) => (
+  <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap ${on ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>
+    <span className={`w-1.5 h-1.5 rounded-full ${on ? 'bg-emerald-600' : 'bg-slate-400'}`} />{on ? 'Published' : 'Unpublished'}
+  </span>
+);
+const Segments = ({ value, onChange, items, label }) => (
+  <div role="group" aria-label={label} className="inline-flex p-1 rounded-xl bg-slate-200/60">
+    {items.map(([k, l, n]) => (
+      <button key={k} type="button" aria-pressed={value === k} onClick={() => onChange(k)} className={`px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer whitespace-nowrap ${value === k ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}>{l} <span className="font-semibold text-slate-500">{n}</span></button>
+    ))}
+  </div>
+);
+const notReadyText = (t) => (!t.questionCount ? 'No questions yet' : t.status !== 'Active' ? 'Inactive test' : 'Course is a draft');
+
 export default function TestPackagesPanel() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
   const [form, setForm] = useState(null); // { initial? }
-  const [assignFor, setAssignFor] = useState(null); // package
+  const [open, setOpen] = useState(null); // { id, tab: 'tests' | 'students' }
   const [q, setQ] = useState('');
+  const [course, setCourse] = useState('');
+  const [status, setStatus] = useState('all');
+  const [limit, setLimit] = useState(CARDS);
+  const [showLoose, setShowLoose] = useState(false);
 
-  const flash = (m) => { setToast(m); setTimeout(() => setToast(''), 3000); };
+  const flash = (m) => { setToast(m); setTimeout(() => setToast(''), 3500); };
   const load = async () => {
     try { setData(await getTestPackages()); setError(''); } catch (e) { setError(errOf(e)); }
   };
   useEffect(() => { load(); }, []);
+  useEffect(() => { setLimit(CARDS); }, [q, course, status]);
 
   const canManage = Boolean(data?.canManage);
-  const packages = (data?.packages || []).filter((p) => !q.trim() || `${p.name} ${p.series.map((s) => s.name).join(' ')}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const all = data?.packages || [];
+  const testById = useMemo(() => Object.fromEntries((data?.tests || []).map((t) => [t.id, t])), [data]);
+  const needle = q.trim().toLowerCase();
+  const matching = all.filter((p) => (!course || p.courses.some((c) => c.id === course))
+    && (!needle || `${p.name} ${p.courses.map((c) => c.name).join(' ')}`.toLowerCase().includes(needle)));
+  const inStatus = (s) => matching.filter((p) => s === 'all' || (p.status === 'Active') === (s === 'on'));
+  const packages = inStatus(status);
+  const usedCourses = (data?.courses || []).filter((c) => all.some((p) => p.courses.some((x) => x.id === c.id)));
+  const loose = data?.notInPackage || [];
 
+  const act = async (fn, msg) => {
+    try { await fn(); flash(msg); await load(); return true; } catch (e) { setError(errOf(e)); return false; }
+  };
   const remove = async (p) => {
-    if (!window.confirm(`Delete package "${p.name}"? ${p.studentCount} student(s) will lose the test series they got through it (their own course's series stay).`)) return;
-    try { await deleteTestPackage(p.id); flash('Package deleted'); load(); } catch (e) { setError(errOf(e)); }
+    if (!window.confirm(`Delete package "${p.name}"? ${many(p.studentCount, 'enrolled student')} will no longer see its tests. The tests and the results already taken are kept.`)) return;
+    if (await act(() => deleteTestPackage(p.id), 'Package deleted')) setOpen(null);
   };
-  const toggle = async (p) => {
-    try {
-      await updateTestPackage(p.id, { status: p.status === 'Active' ? 'Inactive' : 'Active' });
-      flash(p.status === 'Active' ? 'Package deactivated — students no longer get it' : '✓ Package active');
-      load();
-    } catch (e) { setError(errOf(e)); }
+  const toggle = (p) => act(() => updateTestPackage(p.id, { status: p.status === 'Active' ? 'Inactive' : 'Active' }),
+    p.status === 'Active' ? 'Package unpublished. Its students no longer see it' : '✓ Package published');
+  const publishCourse = (c) => {
+    if (!window.confirm(`Publish the course "${c.name}"? Its active tests become visible to students enrolled in a published package.`)) return;
+    act(() => updateTestSeries(c.id, { status: 'Published' }), `✓ ${c.name} published`);
   };
 
-  if (assignFor) return <PackageStudentsPage pkg={assignFor} onBack={() => { setAssignFor(null); load(); }} />;
+  const current = open && all.find((p) => p.id === open.id);
+  const alert = error && <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex gap-2"><AlertCircle className="w-4 h-4 flex-shrink-0" />{error}</div>;
+  // Rendered last, so opening them does not move the page
+  const overlays = (
+    <>
+      {toast && <div role="status" className="fixed bottom-5 right-5 z-[60] p-3 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-lg">{toast}</div>}
+      {form && (
+        <PackageForm initial={form.initial} courses={data?.courses || []} tests={data?.tests || []}
+          onClose={() => setForm(null)}
+          onSaved={async (msg, id) => { setForm(null); flash(msg); await load(); if (id) setOpen({ id, tab: 'students' }); }} />
+      )}
+    </>
+  );
+
+  if (current) {
+    const tests = current.testIds.map((id) => testById[id]).filter(Boolean);
+    return (
+      <div className="space-y-5 text-slate-900">
+        {alert}
+        <button type="button" onClick={() => setOpen(null)} className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-slate-900 cursor-pointer"><ArrowLeft className="w-4 h-4" />All packages</button>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0 max-w-2xl">
+            <div className="flex flex-wrap items-center gap-2.5"><h2 className="text-xl font-extrabold">{current.name}</h2><StatusPill on={current.status === 'Active'} /></div>
+            <p className="text-sm text-slate-600 mt-1">{current.courses.map((c) => c.name).join(', ')} · Added {current.createdBy ? `by ${current.createdBy} ` : ''}on {fmtDate(current.createdAt)}</p>
+            {current.description && <p className="text-sm text-slate-600 mt-1">{current.description}</p>}
+          </div>
+          {canManage && (
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => setForm({ initial: current })} className={plainBtn}><Pencil className="w-4 h-4" />Edit</button>
+              <button type="button" onClick={() => toggle(current)} className={plainBtn}>{current.status === 'Active' ? <><EyeOff className="w-4 h-4" />Unpublish</> : <><Eye className="w-4 h-4" />Publish</>}</button>
+              <button type="button" onClick={() => remove(current)} aria-label="Delete package" title="Delete package" className={`${plainBtn} !text-rose-600 hover:bg-rose-50`}><Trash2 className="w-4 h-4" /></button>
+            </div>
+          )}
+        </div>
+        <Segments label="Package details" value={open.tab} onChange={(tab) => setOpen({ ...open, tab })} items={[['tests', 'Tests', current.testCount], ['students', 'Students', current.studentCount]]} />
+        {open.tab === 'students'
+          ? <PackageStudents pkg={current} onChanged={load} />
+          : (
+            <div className="space-y-5">
+              {current.courses.map((c) => (
+                <section key={c.id}>
+                  <div className="flex flex-wrap items-center gap-2 mb-2">
+                    <h3 className="text-sm font-bold">{c.name}</h3>
+                    {c.status !== 'Published' && <span className="text-xs font-semibold text-amber-800">Draft course, hidden from students</span>}
+                    {c.status !== 'Published' && canManage && <button type="button" onClick={() => publishCourse(c)} className="text-xs font-bold text-[#00695c] hover:underline cursor-pointer">Publish course</button>}
+                  </div>
+                  <ul className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100">
+                    {tests.filter((t) => t.courseId === c.id).map((t) => (
+                      <li key={t.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
+                        <FileQuestion className={`w-4 h-4 ${t.ready ? 'text-[#00695c]' : 'text-slate-400'}`} />
+                        <span className="flex-1 min-w-[180px] text-sm font-semibold">{t.name}</span>
+                        {t.level > 0 && <span className="inline-flex items-center gap-1 text-xs text-slate-600"><Lock className="w-3 h-3" />Level {t.level}, trainer allocates</span>}
+                        <span className="text-xs text-slate-600">{many(t.questionCount, 'question')}</span>
+                        {!t.ready && <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900">{notReadyText(t)}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+              {!tests.length && <div className="py-10 text-center text-sm text-slate-600 bg-white rounded-2xl border border-slate-200">The tests of this package were deleted. Edit the package to pick others.</div>}
+            </div>
+          )}
+        {overlays}
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-4">
-      {toast && <div className="fixed bottom-5 right-5 z-50 p-3 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-lg">{toast}</div>}
+    <div className="space-y-5 text-slate-900">
+      {alert}
+      {loose.length > 0 && (
+        <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <AlertCircle className="w-4 h-4 flex-shrink-0" />
+            <span className="font-semibold">{many(loose.length, 'test')} {loose.length === 1 ? 'is' : 'are'} not in any published package, so no student can take {loose.length === 1 ? 'it' : 'them'}.</span>
+            <button type="button" onClick={() => setShowLoose((v) => !v)} className="font-bold underline cursor-pointer">{showLoose ? 'Hide list' : 'Show list'}</button>
+          </div>
+          {showLoose && <ul className="mt-2 pl-6 list-disc max-h-48 overflow-y-auto space-y-0.5">{loose.map((t) => <li key={t.id}>{t.name} ({t.course})</li>)}</ul>}
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-3">
-        <div className="relative flex-1 min-w-[220px] max-w-md">
+        <Segments label="Status" value={status} onChange={setStatus} items={[['all', 'All', inStatus('all').length], ['on', 'Published', inStatus('on').length], ['off', 'Unpublished', inStatus('off').length]]} />
+        <div className="relative flex-1 min-w-[200px] max-w-sm">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search packages or test series" className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:border-teal-500" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search packages" placeholder="Search packages" className={`${field} pl-9`} />
         </div>
-        <button type="button" onClick={load} title="Refresh" className="p-2.5 rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"><RefreshCw className="w-4 h-4" /></button>
-        {canManage && (
-          <button type="button" onClick={() => setForm({})} className="ml-auto inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#009688] hover:bg-[#00897b] text-white text-xs font-bold">
-            <Plus className="w-4 h-4" />Create Package
-          </button>
-        )}
+        <select aria-label="Course" value={course} onChange={(e) => setCourse(e.target.value)} className={`${field} !w-auto max-w-[220px]`}>
+          <option value="">All courses</option>
+          {usedCourses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+        {canManage && <button type="button" onClick={() => setForm({})} className={`${primaryBtn} sm:ml-auto`}><Plus className="w-4 h-4" />Add package</button>}
       </div>
 
-      {error && <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex gap-2"><AlertCircle className="w-4 h-4 flex-shrink-0" />{error}</div>}
-      {!data && !error && <div className="py-12 text-center text-xs text-slate-500"><Loader2 className="w-5 h-5 animate-spin mx-auto mb-2 text-teal-600" />Loading packages…</div>}
-
+      {!data && !error && <div className="py-14 text-center text-xs text-slate-500"><Loader2 className="w-5 h-5 animate-spin mx-auto mb-2 text-[#00695c]" />Loading packages…</div>}
       {data && !packages.length && (
-        <div className="py-14 text-center bg-white rounded-2xl border border-dashed border-slate-300">
+        <div className="py-14 px-4 text-center bg-white rounded-2xl border border-slate-200">
           <Package className="w-9 h-9 mx-auto text-slate-300 mb-2" />
-          <div className="text-sm font-bold text-slate-700">{q ? 'No package matches your search' : 'No packages yet'}</div>
-          <div className="text-xs text-slate-500 mt-1">{canManage ? 'Combine test series into one package, then assign it to students.' : 'Your Head of Trainer / Manager creates packages; you can assign them to your students.'}</div>
-          {canManage && !q && <button type="button" onClick={() => setForm({})} className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#009688] text-white text-xs font-bold"><Plus className="w-4 h-4" />Create Package</button>}
+          <div className="text-sm font-bold">{all.length ? 'No package matches' : 'No packages yet'}</div>
+          {!all.length && <div className="text-xs text-slate-600 mt-1">{canManage ? 'Add a package, pick its tests, then enrol students.' : 'The Head of Trainer or a Manager adds packages. You can then enrol your students.'}</div>}
         </div>
       )}
 
-      {packages.length > 0 && (
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
-          <table className="w-full min-w-[900px] text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 text-left text-[12px] font-bold text-slate-500 uppercase tracking-wide">
-                <th className="px-4 py-3">#</th>
-                <th className="px-4 py-3">Package</th>
-                <th className="px-4 py-3">Test series included</th>
-                <th className="px-4 py-3">Tests</th>
-                <th className="px-4 py-3">Students</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {packages.map((p, i) => (
-                <tr key={p.id} className="border-b border-slate-100 align-top">
-                  <td className="px-4 py-3 font-bold text-slate-500">{i + 1}</td>
-                  <td className="px-4 py-3">
-                    <div className="font-bold text-slate-900">{p.name}</div>
-                    {p.description && <div className="text-[11px] text-slate-500 mt-0.5 max-w-xs">{p.description}</div>}
-                    <div className="text-[10.5px] text-slate-400 mt-0.5">Created {fmtDate(p.createdAt)}{p.createdBy ? ` by ${p.createdBy}` : ''}</div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex flex-wrap gap-1.5 max-w-md">
-                      {p.series.map((s) => (
-                        <span key={s.id} className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${s.status === 'Published' ? 'bg-teal-50 text-teal-800 border-teal-200' : 'bg-amber-50 text-amber-800 border-amber-200'}`} title={s.status === 'Published' ? '' : 'Draft — students can\'t see it until it is published'}>
-                          {s.name}{s.status !== 'Published' ? ' (Draft)' : ''}
-                        </span>
-                      ))}
-                      {!p.series.length && <span className="text-[11px] text-rose-600">No series (deleted)</span>}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3 font-semibold">{p.testCount}</td>
-                  <td className="px-4 py-3 font-semibold">{p.studentCount}</td>
-                  <td className="px-4 py-3">
-                    <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${p.status === 'Active' ? 'bg-[#00a65a] text-white' : 'bg-slate-200 text-slate-600'}`}>{p.status}</span>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <button type="button" onClick={() => setAssignFor(p)} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#3c8dbc] hover:bg-[#367fa9] text-white text-xs font-bold"><UserPlus className="w-3.5 h-3.5" />Assign to students</button>
-                      {canManage && (
-                        <>
-                          <button type="button" onClick={() => setForm({ initial: p })} title="Edit package" className="p-2 rounded-lg bg-[#00a65a] hover:bg-[#008d4c] text-white"><Pencil className="w-3.5 h-3.5" /></button>
-                          <button type="button" onClick={() => toggle(p)} title={p.status === 'Active' ? 'Deactivate' : 'Activate'} className="p-2 rounded-lg bg-slate-600 hover:bg-slate-700 text-white"><Power className="w-3.5 h-3.5" /></button>
-                          <button type="button" onClick={() => remove(p)} title="Delete package" className="p-2 rounded-lg bg-[#dd4b39] hover:bg-[#d73925] text-white"><Trash2 className="w-3.5 h-3.5" /></button>
-                        </>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+        {packages.slice(0, limit).map((p) => {
+          const names = p.testIds.map((id) => testById[id]).filter(Boolean);
+          const draft = p.courses.some((c) => c.status !== 'Published');
+          return (
+            <article key={p.id} className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col">
+              <div className="flex items-start justify-between gap-3">
+                <button type="button" onClick={() => setOpen({ id: p.id, tab: 'tests' })} className="text-left text-base font-extrabold leading-snug hover:text-[#00695c] hover:underline cursor-pointer">{p.name}</button>
+                <StatusPill on={p.status === 'Active'} />
+              </div>
+              <p className="text-xs text-slate-600 mt-1">{p.courses.map((c) => c.name).join(', ') || 'No course'}</p>
 
-      {form && (
-        <PackageForm
-          initial={form.initial}
-          series={data?.series || []}
-          onClose={() => setForm(null)}
-          onSaved={(msg) => { setForm(null); flash(msg); load(); }}
-        />
-      )}
+              <ul className="mt-4 space-y-1.5 text-[13px] text-slate-700">
+                {names.slice(0, 3).map((t) => <li key={t.id} className="flex items-center gap-2"><FileQuestion className="w-3.5 h-3.5 flex-shrink-0 text-slate-400" /><span className="truncate">{t.name}</span></li>)}
+                {names.length > 3 && <li className="pl-[22px] text-xs text-slate-500">and {names.length - 3} more</li>}
+              </ul>
+              {p.readyCount < p.testCount && <p className="mt-3 text-xs font-semibold text-amber-800">{draft ? 'Draft course: only' : 'Only'} {p.readyCount} of {many(p.testCount, 'test')} ready for students</p>}
+
+              <div className="mt-auto pt-5 flex items-center justify-between gap-3">
+                <button type="button" onClick={() => setOpen({ id: p.id, tab: 'tests' })} className="inline-flex items-center gap-1 text-xs font-bold text-slate-700 hover:text-[#00695c] cursor-pointer">{many(p.testCount, 'test')}<ChevronRight className="w-3.5 h-3.5" /></button>
+                <button type="button" onClick={() => setOpen({ id: p.id, tab: 'students' })} className={`${p.studentCount ? plainBtn : primaryBtn} !py-2 !text-xs`}><UserPlus className="w-3.5 h-3.5" />{p.studentCount ? many(p.studentCount, 'student') : 'Enrol students'}</button>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+      {packages.length > limit && <div className="text-center"><button type="button" onClick={() => setLimit((n) => n + CARDS)} className={plainBtn}>Show {Math.min(CARDS, packages.length - limit)} more</button></div>}
+      {overlays}
     </div>
   );
 }
 
-// Create / edit: name, description, tick the test series to combine
-function PackageForm({ initial, series, onClose, onSaved }) {
+// Add / edit: pick a course on the left, tick its tests on the right. Courses can be mixed.
+function PackageForm({ initial, courses, tests, onClose, onSaved }) {
   const [name, setName] = useState(initial?.name || '');
   const [description, setDescription] = useState(initial?.description || '');
-  const [picked, setPicked] = useState(initial?.seriesIds || []);
-  const [status, setStatus] = useState(initial?.status || 'Active');
-  const [q, setQ] = useState('');
+  const [sortOrder, setSortOrder] = useState(String(initial?.sortOrder ?? 0));
+  const [published, setPublished] = useState(initial ? initial.status === 'Active' : true);
+  const [picked, setPicked] = useState(initial?.testIds || []);
+  const [course, setCourse] = useState(initial?.courses?.[0]?.id || courses.find((c) => tests.some((t) => t.courseId === c.id))?.id || '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const list = series.filter((s) => !q.trim() || s.name.toLowerCase().includes(q.trim().toLowerCase()));
-  const totalTests = series.filter((s) => picked.includes(s.id)).reduce((n, s) => n + s.testCount, 0);
-  const allShown = list.length > 0 && list.every((s) => picked.includes(s.id));
+  const withTests = courses.filter((c) => tests.some((t) => t.courseId === c.id));
+  const list = tests.filter((t) => t.courseId === course);
+  const allShown = list.length > 0 && list.every((t) => picked.includes(t.id));
+  const pickedTests = tests.filter((t) => picked.includes(t.id));
 
-  const save = async () => {
+  const save = async (e) => {
+    e.preventDefault();
     if (!name.trim()) { setError('Enter a package name.'); return; }
-    if (!picked.length) { setError('Tick at least one test series.'); return; }
+    if (!pickedTests.length) { setError('Tick at least one test.'); return; }
     setBusy(true); setError('');
     try {
-      const body = { name: name.trim(), description, seriesIds: picked, status };
-      if (initial?.id) await updateTestPackage(initial.id, body); else await createTestPackage(body);
-      onSaved(initial?.id ? '✓ Package updated' : '✓ Package created — now assign it to students');
-    } catch (e) { setError(errOf(e)); setBusy(false); }
+      const body = { name: name.trim(), description, sortOrder: Number(sortOrder) || 0, testIds: pickedTests.map((t) => t.id), status: published ? 'Active' : 'Inactive' };
+      const r = initial ? await updateTestPackage(initial.id, body) : await createTestPackage(body);
+      onSaved(initial ? '✓ Package updated' : '✓ Package added. Now enrol its students', initial ? '' : r?.id);
+    } catch (err) { setError(errOf(err)); setBusy(false); }
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-start justify-center p-4 overflow-y-auto" onClick={busy ? undefined : onClose}>
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl my-8 text-slate-900" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-          <h3 className="text-base font-extrabold flex items-center gap-2"><Package className="w-5 h-5 text-teal-600" />{initial?.id ? 'Edit package' : 'Create package'}</h3>
-          <button type="button" onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100"><X className="w-4 h-4" /></button>
+    <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-3 sm:p-6">
+      <form onSubmit={save} role="dialog" aria-modal="true" aria-label={initial ? 'Edit package' : 'Add package'} className="bg-white rounded-2xl shadow-xl w-full max-w-4xl max-h-full flex flex-col text-slate-900 overflow-hidden">
+        <div className="flex items-center justify-between px-5 pt-5">
+          <h3 className="text-lg font-extrabold">{initial ? 'Edit package' : 'Add package'}</h3>
+          <button type="button" onClick={onClose} aria-label="Close" className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"><X className="w-4 h-4" /></button>
         </div>
-        <div className="p-5 space-y-4">
-          {error && <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">{error}</div>}
-          <label className="block">
-            <span className="text-xs font-bold text-slate-600">Package name *</span>
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. CPC Complete Test Package" className="mt-1 w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:outline-none focus:border-teal-500 focus:bg-white" />
-          </label>
-          <label className="block">
-            <span className="text-xs font-bold text-slate-600">Description</span>
-            <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} placeholder="Optional" className="mt-1 w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:outline-none focus:border-teal-500 focus:bg-white" />
-          </label>
-
-          <div>
-            <div className="flex items-center justify-between gap-2 mb-1.5">
-              <span className="text-xs font-bold text-slate-600">Test series in this package * <span className="font-semibold text-teal-700">· {picked.length} series · {totalTests} tests</span></span>
-              <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 cursor-pointer">
-                <input type="checkbox" className="accent-teal-600" checked={allShown} disabled={!list.length}
-                  onChange={(e) => setPicked((p) => (e.target.checked ? [...new Set([...p, ...list.map((s) => s.id)])] : p.filter((id) => !list.some((s) => s.id === id))))} />
-                Select all{q ? ' shown' : ''}
-              </label>
+        <div className="p-5 overflow-y-auto space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_90px] gap-3 text-xs font-bold text-slate-600">
+            <label>Package name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. CPMA Level 1" className={`${field} mt-1 font-normal`} /></label>
+            <label>Description (optional)<input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Shown to students" className={`${field} mt-1 font-normal`} /></label>
+            <label title="Lower numbers come first in the student's list">Order<input type="number" min={0} value={sortOrder} onChange={(e) => setSortOrder(e.target.value)} className={`${field} mt-1 font-normal`} /></label>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-[230px_1fr] rounded-2xl border border-slate-200 overflow-hidden">
+            <div className="bg-slate-50 border-b sm:border-b-0 sm:border-r border-slate-200 max-h-36 sm:max-h-80 overflow-y-auto p-2">
+              {!withTests.length && <p className="p-3 text-xs text-slate-600">No course has tests yet.</p>}
+              {withTests.map((c) => {
+                const n = pickedTests.filter((t) => t.courseId === c.id).length;
+                return (
+                  <button key={c.id} type="button" aria-pressed={course === c.id} onClick={() => setCourse(c.id)} className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-left text-[13px] cursor-pointer ${course === c.id ? 'bg-white border border-slate-200 font-bold' : 'border border-transparent font-medium text-slate-700 hover:bg-white/70'}`}>
+                    <span className="min-w-0">{c.name}{c.status !== 'Published' && <span className="block text-[11px] font-semibold text-amber-800">Draft</span>}</span>
+                    {n > 0 && <span className="px-2 py-0.5 rounded-full bg-[#009688] text-white text-[11px] font-bold">{n}</span>}
+                  </button>
+                );
+              })}
             </div>
-            <div className="relative mb-2">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search test series" className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-200 text-sm" />
-            </div>
-            <div className="border border-slate-200 rounded-xl max-h-[45vh] overflow-y-auto divide-y divide-slate-100">
-              {!list.length && <div className="py-8 text-center text-xs text-slate-500">No test series found.</div>}
-              {list.map((s) => (
-                <label key={s.id} className={`flex items-center gap-3 px-3 py-2.5 cursor-pointer hover:bg-slate-50 ${picked.includes(s.id) ? 'bg-teal-50/50' : ''}`}>
-                  <input type="checkbox" className="w-4 h-4 accent-teal-600" checked={picked.includes(s.id)}
-                    onChange={(e) => setPicked((p) => (e.target.checked ? [...p, s.id] : p.filter((x) => x !== s.id)))} />
-                  <div className="flex-1 min-w-0">
-                    <div className="text-sm font-semibold truncate">{s.name}</div>
-                    <div className="text-[11px] text-slate-500">{s.testCount} test{s.testCount === 1 ? '' : 's'}{s.courses?.length ? ` · ${s.courses.join(', ')}` : ''}</div>
-                  </div>
-                  {s.status !== 'Published' && <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200" title="Students see it only after it is published">Draft</span>}
+            <div className="max-h-80 overflow-y-auto">
+              {list.length > 0 && (
+                <label className="sticky top-0 bg-white flex items-center gap-3 px-4 py-3 border-b border-slate-100 text-xs font-bold text-slate-700 cursor-pointer">
+                  <input type="checkbox" className="w-4 h-4" checked={allShown} onChange={(e) => setPicked((p) => (e.target.checked ? [...new Set([...p, ...list.map((t) => t.id)])] : p.filter((id) => !list.some((t) => t.id === id))))} />
+                  Select all {many(list.length, 'test')}
+                </label>
+              )}
+              {list.map((t) => (
+                <label key={t.id} className="flex items-center gap-3 px-4 py-2.5 cursor-pointer hover:bg-slate-50">
+                  <input type="checkbox" className="w-4 h-4" checked={picked.includes(t.id)} onChange={(e) => setPicked((p) => (e.target.checked ? [...p, t.id] : p.filter((x) => x !== t.id)))} />
+                  <span className="flex-1 min-w-0 text-sm font-semibold">{t.name}<span className="block text-xs font-normal text-slate-600">{many(t.questionCount, 'question')}{t.level ? ` · Level ${t.level}, trainer allocates` : ''}</span></span>
+                  {!t.ready && <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900">{notReadyText(t)}</span>}
                 </label>
               ))}
             </div>
           </div>
-
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" className="accent-teal-600 w-4 h-4" checked={status === 'Active'} onChange={(e) => setStatus(e.target.checked ? 'Active' : 'Inactive')} />
-            <span className="font-semibold text-slate-700">Active</span>
-            <span className="text-xs text-slate-500">— students assigned to this package can see its test series</span>
-          </label>
+          {error && <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">{error}</div>}
         </div>
-        <div className="flex justify-end gap-2 px-5 py-4 border-t border-slate-200">
-          <button type="button" disabled={busy} onClick={onClose} className="px-4 py-2 rounded-lg text-sm font-semibold text-slate-600 hover:bg-slate-100">Cancel</button>
-          <button type="button" disabled={busy} onClick={save} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-bold bg-[#009688] hover:bg-[#00897b] text-white disabled:opacity-50">
-            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Layers className="w-4 h-4" />}{initial?.id ? 'Save package' : 'Create package'}
-          </button>
+        <div className="flex flex-wrap items-center gap-3 px-5 py-4 border-t border-slate-200">
+          <label className="flex items-center gap-2 text-sm font-semibold cursor-pointer"><input type="checkbox" className="w-4 h-4" checked={published} onChange={(e) => setPublished(e.target.checked)} />Published to enrolled students</label>
+          <span className="ml-auto text-xs text-slate-600">{many(pickedTests.length, 'test')} selected</span>
+          <button type="button" disabled={busy} onClick={onClose} className={plainBtn}>Cancel</button>
+          <button type="submit" disabled={busy} className={primaryBtn}>{busy && <Loader2 className="w-4 h-4 animate-spin" />}{initial ? 'Save package' : 'Add package'}</button>
         </div>
-      </div>
+      </form>
     </div>
   );
 }
 
-const th = 'px-3 py-3 text-left text-[13px] font-bold text-slate-800 whitespace-nowrap';
-const td = 'px-3 py-3 text-[13px] text-slate-700 align-middle';
-
-// Students list for one package: tick students → Assign / Remove
-function PackageStudentsPage({ pkg, onBack }) {
+// Students of one package: tick students → Enrol / Remove
+function PackageStudents({ pkg, onChanged }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -255,7 +320,7 @@ function PackageStudentsPage({ pkg, onBack }) {
   const [batch, setBatch] = useState('');
   const [show, setShow] = useState('all'); // all | assigned | not_assigned
   const [perPage, setPerPage] = useState(10);
-  const [page, setPage] = useState(1);
+  const [pageNo, setPage] = useState(1);
   const [picked, setPicked] = useState([]);
   const [result, setResult] = useState(null);
 
@@ -275,6 +340,7 @@ function PackageStudentsPage({ pkg, onBack }) {
       && (show === 'all' || (show === 'assigned' && s.assigned) || (show === 'not_assigned' && !s.assigned)));
   }, [students, q, course, batch, show]);
   const pages = Math.max(1, Math.ceil(rows.length / perPage));
+  const page = Math.min(pageNo, pages); // the list can get shorter after enrolling
   const pageRows = rows.slice((page - 1) * perPage, page * perPage);
   const byId = useMemo(() => Object.fromEntries(students.map((s) => [s.studentId, s])), [students]);
   const toAssign = picked.filter((id) => byId[id] && !byId[id].assigned);
@@ -292,142 +358,96 @@ function PackageStudentsPage({ pkg, onBack }) {
       setResult({ action, ...r });
       setPicked([]);
       await load();
+      onChanged?.();
     } catch (e) { setError(errOf(e)); } finally { setBusy(false); }
   };
 
   const exportList = () => downloadCsv(`${pkg.name.replace(/[^\w-]+/g, '_')}_students.csv`,
     ['#', 'Student ID', 'Student Name', 'Email', 'Mobile', 'Course', 'Batch', 'Reg. Date', 'Packages', 'Package status'],
-    rows.map((s, i) => [i + 1, s.studentId, s.name, s.email, s.phone, s.course, s.batch, fmtDate(s.regDate), s.packages, s.assigned ? 'Assigned' : 'Not assigned']));
+    rows.map((s, i) => [i + 1, s.studentId, s.name, s.email, s.phone, s.course, s.batch, fmtDate(s.regDate), s.packages, s.assigned ? 'Enrolled' : 'Not enrolled']));
 
   return (
-    <div className="space-y-4 text-slate-900">
+    <div className="space-y-4">
+      {pkg.status !== 'Active' && <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold">This package is unpublished. Enrolled students will see its tests once it is published.</div>}
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" onClick={onBack} className="p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50" title="Back to packages"><ArrowLeft className="w-4 h-4" /></button>
-        <div className="min-w-0">
-          <h2 className="text-xl font-semibold text-slate-800 flex items-center gap-2"><Package className="w-5 h-5 text-teal-600" />Assign Package — {pkg.name}</h2>
-          <div className="flex flex-wrap gap-1.5 mt-1">
-            {(data?.package?.series || pkg.series || []).map((s) => <span key={s.id} className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-teal-50 text-teal-800 border border-teal-200">{s.name}</span>)}
-          </div>
+        <Segments label="Enrolment" value={show} onChange={setShow} items={[['all', 'All', students.length], ['assigned', 'Enrolled', assignedCount], ['not_assigned', 'Not enrolled', students.length - assignedCount]]} />
+        <div className="relative flex-1 min-w-[200px] max-w-sm">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search students" placeholder="Name, email, mobile or ID" className={`${field} pl-9`} />
         </div>
+        <select aria-label="Course" value={course} onChange={(e) => { setCourse(e.target.value); setBatch(''); }} className={`${field} !w-auto max-w-[180px]`}>
+          <option value="">All courses</option>
+          {courses.map((c) => <option key={c}>{c}</option>)}
+        </select>
+        <select aria-label="Batch" value={batch} onChange={(e) => setBatch(e.target.value)} className={`${field} !w-auto max-w-[180px]`}>
+          <option value="">All batches</option>
+          {batches.map((b) => <option key={b}>{b}</option>)}
+        </select>
+        <button type="button" disabled={!rows.length} onClick={exportList} className={`${plainBtn} sm:ml-auto`}><Download className="w-4 h-4" />Export</button>
       </div>
-      {data?.package?.status === 'Inactive' && <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">This package is Inactive — assigned students won't get its test series until it is activated.</div>}
 
-      <div className="bg-white rounded-lg border border-slate-200 shadow-sm">
-        <div className="flex flex-wrap items-center gap-3 p-4 border-b border-slate-100">
-          <span className="text-lg text-slate-800">Students List</span>
-          <button type="button" disabled={busy || !toAssign.length} onClick={() => act(toAssign, 'assign')}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-[#3c8dbc] hover:bg-[#367fa9] text-white text-sm font-semibold disabled:opacity-50">
-            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserPlus className="w-4 h-4" />}Assign Selected{toAssign.length ? ` (${toAssign.length})` : ''}
-          </button>
-          <button type="button" disabled={busy || !toRemove.length} onClick={() => act(toRemove, 'remove')}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-[#dd4b39] hover:bg-[#d73925] text-white text-sm font-semibold disabled:opacity-50">
-            <MinusCircle className="w-4 h-4" />Remove Selected{toRemove.length ? ` (${toRemove.length})` : ''}
-          </button>
-          <button type="button" disabled={!rows.length} onClick={exportList} className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-[#00a65a] hover:bg-[#008d4c] text-white text-sm font-semibold disabled:opacity-50">
-            <Download className="w-4 h-4" />Export Students
-          </button>
-          <div className="relative ml-auto w-full sm:w-72">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, email, mobile, ID" className="w-full pl-9 pr-3 py-2 rounded border border-slate-300 text-sm focus:outline-none focus:border-[#3c8dbc]" />
-          </div>
+      {error && <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-1.5"><AlertCircle className="w-4 h-4" />{error}</div>}
+      {result && (
+        <div role="status" className={`p-3 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${result.skipped?.length ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-emerald-50 border-emerald-200 text-emerald-900'}`}>
+          <CheckCircle2 className="w-4 h-4" />
+          {result.action === 'remove' ? `Removed ${many(result.removed, 'student')}.` : `Enrolled ${many(result.assigned, 'student')}.${result.alreadyAssigned ? ` ${result.alreadyAssigned} already enrolled.` : ''}`}
+          {result.skipped?.length ? ` ${result.skipped.length} skipped.` : ''}
         </div>
+      )}
 
-        <div className="flex flex-wrap items-center gap-3 px-4 pt-4">
-          <label className="flex items-center gap-2 text-sm font-bold text-slate-700">Show
-            <select value={perPage} onChange={(e) => setPerPage(Number(e.target.value))} className="px-3 py-2 rounded border border-slate-300 bg-white text-sm font-normal">
-              {[10, 25, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
-            </select>
+      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+        <div className="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-slate-100 min-h-[60px]">
+          <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+            <input type="checkbox" className="w-4 h-4" checked={allOnPage} disabled={!pageIds.length}
+              onChange={(e) => setPicked((list) => (e.target.checked ? [...new Set([...list, ...pageIds])] : list.filter((id) => !pageIds.includes(id))))} />
+            This page
           </label>
-          <select value={course} onChange={(e) => { setCourse(e.target.value); setBatch(''); }} className="px-3 py-2 rounded border border-slate-300 bg-white text-sm">
-            <option value="">All courses</option>
-            {courses.map((c) => <option key={c}>{c}</option>)}
-          </select>
-          <select value={batch} onChange={(e) => setBatch(e.target.value)} className="px-3 py-2 rounded border border-slate-300 bg-white text-sm">
-            <option value="">All batches</option>
-            {batches.map((b) => <option key={b}>{b}</option>)}
-          </select>
-          <select value={show} onChange={(e) => setShow(e.target.value)} className="px-3 py-2 rounded border border-slate-300 bg-white text-sm">
-            <option value="all">All students ({students.length})</option>
-            <option value="assigned">Assigned ({assignedCount})</option>
-            <option value="not_assigned">Not assigned ({students.length - assignedCount})</option>
-          </select>
-          <span className="ml-auto px-3 py-1.5 rounded bg-[#00a65a] text-white text-xs font-bold"><Users className="w-3.5 h-3.5 inline -mt-0.5 mr-1" />Assigned: {assignedCount}</span>
-        </div>
-
-        {error && <div className="mx-4 mt-3 p-2.5 rounded bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-1.5"><AlertCircle className="w-4 h-4" />{error}</div>}
-        {result && (
-          <div className={`mx-4 mt-3 p-3 rounded text-xs border ${result.skipped?.length ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-emerald-50 border-emerald-200 text-emerald-900'}`}>
-            <div className="font-bold flex items-center gap-1.5"><CheckCircle2 className="w-4 h-4" />
-              {result.action === 'remove' ? `Removed from ${result.removed} student(s).` : `Assigned to ${result.assigned} student(s)${result.alreadyAssigned ? ` · ${result.alreadyAssigned} already had it` : ''}.`}
-              {result.skipped?.length ? ` ${result.skipped.length} skipped.` : ''}
-            </div>
+          {rows.length > pageRows.length && <button type="button" onClick={() => setPicked(rows.map((s) => s.studentId))} className="text-xs font-bold text-[#00695c] hover:underline cursor-pointer">Select all {rows.length}</button>}
+          {picked.length > 0 && <button type="button" onClick={() => setPicked([])} className="text-xs font-bold text-slate-600 hover:underline cursor-pointer">Clear</button>}
+          <div className="ml-auto flex flex-wrap gap-2">
+            {toRemove.length > 0 && <button type="button" disabled={busy} onClick={() => act(toRemove, 'remove')} className={`${plainBtn} !py-2 !text-xs !text-rose-600`}><MinusCircle className="w-4 h-4" />Remove {toRemove.length}</button>}
+            <button type="button" disabled={busy || !toAssign.length} onClick={() => act(toAssign, 'assign')} className={`${primaryBtn} !py-2 !text-xs`}>{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserPlus className="w-4 h-4" />}Enrol{toAssign.length ? ` ${toAssign.length} selected` : ' selected'}</button>
           </div>
-        )}
-
-        <div className="p-4 overflow-x-auto">
-          <table className="w-full border border-slate-100 min-w-[1000px]">
-            <thead>
-              <tr className="border-b-2 border-slate-200">
-                <th className={th}>#</th>
-                <th className={th}><input type="checkbox" className="w-4 h-4" checked={allOnPage} disabled={!pageIds.length}
-                  onChange={(e) => setPicked((list) => (e.target.checked ? [...new Set([...list, ...pageIds])] : list.filter((id) => !pageIds.includes(id))))} /></th>
-                <th className={th}>Student Name</th>
-                <th className={th}>Email</th>
-                <th className={th}>Mobile</th>
-                <th className={th}>Course</th>
-                <th className={th}>Batch</th>
-                <th className={th}>Packages</th>
-                <th className={th}>Reg. Date</th>
-                <th className={th}>Status</th>
-                <th className={th}>Action</th>
-              </tr>
-            </thead>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[880px]">
+            <thead><tr className="border-b border-slate-100 bg-slate-50">{['', 'Student', 'Contact', 'Course', 'Batch', 'Joined', 'Status', ''].map((h, i) => <th key={i} className={th}>{h}</th>)}</tr></thead>
             <tbody>
-              {!data && !error && <tr><td colSpan={11} className="py-12 text-center text-xs text-slate-500"><Loader2 className="w-5 h-5 animate-spin mx-auto mb-2 text-[#3c8dbc]" />Loading students…</td></tr>}
-              {data && !pageRows.length && <tr><td colSpan={11} className="py-10 text-center text-sm text-slate-500">No students found.</td></tr>}
-              {pageRows.map((s, i) => (
-                <tr key={s.studentId} className={(i % 2 ? 'bg-slate-50/70' : 'bg-white') + ' border-b border-slate-100'}>
-                  <td className={`${td} font-bold`}>{(page - 1) * perPage + i + 1}</td>
-                  <td className={td}><input type="checkbox" className="w-4 h-4" checked={picked.includes(s.studentId)}
+              {!data && !error && <tr><td colSpan={8} className="py-12 text-center text-xs text-slate-500"><Loader2 className="w-5 h-5 animate-spin mx-auto mb-2 text-[#00695c]" />Loading students…</td></tr>}
+              {data && !pageRows.length && <tr><td colSpan={8} className="py-10 text-center text-sm text-slate-600">No students found.</td></tr>}
+              {pageRows.map((s) => (
+                <tr key={s.studentId} className="border-b border-slate-100 last:border-0 hover:bg-slate-50">
+                  <td className={`${td} w-10`}><input type="checkbox" className="w-4 h-4" aria-label={`Select ${s.name}`} checked={picked.includes(s.studentId)}
                     onChange={(e) => setPicked((list) => (e.target.checked ? [...list, s.studentId] : list.filter((x) => x !== s.studentId)))} /></td>
-                  <td className={td}>
-                    <div className="font-medium text-slate-900">{s.name}</div>
-                    <div className="text-[11px] text-slate-400 font-mono">{s.studentId}{s.trainer ? <span className="font-sans"> · {s.trainer}</span> : ''}</div>
-                  </td>
-                  <td className={td}>{s.email || '—'}</td>
-                  <td className={td}>{s.phone || '—'}</td>
+                  <td className={td}><div className="font-bold text-slate-900">{s.name}</div><div className="text-xs text-slate-600">{s.studentId}{s.trainer ? ` · ${s.trainer}` : ''}</div></td>
+                  <td className={td}>{s.phone || '—'}<div className="text-xs text-slate-600">{s.email}</div></td>
                   <td className={td}>{s.course || '—'}</td>
                   <td className={td}>{s.batch || '—'}</td>
-                  <td className={td}>{s.packages}</td>
                   <td className={`${td} whitespace-nowrap`}>{fmtDate(s.regDate)}</td>
-                  <td className={td}>{s.assigned
-                    ? <span className="inline-block px-2 py-0.5 rounded text-[11px] font-bold bg-[#00a65a] text-white" title={s.assignedBy ? `By ${s.assignedBy} · ${fmtDate(s.assignedAt)}` : ''}>Assigned</span>
-                    : <span className="inline-block px-2 py-0.5 rounded text-[11px] font-bold bg-slate-200 text-slate-700">Not assigned</span>}</td>
-                  <td className={td}>
-                    {s.assigned ? (
-                      <button type="button" disabled={busy} onClick={() => act([s.studentId], 'remove')} title="Remove package" className="inline-flex items-center justify-center w-9 h-8 rounded-md text-white bg-[#dd4b39] hover:bg-[#d73925] disabled:opacity-40"><MinusCircle className="w-4 h-4" /></button>
-                    ) : (
-                      <button type="button" disabled={busy} onClick={() => act([s.studentId], 'assign')} title="Assign package" className="inline-flex items-center justify-center w-9 h-8 rounded-md text-white bg-[#00c0ef] hover:bg-[#00acd6] disabled:opacity-40"><UserPlus className="w-4 h-4" /></button>
-                    )}
+                  <td className={td} title={s.assigned && s.assignedBy ? `By ${s.assignedBy} on ${fmtDate(s.assignedAt)}` : undefined}>
+                    <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap ${s.assigned ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{s.assigned ? 'Enrolled' : 'Not enrolled'}</span>
+                  </td>
+                  <td className={`${td} text-right`}>
+                    <button type="button" disabled={busy} onClick={() => act([s.studentId], s.assigned ? 'remove' : 'assign')} className={`text-xs font-bold hover:underline cursor-pointer disabled:opacity-50 ${s.assigned ? 'text-rose-600' : 'text-[#00695c]'}`}>{s.assigned ? 'Remove' : 'Enrol'}</button>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
-
-          {rows.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 mt-3 text-xs text-slate-600">
-              <span>Showing {(page - 1) * perPage + 1}–{Math.min(page * perPage, rows.length)} of {rows.length} students{picked.length ? ` · ${picked.length} selected` : ''}</span>
-              <div className="flex items-center gap-1">
-                <button type="button" disabled={page <= 1} onClick={() => setPage(1)} className="px-2.5 py-1.5 rounded border border-slate-200 bg-white disabled:opacity-40">First</button>
-                <button type="button" disabled={page <= 1} onClick={() => setPage((p) => p - 1)} className="px-2.5 py-1.5 rounded border border-slate-200 bg-white disabled:opacity-40">Previous</button>
-                <span className="px-2">Page {page} of {pages}</span>
-                <button type="button" disabled={page >= pages} onClick={() => setPage((p) => p + 1)} className="px-2.5 py-1.5 rounded border border-slate-200 bg-white disabled:opacity-40">Next</button>
-                <button type="button" disabled={page >= pages} onClick={() => setPage(pages)} className="px-2.5 py-1.5 rounded border border-slate-200 bg-white disabled:opacity-40">Last</button>
-              </div>
-            </div>
-          )}
         </div>
+        {rows.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-slate-100 text-xs text-slate-600">
+            <label className="flex items-center gap-2">Show
+              <select value={perPage} onChange={(e) => setPerPage(Number(e.target.value))} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white">{[10, 25, 50].map((n) => <option key={n}>{n}</option>)}</select>
+              of {many(rows.length, 'student')}
+            </label>
+            <div className="flex items-center gap-2">
+              <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)} className={`${plainBtn} !py-1.5 !text-xs`}>Previous</button>
+              <span>Page {page} of {pages}</span>
+              <button type="button" disabled={page >= pages} onClick={() => setPage(page + 1)} className={`${plainBtn} !py-1.5 !text-xs`}>Next</button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -50,7 +50,8 @@ import {
   SlidersHorizontal,
   ChevronDown,
   ArrowRight,
-  Repeat
+  Repeat,
+  IndianRupee
 } from 'lucide-react';
 import axios from 'axios';
 import TeamPerformanceBoard from './TeamPerformanceBoard';
@@ -64,6 +65,9 @@ import { AdminStudentPolicies } from './StudentPolicies';
 import ChatReportsDesk from './ChatReportsDesk';
 
 // Exact Academy Roles matching User screenshot
+// Payroll is available only here (no other dashboard)
+const PayrollDesk = React.lazy(() => import('./staffdesk/PayrollDesk'));
+const AdminAttendanceSheet = React.lazy(() => import('./staffdesk/AdminAttendanceSheet'));
 const ACADEMY_ROLES = [
   'HR',
   'HR TL',
@@ -418,6 +422,7 @@ export default function AdminManagementDashboard({
   // Selected Department Filter for Employee Directory
   const [selectedDeptFilter, setSelectedDeptFilter] = useState('All');
   const [directorySearchQuery, setDirectorySearchQuery] = useState('');
+  const [directoryView, setDirectoryView] = useState('people'); // 'people' | 'attendance'
   const [expandedDirectoryGroup, setExpandedDirectoryGroup] = useState(null); // which department card is opened (e.g. 'training')
   const [expandedTrainerTier, setExpandedTrainerTier] = useState(null); // which of the 4 role-tier cards is opened
 
@@ -1027,6 +1032,17 @@ export default function AdminManagementDashboard({
           </button>
 
           <button
+            onClick={() => setActiveModule('payroll')}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
+              activeModule === 'payroll'
+                ? 'bg-indigo-600 text-white shadow-sm'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            <IndianRupee className="w-4 h-4" /> Payroll
+          </button>
+
+          <button
             onClick={() => setActiveModule('team-performance')}
             className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
               activeModule === 'team-performance'
@@ -1127,6 +1143,17 @@ export default function AdminManagementDashboard({
         </nav>
 
         {activeModule === 'speed' && <SpeedMonitor />}
+        {activeModule === 'payroll' && (
+          <React.Suspense fallback={<div className="p-8 text-center text-sm text-slate-500">Opening payroll…</div>}>
+            <div className="space-y-3">
+              <div>
+                <h2 className="text-xl font-black text-slate-800">Payroll</h2>
+                <p className="text-xs text-slate-500">Salaries worked out from attendance &amp; leave: set salaries, generate the month, approve and mark paid. Only Admin can open this.</p>
+              </div>
+              <PayrollDesk />
+            </div>
+          </React.Suspense>
+        )}
         {activeModule === 'student-policies' && <AdminStudentPolicies />}
         {activeModule === 'chat-reports' && <ChatReportsDesk />}
 
@@ -2056,7 +2083,19 @@ export default function AdminManagementDashboard({
         {/* ========================================================================= */}
         {/* 4. EMPLOYEE DIRECTORY (LIVE - OFFICIAL HR ROSTER) */}
         {/* ========================================================================= */}
-        {activeModule === 'directory' && (() => {
+        {activeModule === 'directory' && (
+          <div className={`flex gap-1 p-1 mb-4 w-fit bg-white rounded-xl border border-slate-200 ${directoryView === 'people' ? 'mx-auto' : ''}`}>
+            {[['people', 'Employees'], ['attendance', 'Attendance Sheet']].map(([k, label]) => (
+              <button key={k} type="button" aria-pressed={directoryView === k} onClick={() => setDirectoryView(k)} className={`px-4 py-2 rounded-lg text-xs font-extrabold cursor-pointer ${directoryView === k ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>{label}</button>
+            ))}
+          </div>
+        )}
+        {activeModule === 'directory' && directoryView === 'attendance' && (
+          <React.Suspense fallback={<div className="p-8 text-center text-sm text-slate-500">Opening attendance…</div>}>
+            <AdminAttendanceSheet />
+          </React.Suspense>
+        )}
+        {activeModule === 'directory' && directoryView === 'people' && (() => {
           const query = directorySearchQuery.trim().toLowerCase();
           // Staff accounts (User collection), grouped by the dashboard they log into
           const staffUsers = users.filter((u) => dashboardOfUser(u) !== 'student');

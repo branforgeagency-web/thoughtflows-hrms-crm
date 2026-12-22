@@ -1435,6 +1435,9 @@ export const getBatches = async (params = {}) => {
   return res.data;
 };
 
+// Students of every branch who can be added to this batch
+export const getBatchCandidates = async (id) => (await api.get(`/batches/${encodeURIComponent(id)}/candidates`, { skipCache: true })).data;
+
 export const getBatchDetail = async (id) => {
   const res = await api.get(`/batches/${encodeURIComponent(id)}`);
   return res.data;
@@ -1448,10 +1451,11 @@ export const createBatch = async (data) => {
   return res.data;
 };
 
-// Delete an EMPTY batch (duplicate created by mistake); batches with students must be archived instead
-export const deleteBatch = async (id) => {
-  const res = await api.delete(`/batches/${encodeURIComponent(id)}`);
+// Delete a batch. students: 'pending' or another batch's id = where its students go (needed when it has any)
+export const deleteBatch = async (id, students = '') => {
+  const res = await api.delete(`/batches/${encodeURIComponent(id)}`, { params: students ? { students } : {} });
   notifyDataUpdate('batches');
+  notifyDataUpdate('students');
   return res.data;
 };
 export const updateBatch = async (id, data) => {
@@ -2438,6 +2442,8 @@ export const getStaffDeskMe = async () => (await api.get('/staff-desk/me', { ski
 export const getStaffDay = async (date) => (await api.get('/staff-desk/day', { params: { date }, skipCache: true })).data;
 export const getStaffLog = async (params) => (await api.get('/staff-desk/log', { params, skipCache: true })).data;
 export const getStaffRegister = async (month) => (await api.get('/staff-desk/register', { params: { month }, skipCache: true })).data;
+export const getAttendanceEdit = async (email, date) => (await api.get('/staff-desk/attendance-edit', { params: { email, date }, skipCache: true })).data;
+export const saveAttendanceEdit = async (body) => (await api.put('/staff-desk/attendance-edit', body)).data;
 export const getStaffBalances = async (params) => (await api.get('/staff-desk/balances', { params, skipCache: true })).data;
 export const getStaffLeaves = async (params) => (await api.get('/staff-desk/leaves', { params, skipCache: true })).data;
 export const applyStaffLeave = async (body) => (await api.post('/staff-desk/leaves', body)).data;
@@ -2847,7 +2853,7 @@ export const submitStudentTest = async (id, answers) => {
 };
 // ---- Test Series (Head of Trainer manages; students take from the portal) ----
 export const getTestSeriesList = async () => (await api.get('/test-series')).data;
-// Test Packages: several test series combined and assigned to students
+// Test Packages: tests bundled together; students get tests only through a package they are enrolled in
 export const getTestPackages = async () => (await api.get('/test-packages')).data;
 // HR registration form: AI reads a payment screenshot (data URL) → { fields, proofKey, duplicate }
 export const readPaymentProofImage = async (image) => (await api.post('/hr/payment-proof/read', { image }, { timeout: 90000 })).data;

@@ -1,31 +1,52 @@
+import mongoose from 'mongoose';
 import TestPackage from '../models/TestPackage.js';
+import TestSeries from '../models/TestSeries.js';
+import TrainerAssessment from '../models/TrainerAssessment.js';
 
-// Series a student gets through Active Test Packages, remembered per student
-// object for the request (seriesForStudent checks it).
-const pkgSeriesOf = new WeakMap();
+// ---------------------------------------------------------------------------
+// Test Packages are the only way a student gets a Test Series test: the student is
+// enrolled in a Published (stored as 'Active') package, and the package holds the test.
+// Packages made before single tests could be picked have no testIds: they hold every
+// test of their courses (seriesIds).
+// ---------------------------------------------------------------------------
+const idOf = (x) => String(x?._id || x || '');
 
-export async function loadStudentPackageSeries(st) {
-  if (!st || typeof st !== 'object') return new Set();
-  if (pkgSeriesOf.has(st)) return pkgSeriesOf.get(st);
-  const sid = String(st.studentId || '');
-  const set = new Set();
-  if (sid) {
-    const pkgs = await TestPackage.find({ status: 'Active', 'students.studentId': sid }).select('seriesIds').lean();
-    pkgs.forEach((p) => (p.seriesIds || []).forEach((id) => set.add(String(id))));
-  }
-  pkgSeriesOf.set(st, set);
-  return set;
+export const packageHasTest = (pkg, test) => (Array.isArray(pkg?.testIds)
+  ? pkg.testIds.includes(idOf(test))
+  : (pkg?.seriesIds || []).includes(String(test?.seriesId || '')));
+
+const holdsTest = (test) => ({
+  $or: [{ testIds: idOf(test) }, { testIds: { $exists: false }, seriesIds: String(test.seriesId || '') }]
+});
+
+// Is this student enrolled in a published package that has this test?
+export async function studentHasPackageTest(studentId, test) {
+  if (!studentId) return false;
+  return Boolean(await TestPackage.exists({ status: 'Active', 'students.studentId': String(studentId), ...holdsTest(test) }));
 }
 
-export function hasPackageSeries(st, seriesId) {
-  if (!st || typeof st !== 'object') return false;
-  return Boolean(pkgSeriesOf.get(st)?.has(String(seriesId)));
+// studentIds enrolled in a published package that has this test
+export async function packageStudentIdsForTest(test) {
+  const pkgs = await TestPackage.find({ status: 'Active', ...holdsTest(test) }).select('students.studentId').lean();
+  return new Set(pkgs.flatMap((p) => (p.students || []).map((s) => String(s.studentId || ''))).filter(Boolean));
 }
 
-// studentIds that have this series through an Active package
-export async function packageStudentIdsForSeries(seriesId) {
-  const pkgs = await TestPackage.find({ status: 'Active', seriesIds: String(seriesId) }).select('students.studentId').lean();
-  const set = new Set();
-  pkgs.forEach((p) => (p.students || []).forEach((s) => s.studentId && set.add(String(s.studentId))));
-  return set;
+// A student's published packages, and the tests in them that are ready to take
+// (active, with questions, in a published course). select = fields of the tests.
+export async function studentPackageTests(studentId, select) {
+  const packages = studentId
+    ? await TestPackage.find({ status: 'Active', 'students.studentId': String(studentId) }).select('-students').sort({ sortOrder: 1, createdAt: -1 }).lean()
+    : [];
+  if (!packages.length) return { packages, tests: [], seriesById: {} };
+  const testIds = [...new Set(packages.flatMap((p) => p.testIds || []))].filter((x) => mongoose.isValidObjectId(x));
+  const allOf = [...new Set(packages.filter((p) => !Array.isArray(p.testIds)).flatMap((p) => p.seriesIds || []))];
+  const [tests, series] = await Promise.all([
+    TrainerAssessment.find({
+      $or: [{ _id: { $in: testIds } }, { seriesId: { $in: allOf } }],
+      mode: 'online', status: { $ne: 'Inactive' }, 'questions.0': { $exists: true }
+    }).select(`${select} seriesId seriesOrder createdAt`).sort({ seriesOrder: 1, createdAt: 1 }).lean(),
+    TestSeries.find({ status: 'Published' }).select('name').lean()
+  ]);
+  const seriesById = Object.fromEntries(series.map((s) => [idOf(s), s]));
+  return { packages, tests: tests.filter((t) => seriesById[t.seriesId]), seriesById };
 }

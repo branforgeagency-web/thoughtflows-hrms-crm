@@ -99,7 +99,7 @@ export default function PayrollTotalsDetail({ kind, month, data, access, initial
             <span><b>{waiting.length}</b> payslip(s) · net {rupees(sum(waiting, (s) => s.net))} submitted for approval.</span>
             {access.canApprove
               ? <button disabled={busy} onClick={() => onBulk('approve', waiting.map((s) => s.id))} className="px-3 py-1.5 rounded-lg bg-sky-600 text-white text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"><CheckCircle2 className="w-3.5 h-3.5" />Approve all {waiting.length}</button>
-              : <span className="text-xs">A Department Head approves these.</span>}
+              : <span className="text-xs">Admin approves these.</span>}
           </div>
         )}
         <Table head={['Employee', 'Branch', 'Paid days', 'LOP', 'Gross', 'Deductions', 'Net pay', 'Status']} rows={kind === 'net' ? [...rows].sort((a, b) => b.net - a.net) : rows}

@@ -24,7 +24,6 @@ import {
   BarChart2,
   BookOpen,
   IndianRupee,
-  Wallet,
   Trophy,
   Repeat,
   ChevronLeft,
@@ -65,8 +64,7 @@ import HrAttendanceLeavesSection from './HrAttendanceLeavesSection';
 import HrWeeklyRoster from './HrWeeklyRoster';
 import HrScoreboard from './HrScoreboard';
 import { UpcomingEventsCard } from './events/EventsWidgets';
-// Payroll (Branch Head / Business Lead / Department Head) and every employee's own payslips
-const PayrollDesk = React.lazy(() => import('./staffdesk/PayrollDesk'));
+// Every employee's own payslips (Payroll itself is only in Admin & Management)
 const MyPayslips = React.lazy(() => import('./staffdesk/MyPayslips'));
 // HR Portal: IJP, Grievance, Increments (every HR desk role)
 const HrPortal = React.lazy(() => import('./staffdesk/HrPortal'));
@@ -77,7 +75,7 @@ import { Inbox as InboxIcon, Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, X 
 const HR_NAV_SECTIONS = ['Overview', 'Team', 'Sales Desk', 'My Work', 'HR Portal', 'More'];
 const HR_NAV_SECTION_OF = {
   Home: 'Overview', Scoreboard: 'Overview',
-  'HR-wise Data': 'Team', 'HR Attendance': 'Team', 'HR Roster': 'Team', Payroll: 'Team', 'Team Attendance': 'Team',
+  'HR-wise Data': 'Team', 'HR Attendance': 'Team', 'HR Roster': 'Team', 'Team Attendance': 'Team',
   'Pipeline & Follow-ups': 'Sales Desk', 'Demo Desk': 'Sales Desk', 'Admitted Students': 'Sales Desk', 'Call Recordings': 'Sales Desk',
   Fees: 'Sales Desk', Handover: 'Sales Desk', 'Student Requests': 'Sales Desk',
   'My Targets': 'My Work', 'My Schedule': 'My Work', Meetings: 'My Work', 'EOD Report': 'My Work', LMS: 'My Work',
@@ -145,6 +143,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
   const [activeTab, setActiveTab] = useState(() => {
     try {
       const saved = sessionStorage.getItem('thoughtflows_hr_active_tab');
+      if (saved === 'Payroll') return 'Home'; // moved to Admin & Management
       // The Google Sheet tab was removed — a saved one falls back to Home
       if (saved === 'IJP' || saved === 'Increments') return 'IJP / Increments';
       return saved && saved !== 'Google Sheet' ? saved : 'Home';
@@ -1668,10 +1667,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
       ...(scopeKind ? [
         { name: 'HR-wise Data', badge: null, icon: Users, iconBg: 'bg-indigo-600', color: 'indigo' },
         { name: 'HR Attendance', badge: null, icon: Clock, iconBg: 'bg-emerald-600', color: 'emerald' },
-        { name: 'HR Roster', badge: null, icon: Calendar, iconBg: 'bg-purple-600', color: 'purple' },
-        ...((scopeKind === 'all' || scopeKind === 'branch') ? [
-          { name: 'Payroll', badge: null, icon: Wallet, iconBg: 'bg-emerald-700', color: 'emerald' }
-        ] : [])
+        { name: 'HR Roster', badge: null, icon: Calendar, iconBg: 'bg-purple-600', color: 'purple' }
       ] : [
         // Every HR: who is working / on leave / week off today (view only)
         { name: 'Team Attendance', badge: null, icon: Clock, iconBg: 'bg-emerald-600', color: 'emerald' }
@@ -2610,16 +2606,6 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             isElevatedUser={isElevatedUser}
             showToast={showToast}
           />
-        ) : (scopeKind === 'all' || scopeKind === 'branch') && activeTab === 'Payroll' ? (
-          <React.Suspense fallback={<div className="p-8 text-center text-sm text-slate-500">Opening payroll…</div>}>
-            <div className="space-y-3">
-              <div>
-                <h2 className="text-xl font-black text-slate-800">Payroll</h2>
-                <p className="text-xs text-slate-500">Salaries worked out from attendance &amp; leave — set salaries, generate the month, add incentives, submit for approval.</p>
-              </div>
-              <PayrollDesk />
-            </div>
-          </React.Suspense>
         ) : (activeTab === 'IJP / Increments' || activeTab === 'Grievance') ? (
           <React.Suspense fallback={<div className="p-8 text-center text-sm text-slate-500">Loading…</div>}>
             <div className="space-y-3">

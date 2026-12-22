@@ -74,7 +74,6 @@ import {
 import TrainerBatchDesk from './TrainerBatchDesk';
 import OnlineTestBuilder from './OnlineTestBuilder';
 import TestSeriesManager from './TestSeriesManager';
-import TestQuestionBank from './TestQuestionBank';
 import '../styles/trainerTheme.css';
 import TrainingLibraryMaterials from './TrainingLibraryMaterials';
 import TrainingPlacementPrep from './TrainingPlacementPrep';
@@ -227,7 +226,7 @@ const TRAINER_NAV_GROUPS = [
     { id: 'syllabus_map', label: 'Student Syllabus Map', icon: Layers, tabs: [['syllabus_map', 'Syllabus Map'], ['batch_desk', 'Syllabus & Announcements']] },
     { id: 'attendance', label: 'Attendance', icon: CheckSquare },
     { id: 'library', label: 'LMS – PPT & Materials', icon: BookOpen, tabs: [['library', 'Materials'], ['ppt_approval', 'Submit PPT for Approval']] },
-    { id: 'assessments', label: 'Assessments & Question Bank', icon: ListChecks, tabs: [['assessments', 'Assessments'], ['test_series', 'Test Series'], ['question_bank', 'Question Bank'], ['question_submit', 'Propose Questions']] },
+    { id: 'assessments', label: 'Assessments & Question Bank', icon: ListChecks, tabs: [['assessments', 'Assessments'], ['test_series', 'Test Series'], ['question_submit', 'Propose Questions']] },
     { id: 'placement', label: 'Student Performance', icon: TrendingUp, tabs: [['placement', 'Job-Ready Status'], ['mastery_lab', 'TF Mastery Lab'], ['student_desk', 'Submissions & Requests']] },
     { id: 'tf_connect', label: 'TF Connect & Doubts', icon: MessageSquare, tabs: [['tf_connect', 'TF Connect'], ['doubts', 'Doubt Box']] },
     { id: 'revision', label: 'Revision & Interview Excellence', icon: GraduationCap },
@@ -379,6 +378,7 @@ export default function TrainingDepartmentDashboard({
   const [activeNav, setActiveNav] = useState(() => {
     try {
       const saved = sessionStorage.getItem('thoughtflows_trainer_faculty_nav') || 'home';
+      if (saved === 'question_bank') return 'test_series'; // it is a tab inside Test Series
       // Sections removed from the menu open Home instead
       // Alerts now arrive as notifications; Six Sigma runs for the leaders only
       return ['training_modules', 'trainer_master', 'student_master', 'student_attendance', 'academic_analytics', 'training_alerts', 'operational_waste'].includes(saved) ? 'home' : saved;
@@ -2044,7 +2044,6 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'students' && 'My Students'}
               {activeNav === 'assessments' && 'Assessment Desk'}
               {activeNav === 'test_series' && 'Test Series · Mock & Practice Tests'}
-              {activeNav === 'question_bank' && 'Question Bank · Question List'}
               {activeNav === 'library' && 'LMS · PPT & Materials'}
               {activeNav === 'student_desk' && 'Student Submissions & Requests'}
               {activeNav === 'placement' && 'Student Job-Ready Status & Placement Desk'}
@@ -2069,7 +2068,6 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'students' && 'Allocated students · module-wise'}
               {activeNav === 'assessments' && 'Weekly tests · mock exams · rationale'}
               {activeNav === 'test_series' && 'Course-wide mock tests for students'}
-              {activeNav === 'question_bank' && 'Every test-series question · view-only for trainers'}
               {activeNav === 'library' && 'Coding books · PPTs · LMS'}
               {activeNav === 'student_desk' && 'Assignments, resumes, video intros · mock interview & 1-on-1 requests'}
               {activeNav === 'placement' && "Evaluate 4-pillar readiness: Technical, Assessments, Communication, and Interview Prep · CCCP sync"}
@@ -4145,7 +4143,6 @@ export default function TrainingDepartmentDashboard({
 
           {/* ================= TAB: ASSESSMENTS ================= */}
           {activeNav === 'test_series' && <TestSeriesManager />}
-          {activeNav === 'question_bank' && <TestQuestionBank />}
           {activeNav === 'assessments' && (() => {
             const scoresOf = (t) => assessmentScores[t.id] || {};
             const hasScores = (t) => Object.keys(scoresOf(t)).length > 0;
@@ -5522,7 +5519,6 @@ export default function TrainingDepartmentDashboard({
         onClose={() => setInspectBatchTarget(null)}
         canManage={false}
         trainers={trainerRoster}
-        allStudents={students}
         onUpdated={loadRealData}
         flashToast={flashDemoToast}
       />

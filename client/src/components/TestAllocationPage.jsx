@@ -82,7 +82,7 @@ export default function TestAllocationPage({ testId, onBack }) {
   const noLevel = data && !data.test?.level;
   const restricted = Boolean(data?.test?.allocateOnly);
   const openToAll = async () => {
-    if (!window.confirm('Open this test to every student of the course again? Students who are not in the allocated list will also see it.')) return;
+    if (!window.confirm('Open this test to every student enrolled in its package again? Students who are not in the allocated list will also see it.')) return;
     setBusy(true); setError(''); setResult(null);
     try { await allocateLevelTest(testId, [], 'open_all'); await load(); } catch (e) { setError(errOf(e)); } finally { setBusy(false); }
   };
@@ -95,6 +95,7 @@ export default function TestAllocationPage({ testId, onBack }) {
   if (reportFor) return <StudentTestsReport testId={testId} student={reportFor} onBack={() => setReportFor(null)} />;
 
   const statusChip = (s) => {
+    if (s.allocated && s.enrolled === false) return <span className="inline-block px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-900" title="Allocated, but cannot open the test until enrolled in a package that has it">Not in package</span>;
     if (s.allocated) return <span className="inline-block px-2 py-0.5 rounded text-[11px] font-bold bg-[#00a65a] text-white" title={s.allocatedBy ? `By ${s.allocatedBy}` : ''}>Allocated</span>;
     if (s.eligible) return <span className="inline-block px-2 py-0.5 rounded text-[11px] font-bold bg-slate-200 text-slate-700">Not allocated</span>;
     const p = s.previous;
@@ -173,7 +174,7 @@ export default function TestAllocationPage({ testId, onBack }) {
                 <button type="button" disabled={busy} onClick={openToAll} className="ml-auto px-3 py-1.5 rounded bg-white border border-sky-300 text-sky-800 font-bold hover:bg-sky-100 disabled:opacity-50">Open to every student</button>
               </>
             ) : (
-              <span className="font-semibold">Right now every student of the course can see this test. Tick the students you want and click <b>Allocate Selected</b> — after that, only the allocated students will see it.</span>
+              <span className="font-semibold">Right now every student enrolled in a package with this test can see it. Tick the students you want and click <b>Allocate Selected</b> — after that, only the allocated students will see it.</span>
             )}
           </div>
         )}
@@ -212,7 +213,7 @@ export default function TestAllocationPage({ testId, onBack }) {
                 <tr><td colSpan={10} className="py-12 text-center text-xs text-slate-500"><Loader2 className="w-5 h-5 animate-spin mx-auto mb-2 text-[#3c8dbc]" />Loading students…</td></tr>
               )}
               {data && !pageRows.length && (
-                <tr><td colSpan={10} className="py-10 text-center text-sm text-slate-500">No students found. Students appear here when their course matches this test's course.</td></tr>
+                <tr><td colSpan={10} className="py-10 text-center text-sm text-slate-500">No students found. Students appear here once they are enrolled in a published package that has this test (Packages tab).</td></tr>
               )}
               {pageRows.map((s, i) => {
                 const canAlloc = s.eligible && !s.allocated;

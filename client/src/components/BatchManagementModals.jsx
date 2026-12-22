@@ -21,6 +21,8 @@ import {
   updateBatch,
   deleteBatch,
   getBatchDetail,
+  getBatchCandidates,
+  getBatches,
   assignStudentsToBatch,
   removeStudentFromBatch,
   autoGroupBatches,
@@ -604,7 +606,6 @@ export function BatchDetailModal({
   onClose,
   canManage = false,
   trainers = [],
-  allStudents = [],
   onUpdated,
   flashToast
 }) {
@@ -624,8 +625,7 @@ export function BatchDetailModal({
   const [savingEdit, setSavingEdit] = useState(false);
   const [expandedStudentId, setExpandedStudentId] = useState(null);
   const [addingStudents, setAddingStudents] = useState(false);
-  const [pickIds, setPickIds] = useState([]);
-  const [pickSearch, setPickSearch] = useState('');
+  const [deleting, setDeleting] = useState(false);
 
   const load = useCallback(async () => {
     if (!batchIdOrName || !isOpen) return;
@@ -659,40 +659,14 @@ export function BatchDetailModal({
     setExpandedStudentId(null);
     setEditing(false);
     setAddingStudents(false);
-    setPickIds([]);
+    setDeleting(false);
   }, [load]);
-
-  const unallocatedCandidates = useMemo(() => {
-    const enrolledKeys = new Set((detail?.students || []).flatMap((s) => [s.studentId, s._id]));
-    const q = pickSearch.trim().toLowerCase();
-    return allStudents.filter((s) => {
-      if (enrolledKeys.has(s.studentId) || enrolledKeys.has(s._id)) return false;
-      if (s.trainerId && s.batchName) return false;
-      if (q) {
-        return [s.name, s.studentId, s.course, s.phone].some((v) => String(v || '').toLowerCase().includes(q));
-      }
-      return true;
-    });
-  }, [allStudents, detail?.students, pickSearch]);
 
   if (!isOpen) return null;
 
   const b = detail?.batch;
   const studentsList = detail?.students || [];
   const badge = b ? capBadge(b.enrolledCount, b.minStudents, b.maxStudents) : null;
-
-  const removeEmptyBatch = async () => {
-    if (!b) return;
-    if (!window.confirm(`Delete batch "${b.batchName || b.name}"${b.batchCode ? ` (${b.batchCode})` : ''}? It has no students. This cannot be undone.`)) return;
-    try {
-      await deleteBatch(b._id || b.id || b.batchName);
-      flashToast?.(`✓ Batch "${b.batchName || b.name}" deleted`);
-      onUpdated?.();
-      onClose?.();
-    } catch (err) {
-      flashToast?.(`⚠ ${err?.response?.data?.error || err.message}`);
-    }
-  };
 
   const saveBatchEdit = async () => {
     if (!b) return;
@@ -723,18 +697,11 @@ export function BatchDetailModal({
     }
   };
 
-  const handleAddSelected = async () => {
-    if (!b || !pickIds.length) return;
-    try {
-      await assignStudentsToBatch(b._id || b.id || b.batchName, { studentIds: pickIds, allowOverflow: true });
-      flashToast?.(`✓ Added ${pickIds.length} student(s) to ${b.batchName}`);
-      setPickIds([]);
-      setAddingStudents(false);
-      await load();
-      onUpdated?.();
-    } catch (err) {
-      flashToast?.(`⚠ ${err?.response?.data?.error || err.message}`);
-    }
+  const handleAdded = async (count) => {
+    flashToast?.(`✓ ${count} student${count === 1 ? '' : 's'} added to ${b.batchName}`);
+    setAddingStudents(false);
+    await load();
+    onUpdated?.();
   };
 
   const handleRemoveStudent = async (st) => {
@@ -816,22 +783,19 @@ export function BatchDetailModal({
                   >
                     <Edit3 className="w-3.5 h-3.5" /> {editing ? 'Close Edit' : 'Edit Course / Trainer / Time'}
                   </button>
-                  {studentsList.length === 0 && (
-                    <button
-                      type="button"
-                      onClick={removeEmptyBatch}
-                      title="Delete this batch — only possible while it has no students (e.g. a duplicate)"
-                      className="px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 font-bold text-rose-700 flex items-center gap-1.5 cursor-pointer"
-                    >
-                      🗑 Delete batch
-                    </button>
-                  )}
                   <button
                     type="button"
                     onClick={() => setAddingStudents((v) => !v)}
                     className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold flex items-center gap-1.5 cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" /> Add Students to Batch
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeleting(true)}
+                    className="ml-auto px-3 py-1.5 rounded-xl border border-rose-200 bg-white hover:bg-rose-50 font-bold text-rose-700 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Delete Batch
                   </button>
                 </div>
               )}
@@ -877,38 +841,7 @@ export function BatchDetailModal({
                 </div>
               )}
 
-              {addingStudents && canManage && (
-                <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-slate-900">Select Pending Students to Add ({pickIds.length} selected)</span>
-                    <input value={pickSearch} onChange={(e) => setPickSearch(e.target.value)} placeholder="Search…" className="px-3 py-1 rounded-lg border border-slate-200 bg-white" />
-                  </div>
-                  <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 bg-white rounded-xl border border-slate-200">
-                    {unallocatedCandidates.length === 0 ? (
-                      <div className="p-3 text-center text-slate-400">No unallocated students available.</div>
-                    ) : unallocatedCandidates.map((s) => {
-                      const sid = s.studentId || s._id;
-                      const checked = pickIds.includes(sid);
-                      return (
-                        <label key={sid} className="flex items-center justify-between px-3 py-2 cursor-pointer hover:bg-slate-50">
-                          <div className="flex items-center gap-2">
-                            <input type="checkbox" checked={checked} onChange={() => setPickIds((p) => checked ? p.filter((x) => x !== sid) : [...p, sid])} className="accent-teal-600" />
-                            <span className="font-bold">{s.name}</span>
-                            <span className="font-mono text-[10px] text-teal-700">{s.studentId}</span>
-                          </div>
-                          <span className="text-[11px] text-slate-500">{s.course} · {s.branch || s.mode}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                  <div className="flex justify-end gap-2">
-                    <button type="button" onClick={() => setAddingStudents(false)} className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 font-bold cursor-pointer">Cancel</button>
-                    <button type="button" disabled={!pickIds.length} onClick={handleAddSelected} className="px-4 py-1.5 rounded-xl bg-teal-600 text-white font-bold disabled:opacity-50 cursor-pointer">
-                      Add {pickIds.length} to Batch
-                    </button>
-                  </div>
-                </div>
-              )}
+              {addingStudents && canManage && <AddStudentsPanel batch={b} onCancel={() => setAddingStudents(false)} onAdded={handleAdded} />}
 
               {/* Individual Student Attendance & Batch Progress Table */}
               <div className="border border-slate-200 rounded-2xl overflow-hidden">
@@ -1035,6 +968,167 @@ export function BatchDetailModal({
               </div>
             </>
           )}
+        </div>
+      </div>
+      {deleting && b && (
+        <DeleteBatchDialog
+          batch={b}
+          count={studentsList.length}
+          onClose={() => setDeleting(false)}
+          onDeleted={(r) => {
+            setDeleting(false);
+            flashToast?.(`✓ Batch "${r.deleted}" deleted${r.students ? `. ${r.students} student${r.students === 1 ? '' : 's'} ${r.movedTo ? `moved to ${r.movedTo}` : 'back in pending allocation'}` : ''}`);
+            onUpdated?.();
+            onClose?.();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+const batchKeyOf = (b) => b._id || b.id || b.batchName;
+const errText = (e) => e?.response?.data?.error || e?.message || 'Something went wrong';
+const SHOWN = 100;
+
+// Add students of any branch: those without a batch, or moved over from another batch
+function AddStudentsPanel({ batch, onCancel, onAdded }) {
+  const [list, setList] = useState(null);
+  const [error, setError] = useState('');
+  const [view, setView] = useState('none'); // none = no batch yet | other = in another batch
+  const [branch, setBranch] = useState('');
+  const [course, setCourse] = useState('');
+  const [q, setQ] = useState('');
+  const [picked, setPicked] = useState([]);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    getBatchCandidates(batchKeyOf(batch)).then((d) => alive && setList(d.students || [])).catch((e) => alive && setError(errText(e)));
+    return () => { alive = false; };
+  }, [batch._id, batch.id, batch.batchName]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const all = list || [];
+  const branches = useMemo(() => [...new Set(all.map((s) => s.branch).filter(Boolean))].sort(), [list]); // eslint-disable-line react-hooks/exhaustive-deps
+  const courses = useMemo(() => [...new Set(all.map((s) => s.course).filter(Boolean))].sort(), [list]); // eslint-disable-line react-hooks/exhaustive-deps
+  const same = (v) => String(v || '').trim().toLowerCase() === String(batch.course || '').trim().toLowerCase();
+  const needle = q.trim().toLowerCase();
+  const matching = all.filter((s) => (!branch || s.branch === branch) && (!course || s.course === course)
+    && (!needle || [s.name, s.studentId, s.phone, s.batchName, s.trainerName].some((v) => String(v || '').toLowerCase().includes(needle))));
+  const inView = (v) => matching.filter((s) => (v === 'other') === Boolean(s.batchName));
+  const rows = inView(view).sort((x, y) => Number(same(y.course)) - Number(same(x.course)));
+  const chosen = all.filter((s) => picked.includes(s.studentId));
+
+  const add = async () => {
+    const moving = chosen.filter((s) => s.batchName);
+    const changing = chosen.filter((s) => !same(s.course));
+    const total = (batch.enrolledCount || 0) + chosen.length;
+    const max = batch.maxStudents || 15;
+    const notes = [
+      moving.length && `${moving.length} will leave their current batch.`,
+      changing.length && `${changing.length} ${changing.length === 1 ? 'is' : 'are'} in a different course, which will change to ${batch.course}: ${changing.slice(0, 5).map((s) => `${s.name} (${s.course || 'no course'})`).join(', ')}${changing.length > 5 ? ' …' : ''}.`,
+      total > max && `The batch will have ${total} students (recommended maximum ${max}).`
+    ].filter(Boolean);
+    if (notes.length && !window.confirm(`Add ${chosen.length} student(s) to "${batch.batchName}"?\n\n${notes.join('\n')}`)) return;
+    setBusy(true); setError('');
+    try {
+      const r = await assignStudentsToBatch(batchKeyOf(batch), { studentIds: picked, allowOverflow: true });
+      onAdded(r.assignedCount ?? picked.length);
+    } catch (e) { setError(errText(e)); setBusy(false); }
+  };
+
+  const field = 'px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold text-slate-700';
+  return (
+    <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <div role="group" aria-label="Students to show" className="inline-flex p-1 rounded-xl bg-slate-200/60">
+          {[['none', 'No batch yet'], ['other', 'In another batch']].map(([k, label]) => (
+            <button key={k} type="button" aria-pressed={view === k} onClick={() => setView(k)} className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${view === k ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}`}>{label}{list ? ` (${inView(k).length})` : ''}</button>
+          ))}
+        </div>
+        <select aria-label="Branch" value={branch} onChange={(e) => setBranch(e.target.value)} className={field}><option value="">All branches</option>{branches.map((x) => <option key={x}>{x}</option>)}</select>
+        <select aria-label="Course" value={course} onChange={(e) => setCourse(e.target.value)} className={`${field} max-w-[200px]`}><option value="">All courses</option>{courses.map((x) => <option key={x}>{x}</option>)}</select>
+        <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search students" placeholder="Search name, ID, mobile or batch" className={`${field} flex-1 min-w-[180px] font-normal`} />
+      </div>
+      <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 bg-white rounded-xl border border-slate-200">
+        {!list && !error && <div className="p-4 text-center text-slate-500">Loading students…</div>}
+        {list && !rows.length && <div className="p-4 text-center text-slate-500">No students match.</div>}
+        {rows.slice(0, SHOWN).map((s) => (
+          <label key={s.studentId} className="flex items-center justify-between gap-3 px-3 py-2 cursor-pointer hover:bg-slate-50">
+            <span className="flex items-center gap-2 min-w-0">
+              <input type="checkbox" checked={picked.includes(s.studentId)} onChange={(e) => setPicked((p) => (e.target.checked ? [...p, s.studentId] : p.filter((x) => x !== s.studentId)))} className="accent-teal-600" />
+              <span className="min-w-0"><span className="font-bold">{s.name}</span> <span className="font-mono text-[10px] text-teal-700">{s.studentId}</span>
+                {s.batchName && <span className="block text-[11px] text-slate-600">Now in {s.batchName}{s.trainerName && !s.batchName.includes(s.trainerName) ? ` · ${s.trainerName}` : ''}</span>}</span>
+            </span>
+            <span className="text-[11px] text-slate-600 text-right">{s.course}<span className="block">{s.branch}</span></span>
+          </label>
+        ))}
+        {rows.length > SHOWN && <div className="p-3 text-center text-slate-500">Showing the first {SHOWN} of {rows.length}. Search or filter to find others.</div>}
+      </div>
+      {error && <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-semibold">{error}</div>}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-slate-600">Students keep their own branch and their progress.</span>
+        <button type="button" onClick={onCancel} className="ml-auto px-3 py-1.5 rounded-xl bg-white border border-slate-200 font-bold cursor-pointer">Cancel</button>
+        <button type="button" disabled={!chosen.length || busy} onClick={add} className="px-4 py-1.5 rounded-xl bg-teal-600 text-white font-bold disabled:opacity-50 cursor-pointer">{busy ? 'Adding…' : `Add ${chosen.length} to Batch`}</button>
+      </div>
+    </div>
+  );
+}
+
+// Delete a batch; if it has students, first choose where they go
+function DeleteBatchDialog({ batch, count, onClose, onDeleted }) {
+  const [where, setWhere] = useState('batch'); // batch | pending
+  const [target, setTarget] = useState('');
+  const [batches, setBatches] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!count) return undefined;
+    let alive = true;
+    getBatches().then((rows) => alive && setBatches((rows || []).filter((x) => x.batchCode && x.batchId !== String(batch._id) && ['Forming', 'Active'].includes(x.status)))).catch((e) => alive && setError(errText(e)));
+    return () => { alive = false; };
+  }, [batch._id, count]);
+
+  const sameCourse = (batches || []).filter((x) => x.course === batch.course);
+  const others = (batches || []).filter((x) => x.course !== batch.course);
+  const opt = (x) => <option key={x.batchId} value={x.batchId}>{x.batchName} ({x.students} student{x.students === 1 ? '' : 's'})</option>;
+  const chosen = (batches || []).find((x) => x.batchId === target);
+  const ready = !count || where === 'pending' || target;
+  const run = async () => {
+    setBusy(true); setError('');
+    try { onDeleted(await deleteBatch(batchKeyOf(batch), count ? (where === 'pending' ? 'pending' : target) : '')); } catch (e) { setError(errText(e)); setBusy(false); }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[120] bg-black/50 flex items-center justify-center p-4">
+      <div role="alertdialog" aria-modal="true" aria-label="Delete batch" className="w-full max-w-lg bg-white rounded-2xl shadow-2xl p-5 space-y-4 text-sm text-slate-800">
+        <div>
+          <h3 className="text-base font-extrabold text-slate-900">Delete this batch?</h3>
+          <p className="mt-1 text-slate-600">{batch.batchName}{batch.batchCode ? ` (${batch.batchCode})` : ''}. This cannot be undone.</p>
+        </div>
+        {count > 0 ? (
+          <fieldset className="space-y-2">
+            <legend className="font-bold mb-2">Where should its {count} student{count === 1 ? '' : 's'} go?</legend>
+            <label className="flex items-center gap-2 cursor-pointer"><input type="radio" name="where" checked={where === 'batch'} onChange={() => setWhere('batch')} />Move to another batch</label>
+            {where === 'batch' && (
+              <div className="pl-6">
+                <select aria-label="Batch to move to" value={target} onChange={(e) => setTarget(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                  <option value="">{batches ? 'Select batch…' : 'Loading batches…'}</option>
+                  {sameCourse.length > 0 && <optgroup label={`Same course (${batch.course})`}>{sameCourse.map(opt)}</optgroup>}
+                  {others.length > 0 && <optgroup label="Other courses">{others.map(opt)}</optgroup>}
+                </select>
+                {chosen && chosen.course !== batch.course && <p className="mt-1.5 text-xs font-semibold text-amber-800">Their course will change from {batch.course} to {chosen.course}.</p>}
+              </div>
+            )}
+            <label className="flex items-center gap-2 cursor-pointer"><input type="radio" name="where" checked={where === 'pending'} onChange={() => setWhere('pending')} />Send back to pending allocation</label>
+          </fieldset>
+        ) : <p className="text-slate-600">It has no students.</p>}
+        <p className="text-xs text-slate-600">No student is deleted. Their attendance, marks and progress are kept.</p>
+        {error && <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">{error}</div>}
+        <div className="flex justify-end gap-2">
+          <button type="button" disabled={busy} onClick={onClose} className="px-4 py-2 rounded-xl border border-slate-200 bg-white font-bold cursor-pointer">Cancel</button>
+          <button type="button" disabled={busy || !ready} onClick={run} className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold disabled:opacity-50 cursor-pointer">{busy ? 'Deleting…' : 'Delete batch'}</button>
         </div>
       </div>
     </div>

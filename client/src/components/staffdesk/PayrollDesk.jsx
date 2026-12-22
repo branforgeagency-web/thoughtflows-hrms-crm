@@ -11,8 +11,7 @@ import PayrollTotalsDetail from './PayrollTotalsDetail';
 import PayslipDownloadRequests from './PayslipDownloadRequests';
 
 // Payroll — salary from the Attendance & Leave register.
-//   Branch Head / Business Lead: own branch — salaries, generate, adjust, submit.
-//   Department Head / Admin: every branch — plus approve, mark paid, settings.
+//   Only in Admin & Management: every branch — salaries, generate, adjust, approve, mark paid, settings.
 // Speed: remember the last payroll data for this browser tab, show it at once
 // when the desk is opened again, and refresh it quietly in the background.
 // Two requests for the same thing at the same time share one network call.
@@ -42,7 +41,7 @@ export default function PayrollDesk() {
 
   if (error) return <Err e={error} />;
   if (!access) return <Loading />;
-  if (!access.canPrepare) return <Err e={access.noBranch ? 'No branch is set on your account, so there is no branch payroll to show. Ask Admin to set your branch.' : 'Payroll is managed by Branch Heads, Business Leads and Department Heads.'} />;
+  if (!access.canPrepare) return <Err e={'Payroll is managed only in the Admin & Management dashboard.'} />;
   const subs = [['run', 'Monthly Payroll'], ['structures', 'Salary Structures'], ...(access.canDecideDownloads ? [['downloads', 'Download Requests']] : []), ...(access.canEditSettings ? [['settings', 'Payroll Settings']] : [])];
   return (
     <div className="space-y-4">
@@ -53,7 +52,7 @@ export default function PayrollDesk() {
           ))}
         </div>
         <div className="text-xs text-slate-500">
-          {access.canApprove ? 'All employees · you can approve and mark salaries paid' : 'All employees · you prepare and submit; a Department Head approves'}
+          {'All employees · you can approve and mark salaries paid'}
         </div>
       </div>
       {sub === 'run' && <RunTab access={access} />}

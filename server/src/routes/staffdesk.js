@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import User from '../models/User.js';
+import User, { userDataVersion } from '../models/User.js';
 import Trainer from '../models/Trainer.js';
 import Attendance from '../models/Attendance.js';
 import AppSetting from '../models/AppSetting.js';
@@ -7,7 +7,12 @@ import LeaveRequest from '../models/LeaveRequest.js';
 import Approval from '../models/Approval.js';
 import { loadRosterSchedules, rosterDay, rosterNameKey, isWeekOffType, shiftStartMin } from '../utils/rosterDays.js';
 import { zonedParts, addDays, weekdayOf } from '../utils/trainerAvailability.js';
-import { registerPayrollRoutes, payrollAccess } from './payroll.js';
+import AttendanceEdit from '../models/AttendanceEdit.js';
+import AttendanceSheet from '../models/AttendanceSheet.js';
+import AuditLog from '../models/AuditLog.js';
+import Payslip from '../models/Payslip.js';
+import { loadAttendanceEdits, applyEditToRecord, editStatus, isActiveEdit } from '../utils/attendanceEdits.js';
+import { registerPayrollRoutes, payrollAccess, isPayrollAdmin } from './payroll.js';
 import { registerHrPortalRoutes } from './hrportal.js';
 
 // ============================================================================
@@ -46,22 +51,23 @@ const httpErr = (status, message) => Object.assign(new Error(message), { status 
 const fail = (res, e) => res.status(e.status || 500).json({ error: e.message });
 const branchKey = (b) => norm(b).replace(/[^a-z0-9]/g, '');
 
-// Department from the staff record (department field first, role as fallback)
+// Department of a staff member. A signed-in user already carries the department set at
+// login; a staff record ("Admissions & Counseling", "Medical Coding Faculty" …) follows
+// the same order as login (mapRoleOrDeptToDashboard in api.js). Whole words for MIS:
+// "Admission" contains "mis" and must never count as Admin.
+const DEPT_KEYS = ['student', 'admin', 'leadership', 'hr', 'training', 'cccp', 'marketing', 'wiseapp'];
 export function deptOf(u = {}) {
   const d = norm(u.department), r = norm(u.role);
+  if (DEPT_KEYS.includes(d)) return d;
   if (/student|scholar/.test(d)) return 'student';
-  if (/admin|management|mis/.test(d)) return 'admin';
-  if (/leadership|operations/.test(d)) return 'leadership';
-  if (/\bhr\b|human|counsel|admission/.test(d) || d === 'hr') return 'hr';
-  if (/training|trainer|faculty/.test(d)) return 'training';
-  if (/cccp|placement/.test(d)) return 'cccp';
-  if (/market|growth/.test(d)) return 'marketing';
-  if (/wiseapp/.test(d)) return 'wiseapp';
-  if (/admin/.test(r)) return 'admin';
-  if (/trainer|faculty/.test(r)) return 'training';
-  if (/\bhr\b|counsel|advisor/.test(r)) return 'hr';
-  if (/placement|cccp/.test(r)) return 'cccp';
-  if (/market/.test(r)) return 'marketing';
+  if (/business\s*lead/.test(r)) return 'hr';
+  if (/trainer|training|faculty/.test(r) || /training|trainer|faculty/.test(d)) return 'training';
+  if (/admin|\bmis\b|^management$/.test(r) || /admin|\bmanagement\b|\bmis\b/.test(d)) return 'admin';
+  if (/\bhr\b|counsel|advisor/.test(r) || /\bhr\b|human|counsel|admission/.test(d)) return 'hr';
+  if (/placement|cccp/.test(r) || /placement|cccp/.test(d)) return 'cccp';
+  if (/market|growth/.test(r) || /market|growth/.test(d)) return 'marketing';
+  if (/leadership|operations/.test(d) || /branch|regional|operation|founder|leadership/.test(r)) return 'leadership';
+  if (/wiseapp/.test(d) || /wiseapp/.test(r)) return 'wiseapp';
   return d || 'other';
 }
 export const DEPT_LABEL = { hr: 'HR & Admissions', training: 'Training', cccp: 'CCCP', marketing: 'Marketing', admin: 'Admin', leadership: 'Leadership', wiseapp: 'WiseApp', other: 'Other' };
@@ -127,10 +133,29 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
     return { ...base, dept: deptOf(base) };
   }
 
+  // Names the slow part in the server log, e.g. "[slow step] attendance: roster 2300ms"
+  const timed = async (label, promise) => {
+    const t = Date.now();
+    try { return await promise; } finally {
+      if (Date.now() - t > 800) console.warn(`[slow step] attendance: ${label} ${Date.now() - t}ms`);
+    }
+  };
+
+  // Active staff logins, kept for a minute or until any user changes (students are never read)
+  let staffCache = null; // { at, version, list: Promise }
+  function activeStaff() {
+    if (staffCache && staffCache.version === userDataVersion() && Date.now() - staffCache.at < 60000) return staffCache.list;
+    const list = timed('staff list', User.find({ department: { $not: /student|scholar/i } }).select('name email role department branch status').lean())
+      .then((users) => users.filter((u) => u.email && deptOf(u) !== 'student' && !/inactive|disabled|left|resigned|relieved/i.test(u.status || '')));
+    const entry = { at: Date.now(), version: userDataVersion(), list };
+    staffCache = entry;
+    list.catch(() => { if (staffCache === entry) staffCache = null; });
+    return list;
+  }
+
   // Active staff (not students), limited to what the viewer may see
   async function employeesFor(viewer) {
-    const users = (await User.find().select('name email role department branch status').lean())
-      .filter((u) => u.email && deptOf(u) !== 'student' && !/inactive|disabled|left|resigned|relieved/i.test(u.status || ''));
+    const users = await activeStaff();
     const scope = viewScope(viewer);
     const list = scope === 'all' ? users : scope === 'department' ? users.filter((u) => deptOf(u) === viewer.dept) : users.filter((u) => norm(u.email) === viewer.email);
     return list.map((u) => ({ email: norm(u.email), name: u.name, role: u.role || '', dept: deptOf(u), branch: u.branch || '', id: String(u._id) }))
@@ -141,21 +166,23 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
   async function dayContext(employees, from, to) {
     const emails = employees.map((e) => e.email);
     const names = employees.map((e) => norm(e.name));
-    const [policy, att, leaves, trainers, rosters, hrLeaves] = await Promise.all([
-      loadPolicy(),
-      Attendance.find({ date: { $gte: from, $lte: to } }).lean(),
-      LeaveRequest.find({ email: { $in: emails }, status: { $in: ['approved', 'pending_head', 'pending_hr'] }, from: { $lte: to }, to: { $gte: from } }).lean(),
-      Trainer.find({ email: { $in: emails } }).select('email trainerName leaves shiftStartMin shiftEndMin').lean(),
+    const [policy, att, leaves, trainers, rosters, hrLeaves, edits] = await Promise.all([
+      timed('policy', loadPolicy()),
+      timed('attendance', Attendance.find({ date: { $gte: from, $lte: to } }).select('-locationLog -breakLog').lean()),
+      timed('leave requests', LeaveRequest.find({ email: { $in: emails }, status: { $in: ['approved', 'pending_head', 'pending_hr'] }, from: { $lte: to }, to: { $gte: from } }).select('-history').lean()),
+      timed('trainers', Trainer.find({ email: { $in: emails } }).select('email trainerName leaves shiftStartMin shiftEndMin').lean()),
       // Roster (week offs / leave set on the Team Roster board or from HR attendance)
-      loadRosterSchedules(rosterNameKey).catch(() => new Map()),
+      timed('roster', loadRosterSchedules(rosterNameKey, from, to)).catch(() => new Map()),
       // Leave marked / approved on the HR attendance desk (HR TL, Branch Head, HR Dept Head)
-      Approval.find({
+      timed('HR leave', Approval.find({
         departmentCode: /^(DEP-HR-001|HR)$/i, status: 'approved', leaveFrom: { $lte: to },
         $and: [
           { $or: [{ kind: /leave/i }, { title: /leave/i }] },
           { $or: [{ leaveTo: { $gte: from } }, { leaveTo: { $in: ['', null] }, leaveFrom: { $gte: from } }] }
         ]
-      }).select('requestedBy leaveFrom leaveTo leaveType title').lean().catch(() => [])
+      }).select('requestedBy leaveFrom leaveTo leaveType title').lean()).catch(() => []),
+      // Admin's corrections (Attendance Sheet → Edit)
+      timed('edits', loadAttendanceEdits(from, to))
     ]);
     const attBy = new Map();
     for (const a of att) {
@@ -170,12 +197,14 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
       if (!hrLeaveBy.has(k)) hrLeaveBy.set(k, []);
       hrLeaveBy.get(k).push({ from: l.leaveFrom, to: l.leaveTo || l.leaveFrom, type });
     }
-    return { policy, attBy, leaves, rosters, hrLeaveBy, trainerBy: new Map(trainers.map((t) => [norm(t.email), t])), holidays: new Map((policy.holidays || []).map((h) => [h.date, h.name])) };
+    return { policy, edits, attBy, leaves, rosters, hrLeaveBy, trainerBy: new Map(trainers.map((t) => [norm(t.email), t])), holidays: new Map((policy.holidays || []).map((h) => [h.date, h.name])) };
   }
 
   function dayStatus(emp, date, ctx, now = zonedParts()) {
     const { policy } = ctx;
-    const a = ctx.attBy.get(`${emp.email}|${date}`) || ctx.attBy.get(`name:${norm(emp.name)}|${date}`) || null;
+    const recorded = ctx.attBy.get(`${emp.email}|${date}`) || ctx.attBy.get(`name:${norm(emp.name)}|${date}`) || null;
+    const edit = ctx.edits?.find(emp, date) || null;
+    const a = applyEditToRecord(recorded, edit, date);
     const tr = ctx.trainerBy.get(emp.email);
     const lr = ctx.leaves.find((l) => l.email === emp.email && l.status === 'approved' && l.from <= date && l.to >= date);
     const tl = tr && (tr.leaves || []).find((l) => l.status !== 'rejected' && l.status !== 'pending' && l.from && date >= l.from && date <= (l.to || l.from));
@@ -188,15 +217,21 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
     const rosterShift = ctx.rosters ? rosterDay(ctx.rosters.get(rosterNameKey(emp.name)), date) : null;
     const rosterStart = rosterShift?.explicit && rosterShift.kind === 'work' ? shiftStartMin(rosterShift.timing) : null;
     const startMin = rosterStart ?? (tr && Number(tr.shiftStartMin) > 0 ? tr.shiftStartMin : policy.officeStartMin);
-    const late = loginMin !== null && loginMin > startMin + (policy.graceMin || 0);
+    const late = edit?.late ? edit.late === 'yes' : loginMin !== null && loginMin > startMin + (policy.graceMin || 0);
     const mins = attMinutes(a);
     const out = {
-      date, login, logout, loginMin, logoutMin: minutesOf(logout), minutes: mins, late, lateBy: late ? loginMin - startMin : 0,
+      date, login, logout, loginMin, logoutMin: minutesOf(logout), minutes: mins, late, lateBy: late && loginMin !== null ? Math.max(0, loginMin - startMin) : 0,
       loginAddress: a?.loginAddress || a?.loginLocation?.address || '', loginMap: a?.loginLocation?.mapsUrl || '',
       logoutAddress: a?.logoutAddress || a?.logoutLocation?.address || '', breakMinutes: a?.breakMinutes || 0,
-      leaveType: lr?.leaveType || (tl ? 'Trainer leave' : ''), pendingLeave: pending ? pending.leaveType : ''
+      leaveType: lr?.leaveType || (tl ? 'Trainer leave' : ''), pendingLeave: pending ? pending.leaveType : '',
+      edited: Boolean(edit), editedBy: edit?.editedBy || ''
     };
     const working = Boolean(login && !logout);
+    // Present / Half day / Absent set by Admin comes before leave, roster and login
+    const forced = editStatus(edit, recorded);
+    if (forced === 'A') return { ...out, code: 'A', label: 'Absent', login: null, logout: null, loginMin: null, logoutMin: null, minutes: 0, breakMinutes: 0, late: false, lateBy: 0, loginAddress: '', loginMap: '', logoutAddress: '', leaveType: '' };
+    if (forced === 'HD') return { ...out, code: 'HD', label: 'Half day', leaveType: '' };
+    if (forced === 'P') return { ...out, code: 'P', label: working && date === now.date ? 'Working' : 'Present', working: working && date === now.date, leaveType: '' };
     if (lr && !lr.halfDay) return { ...out, code: 'L', label: `${lr.leaveType} leave` };
     if (tl) {
       // Trainer leave marked with a type: Week Off counts as a week off, ML as medical leave
@@ -298,7 +333,7 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
       for (let d = to; d >= from; d = addDays(d, -1)) {
         for (const e of employees) {
           const s = dayStatus(e, d, ctx);
-          if (s.login || ['L', 'HL', 'A'].includes(s.code)) rows.push({ ...e, deptLabel: DEPT_LABEL[e.dept] || e.dept, ...s });
+          if (s.login || s.edited || ['L', 'HL', 'A'].includes(s.code)) rows.push({ ...e, deptLabel: DEPT_LABEL[e.dept] || e.dept, ...s });
         }
       }
       res.json({ from, to, rows: rows.slice(0, 3000) });
@@ -318,12 +353,114 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
       for (let d = from; d <= to; d = addDays(d, 1)) dates.push(d);
       const now = zonedParts();
       const rows = employees.map((e) => {
-        const days = dates.map((d) => { const s = dayStatus(e, d, ctx, now); return { code: s.code, late: s.late, label: s.label }; });
+        const days = dates.map((d) => { const s = dayStatus(e, d, ctx, now); return { code: s.code, late: s.late, label: s.label, ...(s.edited ? { edited: true } : {}) }; });
         const t = { P: 0, HD: 0, HL: 0, L: 0, A: 0, late: 0 };
         days.forEach((x) => { if (t[x.code] !== undefined) t[x.code] += 1; if (x.late) t.late += 1; });
         return { ...e, deptLabel: DEPT_LABEL[e.dept] || e.dept, days, totals: { ...t, present: t.P + t.HD * 0.5 + t.HL * 0.5, leave: t.L + t.HL * 0.5 } };
       });
       res.json({ month, dates, rows, holidays: ctx.policy.holidays.filter((h) => h.date >= from && h.date <= to), weeklyOff: ctx.policy.weeklyOff });
+    } catch (e) { fail(res, e); }
+  });
+
+  // ---- Admin corrects one employee's day (present / absent, login, logout, break, late) ----
+  async function editTarget(req, email, date) {
+    const m = await me(req);
+    if (!isPayrollAdmin(m)) throw httpErr(403, 'Only Admin can edit attendance.');
+    if (!isDate(date) || Number.isNaN(new Date(date).getTime())) throw httpErr(400, 'Choose a valid date');
+    if (date > zonedParts().date) throw httpErr(400, 'Attendance of a future date cannot be edited.');
+    const employees = await employeesFor(m);
+    const emp = employees.find((e) => e.email === norm(email));
+    if (!emp) throw httpErr(404, 'Employee not found');
+    if (emp.email === m.email) throw httpErr(403, 'You cannot edit your own attendance. Another Admin has to do it.');
+    const nameKey = rosterNameKey(emp.name);
+    return { m, emp, nameKey, nameUnique: employees.filter((e) => rosterNameKey(e.name) === nameKey).length === 1 };
+  }
+
+  // Current day, the automatic day (without the edit), the edit itself, and what it means for payroll
+  // prev: the view loaded just before saving. Only the edit itself changed, so the rest is reused.
+  async function editView(emp, date, prev = null) {
+    const month = date.slice(0, 7);
+    const [ctx, doc, slip, sheet] = await Promise.all([
+      prev ? loadAttendanceEdits(date, date).then((edits) => ({ ...prev.ctx, edits })) : dayContext([emp], date, date),
+      AttendanceEdit.findOne({ email: emp.email, date }).lean(),
+      prev ? prev.slip : timed('payslip', Payslip.findOne({ email: emp.email, month }).select('status').lean()),
+      prev ? prev.sheet : timed('uploaded sheet', AttendanceSheet.findOne({ month, 'columns.email': emp.email }).select('_id').lean())
+    ]);
+    const payrollNote = slip && slip.status !== 'draft'
+      ? `The ${month} payslip is already ${slip.status}, so this edit will not change it.`
+      : sheet ? `The ${month} payroll uses the uploaded attendance sheet for this employee, so this edit will not change the salary.`
+        : slip ? `A draft ${month} payslip exists. Recalculate it in Payroll to use this edit.` : '';
+    const view = {
+      employee: { email: emp.email, name: emp.name, role: emp.role, branch: emp.branch, deptLabel: DEPT_LABEL[emp.dept] || emp.dept },
+      day: dayStatus(emp, date, ctx), automatic: dayStatus(emp, date, { ...ctx, edits: null }),
+      edit: isActiveEdit(doc) ? { status: doc.status, loginMin: doc.loginMin, logoutMin: doc.logoutMin, breakMinutes: doc.breakMinutes, late: doc.late, note: doc.note, editedBy: doc.editedBy, editedAt: doc.editedAt } : null,
+      history: [...(doc?.history || [])].reverse().slice(0, 10), payrollNote
+    };
+    return { view, loaded: { ctx, slip, sheet } };
+  }
+
+  router.get('/staff-desk/attendance-edit', async (req, res) => {
+    try {
+      const date = String(req.query.date || '');
+      const { emp } = await editTarget(req, req.query.email, date);
+      res.json((await editView(emp, date)).view);
+    } catch (e) { fail(res, e); }
+  });
+
+  router.put('/staff-desk/attendance-edit', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const date = String(b.date || '');
+      const { m, emp, nameKey, nameUnique } = await editTarget(req, b.email, date);
+      const before = await editView(emp, date);
+      const { automatic: auto, edit: existing } = before.view;
+      const set = { status: '', loginMin: null, logoutMin: null, breakMinutes: null, breakBase: 0, late: '' };
+      if (!b.reset) {
+        const time = (v, label) => {
+          if (v === '' || v === null || v === undefined) return null;
+          const t = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(v));
+          if (!t) throw httpErr(400, `Enter a valid ${label} time`);
+          return Number(t[1]) * 60 + Number(t[2]);
+        };
+        if (!['', 'P', 'HD', 'A'].includes(b.status || '')) throw httpErr(400, 'Choose Present, Half day or Absent');
+        if (!['', 'yes', 'no'].includes(b.late || '')) throw httpErr(400, 'Choose a valid late option');
+        set.status = b.status || '';
+        if (set.status !== 'A') {
+          const login = time(b.login, 'login'), logout = time(b.logout, 'logout');
+          const noBreak = b.breakMinutes === '' || b.breakMinutes === null || b.breakMinutes === undefined;
+          const brk = noBreak ? null : Number(b.breakMinutes);
+          if (brk !== null && (!Number.isInteger(brk) || brk < 0 || brk > 720)) throw httpErr(400, 'Break must be 0 to 720 whole minutes');
+          // Only what differs from the automatic record is stored as an edit
+          if (login !== null && login !== auto.loginMin) set.loginMin = login;
+          if (logout !== null && logout !== auto.logoutMin) set.logoutMin = logout;
+          if (brk !== null && brk !== auto.breakMinutes) { set.breakMinutes = brk; set.breakBase = auto.breakMinutes; }
+          set.late = b.late || '';
+          const inMin = set.loginMin ?? auto.loginMin, outMin = set.logoutMin ?? auto.logoutMin, brkMin = set.breakMinutes ?? auto.breakMinutes;
+          const now = zonedParts();
+          if (date === now.date && Math.max(set.loginMin ?? 0, set.logoutMin ?? 0) > now.min) throw httpErr(400, 'The time cannot be later than now.');
+          if (set.logoutMin !== null && inMin === null) throw httpErr(400, 'Enter the login time too.');
+          if ((set.loginMin !== null || set.logoutMin !== null) && outMin !== null && outMin <= inMin) throw httpErr(400, 'Logout must be after login.');
+          if (set.breakMinutes !== null && inMin !== null && outMin !== null && brkMin > outMin - inMin) throw httpErr(400, 'Break is longer than the time between login and logout.');
+        }
+        if (!isActiveEdit(set) && !existing) throw httpErr(400, 'Nothing has been changed.');
+      }
+      const note = String(b.note || '').trim().slice(0, 300);
+      const at = new Date();
+      const { breakBase, ...change } = set;
+      await AttendanceEdit.findOneAndUpdate(
+        { email: emp.email, date },
+        {
+          $set: { ...set, employeeName: emp.name, nameKey, nameUnique, note: b.reset ? '' : note, editedBy: m.name, editedAt: at },
+          $push: { history: { $each: [{ by: m.name, byEmail: m.email, at, action: b.reset ? 'restored' : 'edited', ...change, note }], $slice: -50 } }
+        },
+        { upsert: true, runValidators: true }
+      );
+      const { view } = await editView(emp, date, before.loaded);
+      AuditLog.create({
+        user: m.name, action: b.reset ? 'Attendance restored to automatic' : 'Attendance edited', category: 'Attendance',
+        details: `${emp.name} (${emp.email}) · ${date} · ${auto.label || 'No record'} → ${view.day.label || 'No record'}${note ? ` · ${note}` : ''}`
+      }).catch(() => {});
+      res.json(view);
     } catch (e) { fail(res, e); }
   });
 

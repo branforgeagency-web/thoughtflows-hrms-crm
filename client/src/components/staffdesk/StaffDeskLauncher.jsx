@@ -35,7 +35,7 @@ export default function StaffDeskLauncher() {
   // Only Branch Head, Business Lead and Department Head get this button
   if (!isDeskManager(info.me?.role)) return null;
   // Trainers (not leaders) keep their own leave flow in the Trainer dashboard — here they only see payslips
-  const label = info.payroll?.canPrepare ? 'Attendance & Payroll' : info.canOpenDesk ? 'Attendance & Leave' : info.usesTrainerLeave ? 'My Payslips' : 'My Leave & Payslips';
+  const label = info.canOpenDesk ? 'Attendance & Leave' : info.usesTrainerLeave ? 'My Payslips' : 'My Leave & Payslips';
 
   return (
     <>

@@ -3534,7 +3534,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
           {activeNav === 'test-series' && (
             <div className="space-y-5">
               <SubTabs items={[['lms', 'Materials & Tests', 0], ['test-series', 'Test Series', 0], ['revision', 'Topics & Revision', 0]]} />
-              <PageHeader title="Test Series" sub="Mock & practice tests for your course — take them any time and retake to improve" />
+              <PageHeader title="Test Series" sub="Your test packages — take the tests any time and retake to improve" />
               <StudentTestSeries onOpenTest={setTestId} refreshKey={testId ? 'open' : 'closed'} />
               <SharedQuestionBankSets />
               <ExamsHub key={testId ? 'open' : 'closed'} />

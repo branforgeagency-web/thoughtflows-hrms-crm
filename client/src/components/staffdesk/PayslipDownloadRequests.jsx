@@ -4,8 +4,7 @@ import { getDownloadRequests, decideDownloadRequest } from '../../services/api';
 import { errMsg } from './deskUtils';
 import { rupees, monthLabel } from './payrollUtils';
 
-// Head of Department / Admin: approve or reject employees' requests to download a payslip.
-// Department Heads see their own department; Admin / Leadership see everyone.
+// Admin: approve or reject employees' requests to download a payslip.
 const fmt = (t) => (t ? new Date(t).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '');
 const BADGE = { pending: 'bg-amber-100 text-amber-800', approved: 'bg-emerald-100 text-emerald-800', rejected: 'bg-rose-100 text-rose-700', expired: 'bg-slate-100 text-slate-600' };
 

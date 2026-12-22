@@ -1,4 +1,4 @@
-import TeamMember from '../models/TeamMember.js';
+import TeamMember, { teamDataVersion } from '../models/TeamMember.js';
 
 // ---------------------------------------------------------------------------
 // Roster (Team Roster board / My Schedule) helpers shared by HR attendance, the
@@ -55,9 +55,33 @@ export function rosterDay(sched, fullDate) {
 
 // Every roster record, merged per person (any department, newest edit first):
 // per month the newest non-empty month plan, and the newest non-empty weekly plan.
-// keyFn lets callers use their own name normalisation.
-export async function loadRosterSchedules(keyFn = rosterNameKey) {
-  const docs = await TeamMember.find({}).select('name weeklySchedule monthlySchedule updatedAt').sort({ updatedAt: -1 }).lean();
+// keyFn lets callers use their own name normalisation. Only the months of from..to
+// are read (each record holds every month ever planned, which is slow to download),
+// and the result is reused for up to 30 s, or until a roster record changes here.
+const ROSTER_TTL_MS = 30 * 1000;
+const rosterCache = new Map(); // 'YYYY-MM,…' → { at, version, docs: Promise }
+function rosterDocs(from, to) {
+  const months = [];
+  let [y, m] = from.slice(0, 7).split('-').map(Number);
+  for (let i = 0; i < 24; i++) {
+    const k = `${y}-${String(m).padStart(2, '0')}`;
+    if (k > to.slice(0, 7)) break;
+    months.push(k);
+    m += 1; if (m > 12) { m = 1; y += 1; }
+  }
+  const key = months.join(',');
+  const hit = rosterCache.get(key);
+  if (hit && hit.version === teamDataVersion() && Date.now() - hit.at < ROSTER_TTL_MS) return hit.docs;
+  const docs = TeamMember.find({}).select(['name', 'weeklySchedule', 'updatedAt', ...months.map((k) => `monthlySchedule.${k}`)].join(' ')).lean()
+    .then((list) => list.sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0)));
+  if (rosterCache.size > 20) rosterCache.clear();
+  const entry = { at: Date.now(), version: teamDataVersion(), docs };
+  rosterCache.set(key, entry);
+  docs.catch(() => { if (rosterCache.get(key) === entry) rosterCache.delete(key); });
+  return docs;
+}
+export async function loadRosterSchedules(keyFn, from, to = from) {
+  const docs = await rosterDocs(from, to);
   const out = new Map();
   for (const d of docs) {
     const key = keyFn(d.name);

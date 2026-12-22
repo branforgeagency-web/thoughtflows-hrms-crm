@@ -13,12 +13,9 @@ import { parseAttendanceGrid, sheetSummary, matchHeaders, headerKey, DEFAULT_IMP
 // Attendance & Leave register (same day codes: P, HD, HL, L, A, WO, H).
 //
 // Who manages it
-//   Department Head / Admin / Founder / Leadership heads → every employee,
-//       every branch. Prepare, approve, mark paid, payroll settings.
-//   Branch Head / Business Lead → every employee, every branch (never their own
-//       salary). Set salaries, generate the month, add incentives / deductions,
-//       submit for approval.
-//   Everyone else → "My Payslips" (approved / paid payslips only).
+//   Admin (Admin & Management dashboard) only → every employee, every branch:
+//       prepare, approve, mark paid, payroll settings, payslip downloads.
+//   Everyone else (Branch Heads, Business Leads, Department Heads too) → "My Payslips" (approved / paid payslips only).
 //
 // Flow per payslip: draft → submitted → approved → paid
 // ============================================================================
@@ -81,27 +78,21 @@ const DEPT_HEAD_RX = /department\s*head|dept\.?\s*head|\bhead\s+of\b|\bhod\b/i;
 const ORG_ROLE_RX = /\badmin\b|founder|\bceo\b|director|super|management|operational head|operations head|regional head/i;
 const isBranchRole = (role) => BRANCH_ROLE_RX.test(role || '') && !ORG_ROLE_RX.test(role || '');
 const isDeptHead = (role) => DEPT_HEAD_RX.test(role || '') && !BRANCH_ROLE_RX.test(role || '');
-const isOrgRole = (u) => !isBranchRole(u.role) && (ORG_ROLE_RX.test(u.role || '') || isDeptHead(u.role) || u.dept === 'admin');
 // People a Branch Head / Business Lead may never see or pay
 const isManagerial = (u) => isBranchRole(u.role) || isDeptHead(u.role) || ORG_ROLE_RX.test(u.role || '') || u.dept === 'admin';
 
-// Who may approve an employee's request to download a payslip:
-// Admin / Founder / Leadership → anyone; a Department Head → own department only.
+// Payroll lives only in the Admin & Management dashboard, so only logins that open
+// that dashboard may use it: the signed-in department is exactly 'admin' (set at login),
+// or the role is Admin / Super Admin. Not deptOf(): that also matches e.g. "Admissions".
+export const isPayrollAdmin = (v = {}) => norm(v.department) === 'admin' || ['admin', 'super admin'].includes(norm(v.role));
+// Payslip download requests: Admin approves, never their own
+export const canDecideDownloads = (v = {}) => isPayrollAdmin(v);
 export function canDecideDownloadOf(v = {}, slip = {}) {
-  if (!slip || norm(slip.email) === norm(v.email)) return false;
-  if (!isBranchRole(v.role) && (ORG_ROLE_RX.test(v.role || '') || ['admin', 'leadership'].includes(v.dept))) return true;
-  return isDeptHead(v.role) && v.dept === slip.department;
+  return Boolean(slip) && norm(slip.email) !== norm(v.email) && isPayrollAdmin(v);
 }
-export const canDecideDownloads = (v = {}) => !isBranchRole(v.role) && (ORG_ROLE_RX.test(v.role || '') || ['admin', 'leadership'].includes(v.dept) || isDeptHead(v.role));
 
 export function payrollAccess(m = {}) {
-  // Branch Head / Business Lead: every employee (all branches) — prepare, adjust and
-  // submit; approval and marking paid stay with the Department Head / Admin.
-  if (isBranchRole(m.role)) {
-    // Senior staff (Branch Heads, Business Leads, Department Heads, Admin / leadership) are hidden from them.
-    return { scope: 'org', branch: m.branch || '', canPrepare: true, canApprove: false, canEditSettings: false, hideSenior: true };
-  }
-  if (isOrgRole(m)) return { scope: 'org', branch: '', canPrepare: true, canApprove: true, canEditSettings: true };
+  if (isPayrollAdmin(m)) return { scope: 'org', branch: '', canPrepare: true, canApprove: true, canEditSettings: true };
   return { scope: 'self', branch: '', canPrepare: false, canApprove: false, canEditSettings: false };
 }
 
@@ -414,7 +405,7 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
   router.put('/payroll/settings', async (req, res) => {
     try {
       const v = await viewer(req);
-      if (!v.access.canEditSettings) throw httpErr(403, 'Only a Department Head or Admin can change payroll settings.');
+      if (!v.access.canEditSettings) throw httpErr(403, 'Only Admin can change payroll settings.');
       const b = req.body || {};
       const slabs = {};
       for (const [state, list] of Object.entries(b.ptSlabs || {})) {
@@ -449,7 +440,7 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
   router.get('/payroll/structures', async (req, res) => {
     try {
       const v = await viewer(req);
-      if (!v.access.canPrepare) throw httpErr(403, v.access.noBranch ? 'No branch is set on your account. Ask Admin to set it.' : 'Only Branch Heads, Business Leads and Department Heads manage payroll.');
+      if (!v.access.canPrepare) throw httpErr(403, 'Only Admin manages payroll.');
       const employees = await managedEmployees(v, String(req.query.branch || ''));
       const docs = await SalaryStructure.find({ email: { $in: employees.map((e) => e.email) } }).lean();
       const by = new Map(docs.map((d) => [d.email, d]));
@@ -460,7 +451,7 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
   router.put('/payroll/structures/:email', async (req, res) => {
     try {
       const v = await viewer(req);
-      if (!v.access.canPrepare) throw httpErr(403, 'Only Branch Heads, Business Leads and Department Heads manage salaries.');
+      if (!v.access.canPrepare) throw httpErr(403, 'Only Admin manages salaries.');
       const emp = await assertManages(v, req.params.email);
       const b = req.body || {};
       const payType = 'monthly'; // monthly salary only (LOP-based)
@@ -490,7 +481,7 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
   router.get('/payroll/run', async (req, res) => {
     try {
       const v = await viewer(req);
-      if (!v.access.canPrepare) throw httpErr(403, v.access.noBranch ? 'No branch is set on your account. Ask Admin to set it.' : 'Only Branch Heads, Business Leads and Department Heads manage payroll.');
+      if (!v.access.canPrepare) throw httpErr(403, 'Only Admin manages payroll.');
       const month = isMonth(req.query.month) ? req.query.month : zonedParts().date.slice(0, 7);
       const employees = await managedEmployees(v, String(req.query.branch || ''));
       const emails = employees.map((e) => e.email);
@@ -516,7 +507,7 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
   router.post('/payroll/run/generate', async (req, res) => {
     try {
       const v = await viewer(req);
-      if (!v.access.canPrepare) throw httpErr(403, 'Only Branch Heads, Business Leads and Department Heads run payroll.');
+      if (!v.access.canPrepare) throw httpErr(403, 'Only Admin runs payroll.');
       const month = String(req.body?.month || '');
       if (!isMonth(month)) throw httpErr(400, 'Choose a month');
       const now = zonedParts();
@@ -610,11 +601,11 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
       if (p.status !== 'draft') throw httpErr(409, `Already ${p.status}`);
       p.status = 'submitted';
     } else if (action === 'approve') {
-      if (!v.access.canApprove) throw httpErr(403, 'Only a Department Head or Admin can approve payroll.');
+      if (!v.access.canApprove) throw httpErr(403, 'Only Admin can approve payroll.');
       if (!['draft', 'submitted'].includes(p.status)) throw httpErr(409, `Already ${p.status}`);
       p.status = 'approved';
     } else if (action === 'reject') {
-      if (!v.access.canApprove) throw httpErr(403, 'Only a Department Head or Admin can send payroll back.');
+      if (!v.access.canApprove) throw httpErr(403, 'Only Admin can send payroll back.');
       if (!['submitted', 'approved'].includes(p.status)) throw httpErr(409, `It is ${p.status}`);
       p.status = 'draft';
     } else if (action === 'reopen') {
@@ -622,7 +613,7 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
       if (p.status !== 'submitted' && !(v.access.canApprove && p.status === 'approved')) throw httpErr(409, `It is ${p.status}`);
       p.status = 'draft';
     } else if (action === 'paid') {
-      if (!v.access.canApprove) throw httpErr(403, 'Only a Department Head or Admin can mark salary as paid.');
+      if (!v.access.canApprove) throw httpErr(403, 'Only Admin can mark salary as paid.');
       if (p.status !== 'approved') throw httpErr(409, 'Approve the payslip before marking it paid.');
       p.status = 'paid';
       p.paidOn = /^\d{4}-\d{2}-\d{2}$/.test(String(b.paidOn || '')) ? b.paidOn : zonedParts().date;
@@ -712,7 +703,7 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
   router.post('/payroll/attendance-sheet/preview', async (req, res) => {
     try {
       const v = await viewer(req);
-      if (!v.access.canPrepare) throw httpErr(403, 'Only Branch Heads, Business Leads and Department Heads upload attendance.');
+      if (!v.access.canPrepare) throw httpErr(403, 'Only Admin uploads payroll attendance.');
       const { month, options, parsed } = readImportBody(req.body || {});
       const [staff, remembered, existing] = await Promise.all([
         sheetStaff(),
@@ -735,7 +726,7 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
   router.post('/payroll/attendance-sheet', async (req, res) => {
     try {
       const v = await viewer(req);
-      if (!v.access.canPrepare) throw httpErr(403, 'Only Branch Heads, Business Leads and Department Heads upload attendance.');
+      if (!v.access.canPrepare) throw httpErr(403, 'Only Admin uploads payroll attendance.');
       const b = req.body || {};
       const { month, options, parsed } = readImportBody(b);
       const staff = await sheetStaff();
@@ -801,7 +792,7 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
     } catch (e) { fail(res, e); }
   });
 
-  // ---- payslip downloads: employee requests → Head of Department approves ----
+  // ---- payslip downloads: employee requests → Admin approves ----
   const DOWNLOAD_HOURS = 48;
 
   router.post('/payroll/my-payslips/:id/download-request', async (req, res) => {
@@ -814,16 +805,14 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
       if (cur.status === 'pending') throw httpErr(409, 'Your request is already waiting for approval.');
       if (cur.status === 'approved') throw httpErr(409, 'Download is already approved — use the Download button.');
       const reason = String(req.body?.reason || '').trim().slice(0, 300);
-      if (reason.length < 3) throw httpErr(400, 'Tell your Head of Department why you need the payslip (e.g. bank loan, visa).');
+      if (reason.length < 3) throw httpErr(400, 'Tell Admin why you need the payslip (e.g. bank loan, visa).');
       p.download = { status: 'pending', reason, requestedAt: new Date(), count: p.download?.count || 0 };
       p.markModified('download');
       p.history.push({ by: m.name, byEmail: m.email, at: new Date(), action: 'download-requested', note: reason });
       await p.save();
-      // Tell the heads of this employee's department (and leadership)
-      const heads = (await User.find().select('name role department email').lean()).filter((u) => canDecideDownloadOf({ ...u, email: norm(u.email), dept: deptOf(u) }, p) && isDeptHead(u.role));
-      const msg = { type: 'payroll', title: `Payslip download request: ${p.employeeName}`, message: `${p.month} payslip — "${reason}". Approve in Payroll → Download Requests.`, createdBy: m.name };
-      for (const h of heads) notify({ ...msg, audience: deptOf(h), recipientName: h.name });
-      notify({ ...msg, audience: 'leadership' });
+      // Tell Admin
+      const msg = { type: 'payroll', title: `Payslip download request: ${p.employeeName}`, message: `${p.month} payslip — "${reason}". Approve in Admin & Management → Payroll → Download Requests.`, createdBy: m.name };
+      notify({ ...msg, audience: 'admin' });
       res.json(slipView(p.toObject()));
     } catch (e) { fail(res, e); }
   });
@@ -836,7 +825,7 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
       const p = await Payslip.findById(req.params.id);
       if (!p || norm(p.email) !== m.email || !['approved', 'paid'].includes(p.status)) throw httpErr(404, 'Payslip not found');
       const cur = downloadView(p.download);
-      if (cur.status !== 'approved') throw httpErr(403, cur.status === 'expired' ? 'Your download approval has expired. Request again.' : 'Download needs approval from your Head of Department.');
+      if (cur.status !== 'approved') throw httpErr(403, cur.status === 'expired' ? 'Your download approval has expired. Request again.' : 'Download needs approval from Admin.');
       p.download = { ...p.download, count: (p.download.count || 0) + 1, lastAt: new Date() };
       p.markModified('download');
       p.history.push({ by: m.name, byEmail: m.email, at: new Date(), action: 'downloaded' });
@@ -848,7 +837,7 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
   router.get('/payroll/download-requests', async (req, res) => {
     try {
       const v = await viewer(req);
-      if (!canDecideDownloads(v)) throw httpErr(403, 'Only a Head of Department or Admin approves payslip downloads.');
+      if (!canDecideDownloads(v)) throw httpErr(403, 'Only Admin approves payslip downloads.');
       const status = String(req.query.status || 'pending');
       const q = status === 'pending' ? { 'download.status': 'pending' } : { 'download.status': { $in: ['pending', 'approved', 'rejected'] } };
       const list = (await Payslip.find(q).sort({ updatedAt: -1 }).limit(300).lean()).filter((p) => canDecideDownloadOf(v, p));
@@ -870,7 +859,7 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
       p.markModified('download');
       p.history.push({ by: v.name, byEmail: v.email, at: now, action: `download-${decision}`, note: p.download.note });
       await p.save();
-      notify({ audience: p.department, recipientName: p.employeeName, type: 'payroll', title: decision === 'approved' ? `Payslip download approved (${p.month})` : `Payslip download not approved (${p.month})`, message: decision === 'approved' ? `You can download it for the next ${DOWNLOAD_HOURS} hours from My Payslips.` : (p.download.note || 'Contact your Head of Department.'), createdBy: v.name });
+      notify({ audience: p.department, recipientName: p.employeeName, type: 'payroll', title: decision === 'approved' ? `Payslip download approved (${p.month})` : `Payslip download not approved (${p.month})`, message: decision === 'approved' ? `You can download it for the next ${DOWNLOAD_HOURS} hours from My Payslips.` : (p.download.note || 'Contact Admin.'), createdBy: v.name });
       res.json({ ok: true, download: downloadView(p.download) });
     } catch (e) { fail(res, e); }
   });
