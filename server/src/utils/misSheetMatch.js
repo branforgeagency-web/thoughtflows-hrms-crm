@@ -56,20 +56,44 @@ export function matchRow(row, candidates = []) {
   return { status: 'new', reason: `Another course for ${people[0].name} (already has ${people.map((s) => s.course).join(', ')})` };
 }
 
+// Same first name, settled by the academy:
+//   Vishnupriya (DSNR, Saravanampatti and Trivandrum sheets) is one person
+//   Gayathri of DSNR has left and is not Gayathri B of Saravanampatti
+//   Priyanka of the Vizag sheet is Bhanu Priyanka, not Priyanka of DSNR
+const KNOWN_HR = [
+  { name: /^vishnupriya/, login: 'Vishnupriya DSNR' },
+  { name: /^gayathri$/, branch: /dilsuk|dsnr/i, saveAs: 'Gayathri DSNR' },
+  { name: /^priyanka$/, branch: /vizag|visakh/i, login: 'Bhanu Priyanka' }
+];
+
 // The staff member a sheet's HR name means. A name shared by HRs of several
 // branches is settled only by the branch chosen for the sheet.
 // staff = [{ name, branchKey }] → { user } or { problem }
-export function pickHr(sheetName, staff = [], branchKey = '') {
+export function pickHr(sheetName, staff = [], branchKey = '', branchName = '') {
   const n = letters(sheetName);
   if (!n) return { problem: 'HR name is blank in the sheet' };
+  // Names the academy has confirmed (22 Dec 2026)
+  const known = KNOWN_HR.find((k) => k.name.test(n) && (!k.branch || k.branch.test(branchName)));
+  if (known?.login) {
+    const user = staff.find((u) => letters(u.name) === letters(known.login));
+    return user ? { user } : { noLogin: true, problem: `No active HR login named "${known.login}"` };
+  }
+  if (known?.saveAs) return { user: { name: known.saveAs, branch: branchName, branchKey }, shared: true, left: true };
   const first = (v) => letters(S(v).split(/[\s.\-_]+/)[0]);
   const tiers = [staff.filter((u) => letters(u.name) === n), staff.filter((u) => first(u.name) === n || letters(u.name) === first(sheetName))];
   for (const list of tiers) {
     if (!list.length) continue;
-    if (list.length === 1) return { user: list[0] };
+    // The only match works in another branch: probably a different person with the same
+    // name (or an HR who left), so the sheet's students are never given to them
+    if (list.length === 1) {
+      if (branchKey && list[0].branchKey && list[0].branchKey !== branchKey) {
+        return { noLogin: true, problem: `"${S(sheetName)}" has no login in this branch (found ${list[0].name} in ${list[0].branch || list[0].branchKey})` };
+      }
+      return { user: list[0] };
+    }
     const here = branchKey ? list.filter((u) => u.branchKey === branchKey) : [];
     if (here.length === 1) return { user: here[0], shared: true };
     return { problem: `${list.length} staff match "${S(sheetName)}": ${list.map((u) => u.name).join(', ')}` };
   }
-  return { problem: `No active HR login named "${S(sheetName)}"` };
+  return { noLogin: true, problem: `No active HR login named "${S(sheetName)}"` };
 }

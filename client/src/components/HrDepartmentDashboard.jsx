@@ -1398,7 +1398,8 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
     // 4. Admissions TODAY (strictly admissions closed by this counselor)
     const todayAdmissions = S.filter(s => {
       if (admissionOwner && !admissionOwner(s.hrName, s.branch || s.leadBranch || s.location || '')) return false;
-      return isToday(s.createdAt) || isToday(s.admissionDate);
+      // Joining date decides the day — old students uploaded today are not today's admissions
+      return isToday(s.registeredAt || s.admissionDate || s.createdAt);
     });
     const admissionsToday = todayAdmissions.length;
 

@@ -6066,6 +6066,8 @@ const analyzeCounselorName = (name, branch = '') => {
   if (!hit) { hit = analyzeCounselorNameNow(name, branch); m.analyze.set(key, hit); }
   return hit;
 };
+// Branch words written after a staff name, grouped per branch (short name first)
+const STAFF_NAME_BRANCH_TAGS = [['dilsukhnagar', 'dsnr'], ['ameerpet', 'amp'], ['saravanampatti', 'svm'], ['hopes'], ['gandhipuram', 'gpm'], ['trichy'], ['salem'], ['tirupati', 'tpt'], ['vizag'], ['kochi'], ['trivandrum', 'tvm'], ['theni'], ['pune'], ['kollapur']];
 const analyzeCounselorNameNow = (name, branch = '') => {
   const clean = String(name || '').replace(/[.\-_]+/g, ' ').trim().replace(/\s+/g, ' ');
   if (!clean) return { strictRx: /^$/, unconditionalRx: /^$/, branchScopedRx: null, strictIsBranchScoped: false, branchRx: null };
@@ -6108,7 +6110,11 @@ const analyzeCounselorNameNow = (name, branch = '') => {
     const guard = otherWords.size
       ? `(?![\\s\\S]*(^|[^a-z0-9])(${[...otherWords].map(escapeRegex).join('|')})([^a-z0-9]|$))`
       : '';
-    pushPart(`^\\s*${escapeRegex(firstName)}${guard}(\\s+.*)?$`, scope);
+    // "Gayathri DSNR" is not Gayathri B of Saravanampatti: a name that carries another
+    // branch belongs to that branch's person
+    const otherTags = bRx ? STAFF_NAME_BRANCH_TAGS.filter((tags) => !tags.some((t) => bRx.test(t) || selfWords.has(t))).flat() : [];
+    const branchGuard = otherTags.length ? `(?![\\s\\S]*(^|[^a-z0-9])(${otherTags.join('|')})([^a-z0-9]|$))` : '';
+    pushPart(`^\\s*${escapeRegex(firstName)}${guard}${branchGuard}(\\s+.*)?$`, scope);
   }
   if (nameWords.length === 1 && firstName.length > 4) {
     for (let len = firstName.length - 1; len >= 4; len--) {
@@ -8213,6 +8219,8 @@ router.post('/students/mis-match', async (req, res) => {
     await ensureStaffNamesLoaded();
     const staff = await misStaffList();
     const sheetBranchKey = resolveStaffBranchKey(req.body?.hrBranch || '');
+    // HRs who left (no active login): add their students under the name in the sheet, when asked
+    const keepOldHr = req.body?.keepOldHr === true;
     const results = [];
     for (let i = 0; i < rows.length; i++) {
       const row = { ...(rows[i] || {}) };
@@ -8220,7 +8228,7 @@ router.post('/students/mis-match', async (req, res) => {
       delete row.rowNo; delete row.leadId; delete row.sameContactLeadIds;
       const out = { rowNo, name: row.name || '', phone: row.phone || '', course: row.course || '', family: misCourseFamily(row.course), studentId: '', changes: [], notes: [] };
       try {
-        const hr = misPickHr(row.hrName, staff, sheetBranchKey);
+        const hr = misPickHr(row.hrName, staff, sheetBranchKey, String(req.body?.hrBranch || ''));
         const candidates = await Student.find(contactFilter(Student, { phones: [row.phone, row.whatsappNumber].filter(Boolean), email: row.email }))
           .select('studentId name phone whatsappNumber email course hrName branch leadBranch location registeredAt createdAt batchTiming batchType courseFee paidAmount receipts').limit(20).lean();
         const m = misMatchRow(row, candidates);
@@ -8229,11 +8237,16 @@ router.post('/students/mis-match', async (req, res) => {
         if (m.status === 'check') { results.push({ ...out, status: 'check', nearIds: candidates.map((c) => String(c._id)) }); continue; }
 
         if (m.status === 'new') {
-          if (hr.problem) { results.push({ ...out, status: 'check' }); continue; }
+          // Without a joining date the admission would count as today's
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(String(row.batchDate || ''))) { results.push({ ...out, status: 'check', notes: [...out.notes, 'Joining date missing in the sheet'] }); continue; }
+          const oldHr = hr.noLogin && keepOldHr;
+          if (hr.problem && !oldHr) { results.push({ ...out, status: 'check', noLogin: Boolean(hr.noLogin) }); continue; }
           if (!apply) { results.push({ ...out, status: 'new' }); continue; }
-          row.hrName = hr.user.name;
+          row.hrName = oldHr ? String(row.hrName || '').trim() : hr.user.name;
+          // No login to find the HR's branch from → keep the sheet's branch, so the Branch Head still sees them
+          if (oldHr && req.body?.hrBranch) row.leadBranch = String(req.body.hrBranch);
           // HRs sharing a name are told apart by branch, so keep the HR's branch on the record too
-          if (hr.shared && hr.user.branch) row.leadBranch = hr.user.branch;
+          if (!oldHr && hr.shared && hr.user.branch) row.leadBranch = hr.user.branch;
           const openLeads = await findOpenLeadsByContact(row);
           if (openLeads[0]) {
             row.leadId = String(openLeads[0]._id);
@@ -8295,7 +8308,7 @@ router.post('/students/mis-extras', async (req, res) => {
     const names = [...new Set((req.body?.hrNames || []).map((n) => String(n || '').trim()).filter(Boolean))].slice(0, 60);
     const staff = await misStaffList();
     const key = resolveStaffBranchKey(req.body?.hrBranch || '');
-    const picked = names.map((n) => misPickHr(n, staff, key)).filter((x) => x.user);
+    const picked = names.map((n) => misPickHr(n, staff, key, String(req.body?.hrBranch || ''))).filter((x) => x.user);
     if (!picked.length) return res.json({ extras: [] });
     const matched = (req.body?.matchedIds || []).map(String).filter((id) => mongoose.isValidObjectId(id));
     const list = await Student.find({

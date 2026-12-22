@@ -53,7 +53,7 @@ export default function ManagementSummaryBoard({
   // Compute live summary stats
   const summaryData = useMemo(() => {
     const todayStr = new Date().toISOString().split('T')[0];
-    const todayAdmissions = students.filter(s => s.createdAt && s.createdAt.startsWith(todayStr)).length;
+    const todayAdmissions = students.filter(s => String(s.registeredAt || s.admissionDate || s.createdAt || '').startsWith(todayStr)).length;
     
     // Top target
     const primaryTarget = targets.find(t => t.title.toLowerCase().includes('admission')) || targets[0] || { target: 9 };

@@ -46,6 +46,7 @@ function holdRepeats(list) {
 export default function MisMatchPanel({ students, year, onBusy, onApplied }) {
   const many = students.some((s) => s.misBranch); // several branch files: each row knows its branch
   const [hrBranch, setHrBranch] = useState('');
+  const [keepOldHr, setKeepOldHr] = useState(false);
   const [busy, setBusy] = useState('');
   const [done, setDone] = useState(0);
   const [results, setResults] = useState(null);
@@ -77,7 +78,7 @@ export default function MisMatchPanel({ students, year, onBusy, onApplied }) {
         const part = [];
         while (i < rows.length && part.length < CHUNK && (rows[i].misBranch || hrBranch) === branch) { part.push(rows[i]); i += 1; }
         try {
-          const res = await matchMisSheet({ students: part.map(({ misBranch: _b, ...x }) => x), hrBranch: branch, apply });
+          const res = await matchMisSheet({ students: part.map(({ misBranch: _b, ...x }) => x), hrBranch: branch, apply, keepOldHr });
           all.push(...(res.results || []));
         } catch (err) {
           const msg = err?.response?.data?.error || err.message || 'Could not reach the server';
@@ -137,6 +138,11 @@ export default function MisMatchPanel({ students, year, onBusy, onApplied }) {
           Compare {students.length} rows
         </button>
       </div>
+
+      <label className="flex items-start gap-2 text-[11px] font-semibold text-slate-700 cursor-pointer">
+        <input type="checkbox" checked={keepOldHr} disabled={Boolean(busy)} onChange={(e) => { setKeepOldHr(e.target.checked); setResults(null); setExtras(null); }} className="mt-0.5" />
+        <span>Also add students of HRs who have no login (left staff), under the HR name written in the sheet. Their Branch Head will see them.</span>
+      </label>
 
       {busy && <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5"><RefreshCw className="w-4 h-4 animate-spin" /> {busy} {done} / {students.length}…</div>}
       {error && <div className="text-xs font-semibold text-rose-800 bg-rose-50 border border-rose-200 rounded-lg p-2 flex gap-1.5"><AlertTriangle className="w-4 h-4 shrink-0" /> {error}</div>}

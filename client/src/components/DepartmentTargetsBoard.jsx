@@ -81,7 +81,7 @@ export default function DepartmentTargetsBoard({
   // Compute live achieved numbers dynamically based on actual database records
   const computedTargets = useMemo(() => {
     const todayStr = new Date().toISOString().split('T')[0];
-    const todayAdmissions = students.filter(s => s.createdAt && s.createdAt.startsWith(todayStr)).length;
+    const todayAdmissions = students.filter(s => String(s.registeredAt || s.admissionDate || s.createdAt || '').startsWith(todayStr)).length;
     const todayDemos = demos.filter(d => d.createdAt && d.createdAt.startsWith(todayStr)).length;
     const todayClosuresSum = closures
       .filter(c => c.date === todayStr)

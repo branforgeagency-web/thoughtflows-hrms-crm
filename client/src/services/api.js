@@ -763,8 +763,8 @@ export const createStudentsBulk = async (students) => {
 
 // Match a branch MIS sheet with the portal. apply=false only previews.
 // → { results: [{ rowNo, status, studentId, changes, notes }] }
-export const matchMisSheet = async ({ students, hrBranch, apply }) => {
-  const res = await api.post('/students/mis-match', { students, hrBranch, apply });
+export const matchMisSheet = async ({ students, hrBranch, apply, keepOldHr = false }) => {
+  const res = await api.post('/students/mis-match', { students, hrBranch, apply, keepOldHr });
   return res.data;
 };
 export const getMisExtras = async (payload) => {
