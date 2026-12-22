@@ -3,6 +3,7 @@ import { X, Upload, Download, FileSpreadsheet, AlertTriangle, CheckCircle2, Refr
 import { previewBulkTrainerAllocation, commitBulkTrainerAllocation } from '../services/api';
 import { readSpreadsheet, parseCsv } from './spreadsheetReader';
 import { parseAllocationRows, parseClassTiming, ALLOCATION_TEMPLATE_HEADERS } from '../utils/allocationSheet';
+import UndoTrainerUpload from './UndoTrainerUpload';
 import { ALL_BRANCH_OPTIONS } from '../constants/branches';
 
 /**
@@ -273,6 +274,7 @@ export default function BulkTrainerAllocationModal({ isOpen, onClose, onDone }) 
               <button onClick={() => runCheck(parseCsv(text))} disabled={!text.trim() || Boolean(busy)} className="flex items-center gap-1.5 bg-sky-700 hover:bg-sky-800 disabled:opacity-40 text-white text-xs font-bold px-4 py-2 rounded-xl">
                 <Search className="w-4 h-4" /> Check rows
               </button>
+              <UndoTrainerUpload onDone={onDone} />
             </>
           )}
 

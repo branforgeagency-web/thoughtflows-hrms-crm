@@ -103,6 +103,7 @@ import { registerTrainer360bRoutes } from './trainer360b.js';
 import { registerOperationalWasteRoutes } from './operationalWaste.js';
 import { registerTopicAllocationRoutes, topicPlanForBatch, topicFmtClock } from './topicAllocation.js';
 import { sendStudentLoginEmail } from '../utils/studentLoginEmail.js';
+import { registerBulkAllocationUndoRoutes } from './bulkAllocationUndo.js';
 import { registerBatchStageRoutes, buildStages, syncActiveStageTrainer, batchStageHooks } from './batchStages.js';
 import TopicClassPlan from '../models/TopicClassPlan.js';
 import { registerTrainingModuleRoutes } from './trainingModules.js';
@@ -25269,6 +25270,8 @@ registerBatchStageRoutes(router, {
   canPlan: canPlanBatchStages, myTrainerId, batchMatchKey, findBatchByAnyId, rosterTrainerFor, ensureBatchSyllabusDoc,
   syncTrainerScheduledClass, pushNotification, notifyBatch, notifyTrainingLeaders, escapeRegex
 });
+// Undo a trainer allocation sheet uploaded by mistake
+registerBulkAllocationUndoRoutes(router, { canUndo: canPlanBatchStages, batchMatchKey, pushNotification, escapeRegex });
 registerOperationalWasteRoutes(router, {
   trainerScope, batchMatchKey,
   canEditObjectives: (req) => isStrictTrainingHead(req) || trainingLeaderRole(req) === 'manager',

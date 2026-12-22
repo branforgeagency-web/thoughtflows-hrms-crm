@@ -3222,6 +3222,12 @@ export const previewBulkTrainerAllocation = async (rows) => {
   const res = await api.post('/training/bulk-allocation/preview', { rows });
   return res.data;
 };
+// { date, dryRun: true } lists what an upload did; { date, actor, dryRun: false, expected } undoes it
+export const undoBulkTrainerAllocation = async (data) => {
+  const res = await api.post('/training/bulk-allocation/undo', data);
+  if (data.dryRun === false) ['students', 'batches', 'notifications'].forEach((t) => notifyDataUpdate(t));
+  return res.data;
+};
 export const commitBulkTrainerAllocation = async (rows) => {
   const res = await api.post('/training/bulk-allocation/commit', { rows });
   notifyDataUpdate('students');
