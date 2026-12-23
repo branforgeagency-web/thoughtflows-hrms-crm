@@ -109,7 +109,7 @@ export default function PayrollTotalsDetail({ kind, month, data, access, initial
             <tr key={s.id} onClick={() => onOpenSlip(s.id)} className="border-t border-slate-100 cursor-pointer hover:bg-slate-50">
               <td className="p-2.5"><div className="font-semibold text-slate-800">{s.employeeName}</div><div className="text-xs text-slate-500">{s.designation || s.role}</div></td>
               <td className="p-2.5 text-slate-600">{s.branch || '—'}</td>
-              <td className="p-2.5 text-right">{s.attendance?.paidDays}/{s.attendance?.basisDays}</td>
+              <td className="p-2.5 text-right">{s.payType === 'hourly' ? `${s.attendance?.payHours || 0} hrs` : `${s.attendance?.paidDays}/${s.attendance?.basisDays}`}</td>
               <td className={`p-2.5 text-right ${s.attendance?.lopDays ? 'text-rose-600 font-bold' : 'text-slate-400'}`}>{s.attendance?.lopDays || 0}</td>
               <td className="p-2.5 text-right">{rupees(s.gross)}</td><td className="p-2.5 text-right text-rose-600">{rupees(s.totalDeductions)}</td>
               <td className="p-2.5 text-right font-black text-emerald-700">{rupees(s.net)}</td><td className="p-2.5"><Status s={s.status} /></td>

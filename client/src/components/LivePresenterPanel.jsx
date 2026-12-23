@@ -4,7 +4,7 @@ import { useChat, useLocalParticipant, useParticipants } from '@livekit/componen
 import { MessageSquare, Users, Mic, MicOff, MonitorOff, Send, X, PictureInPicture2, Crown, MonitorUp, ChevronUp, ChevronDown } from 'lucide-react';
 
 // ---------------------------------------------------------------------------
-// Floating presenter panel (trainer / host only).
+// Floating presenter panel (class trainer / host; in meetings anyone who shares).
 //
 // When the trainer shares their screen they usually switch to the PPT / code
 // editor / other window, so the class tab (with chat, participants and the
@@ -49,7 +49,7 @@ function copyStyles(fromDoc, toDoc) {
   });
 }
 
-export default function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll }) {
+export default function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll, label = 'Class', buttonTop = 58 }) {
   const { localParticipant, isScreenShareEnabled, isMicrophoneEnabled } = useLocalParticipant();
   const participants = useParticipants();
   const { chatMessages, send, isSending } = useChat();
@@ -135,7 +135,7 @@ export default function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll
     if (!w) return false;
 
     const d = w.document;
-    d.title = 'Class – chat & participants';
+    d.title = `${label} – chat & participants`;
     d.body.innerHTML = '';
     copyStyles(document, d);
     Object.assign(d.body.style, { margin: '0', background: '#07151c', color: '#fff', fontFamily: 'Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif', height: '100vh', overflow: 'hidden' });
@@ -157,7 +157,7 @@ export default function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll
     setMount(root);
     setPrompt(false);
     return true;
-  }, []);
+  }, [label]);
 
   // Zoom-like: the moment the trainer clicks "Share" in the browser's screen
   // picker, open the floating panel. The browser only allows opening it right
@@ -251,7 +251,7 @@ export default function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll
       )}
 
       {/* Pop-out button in the class tab (under the hands button) */}
-      <div style={{ position: 'absolute', top: 58, left: 12, zIndex: 19 }}>
+      <div style={{ position: 'absolute', top: buttonTop, left: 12, zIndex: 19 }}>
         <button type="button" onClick={() => (win ? closePanel() : openPanel(false))} style={btn(win ? '#0d9488' : 'rgba(15,33,45,.85)')}
           title={win ? 'Close the floating chat & participants window' : 'Open chat, participants and who is talking in a small window that stays on top while you share your screen'}>
           <PictureInPicture2 size={15} /> {win ? 'Close floating panel' : 'Pop-out chat & people'}

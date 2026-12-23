@@ -17,7 +17,7 @@ import {
   Lock
 } from 'lucide-react';
 import { createApproval, getApprovals, getTeamRoster, onDataUpdate } from '../services/api';
-import { getCurrentWeekScheduleDays, getWeekRangeString, getMonthDays, localDateKey } from '../utils/dateUtils';
+import { getCurrentWeekScheduleDays, getWeekRangeString, getMonthDays, localDateKey, rosterPatternDay } from '../utils/dateUtils';
 
 export default function HrMySchedule({
   isOnBreak,
@@ -146,7 +146,7 @@ export default function HrMySchedule({
       const start = new Date(`${l.leaveFrom}T00:00:00`);
       const end = new Date(`${(l.leaveTo || l.leaveFrom)}T00:00:00`);
       if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return;
-      for (let d = new Date(start), i = 0; d <= end && i < 62; d.setDate(d.getDate() + 1), i++) set.add(localDateKey(d));
+      for (let d = new Date(start), i = 0; d <= end && i < 400; d.setDate(d.getDate() + 1), i++) set.add(localDateKey(d));
     });
     return set;
   }, [leaveRequests]);
@@ -157,7 +157,9 @@ export default function HrMySchedule({
     const monthly = teamRosterData?.monthlySchedule?.[mKey];
     const fromMonth = Array.isArray(monthly) ? monthly.find((d) => d.fullDate === base.fullDate) : null;
     const weekly = Array.isArray(teamRosterData?.weeklySchedule) ? teamRosterData.weeklySchedule : [];
-    const fromWeek = !fromMonth ? weekly.find((w) => String(w.dayKey || w.day || '').slice(0, 3).toUpperCase() === base.dayKey) : null;
+    const fromWeek = !fromMonth
+      ? weekly.find((w) => w.fullDate === base.fullDate) || rosterPatternDay(weekly.find((w) => String(w.dayKey || w.day || '').slice(0, 3).toUpperCase() === base.dayKey))
+      : null;
     const src = fromMonth || fromWeek || base;
     if (approvedLeaveDates.has(base.fullDate)) {
       return { ...base, timing: 'On Leave', isOff: true, isLeave: true, label: 'LEAVE APPROVED', source: fromMonth ? 'month' : fromWeek ? 'week' : 'default' };
@@ -229,6 +231,10 @@ export default function HrMySchedule({
     e.preventDefault();
     if (!newLeave.reason) {
       showToast('Please state a reason for your leave request');
+      return;
+    }
+    if (newLeave.type === 'Long Break' && (!newLeave.fromDate || !newLeave.toDate || newLeave.toDate < newLeave.fromDate)) {
+      showToast('⚠ Choose the From and To dates of the long break.');
       return;
     }
     const displayDate = newLeave.fromDate
@@ -649,7 +655,7 @@ export default function HrMySchedule({
                   <div className="relative">
                     <select
                       value={newLeave.type}
-                      onChange={(e) => setNewLeave({ ...newLeave, type: e.target.value })}
+                      onChange={(e) => setNewLeave({ ...newLeave, type: e.target.value, ...(e.target.value === 'Long Break' ? { days: '5+ days' } : {}) })}
                       className="w-full appearance-none bg-white border border-slate-200 rounded-xl px-3 py-2.5 pr-8 text-xs font-semibold text-slate-800 outline-none focus:border-[#00897b] focus:ring-1 focus:ring-[#00897b] transition-all cursor-pointer shadow-2xs"
                     >
                       <option value="Casual Leave (CL)">Casual Leave (CL)</option>
@@ -658,6 +664,7 @@ export default function HrMySchedule({
                       <option value="Comp Off">Comp Off</option>
                       <option value="Half Day">Half Day</option>
                       <option value="Work From Home">Work From Home</option>
+                      <option value="Long Break">Long Break (weeks or months)</option>
                     </select>
                     <ChevronDown className="w-4 h-4 text-slate-700 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none stroke-[2.5]" />
                   </div>

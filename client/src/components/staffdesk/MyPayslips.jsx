@@ -42,7 +42,7 @@ export default function MyPayslips() {
           <button onClick={() => setOpen(open === p.id ? '' : p.id)} className="w-full px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-left cursor-pointer hover:bg-slate-50">
             <div>
               <div className="font-bold text-slate-800">{monthLabel(p.month)}</div>
-              <div className="text-xs text-slate-500">Paid days {p.attendance?.paidDays ?? '—'}{p.attendance?.lopDays ? ` · LOP ${p.attendance.lopDays}` : ''}</div>
+              <div className="text-xs text-slate-500">{p.payType === 'hourly' ? `${p.attendance?.payHours ?? 0} hours counted` : `Paid days ${p.attendance?.paidDays ?? '—'}`}{p.attendance?.lopDays ? ` · LOP ${p.attendance.lopDays}` : ''}</div>
             </div>
             <div className="flex items-center gap-3">
               <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${SLIP_STATUS[p.status]?.cls}`}>{SLIP_STATUS[p.status]?.label}{p.paidOn ? ` · ${p.paidOn}` : ''}</span>

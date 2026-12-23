@@ -17,6 +17,8 @@ export default function LiveClassroom({
   // Observers pass false.
   canRaiseHand,
   height = '100%',
+  // Meetings: anyone sharing their screen gets the floating chat & people window (not only the host)
+  floatingPanel = false,
   // Host starts with the camera on? Live classes pass false (screen share only).
   startCamera,
   // Called when the person leaves, or the trainer ends the class for everyone
@@ -75,6 +77,7 @@ export default function LiveClassroom({
             isHost={isHost}
             startCamera={startCamera}
             canRaiseHand={canRaiseHand}
+            floatingPanel={floatingPanel}
             onDisconnected={handleDisconnected}
             onError={handleError}
           />

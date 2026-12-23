@@ -13,13 +13,13 @@ const TYPE_ICON = {
   submission: '📤', request: '📨', ticket: '🎫', attendance: '⚠️', recommendation: '✅', feedback: '⭐', feedback_request: '⭐',
   demo: '🖥️', 'demo-assigned': '🖥️', 'demo-reassigned': '🖥️', demo_rescheduled: '🖥️', demo_missed: '⚠️', demand: '🏢', creative: '🎨',
   approval: '✔️', corporate: '🏭', campus: '🎓', exam: '📝', placement: '💼', meeting: '📅', reminder: '🔔', alert: '🚨',
-  class: '🏫', class_request: '🙋', topic_class: '🧩', schedule: '🗓️', break: '☕', fee: '💰', payslip: '🧾', leave: '🌴'
+  class: '🏫', class_request: '🙋', topic_class: '🧩', schedule: '🗓️', break: '☕', fee: '💰', payslip: '🧾', logout_reminder: '⏰', leave: '🌴'
 };
 const SHOW_MS = 12000;
 const MAX_STACK = 4;
 
 export default function NotificationPopups({ userKey = '', skipTypes = [] }) {
-  const sticky = (n) => n.type === 'meeting';
+  const sticky = (n) => n.type === 'meeting' || n.type === 'logout_reminder';
   const [items, setItems] = useState([]);
   const seenKey = `tf_popups_seen_${userKey}`;
   const seen = useRef(null);
@@ -59,7 +59,10 @@ export default function NotificationPopups({ userKey = '', skipTypes = [] }) {
         .reverse();
       if (!fresh.length) return;
       fresh.forEach((n) => remember(n.id));
-      setItems((cur) => [...fresh.reverse(), ...cur.filter((c) => !fresh.some((f) => f.id === c.id))].slice(0, MAX_STACK));
+      // A newer logout reminder replaces the older one
+      const newestLogout = fresh.filter((n) => n.type === 'logout_reminder').pop();
+      const keep = (n) => n.type !== 'logout_reminder' || !newestLogout || n.id === newestLogout.id;
+      setItems((cur) => [...fresh.reverse(), ...cur.filter((c) => !fresh.some((f) => f.id === c.id))].filter(keep).slice(0, MAX_STACK));
       fresh.filter((n) => !sticky(n)).forEach((n) => arm(n.id));
     } catch (_) { /* offline / signed out */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -87,7 +90,10 @@ export default function NotificationPopups({ userKey = '', skipTypes = [] }) {
               {n.message && <div className="text-[11.5px] text-slate-600 mt-0.5 line-clamp-3">{n.message}</div>}
               <div className="flex items-center justify-between gap-2 mt-1.5">
                 <span className="text-[10px] text-slate-400 truncate">{n.from ? `From ${n.from}` : 'ThoughtFlows'}</span>
-                {n.type === 'meeting' ? (
+                {n.type === 'logout_reminder' ? (
+                  <button type="button" onClick={() => { dismiss(n.id, true); window.dispatchEvent(new CustomEvent('tf-close-work')); }}
+                    className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer">Log out</button>
+                ) : n.type === 'meeting' ? (
                   <button type="button" onClick={() => { dismiss(n.id, true); window.dispatchEvent(new CustomEvent('tf-open-section', { detail: 'meetings' })); }}
                     className={`px-3 py-1 rounded-lg text-white text-[11px] font-bold cursor-pointer ${/live now|started/i.test(n.title) ? 'bg-rose-600 hover:bg-rose-700' : 'bg-[#00897b] hover:bg-[#00796b]'}`}>{/live now|started/i.test(n.title) ? 'Join now' : 'Open Meetings'}</button>
                 ) : (

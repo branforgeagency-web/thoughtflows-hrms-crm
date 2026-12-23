@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Calendar, 
+  CalendarOff,
   Search, 
   CheckCircle2, 
   Clock, 
@@ -20,7 +21,10 @@ import {
   Grid
 } from 'lucide-react';
 import { getTeamRoster, setTeamMemberShift, onDataUpdate, getTrainerSettings, getLeaderLeaves } from '../services/api';
-import { getCurrentWeekScheduleDays, localDateKey, getMonthDays, getMonthWeeks, SHIFT_OPTIONS } from '../utils/dateUtils';
+import { getCurrentWeekScheduleDays, localDateKey, getMonthDays, getMonthWeeks, SHIFT_OPTIONS, rosterPatternDay, rosterWeekOf, longBreaksOf, isLongBreakType } from '../utils/dateUtils';
+import LongBreakModal, { longBreakDate } from './LongBreakModal';
+
+const leaveName = (t) => (isLongBreakType(t) ? 'Long Break' : /medical|\bml\b/i.test(t || '') ? 'Medical Leave' : 'Leave');
 
 // "1 Dec" for a roster day — from the day number or the YYYY-MM-DD date (saved
 // rosters only carry fullDate)
@@ -92,6 +96,7 @@ export default function TeamRosterBoard({
 
   // Modal for Month-wise Roster Allocation / View
   const [scheduleModalMember, setScheduleModalMember] = useState(null);
+  const [longBreakMember, setLongBreakMember] = useState(null);
   const [modalYear, setModalYear] = useState(now.getFullYear());
   const [modalMonth, setModalMonth] = useState(now.getMonth());
   const [modalTab, setModalTab] = useState('calendar'); // 'calendar' | 'weeks' | 'bulk'
@@ -125,7 +130,10 @@ export default function TeamRosterBoard({
             ...b,
             timing: found.timing || b.timing,
             type: isOff ? 'off' : 'work',
-            isOff
+            isOff,
+            // Kept so saving the month doesn't lose the kind of leave / the shift before it
+            ...(found.leaveType ? { leaveType: found.leaveType } : {}),
+            ...(isOff && found.prevTiming ? { prevTiming: found.prevTiming } : {})
           };
         }
         return b;
@@ -135,7 +143,7 @@ export default function TeamRosterBoard({
     if (Array.isArray(member?.weeklySchedule) && member.weeklySchedule.length) {
       const byDayKey = new Map(member.weeklySchedule.map(w => [String(w.dayKey || w.day || '').slice(0, 3).toUpperCase(), w]));
       return baseDays.map(b => {
-        const matched = byDayKey.get(b.dayKey);
+        const matched = rosterPatternDay(byDayKey.get(b.dayKey));
         if (matched) {
           const isOff = matched.timing === 'Week Off' || matched.timing === 'On Leave' || matched.type === 'off' || matched.isOff;
           return {
@@ -240,7 +248,8 @@ export default function TeamRosterBoard({
     }
 
     const sched = Array.isArray(m.weeklySchedule) && m.weeklySchedule.length ? m.weeklySchedule : getCurrentWeekScheduleDays();
-    const today = sched.find((d) => String(d.day || d.dayName || d.dayKey || '').trim().slice(0, 3).toLowerCase() === todayAbbr);
+    const weekDay = sched.find((d) => String(d.day || d.dayName || d.dayKey || '').trim().slice(0, 3).toLowerCase() === todayAbbr);
+    const today = weekDay?.fullDate === todayKey ? weekDay : rosterPatternDay(weekDay);
     if (today) {
       if (today.timing === 'On Leave') return { available: false, reason: 'On Leave' };
       if (today.timing === 'Week Off' || today.type === 'off' || today.isOff) return { available: false, reason: 'Week Off' };
@@ -385,8 +394,9 @@ export default function TeamRosterBoard({
       const isOff = newTiming === 'Week Off' || newTiming === 'On Leave';
       return prev.map(d => {
         if (d.fullDate === fullDate) {
+          const { leaveType: _lt, prevTiming: _pt, ...rest } = d;
           return {
-            ...d,
+            ...rest,
             timing: newTiming,
             type: isOff ? 'off' : 'work',
             isOff
@@ -401,6 +411,8 @@ export default function TeamRosterBoard({
     if (readOnly) return;
     setEditingMonthDays(prev => {
       return prev.map(d => {
+        // A long break stays as it is; it is changed with the Long Break button
+        if (d.timing === 'On Leave' && isLongBreakType(d.leaveType)) return d;
         const isOff = bulkOffDays.includes(d.dayKey);
         return {
           ...d,
@@ -419,10 +431,16 @@ export default function TeamRosterBoard({
     if (!scheduleModalMember || readOnly) return;
     setIsSaving(true);
     const mKey = `${modalYear}-${String(modalMonth + 1).padStart(2, '0')}`;
-    const primaryTiming = editingMonthDays.find(d => !d.isOff && d.timing !== 'Week Off')?.timing || 'General Shift';
+    // Part-time: the person's Duration is their daily hours (salary and logout reminder), so a
+    // month save never replaces it. Others: first working shift; none (whole month off) → unchanged.
+    const ownShift = scheduleModalMember.shift || 'General Shift';
+    const primaryTiming = isPartTimeMember(scheduleModalMember) && ownShift !== 'General Shift'
+      ? ownShift
+      : editingMonthDays.find(d => !d.isOff && d.timing !== 'Week Off')?.timing || ownShift;
 
     const currentWeekScheduleDaysDerived = getCurrentWeekScheduleDays().map(w => {
-      const match = editingMonthDays.find(d => d.fullDate === w.fullDate);
+      // The week is saved as the usual pattern: leave on a date is not part of it
+      const match = rosterPatternDay(editingMonthDays.find(d => d.fullDate === w.fullDate));
       if (match) {
         return {
           ...w,
@@ -837,11 +855,16 @@ export default function TeamRosterBoard({
                         }
                         return null;
                       })()}
+                      {longBreaksOf(m).filter((b) => b.to >= todayKey).map((b) => (
+                        <span key={b.from} className="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-300">
+                          Long break: {longBreakDate(b.from)} to {longBreakDate(b.to)}
+                        </span>
+                      ))}
                     </div>
 
                     {/* 7-Day Mini Schedule Preview */}
                     <div className="mt-2 flex items-center gap-1 overflow-x-auto py-0.5">
-                      {(Array.isArray(m.weeklySchedule) && m.weeklySchedule.length ? m.weeklySchedule : getCurrentWeekScheduleDays()).map((dayItem, dIdx) => {
+                      {rosterWeekOf(m).map((dayItem, dIdx) => {
                         const isOff = dayItem.timing === 'Week Off' || dayItem.timing === 'On Leave' || dayItem.type === 'off' || dayItem.isOff;
                         // This week's real date for the day (a saved weekly pattern has no date of its own)
                         const dayShort = String(dayItem.day || dayItem.dayName || '').slice(0, 3).toLowerCase();
@@ -925,6 +948,16 @@ export default function TeamRosterBoard({
                       <span>Allocate Month Roster</span>
                     </button>
                   )}
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      onClick={() => setLongBreakMember(m)}
+                      className="px-3.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 shadow-2xs"
+                    >
+                      <CalendarOff className="w-3.5 h-3.5" />
+                      <span>Long Break</span>
+                    </button>
+                  )}
 
                   {/* Availability Pill: Toggleable only by Head of Trainer */}
                   {readOnly ? (
@@ -970,6 +1003,21 @@ export default function TeamRosterBoard({
         )}
       </div>
 
+      {longBreakMember && (
+        <LongBreakModal
+          member={longBreakMember}
+          onClose={() => setLongBreakMember(null)}
+          onSaved={(r, text) => {
+            setMembers((prev) => prev.map((x) => (x.id === longBreakMember.id
+              ? { ...x, monthlySchedule: r.member?.monthlySchedule || {}, weeklySchedule: r.member?.weeklySchedule || null }
+              : x)));
+            setLongBreakMember(null);
+            showToast(`✓ ${text}`);
+            if (onRosterChange) onRosterChange();
+          }}
+        />
+      )}
+
       {/* Modal for Allocating / Viewing Month Roster */}
       {scheduleModalMember && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
@@ -995,7 +1043,7 @@ export default function TeamRosterBoard({
               <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0 mx-2">
                 <button
                   type="button"
-                  onClick={() => handleModalMonthChange(-1)}
+                  onClick={() => handleModalMonthChange('prev')}
                   className="w-7 h-7 flex items-center justify-center rounded-lg bg-white hover:bg-slate-50 text-slate-700 shadow-2xs transition-all cursor-pointer"
                   title="Previous Month"
                 >
@@ -1006,7 +1054,7 @@ export default function TeamRosterBoard({
                 </span>
                 <button
                   type="button"
-                  onClick={() => handleModalMonthChange(1)}
+                  onClick={() => handleModalMonthChange('next')}
                   className="w-7 h-7 flex items-center justify-center rounded-lg bg-white hover:bg-slate-50 text-slate-700 shadow-2xs transition-all cursor-pointer"
                   title="Next Month"
                 >
@@ -1104,7 +1152,7 @@ export default function TeamRosterBoard({
                             <div className="text-[10px] font-mono mt-0.5">
                               {isOff ? (
                                 item.timing === 'On Leave'
-                                  ? <span className="text-red-700 font-bold">🩺 {/medical|\bml\b/i.test(item.leaveType || '') ? 'Medical Leave' : 'Leave'}</span>
+                                  ? <span className="text-red-700 font-bold">🩺 {leaveName(item.leaveType)}</span>
                                   : <span className="text-rose-700 font-bold">🏝️ Week Off</span>
                               ) : (
                                 <span className="text-emerald-700 font-bold">💼 {item.timing}</span>
@@ -1215,7 +1263,7 @@ export default function TeamRosterBoard({
                             <div className="text-[11px] font-mono mt-0.5">
                               {isOff ? (
                                 item.timing === 'On Leave'
-                                  ? <span className="text-red-700 font-bold">🩺 {/medical|\bml\b/i.test(item.leaveType || '') ? 'Medical Leave' : 'Leave'}</span>
+                                  ? <span className="text-red-700 font-bold">🩺 {leaveName(item.leaveType)}</span>
                                   : <span className="text-rose-700 font-bold">🏝️ Week Off</span>
                               ) : (
                                 <span className="text-emerald-700 font-bold">💼 Work Day ({item.timing})</span>
@@ -1276,7 +1324,7 @@ export default function TeamRosterBoard({
                             <span className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold ${
                               isOff ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800'
                             }`}>
-                              {item.timing === 'On Leave' ? (/medical|\bml\b/i.test(item.leaveType || '') ? 'Medical Leave' : 'Leave') : isOff ? 'Week Off' : item.timing}
+                              {item.timing === 'On Leave' ? leaveName(item.leaveType) : isOff ? 'Week Off' : item.timing}
                             </span>
                           )}
                         </div>

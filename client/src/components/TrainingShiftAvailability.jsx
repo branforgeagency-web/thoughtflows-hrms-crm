@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { localDateKey, getCurrentWeekScheduleDays, getWeekRangeString } from '../utils/dateUtils';
+import { localDateKey, rosterWeekOf, getWeekRangeString } from '../utils/dateUtils';
 import { AlertTriangle, CalendarOff, Trash2, Lock } from 'lucide-react';
 import { parseSlotToRange, minutesToLabel, evaluateDemoSlot } from '../utils/slotUtils';
 import { addTrainerLeave, deleteTrainerLeave, getTeamRoster, onDataUpdate } from '../services/api';
@@ -9,7 +9,7 @@ import { addTrainerLeave, deleteTrainerLeave, getTeamRoster, onDataUpdate } from
 export default function TrainingShiftAvailability({ trainer, demos = [], batches = [], onTrainerUpdated }) {
   const [testSlot, setTestSlot] = useState('');
   const todayKey = localDateKey();
-  const [leaveForm, setLeaveForm] = useState({ from: '', to: '', reason: '' });
+  const [leaveForm, setLeaveForm] = useState({ from: '', to: '', reason: '', leaveType: '' });
   const [leaveBusy, setLeaveBusy] = useState(false);
   const [leaveMsg, setLeaveMsg] = useState('');
   const upcomingLeaves = (trainer?.leaves || []).filter((l) => (l.to || l.from) >= todayKey).sort((a, b) => a.from.localeCompare(b.from));
@@ -49,10 +49,7 @@ export default function TrainingShiftAvailability({ trainer, demos = [], batches
   const rosterMatched = Boolean(teamRosterData && Array.isArray(teamRosterData?.weeklySchedule) && teamRosterData.weeklySchedule.length);
 
   const weeklyRosterDays = useMemo(() => {
-    const customSchedule = Array.isArray(teamRosterData?.weeklySchedule) && teamRosterData.weeklySchedule.length
-      ? teamRosterData.weeklySchedule
-      : null;
-    const baseDays = customSchedule || getCurrentWeekScheduleDays();
+    const baseDays = rosterWeekOf(teamRosterData);
     return baseDays.map((item) => {
       const dayLabel = item.day || `${item.dayKey || ''} ${item.dateStr || ''}`.trim();
       const isOffDay = item.type === 'off' || item.timing === 'Week Off' || item.timing === 'On Leave' || item.isOff;
@@ -67,11 +64,12 @@ export default function TrainingShiftAvailability({ trainer, demos = [], batches
 
   const saveLeave = async () => {
     if (!leaveForm.from) { setLeaveMsg('Pick a start date'); return; }
+    if (leaveForm.leaveType === 'Long Break' && !leaveForm.to) { setLeaveMsg('Pick the end date of the long break'); return; }
     setLeaveBusy(true); setLeaveMsg('');
     try {
       const res = await addTrainerLeave(trainer.trainerId, leaveForm);
       if (onTrainerUpdated) onTrainerUpdated(res.trainer);
-      setLeaveForm({ from: '', to: '', reason: '' });
+      setLeaveForm({ from: '', to: '', reason: '', leaveType: '' });
       setLeaveMsg(`✓ Leave request sent to your Team Lead, Manager and Department Head for approval.${res.clashes ? ` ${res.clashes} booked demo${res.clashes > 1 ? 's' : ''} in this period — HR has been asked to reschedule.` : ''}`);
     } catch (e) {
       setLeaveMsg(e?.response?.data?.error || e.message);
@@ -230,6 +228,7 @@ export default function TrainingShiftAvailability({ trainer, demos = [], batches
         <div className="flex flex-wrap items-end gap-2">
           <label className="text-[11px] font-semibold text-slate-600">From<input type="date" min={todayKey} value={leaveForm.from} onChange={(e) => setLeaveForm({ ...leaveForm, from: e.target.value })} className="block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-xs" /></label>
           <label className="text-[11px] font-semibold text-slate-600">To<input type="date" min={leaveForm.from || todayKey} value={leaveForm.to} onChange={(e) => setLeaveForm({ ...leaveForm, to: e.target.value })} className="block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-xs" /></label>
+          <label className="text-[11px] font-semibold text-slate-600">Type<select value={leaveForm.leaveType} onChange={(e) => setLeaveForm({ ...leaveForm, leaveType: e.target.value })} className="block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"><option value="">Leave</option><option value="Long Break">Long Break (weeks or months)</option></select></label>
           <label className="text-[11px] font-semibold text-slate-600 flex-1 min-w-[160px]">Reason (optional)<input value={leaveForm.reason} onChange={(e) => setLeaveForm({ ...leaveForm, reason: e.target.value })} placeholder="e.g. Personal leave" className="block w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-xs" /></label>
           <button type="button" disabled={leaveBusy} onClick={saveLeave} className="px-4 py-2 rounded-xl bg-[#0f212d] text-white text-xs font-bold disabled:opacity-50">{leaveBusy ? 'Sending…' : 'Apply for leave'}</button>
         </div>

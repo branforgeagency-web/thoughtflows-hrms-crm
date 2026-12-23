@@ -9,6 +9,7 @@ import { connectDB } from './config/db.js';
 import apiRoutes from './routes/api.js';
 import { startCallAnalysisWorker } from './utils/callAnalysis.js';
 import { startFeeReminderWorker } from './utils/feeReminders.js';
+import { startLogoutReminderWorker } from './utils/partTimeLogoutReminder.js';
 import { requireStaffToken } from './middleware/auth.js';
 import { compressResponses } from './middleware/compress.js';
 import { requestTiming } from './middleware/timing.js';
@@ -41,6 +42,8 @@ connectDB();
 startCallAnalysisWorker();
 // Automatic fee reminders (7 / 3 / 1 day before, due date, overdue) on each student's chosen channels
 startFeeReminderWorker();
+// Part-time trainers: reminder 10 minutes before their hours for the day are over
+startLogoutReminderWorker();
 
 // Middleware
 // Enable CORS for all frontends (Vercel, Render, Thoughtflows domains, local dev, or specified via CLIENT_URL)

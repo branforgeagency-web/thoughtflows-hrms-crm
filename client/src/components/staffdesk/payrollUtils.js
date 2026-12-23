@@ -48,7 +48,7 @@ table{width:100%;border-collapse:collapse;margin-top:10px}td,th{border:1px solid
 <div class="head"><div><h1>Thoughtflows Medical Coding Academy</h1><div class="muted">Payslip for ${esc(monthLabel(p.month))}</div></div><div class="muted">${esc(p.branch || '')}</div></div>
 <div class="grid"><div><b>Employee:</b> ${esc(p.employeeName)}</div><div><b>Employee code:</b> ${esc(p.employeeCode || '—')}</div>
 <div><b>Designation:</b> ${esc(p.designation || p.role || '')}</div><div><b>Department:</b> ${esc(p.deptLabel || p.department || '')}</div>
-<div><b>Days in month:</b> ${at.daysInMonth ?? ''}</div><div><b>Paid days:</b> ${at.paidDays ?? ''}${at.lopDays ? ` (LOP ${at.lopDays})` : ''}</div>
+<div><b>Days in month:</b> ${at.daysInMonth ?? ''}</div><div>${p.payType === 'hourly' ? `<b>Hours counted:</b> ${at.payHours ?? 0} (${at.classDays ?? 0} class days)` : `<b>Paid days:</b> ${at.paidDays ?? ''}`}${at.lopDays ? ` (LOP ${at.lopDays})` : ''}</div>
 <div><b>Present:</b> ${at.present ?? ''} · <b>Leave:</b> ${(at.paidLeave || 0) + (at.unpaidLeave || 0)}</div><div><b>Pay mode:</b> ${esc(p.structure?.payMode || '')}${p.paidOn ? ` · paid ${esc(p.paidOn)}` : ''}</div></div>
 <table><thead><tr><th>Earnings</th><th class="r">Amount</th><th>Deductions</th><th class="r">Amount</th></tr></thead><tbody>${lines}
 <tr><th>Gross earnings</th><th class="r">${rupees(p.gross)}</th><th>Total deductions</th><th class="r">${rupees(p.totalDeductions)}</th></tr></tbody></table>

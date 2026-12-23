@@ -4,6 +4,7 @@ import AppSetting from '../models/AppSetting.js';
 import SalaryStructure from '../models/SalaryStructure.js';
 import Payslip from '../models/Payslip.js';
 import { BRANCH_MASTER } from '../constants/org.js';
+import { isPartTimeRole, hoursLabel } from '../utils/partTime.js';
 import { zonedParts, addDays } from '../utils/trainerAvailability.js';
 import AttendanceSheet from '../models/AttendanceSheet.js';
 import { parseAttendanceGrid, sheetSummary, matchHeaders, headerKey, DEFAULT_IMPORT_OPTIONS } from '../utils/attendanceSheet.js';
@@ -172,31 +173,42 @@ export function summariseAttendance(days, settings, extra = {}) {
   a.workingDays = a.daysInMonth - a.weekOffs - a.holidays;
   a.attendanceLop = a.absent + a.unpaidLeave + a.latePenaltyDays;
   a.hours = Math.round((a.minutes / 60) * 100) / 100;
+  // Part-time trainers (paid by the hour): counted minutes, up to each day's planned hours
+  a.payMinutes = days.reduce((t, d) => t + (Number(d.payMinutes) || 0), 0);
+  a.payHours = Math.round((a.payMinutes / 60) * 100) / 100;
+  a.classDays = days.filter((d) => Number(d.payMinutes) > 0).length;
   return a;
 }
+
+// Part-time trainers need an hourly rate (an old monthly salary is not used for them); others a monthly one
+export const salaryReady = (role, s) => Boolean(s) && (isPartTimeRole(role) ? s.payType === 'hourly' && s.rate > 0 : s.payType !== 'hourly');
 
 export function computePay(structure, att, adjustments = {}, settings = DEFAULT_PAYROLL_SETTINGS, state = '', month = '') {
   const s = structure || {};
   const adj = adjustments || {};
   // LOP: per-day salary = monthly ÷ calendar days (or working days) — salary cut = per-day × LOP days
   const basisDays = settings.lopBasis === 'working' ? Math.max(1, att.workingDays) : Math.max(1, att.daysInMonth);
-  const lopDays = adj.lopOverride !== null && adj.lopOverride !== undefined && adj.lopOverride !== ''
+  // Part-time trainers: hourly rate × counted hours — no LOP, no monthly salary
+  const hourly = s.payType === 'hourly';
+  const lopDays = hourly ? 0 : adj.lopOverride !== null && adj.lopOverride !== undefined && adj.lopOverride !== ''
     ? Math.min(basisDays, num(adj.lopOverride, 31))
     : Math.min(basisDays, att.attendanceLop);
   const paidDays = Math.max(0, basisDays - lopDays);
-  const f = paidDays / basisDays;
+  const f = hourly ? 1 : paidDays / basisDays;
 
   // Sheet method: month's CTC × paid days ÷ days, split Basic 60% · HRA 30% ·
   // Conveyance 10% (conveyance takes the rounding so the parts add up exactly).
   // Older structures without a CTC use the sum of their components as CTC.
-  const ctcFull = money(num(s.ctc) || (num(s.basic) + num(s.da) + num(s.hra) + num(s.conveyance) + num(s.special) + num(s.otherAllowance)));
+  const ctcFull = hourly ? money(num(s.rate) * (num(att.payMinutes) / 60)) : money(num(s.ctc) || (num(s.basic) + num(s.da) + num(s.hra) + num(s.conveyance) + num(s.special) + num(s.otherAllowance)));
   const fullGross = ctcFull;
   const earnedCtc = money(ctcFull * f);
   const eBasic = money(ctcFull * f * 0.6);
   const eHra = money(ctcFull * f * 0.3);
   const eConv = Math.max(0, earnedCtc - eBasic - eHra);
   const earnings = [];
-  if (ctcFull) {
+  if (hourly) {
+    earnings.push({ code: 'HRS', label: `Class hours (${hoursLabel(num(att.payMinutes))} × ₹${num(s.rate).toLocaleString('en-IN')} per hour)`, amount: ctcFull });
+  } else if (ctcFull) {
     earnings.push({ code: 'BASIC', label: 'Basic (60%)', amount: eBasic });
     earnings.push({ code: 'CONV', label: 'Conveyance (10%)', amount: eConv });
     earnings.push({ code: 'HRA', label: 'HRA (30%)', amount: eHra });
@@ -257,7 +269,7 @@ export function computePay(structure, att, adjustments = {}, settings = DEFAULT_
   const totalDeductions = deductions.reduce((t, d) => t + d.amount, 0);
   const employerTotal = employer.reduce((t, e) => t + e.amount, 0);
   return {
-    basisDays, lopDays, paidDays, perDay: money(fullGross / basisDays), lopAmount, earnings, deductions, employer, employerTotal, pf,
+    basisDays, lopDays, paidDays: hourly ? num(att.classDays) : paidDays, perDay: hourly ? 0 : money(fullGross / basisDays), lopAmount, earnings, deductions, employer, employerTotal, pf,
     fullGross, gross, totalDeductions, net: Math.max(0, gross - totalDeductions), ctc: ctcFull
   };
 }
@@ -352,7 +364,8 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
         return { code: x.code || '', late: false, minutes: x.minutes || 0, leaveType: x.leaveType || '', unpaid: Boolean(x.unpaid), login: Boolean(x.login || x.worked), pendingLeave: '', blank: Boolean(x.blank), eodNotDone: /NOT\s*DONE/i.test(x.eod || '') };
       }
       const s = dayStatus(emp, d, ctx, now);
-      return { code: s.code, late: s.late, minutes: s.minutes, leaveType: s.leaveType, unpaid: Boolean(s.unpaid), login: Boolean(s.login), pendingLeave: s.pendingLeave };
+      return { code: s.code, late: s.late, minutes: s.minutes, leaveType: s.leaveType, unpaid: Boolean(s.unpaid), login: Boolean(s.login), pendingLeave: s.pendingLeave,
+        ...(s.partTime ? { date: d, payMinutes: s.payMinutes, plannedMinutes: s.plannedMinutes, logoutMissing: s.logoutMissing } : {}) };
     });
     // Days before joining are not paid
     if (structure.joiningDate && structure.joiningDate > dates[0]) {
@@ -366,17 +379,27 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
     const adjustments = existing?.adjustments ? (existing.adjustments.toObject ? existing.adjustments.toObject() : existing.adjustments) : {};
     const pay = computePay(structure, att, adjustments, settings, state, month);
     const warnings = [];
-    if (att.pendingDays > 0) warnings.push(`${att.pendingDays} day(s) not over yet — counted as paid. Recalculate after month end.`);
-    if (sheet && !sheetCol) warnings.push('Not in the uploaded attendance sheet — the app login register was used.');
-    if (att.blankDays > 0) warnings.push(`${att.blankDays} blank day(s) in the attendance sheet counted as ${sheet?.options?.blank === 'present' ? 'present' : 'absent (LOP)'}.`);
-    if (sheetCol?.discontinued) warnings.push('Marked "Discontinued" in the attendance sheet — days after that are LOP.');
-    if (att.pendingLeaveDays > 0) warnings.push(`${att.pendingLeaveDays} absent day(s) have a leave request still waiting for approval.`);
-    if (att.mlExcess > 0) warnings.push(`${att.mlExcess} ML day(s) over the ${settings.mlPerYear ?? 12}-day yearly limit (${att.mlUsedBefore} already used this year) — counted as LOP.`);
-    if (att.extraWeekOffs > 0) warnings.push(`${att.extraWeekOffs} week off(s) more than this month's ${att.weekOffsAllowed} — counted as LOP.`);
-    const snap = { payType: 'monthly', ctc: structure.ctc || 0, basic: structure.basic, da: structure.da || 0, hra: structure.hra, conveyance: structure.conveyance, special: structure.special, otherAllowance: structure.otherAllowance, rate: structure.rate, pfApplicable: structure.pfApplicable, esiApplicable: structure.esiApplicable, ptApplicable: structure.ptApplicable, tdsMonthly: structure.tdsMonthly, payMode: structure.payMode, gender: structure.gender || '' };
+    const hourly = structure.payType === 'hourly';
+    const dayList = (l) => l.map((d) => Number(d.date.slice(8))).join(', ');
+    const noLogout = days.filter((d) => d.logoutMissing);
+    const noPlan = days.filter((d) => d.payMinutes > 0 && !d.plannedMinutes);
+    if (hourly) {
+      if (att.pendingDays > 0) warnings.push('The month is not over. Recalculate after month end.');
+      if (noLogout.length) warnings.push(`No logout on ${noLogout.length} day(s) (date ${dayList(noLogout)}): counted as 0 hours. Enter the logout time in the Attendance Sheet, then recalculate.`);
+      if (noPlan.length) warnings.push(`Daily hours not set for ${noPlan.length} day(s) (date ${dayList(noPlan)}): the full login time was counted. Set the Duration in the Team Roster, then recalculate.`);
+    } else if (att.pendingDays > 0) warnings.push(`${att.pendingDays} day(s) not over yet — counted as paid. Recalculate after month end.`);
+    if (!hourly) {
+      if (sheet && !sheetCol) warnings.push('Not in the uploaded attendance sheet — the app login register was used.');
+      if (att.blankDays > 0) warnings.push(`${att.blankDays} blank day(s) in the attendance sheet counted as ${sheet?.options?.blank === 'present' ? 'present' : 'absent (LOP)'}.`);
+      if (sheetCol?.discontinued) warnings.push('Marked "Discontinued" in the attendance sheet — days after that are LOP.');
+      if (att.pendingLeaveDays > 0) warnings.push(`${att.pendingLeaveDays} absent day(s) have a leave request still waiting for approval.`);
+      if (att.mlExcess > 0) warnings.push(`${att.mlExcess} ML day(s) over the ${settings.mlPerYear ?? 12}-day yearly limit (${att.mlUsedBefore} already used this year) — counted as LOP.`);
+      if (att.extraWeekOffs > 0) warnings.push(`${att.extraWeekOffs} week off(s) more than this month's ${att.weekOffsAllowed} — counted as LOP.`);
+    }
+    const snap = { payType: hourly ? 'hourly' : 'monthly', ctc: structure.ctc || 0, basic: structure.basic, da: structure.da || 0, hra: structure.hra, conveyance: structure.conveyance, special: structure.special, otherAllowance: structure.otherAllowance, rate: structure.rate, pfApplicable: structure.pfApplicable, esiApplicable: structure.esiApplicable, ptApplicable: structure.ptApplicable, tdsMonthly: structure.tdsMonthly, payMode: structure.payMode, gender: structure.gender || '' };
     return {
       month, email: emp.email, employeeName: emp.name, employeeCode: structure.employeeCode || '', department: emp.dept, role: emp.role,
-      designation: structure.designation || emp.role, branch: emp.branch || structure.branch || '', payType: 'monthly',
+      designation: structure.designation || emp.role, branch: emp.branch || structure.branch || '', payType: snap.payType,
       structure: snap, attendance: { ...att, state, basisDays: pay.basisDays, lopDays: pay.lopDays, paidDays: pay.paidDays },
       earnings: pay.earnings, deductions: pay.deductions, employer: pay.employer, employerTotal: pay.employerTotal, pf: pay.pf, lopAmount: pay.lopAmount, perDay: pay.perDay, ctc: pay.ctc,
       fullGross: pay.fullGross, gross: pay.gross, totalDeductions: pay.totalDeductions, net: pay.net,
@@ -454,18 +477,22 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
       if (!v.access.canPrepare) throw httpErr(403, 'Only Admin manages salaries.');
       const emp = await assertManages(v, req.params.email);
       const b = req.body || {};
-      const payType = 'monthly'; // monthly salary only (LOP-based)
+      // Part-time trainers are paid by the hour; everyone else a monthly salary (LOP-based)
+      const hourly = isPartTimeRole(emp.role);
+      const payType = hourly ? 'hourly' : 'monthly';
+      const rate = hourly ? Math.round(num(b.rate, 1e5) * 100) / 100 : 0;
+      if (hourly && !rate) throw httpErr(400, 'Enter the rate per hour.');
       const set = {
         employeeName: emp.name, department: emp.dept, role: emp.role, branch: emp.branch, payType,
         employeeCode: String(b.employeeCode || '').trim().slice(0, 30), designation: String(b.designation || '').trim().slice(0, 60),
         joiningDate: /^\d{4}-\d{2}-\d{2}$/.test(String(b.joiningDate || '')) ? b.joiningDate : '',
         gender: ['female', 'male', 'other'].includes(String(b.gender || '').toLowerCase()) ? String(b.gender).toLowerCase() : '',
-        rate: 0, pfApplicable: Boolean(b.pfApplicable), esiApplicable: Boolean(b.esiApplicable), ptApplicable: Boolean(b.ptApplicable),
+        rate, pfApplicable: Boolean(b.pfApplicable), esiApplicable: Boolean(b.esiApplicable), ptApplicable: Boolean(b.ptApplicable),
         tdsMonthly: num(b.tdsMonthly), payMode: String(b.payMode || 'Bank transfer').slice(0, 40), active: b.active !== false, updatedBy: v.name
       };
       // Monthly CTC → Basic 60% · HRA 30% · Conveyance 10%
-      const ctc = money(num(b.ctc) || (num(b.basic) + num(b.da) + num(b.hra) + num(b.conveyance) + num(b.special) + num(b.otherAllowance)));
-      if (!ctc) throw httpErr(400, 'Enter the monthly CTC.');
+      const ctc = hourly ? 0 : money(num(b.ctc) || (num(b.basic) + num(b.da) + num(b.hra) + num(b.conveyance) + num(b.special) + num(b.otherAllowance)));
+      if (!hourly && !ctc) throw httpErr(400, 'Enter the monthly CTC.');
       const basic = money(ctc * 0.6), hra = money(ctc * 0.3);
       Object.assign(set, { ctc, basic, hra, conveyance: Math.max(0, ctc - basic - hra), da: 0, special: 0, otherAllowance: 0 });
       const doc = await SalaryStructure.findOneAndUpdate(
@@ -487,10 +514,11 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
       const emails = employees.map((e) => e.email);
       const [slips, structures, sheet] = await Promise.all([
         Payslip.find({ month, email: { $in: emails } }).slice('history', -12).lean(),
-        SalaryStructure.find({ email: { $in: emails }, active: { $ne: false } }).select('email').lean(),
+        SalaryStructure.find({ email: { $in: emails }, active: { $ne: false } }).select('email payType rate').lean(),
         AttendanceSheet.findOne({ month }).select('fileName uploadedBy updatedAt lastDataDate columns.email').lean()
       ]);
-      const hasStructure = new Set(structures.map((s) => s.email));
+      const roleOf = new Map(employees.map((e) => [e.email, e.role]));
+      const hasStructure = new Set(structures.filter((s) => salaryReady(roleOf.get(s.email), s)).map((s) => s.email));
       const slipEmails = new Set(slips.map((s) => s.email));
       const totals = { employees: employees.length, payslips: slips.length, gross: 0, deductions: 0, net: 0, draft: 0, submitted: 0, approved: 0, paid: 0 };
       for (const s of slips) { totals.gross += s.gross; totals.deductions += s.totalDeductions; totals.net += s.net; totals[s.status] += 1; }
@@ -519,7 +547,7 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
       }
       const structures = await SalaryStructure.find({ email: { $in: employees.map((e) => e.email) }, active: { $ne: false } }).lean();
       const sBy = new Map(structures.map((s) => [s.email, s]));
-      employees = employees.filter((e) => sBy.has(e.email));
+      employees = employees.filter((e) => salaryReady(e.role, sBy.get(e.email)));
       if (!employees.length) throw httpErr(400, 'No employee in this list has a salary set. Add salaries in "Salary Structures" first.');
       const { from, to } = monthRange(month);
       const dates = [];
@@ -540,6 +568,8 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
       }
       const sheetBy = new Map((sheet?.columns || []).filter((c) => c.email).map((c) => [c.email, c]));
       // The app's login register is only needed for people not in the uploaded sheet
+      // Part-time hours always come from the login register (the sheet has days, not hours)
+      employees.filter((e) => isPartTimeRole(e.role)).forEach((e) => sheetBy.delete(e.email));
       const fromApp = employees.filter((e) => !sheetBy.has(e.email));
       const ctx = fromApp.length ? await dayContext(fromApp, from, to) : null;
       const exBy = new Map(existing.map((p) => [p.email, p]));

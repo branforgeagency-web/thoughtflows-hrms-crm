@@ -102,6 +102,7 @@ import { redirectToWhatsAppWeb } from '../utils/whatsapp';
 import CourseSyllabusBoard from './CourseSyllabusBoard';
 import ModuleHandoverBoard from './ModuleHandoverBoard';
 import MeetingsPanel from './MeetingsPanel';
+import TeamMeetingsPanel from './trainer360/TeamMeetingsPanel';
 import ClassJoinRequestsPanel from './ClassJoinRequestsPanel';
 import MockInterviewDesk from './MockInterviewDesk';
 import ClassSessionRoom from './ClassSessionRoom';
@@ -119,7 +120,7 @@ import TestSeriesManager from './TestSeriesManager';
 import TestQuestionBank from './TestQuestionBank';
 import '../styles/trainerTheme.css';
 import { CreateBatchModal, AutoGroupBatchModal, BatchDetailModal } from './BatchManagementModals';
-import { getCurrentWeekScheduleDays, getWeekRangeString, localDateKey } from '../utils/dateUtils';
+import { rosterWeekOf, getWeekRangeString, localDateKey } from '../utils/dateUtils';
 import ClassRecordingsPanel from './ClassRecordingsPanel';
 import StudentSyllabusMap from './trainer360/StudentSyllabusMap';
 import TfConnect from './trainer360/TfConnect';
@@ -271,10 +272,7 @@ export default function TrainerHeadDashboard({
   }, [currentUserName, teamMembers]);
 
   const myWeeklySchedule = useMemo(() => {
-    if (Array.isArray(myRosterRecord?.weeklySchedule) && myRosterRecord.weeklySchedule.length) {
-      return myRosterRecord.weeklySchedule;
-    }
-    return getCurrentWeekScheduleDays();
+    return rosterWeekOf(myRosterRecord);
   }, [myRosterRecord]);
 
   // Global & Local Filters
@@ -2082,7 +2080,7 @@ export default function TrainerHeadDashboard({
       { id: 'my_learning', label: 'My Learning', icon: MenuHoursIcon, hint: 'Learning & development · documents · pods · experts', tabs: [['my_learning', 'Learning & Development'], ['trainer_docs', 'Trainer Documents'], ['pods', 'Subject Pods'], ['experts', 'Expert Network']] },
       { id: 'performance_ranking', label: 'Scorecard & Rankings', icon: MenuHoursIcon, hint: 'Performance score & ranking of trainers' },
       { id: 'hours_scorecard', label: 'Hours & Incentives', icon: MenuShiftIcon, hint: 'Class hours vs target · incentive payouts', tabs: [['hours_scorecard', 'Hours Scorecard'], ['incentives', 'Incentive Payouts']] },
-      { id: 'meetings', label: 'Meetings & Announcements', icon: Users, hint: 'Meetings · announcements', tabs: [['meetings', 'Meetings'], ['announcements', 'Announcements']] },
+      { id: 'meetings', label: 'Meetings & Announcements', icon: Users, hint: 'My meetings · team meetings · announcements', tabs: [['meetings', 'My Meetings'], ['team_meetings', 'Team Meetings'], ['announcements', 'Announcements']] },
       { id: 'leave_requests', label: 'Requests & Leave', icon: MenuLeaveIcon, alert: pendingLeaveCount, alertTone: 'rose', hint: 'Leave · trainer requests · availability', tabs: [['leave_requests', 'Leave Requests'], ['trainer_requests', 'Trainer Requests'], ['sched_availability', 'Availability', !isHeadRole]] },
       { id: 'my_profile', label: 'My Profile', icon: UserCircle2, hidden: !hasSignedInUser, hint: 'Your profile' }
     ] },
@@ -2127,6 +2125,7 @@ export default function TrainerHeadDashboard({
       case 'batches': return 'Batch-Wise Details & Performance';
       case 'syllabus': return 'Syllabus Completion Report';
       case 'meetings': return 'Meetings';
+      case 'team_meetings': return 'Team Meetings';
       case 'mock_interviews': return 'Cross-Trainer Mock Interviews';
       case 'syllabus_map': return 'Student Syllabus Map';
       case 'tf_connect': return 'TF Connect · Batch & Study Groups';
@@ -4834,7 +4833,7 @@ export default function TrainerHeadDashboard({
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
                     <select value={leaderLeaveForm.leaveType} onChange={(e) => setLeaderLeaveForm((f) => ({ ...f, leaveType: e.target.value }))} className="px-3 py-2 rounded-xl border border-slate-200">
-                      {['Casual Leave', 'Sick Leave', 'Earned Leave', 'Half Day', 'Comp Off', 'Other'].map((t) => <option key={t}>{t}</option>)}
+                      {['Casual Leave', 'Sick Leave', 'Earned Leave', 'Half Day', 'Comp Off', 'Long Break', 'Other'].map((t) => <option key={t}>{t}</option>)}
                     </select>
                     <input type="date" value={leaderLeaveForm.from} onChange={(e) => setLeaderLeaveForm((f) => ({ ...f, from: e.target.value }))} className="px-3 py-2 rounded-xl border border-slate-200" aria-label="From" />
                     <input type="date" value={leaderLeaveForm.to} min={leaderLeaveForm.from || undefined} onChange={(e) => setLeaderLeaveForm((f) => ({ ...f, to: e.target.value }))} className="px-3 py-2 rounded-xl border border-slate-200" aria-label="To" />
@@ -5816,6 +5815,7 @@ export default function TrainerHeadDashboard({
           {activeTab === 'lifetime_achievement' && <LifetimeAchievementPanel team={!leaderHasOwnHome || isHeadRole} trainerId={leaderHasOwnHome ? currentLeaderTrainerId : ''} />}
           {activeTab === 'question_approval' && <QuestionSubmissions />}
           {activeTab === 'trainer_requests' && <TrainerRequestsDesk isLeader />}
+          {activeTab === 'team_meetings' && <TeamMeetingsPanel />}
           {activeTab === 'announcements' && <AnnouncementsBoard isLeader />}
           {activeTab === 'trainer_team' && <TrainerTeamDesk isLeader />}
           {activeTab === 'incentives' && <IncentivePayouts isLeader />}

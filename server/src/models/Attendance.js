@@ -28,6 +28,8 @@ const attendanceSchema = new mongoose.Schema(
     // How the day was opened / closed: 'login' | 'logout' | 'manual'
     startSource: { type: String, default: '' },
     endSource: { type: String, default: '' },
+    // Part-time trainers: logout reminders already sent today (utils/partTimeLogoutReminder.js)
+    logoutReminderStage: { type: Number, default: 0 },
     // Official work session tracking
     workStartTime: { type: Date, default: null },
     workEndTime: { type: Date, default: null },

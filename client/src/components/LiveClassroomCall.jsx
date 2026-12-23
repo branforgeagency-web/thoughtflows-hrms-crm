@@ -1,8 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { LiveKitRoom, VideoConference, useRoomContext, useParticipants } from '@livekit/components-react';
+import { LiveKitRoom, VideoConference, useRoomContext, useParticipants, useLocalParticipant } from '@livekit/components-react';
 import { Users, Mic, MicOff, Video, VideoOff, MonitorUp, Search, X, Crown } from 'lucide-react';
 import { moderateLiveParticipant } from '../services/api';
-import { RoomEvent } from 'livekit-client';
+import { RoomEvent, Track } from 'livekit-client';
 import '@livekit/components-styles';
 import './LiveClassroomCall.css';
 import LivePresenterPanel from './LivePresenterPanel';
@@ -48,7 +48,7 @@ function useSafeScreenShareAudio() {
   }, []);
 }
 
-export default function LiveClassroomCall({ serverUrl, token, isHost, startCamera, canRaiseHand, onDisconnected, onError }) {
+export default function LiveClassroomCall({ serverUrl, token, isHost, startCamera, canRaiseHand, floatingPanel, onDisconnected, onError }) {
   useSafeScreenShareAudio();
   const studentHand = canRaiseHand ?? !isHost;
   const cameraOn = Boolean(isHost) && startCamera !== false;
@@ -73,9 +73,10 @@ export default function LiveClassroomCall({ serverUrl, token, isHost, startCamer
         <ParticipantsPanel isHost={Boolean(isHost)} token={token} />
         <ModerationNotice />
         {(isHost || studentHand) && <HandRaise isHost={Boolean(isHost)} canRaise={studentHand} />}
-        {/* Trainer: chat, participants, raised hands and who is talking in a
+        <OwnScreenMarker />
+        {/* Trainer (in meetings: everyone): chat, participants, raised hands and who is talking in a
             floating window that stays on top while sharing the screen */}
-        {isHost && <PresenterPanelBridge />}
+        {(isHost || (floatingPanel && canShareScreen())) && <PresenterPanelBridge label={floatingPanel ? 'Meeting' : 'Class'} buttonTop={isHost || studentHand ? 58 : 12} />}
       </HandProvider>
     </LiveKitRoom>
   );
@@ -152,9 +153,24 @@ function HandProvider({ children }) {
   return <HandContext.Provider value={value}>{children}</HandContext.Provider>;
 }
 
-function PresenterPanelBridge() {
+function PresenterPanelBridge({ label, buttonTop }) {
   const { queue, lowerOne, lowerAll } = useContext(HandContext);
-  return <LivePresenterPanel hands={queue} onLowerHand={lowerOne} onLowerAll={lowerAll} />;
+  return <LivePresenterPanel hands={queue} onLowerHand={lowerOne} onLowerAll={lowerAll} label={label} buttonTop={buttonTop} />;
+}
+
+// Phones can't share their screen, so the floating window is of no use there
+const canShareScreen = () => typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getDisplayMedia);
+
+// Sharing the whole screen (or this browser window) and showing that share here again
+// repeats the picture inside itself endlessly. While this marker is present the CSS
+// replaces the sharer's own copy with a note; everyone else still sees the screen.
+// Another browser tab can't contain this page, so its preview stays.
+function OwnScreenMarker() {
+  const { localParticipant, isScreenShareEnabled } = useLocalParticipant();
+  if (!isScreenShareEnabled) return null;
+  const media = localParticipant?.getTrackPublication(Track.Source.ScreenShare)?.track?.mediaStreamTrack;
+  if (media?.getSettings?.().displaySurface === 'browser') return null;
+  return <span className="tf-own-screen" hidden />;
 }
 
 function HandRaise({ isHost, canRaise }) {

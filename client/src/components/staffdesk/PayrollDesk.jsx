@@ -95,7 +95,10 @@ function BranchPicker({ access, value, onChange }) {
 // Attendance + earnings / deductions of one payslip (also used in My Payslips)
 export function PayslipBreakdown({ slip }) {
   const a = slip.attendance || {};
-  const chips = [
+  const hourly = slip.payType === 'hourly';
+  const chips = hourly ? [
+    ['Class days', a.classDays], ['Hours counted', a.payHours], ['Hours logged', a.hours], ['Rate per hour', rupees(slip.structure?.rate)]
+  ] : [
     ['Days in month', a.daysInMonth], ['Week offs', a.weekOffs], ['Holidays', a.holidays], ['Present', a.present],
     ['Paid leave (ML)', a.paidLeave], ['Unpaid leave (LOP)', a.unpaidLeave], ['Absent', a.absent], ['Late logins', a.lateMarks],
     ...(a.mlBalance !== undefined ? [['ML left this year', a.mlBalance]] : []),
@@ -204,9 +207,9 @@ function RunTab({ access }) {
             { label: 'Employee', key: 'employeeName' }, { label: 'Code', key: 'employeeCode' }, { label: 'Email', key: 'email' }, { label: 'Department', key: 'deptLabel' },
             { label: 'Designation', key: 'designation' }, { label: 'Branch', key: 'branch' }, { label: 'Days in month', get: (s) => s.attendance?.daysInMonth },
             { label: 'Present', get: (s) => s.attendance?.present }, { label: 'Paid leave', get: (s) => s.attendance?.paidLeave }, { label: 'LOP days', get: (s) => s.attendance?.lopDays },
-            { label: 'Worked days', get: (s) => s.attendance?.paidDays }, { label: 'CTC', key: 'ctc' }, { label: 'CTC for month', get: (s) => ['BASIC', 'CONV', 'HRA'].reduce((t, c) => t + (s.earnings.find((e) => e.code === c)?.amount || 0), 0) },
+            { label: 'Worked days', get: (s) => s.attendance?.paidDays }, { label: 'Class hours (part time)', get: (s) => (s.payType === 'hourly' ? s.attendance?.payHours : '') }, { label: 'Rate per hour', get: (s) => (s.payType === 'hourly' ? s.structure?.rate : '') }, { label: 'CTC', key: 'ctc' }, { label: 'CTC for month', get: (s) => ['BASIC', 'CONV', 'HRA', 'HRS'].reduce((t, c) => t + (s.earnings.find((e) => e.code === c)?.amount || 0), 0) },
             ...[['BASIC', 'Basic salary'], ['CONV', 'Conveyance'], ['HRA', 'HRA']].map(([c, label]) => ({ label, get: (s) => s.earnings.find((e) => e.code === c)?.amount || 0 })),
-            { label: 'Gross pay', get: (s) => ['BASIC', 'CONV', 'HRA'].reduce((t, c) => t + (s.earnings.find((e) => e.code === c)?.amount || 0), 0) },
+            { label: 'Gross pay', get: (s) => ['BASIC', 'CONV', 'HRA', 'HRS'].reduce((t, c) => t + (s.earnings.find((e) => e.code === c)?.amount || 0), 0) },
             ...[['RCH', 'Recharge'], ['CAWD', 'Conv. Allow. Working Days'], ['MED', 'Medical Expenses'], ['MEDW', 'Medi Working'], ['INC', 'Incentives'], ['BON', 'Bonus'], ['FEM', 'Feminine Products'], ['VAR', 'Variable pay'], ['TA', 'TA'], ['ARR', 'Arrears'], ['OE', 'Other earning']].map(([c, label]) => ({ label, get: (s) => s.earnings.find((e) => e.code === c)?.amount || 0 })),
             { label: 'TOTAL', key: 'gross' },
             { label: 'Contribution to PF', get: (s) => s.deductions.find((d) => d.code === 'PF')?.amount || 0 },
@@ -300,8 +303,8 @@ function RunTab({ access }) {
                   <div className="text-xs text-slate-500">{s.designation || s.role} · {s.deptLabel}</div>
                 </td>
                 <td className="p-3 text-slate-600">{s.branch || '—'}</td>
-                <td className="p-3 text-right text-slate-700">{rupees(s.fullGross)}</td>
-                <td className="p-3 text-right font-semibold">{s.attendance?.paidDays}/{s.attendance?.basisDays}</td>
+                <td className="p-3 text-right text-slate-700">{s.payType === 'hourly' ? `${rupees(s.structure?.rate)} / hr` : rupees(s.fullGross)}</td>
+                <td className="p-3 text-right font-semibold">{s.payType === 'hourly' ? `${s.attendance?.payHours || 0} hrs` : `${s.attendance?.paidDays}/${s.attendance?.basisDays}`}</td>
                 <td className={`p-3 text-right ${s.attendance?.lopDays ? 'text-rose-600 font-bold' : 'text-slate-400'}`}>{s.attendance?.lopDays || 0}{s.lopAmount > 0 && <div className="text-[10px] font-semibold">−{rupees(s.lopAmount)}</div>}</td>
                 <td className="p-3 text-right">{rupees(s.gross)}</td>
                 <td className="p-3 text-right text-rose-600">{rupees(s.totalDeductions)}</td>
@@ -383,9 +386,9 @@ function SlipPanel({ slip, access, onClose, onChanged }) {
               <input type="number" min="0" disabled={!draft} value={adj.tds ?? ''} placeholder={`auto: ${current.structure?.tdsMonthly || 0}`} onChange={(e) => setAdj({ ...adj, tds: e.target.value === '' ? null : e.target.value })} className={`${inputCls} block mt-1 w-full disabled:bg-slate-50`} />
             </label>
             {field('advance', 'Salary advance')}{field('otherDeduction', 'Other deduction')}
-            <label className="text-xs font-bold text-slate-500">LOP days (override)
+            {current.payType !== 'hourly' && <label className="text-xs font-bold text-slate-500">LOP days (override)
               <input type="number" min="0" step="0.5" disabled={!draft} value={adj.lopOverride ?? ''} placeholder={`auto: ${current.attendance?.attendanceLop ?? 0}`} onChange={(e) => setAdj({ ...adj, lopOverride: e.target.value === '' ? null : e.target.value })} className={`${inputCls} block mt-1 w-full disabled:bg-slate-50`} />
-            </label>
+            </label>}
             <label className="text-xs font-bold text-slate-500 col-span-2">Note
               <input disabled={!draft} value={adj.note || ''} onChange={(e) => setAdj({ ...adj, note: e.target.value })} placeholder="e.g. October incentive, 2 LOP waived" className={`${inputCls} block mt-1 w-full disabled:bg-slate-50`} />
             </label>
@@ -415,6 +418,9 @@ function SlipPanel({ slip, access, onClose, onChanged }) {
 }
 
 // ---------------------------------------------------------------- Salary structures
+const isPartTime = (r) => /part.?time/i.test(r?.role || '');
+// Part-time trainers need an hourly rate; everyone else a monthly salary
+const salarySet = (r) => Boolean(r.structure) && (isPartTime(r) ? r.structure.payType === 'hourly' && r.structure.rate > 0 : r.structure.payType !== 'hourly');
 const EMPTY = { payType: 'monthly', employeeCode: '', designation: '', joiningDate: '', gender: '', ctc: 0, basic: 0, da: 0, hra: 0, conveyance: 0, special: 0, otherAllowance: 0, pfApplicable: false, esiApplicable: false, ptApplicable: false, tdsMonthly: 0, payMode: 'Bank transfer', active: true, note: '' };
 
 function StructuresTab({ access }) {
@@ -433,9 +439,9 @@ function StructuresTab({ access }) {
   useEffect(() => { load(); }, [load]);
 
   const ql = q.trim().toLowerCase();
-  const list = (rows || []).filter((r) => (!only || (only === 'missing' ? !r.structure : !!r.structure)) && (!ql || `${r.name} ${r.email} ${r.role} ${r.branch}`.toLowerCase().includes(ql)));
+  const list = (rows || []).filter((r) => (!only || (only === 'missing' ? !salarySet(r) : salarySet(r))) && (!ql || `${r.name} ${r.email} ${r.role} ${r.branch}`.toLowerCase().includes(ql)));
   const { pageRows, bar } = usePaged(list);
-  const missing = (rows || []).filter((r) => !r.structure).length;
+  const missing = (rows || []).filter((r) => !salarySet(r)).length;
   const monthlyGross = (s) => (s ? Number(s.ctc) || ['basic', 'da', 'hra', 'conveyance', 'special', 'otherAllowance'].reduce((t, k) => t + (Number(s[k]) || 0), 0) : 0);
 
   return (
@@ -455,7 +461,7 @@ function StructuresTab({ access }) {
         </div>
         <button onClick={() => downloadCsv('salary-structures.csv', [
           { label: 'Employee', key: 'name' }, { label: 'Email', key: 'email' }, { label: 'Department', key: 'deptLabel' }, { label: 'Role', key: 'role' }, { label: 'Branch', key: 'branch' },
-          { label: 'CTC', get: (r) => monthlyGross(r.structure) || '' }, { label: 'Basic (60%)', get: (r) => r.structure?.basic ?? '' }, { label: 'HRA (30%)', get: (r) => r.structure?.hra ?? '' },
+          { label: 'CTC', get: (r) => (isPartTime(r) ? '' : monthlyGross(r.structure) || '') }, { label: 'Rate per hour', get: (r) => (isPartTime(r) ? r.structure?.rate || '' : '') }, { label: 'Basic (60%)', get: (r) => r.structure?.basic ?? '' }, { label: 'HRA (30%)', get: (r) => r.structure?.hra ?? '' },
           { label: 'Conveyance (10%)', get: (r) => r.structure?.conveyance ?? '' }, { label: 'PF', get: (r) => (r.structure?.pfApplicable ? 'Yes' : '') }, { label: 'ESI', get: (r) => (r.structure?.esiApplicable ? 'Yes' : '') }
         ], list)} className={`${inputCls} font-semibold flex items-center gap-1.5 cursor-pointer`}><Download className="w-4 h-4" />Excel</button>
       </div>
@@ -470,13 +476,14 @@ function StructuresTab({ access }) {
             <tbody>
               {list.length === 0 && <tr><td colSpan={7} className="p-8 text-center text-slate-500">No employees here.</td></tr>}
               {pageRows.map((r) => {
-                const s = r.structure;
+                const s = salarySet(r) ? r.structure : null;
+                const hourly = isPartTime(r);
                 return (
                   <tr key={r.email} className="border-t border-slate-100 hover:bg-slate-50">
                     <td className="p-3"><div className="font-semibold text-slate-800">{r.name}</div><div className="text-xs text-slate-500">{r.role} · {r.deptLabel}</div></td>
                     <td className="p-3 text-slate-600">{r.branch || '—'}</td>
-                    <td className="p-3 text-right">{s ? rupees(Math.round(monthlyGross(s) * 0.6)) : <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 text-[11px] font-bold">Not set</span>}</td>
-                    <td className="p-3 text-right font-semibold">{s ? rupees(monthlyGross(s)) : '—'}</td>
+                    <td className="p-3 text-right">{s ? (hourly ? '—' : rupees(Math.round(monthlyGross(s) * 0.6))) : <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 text-[11px] font-bold">Not set</span>}</td>
+                    <td className="p-3 text-right font-semibold">{s ? (hourly ? `${rupees(s.rate)} / hr` : rupees(monthlyGross(s))) : '—'}</td>
                     <td className="p-3 text-xs text-slate-600">{s ? [s.pfApplicable && 'PF', s.esiApplicable && 'ESI', s.tdsMonthly ? 'TDS' : ''].filter(Boolean).join(' · ') || '—' : ''}</td>
                     <td className="p-3 text-xs text-slate-500">{s?.updatedBy || ''}</td>
                     <td className="p-3 text-right"><button onClick={() => setEdit(r)} className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer hover:bg-white flex items-center gap-1 ml-auto">{s ? <><Pencil className="w-3 h-3" />Edit</> : <><Plus className="w-3 h-3" />Set salary</>}</button></td>
@@ -494,6 +501,7 @@ function StructuresTab({ access }) {
 }
 
 function StructureForm({ row, settings, onClose, onSaved }) {
+  const hourly = isPartTime(row);
   const [f, setF] = useState(() => {
     const st0 = row.structure || {};
     const ctc0 = Number(st0.ctc) || ['basic', 'da', 'hra', 'conveyance', 'special', 'otherAllowance'].reduce((t, k) => t + (Number(st0[k]) || 0), 0);
@@ -543,6 +551,13 @@ function StructureForm({ row, settings, onClose, onSaved }) {
           </label>
           {num('tdsMonthly', 'TDS per month (₹)')}
         </div>
+        {hourly ? (
+        <div className="mt-4">
+          <div className="text-sm font-bold text-slate-700">Part-time pay (by the hour)</div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-2">{num('rate', 'Rate per hour (₹)')}</div>
+          <div className="text-xs text-slate-500 mt-1">Pay for the month = rate × hours between login and logout, up to the daily Duration set in the Team Roster. Example: ₹300 × 2 hrs × 20 days = ₹12,000. Days without a logout count as 0 hours until the logout time is entered in the Attendance Sheet.</div>
+        </div>
+        ) : (
         <div className="mt-4">
           <div className="text-sm font-bold text-slate-700">Monthly CTC (full month)</div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-2">
@@ -558,6 +573,7 @@ function StructureForm({ row, settings, onClose, onSaved }) {
           </div>
           <div className="text-xs text-slate-500 mt-1">Pay for the month = CTC × worked days ÷ days in month (e.g. ₹18,000 × 29 ÷ 30 = ₹17,400). PF = {st.pfRate || 12}% of Basic, capped at ₹{Number(st.pfWageCap || 25000).toLocaleString('en-IN')}; reduced in LOP months.</div>
         </div>
+        )}
         <div className="mt-4 flex flex-wrap gap-4">{check('pfApplicable', 'PF')}{check('esiApplicable', 'ESI')}{settings?.ptEnabled && check('ptApplicable', 'Professional tax')}{check('active', 'Include in payroll')}</div>
         <label className="text-xs font-bold text-slate-500 block mt-3">Reason for change (optional)<input value={f.note || ''} onChange={(e) => set('note', e.target.value)} placeholder="e.g. Increment from Nov 2026" className={`${inputCls} block mt-1 w-full`} /></label>
         <div className="mt-4 flex justify-end gap-2">

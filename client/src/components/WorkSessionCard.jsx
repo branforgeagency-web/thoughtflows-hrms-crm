@@ -174,6 +174,13 @@ export default function WorkSessionCard({
           <div className="text-[10px] text-teal-600 font-medium mt-0.5">
             {sessionStatus === 'In Progress' ? 'Active live timer' : 'Official duration'}
           </div>
+          {attendanceRecord?.partTime && (
+            <div className={`text-[11px] font-bold mt-1 ${attendanceRecord.plannedMinutes ? 'text-slate-700' : 'text-amber-700'}`}>
+              {attendanceRecord.plannedMinutes
+                ? `Counted for salary: up to ${Math.round((attendanceRecord.plannedMinutes / 60) * 100) / 100} hrs a day`
+                : 'Daily hours not set. Ask the Head of Training.'}
+            </div>
+          )}
         </div>
 
         <div className="flex flex-col justify-center items-center gap-1.5 p-1">

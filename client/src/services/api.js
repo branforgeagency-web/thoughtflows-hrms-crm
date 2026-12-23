@@ -1305,6 +1305,8 @@ export const getPublicBooking = async (slug) => (await api.get(`/public/booking/
 export const getPublicBookingSlots = async (slug, params) => (await api.get(`/public/booking/${encodeURIComponent(slug)}/slots`, { params, skipCache: true })).data;
 export const createPublicBooking = async (slug, body) => (await api.post(`/public/booking/${encodeURIComponent(slug)}`, body)).data;
 // Staff meetings (personal / team / 1:1) in the ThoughtFlows Live Classroom
+// Meetings taken by the signed-in training leader's team: { from, to } (YYYY-MM-DD)
+export const getTeamMeetings = async (params) => (await api.get('/meetings/team', { params, skipCache: true })).data;
 export const getMyMeetings = async () => (await api.get('/meetings', { skipCache: true })).data;
 export const getMeetingColleagues = async () => (await api.get('/meetings/colleagues')).data;
 export const createMeeting = async (data) => { const r = await api.post('/meetings', data); notifyDataUpdate('meetings'); return r.data; };
@@ -1860,6 +1862,15 @@ export const setTeamMemberShift = async (id, update) => {
   const body = update && typeof update === 'object' ? update : { shift: update };
   const res = await api.patch(`/leadership/team/${id}/shift`, body);
   notifyDataUpdate('team');
+  return res.data;
+};
+
+// Long break on the roster: { action: 'set' | 'remove', from, to, replace?, reason? }
+export const saveLongBreak = async (id, body) => {
+  const res = await api.post(`/leadership/team/${id}/long-break`, body);
+  notifyDataUpdate('team');
+  notifyDataUpdate('attendance');
+  notifyDataUpdate('approvals');
   return res.data;
 };
 

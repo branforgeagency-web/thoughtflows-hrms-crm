@@ -86,7 +86,9 @@ import SharedQuestionSet from '../models/SharedQuestionSet.js';
 import { contactFilter, startContactKeyBackfill, phoneKey, emailKeyOf } from '../utils/contactKeys.js';
 import { matchRow as misMatchRow, pickHr as misPickHr, courseFamily as misCourseFamily } from '../utils/misSheetMatch.js';
 import { daysInclude } from '../utils/trainerAvailability.js';
-import { rosterDay, loadRosterSchedules, setRosterDays, rosterKindForLeave } from '../utils/rosterDays.js';
+import { rosterDay, loadRosterSchedules, setRosterDays, rosterKindForLeave, rosterNameKey, LONG_BREAK, isLongBreak, longBreakRanges } from '../utils/rosterDays.js';
+import { isPartTimeRole, partTimePlan } from '../utils/partTime.js';
+import { clearLogoutReminders } from '../utils/partTimeLogoutReminder.js';
 import { applyEditsToRows } from '../utils/attendanceEdits.js';
 import AppSetting from '../models/AppSetting.js';
 import ContentPiece from '../models/ContentPiece.js';
@@ -5211,6 +5213,139 @@ router.post('/hr/staff-leave', async (req, res) => {
   }
 });
 
+// Who may change this person's roster. Returns the reason when not allowed, else ''.
+async function rosterEditDenied(req, target, editorRole) {
+  // HR & managers' weekly/monthly roster is set by the HR Department Head, Branch Head / Business Lead, HR Team Lead, or Admin / Leadership
+  if (/^(DEP-HR-001|HR|LEAD)?$/i.test(String(target.departmentCode || ''))) {
+    const role = String(req.user?.role || '');
+    const dept = String(req.user?.department || '').toLowerCase();
+    const isHead = /\b(head|hod|director|founder|chief|admin)\b/i.test(role) || /admin|leadership/i.test(dept);
+    const isBranchHead = isScopedBranchManager(req) || /branch\s*(manager|head)|business\s*lead/i.test(role) || Boolean(req.user?.isBranchManager);
+    const isHrTl = isHrTeamLeadUser(req);
+
+    if (!isHead && !isBranchHead && !isHrTl) {
+      return 'The roster can only be updated by the HR Department Head, Branch Head, Business Lead, or HR Team Lead.';
+    }
+    if (!isHead && isDeptHeadRole(target.role)) {
+      return 'Only a Department Head or Admin can update a Department Head\'s roster.';
+    }
+    if (isBranchHead && !isHead) {
+      const mine = bClean(getBranchManagerBranch(req) || req.user?.branch || '');
+      const theirs = bClean(target.branchName || '');
+      if (mine && theirs && !(theirs.includes(mine) || mine.includes(theirs))) {
+        return 'Branch Heads and Business Leads can only update the roster of their own branch.';
+      }
+    } else if (isHrTl && !isHead && !isBranchHead) {
+      const tlNames = await hrTeamScopeNames(req);
+      const allow = new Set((tlNames || []).map(normName).filter(Boolean));
+      if (!allow.has(normName(target.name))) {
+        return 'HR Team Leads can only update the roster of their own team.';
+      }
+    }
+  }
+
+  // Training department roster permission check:
+  // All training department rosters are updated by Head of Trainer only
+  if (target.departmentCode === 'ACAD') {
+    const requesterRole = editorRole || req.user?.trainerRole || req.user?.role;
+    const isAuthorized = !requesterRole || /head|admin|leadership|director|chief/i.test(requesterRole);
+    if (!isAuthorized) {
+      return 'All training rosters can only be updated by the Head of Trainer.';
+    }
+  }
+
+  // CCCP roster: set by the CCCP head (Head / Manager / Lead of CCCP) or Admin / Leadership
+  if (/^CCCP$/i.test(String(target.departmentCode || ''))) {
+    const role = String(req.user?.role || '');
+    const dept = String(req.user?.department || '').toLowerCase();
+    const isOrgLead = /admin|leadership/.test(dept) || /\b(admin|founder|director|ceo)\b/i.test(role);
+    const isCccpHead = /cccp|placement/.test(dept) && /\b(head|hod|manager|lead|chief)\b/i.test(role);
+    if (!isOrgLead && !isCccpHead) {
+      return 'The CCCP roster can only be updated by the CCCP Head or Admin.';
+    }
+  }
+  return '';
+}
+
+// Long break on the roster (e.g. 10 Dec to 20 Feb), every department's Team Roster board.
+//   action 'set'    → marks from..to as Long Break. `replace` { from, to } = the break being changed.
+//   action 'remove' → takes the break from..to off; the shifts and week offs from before come back.
+router.post('/leadership/team/:id/long-break', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Choose a team member' });
+    const target = await TeamMember.findById(req.params.id).lean();
+    if (!target) return res.status(404).json({ error: 'Team member not found.' });
+    const isTrainer = target.departmentCode === 'ACAD';
+    const branchDesk = isScopedBranchManager(req);
+    if (isTrainer && branchDesk) return res.status(403).json({ error: 'All training rosters can only be updated by the Head of Trainer.' });
+    const orgDesk = !branchDesk && /admin|leadership/i.test(String(req.user?.department || ''));
+    const denied = await rosterEditDenied(req, target, orgDesk ? 'head' : undefined);
+    if (denied) return res.status(403).json({ error: denied });
+    if (normName(target.name) === normName(req.user?.name) && !orgDesk && !/head/i.test(`${req.user?.trainerRole || ''} ${req.user?.role || ''}`)) {
+      return res.status(403).json({ error: 'You cannot set your own long break.' });
+    }
+
+    const { action = 'set', from, to, replace, reason = '' } = req.body || {};
+    const okDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
+    const okRange = (r) => { try { return Boolean(r) && okDate(r.from) && okDate(r.to) && r.to >= r.from; } catch (_) { return false; } };
+    if (!['set', 'remove'].includes(action)) return res.status(400).json({ error: 'Unknown action' });
+    if (!okRange({ from, to })) return res.status(400).json({ error: 'Choose a From date and a To date. The To date cannot be before the From date.' });
+    if ((new Date(to) - new Date(from)) / 864e5 >= 366) return res.status(400).json({ error: 'A long break can be up to one year.' });
+
+    // Breaks to take off first: the one being removed / changed, and any the new dates touch
+    const touches = (r, x) => r.from <= x.to && r.to >= x.from;
+    const old = longBreakRanges(target.monthlySchedule).filter((r) => touches(r, { from, to }) || (okRange(replace) && touches(r, replace)));
+    if (action === 'remove' && !old.length) return res.status(404).json({ error: 'No long break found on these dates.' });
+
+    const actor = req.user?.name || 'Roster';
+    const isHr = /^(DEP-HR-001|HR|LEAD)?$/i.test(String(target.departmentCode || ''));
+    const trainer = isTrainer ? await Trainer.findOne({ trainerName: exactNameRx(target.name) }) : null;
+    for (const r of old) {
+      await setRosterDays(target.name, r.from, r.to, null);
+      if (isHr) {
+        await Approval.updateMany(
+          { $and: [deptCodeQuery('DEP-HR-001'), { requestedBy: exactNameRx(target.name), leaveType: /long\s*break/i, status: 'approved', leaveFrom: { $lte: r.to }, leaveTo: { $gte: r.from } }] },
+          { $set: { status: 'rejected', decidedBy: actor, decidedAt: new Date() } }
+        );
+      }
+      (trainer?.leaves || []).forEach((l) => {
+        if (l.status === 'approved' && isLongBreak(l.leaveType) && touches({ from: l.from, to: l.to || l.from }, r)) { l.status = 'rejected'; l.decidedBy = actor; l.decidedAt = new Date(); }
+      });
+    }
+
+    const cleanReason = String(reason || '').trim().slice(0, 200);
+    if (action === 'set') {
+      await setRosterDays(target.name, from, to, 'On Leave', LONG_BREAK);
+      // Also on the leave records, so attendance, payroll and demo booking know about it
+      if (isHr) {
+        await Approval.create({
+          title: `${LONG_BREAK} (${target.name})`, description: cleanReason || `Long break marked by ${actor}`, kind: 'Leave',
+          departmentCode: 'DEP-HR-001', branchName: target.branchName || '', requestedBy: target.name, requesterRole: target.role || 'HR',
+          leaveFrom: from, leaveTo: to, leaveType: LONG_BREAK, status: 'approved', decidedBy: actor, decidedAt: new Date()
+        });
+      }
+      trainer?.leaves.push({ from, to, leaveType: LONG_BREAK, reason: cleanReason || `Marked by ${actor}`, status: 'approved', decidedBy: actor, decidedAt: new Date() });
+    }
+    if (trainer) await trainer.save();
+
+    const audience = isTrainer ? 'trainer' : /^CCCP$/i.test(target.departmentCode || '') ? 'cccp' : isHr ? 'hr' : '';
+    if (audience) {
+      const d = (x) => new Date(`${x}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+      pushNotification({
+        audience, recipientName: target.name, type: 'leave',
+        title: action === 'set' ? `Long break: ${d(from)} to ${d(to)}` : 'Long break removed',
+        message: action === 'set' ? `${cleanReason ? `${cleanReason}. ` : ''}Updated by ${actor}.` : `Your long break ${d(from)} to ${d(to)} was taken off the roster by ${actor}.`,
+        createdBy: actor
+      }).catch(() => {});
+    }
+    clearHrDashboardCache();
+    const updated = await TeamMember.findById(target._id).lean();
+    res.json({ ok: true, member: updated, breaks: longBreakRanges(updated?.monthlySchedule) });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
 router.patch('/leadership/team/:id/shift', async (req, res) => {
   try {
     const { shift, weeklySchedule, monthlySchedule, monthKey, monthDays, available, name, editorRole } = req.body || {};
@@ -5241,55 +5376,8 @@ router.patch('/leadership/team/:id/shift', async (req, res) => {
       updateData.monthlySchedule = monthlySchedule;
     }
 
-    // HR & managers' weekly/monthly roster is set by the HR Department Head, Branch Head / Business Lead, HR Team Lead, or Admin / Leadership
-    if (/^(DEP-HR-001|HR|LEAD)?$/i.test(String(target.departmentCode || ''))) {
-      const role = String(req.user?.role || '');
-      const dept = String(req.user?.department || '').toLowerCase();
-      const isHead = /\b(head|hod|director|founder|chief|admin)\b/i.test(role) || /admin|leadership/i.test(dept);
-      const isBranchHead = isScopedBranchManager(req) || /branch\s*(manager|head)|business\s*lead/i.test(role) || Boolean(req.user?.isBranchManager);
-      const isHrTl = isHrTeamLeadUser(req);
-
-      if (!isHead && !isBranchHead && !isHrTl) {
-        return res.status(403).json({ error: 'The roster can only be updated by the HR Department Head, Branch Head, Business Lead, or HR Team Lead.' });
-      }
-      if (!isHead && isDeptHeadRole(target.role)) {
-        return res.status(403).json({ error: 'Only a Department Head or Admin can update a Department Head\'s roster.' });
-      }
-      if (isBranchHead && !isHead) {
-        const mine = bClean(getBranchManagerBranch(req) || req.user?.branch || '');
-        const theirs = bClean(target.branchName || '');
-        if (mine && theirs && !(theirs.includes(mine) || mine.includes(theirs))) {
-          return res.status(403).json({ error: 'Branch Heads and Business Leads can only update the roster of their own branch.' });
-        }
-      } else if (isHrTl && !isHead && !isBranchHead) {
-        const tlNames = await hrTeamScopeNames(req);
-        const allow = new Set((tlNames || []).map(normName).filter(Boolean));
-        if (!allow.has(normName(target.name))) {
-          return res.status(403).json({ error: 'HR Team Leads can only update the roster of their own team.' });
-        }
-      }
-    }
-
-    // Training department roster permission check:
-    // All training department rosters are updated by Head of Trainer only
-    if (target.departmentCode === 'ACAD') {
-      const requesterRole = editorRole || req.user?.trainerRole || req.user?.role;
-      const isAuthorized = !requesterRole || /head|admin|leadership|director|chief/i.test(requesterRole);
-      if (!isAuthorized) {
-        return res.status(403).json({ error: 'All training rosters can only be updated by the Head of Trainer.' });
-      }
-    }
-
-    // CCCP roster: set by the CCCP head (Head / Manager / Lead of CCCP) or Admin / Leadership
-    if (/^CCCP$/i.test(String(target.departmentCode || ''))) {
-      const role = String(req.user?.role || '');
-      const dept = String(req.user?.department || '').toLowerCase();
-      const isOrgLead = /admin|leadership/.test(dept) || /\b(admin|founder|director|ceo)\b/i.test(role);
-      const isCccpHead = /cccp|placement/.test(dept) && /\b(head|hod|manager|lead|chief)\b/i.test(role);
-      if (!isOrgLead && !isCccpHead) {
-        return res.status(403).json({ error: 'The CCCP roster can only be updated by the CCCP Head or Admin.' });
-      }
-    }
+    const denied = await rosterEditDenied(req, target, editorRole);
+    if (denied) return res.status(403).json({ error: denied });
 
     const updated = await TeamMember.findByIdAndUpdate(target._id, updateData, { new: true });
 
@@ -5619,13 +5707,21 @@ async function findTodayAttendance(employeeName, branchName, date, { lean = fals
     || (await run({ date, employeeName: exactNameRx(employeeName) }));
 }
 
+// Part-time trainers: their planned hours for the day go with their attendance
+const isPartTimeUser = (u) => u?.trainerRole === 'part_time' || isPartTimeRole(u?.role);
+async function withPartTimePlan(req, view) {
+  if (!view || !isPartTimeUser(req.user)) return view;
+  const rosters = await loadRosterSchedules(rosterNameKey, view.date).catch(() => new Map());
+  return { ...view, partTime: true, plannedMinutes: partTimePlan(rosters.get(rosterNameKey(view.employeeName)), view.date).minutes };
+}
+
 router.get('/attendance/me', async (req, res) => {
   try {
     const { employeeName, branchName } = await selfAttendanceKey(req);
     if (!employeeName) return res.status(400).json({ error: 'No staff name on this login' });
     const date = todayStr();
     const rec = await findTodayAttendance(employeeName, branchName, date, { lean: true });
-    res.json(attendanceView(rec) || { 
+    res.json(await withPartTimePlan(req, attendanceView(rec) || { 
       employeeName, 
       branchName, 
       date, 
@@ -5638,7 +5734,7 @@ router.get('/attendance/me', async (req, res) => {
       breakMinutes: 0, 
       breakMinutesTotal: 0,
       durationText: '0 hrs 0 mins'
-    });
+    }));
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -5840,11 +5936,12 @@ async function applySelfAttendance(req, action, source = '') {
     }
 
     if (req.user?.department === 'training' || req.user?.trainerRole) {
-      rec.staffRole = req.user?.trainerRole || rec.staffRole || 'trainer';
+      rec.staffRole = isPartTimeUser(req.user) ? 'part_time' : req.user?.trainerRole || rec.staffRole || 'trainer';
       if (req.user?.trainerId) rec.trainerId = String(req.user.trainerId);
     }
     await rec.save();
     if (breakJustStarted) notifyHeadsOfBreak(req, rec); // fire and forget
+    if (rec.staffRole === 'part_time' && rec.workEndTime) clearLogoutReminders(rec);
     return rec;
 }
 
@@ -5854,7 +5951,7 @@ router.post('/attendance/me', async (req, res) => {
     const validActions = ['start_work', 'start', 'close_work', 'close', 'in', 'break', 'resume', 'break_backdate', 'out', 'update_location'];
     if (!validActions.includes(action)) return res.status(400).json({ error: 'Invalid action' });
     const rec = await applySelfAttendance(req, action, 'manual');
-    res.json(attendanceView(rec));
+    res.json(await withPartTimePlan(req, attendanceView(rec)));
   } catch (e) {
     res.status(e.status || 400).json({ error: e.message });
   }
@@ -25998,6 +26095,98 @@ router.get('/meetings', async (req, res) => {
     }).sort({ scheduledAt: -1, createdAt: -1 }).limit(150);
     const base = publicAppBase(req);
     res.json(list.map((m) => meetingView(m, req, base)));
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ---- Team Meetings: which trainers / TLs / managers are taking meetings ----
+//   Department Head of Training (and Admin / Leadership) → managers, TLs and trainers
+//   Trainer Manager → their TLs and those TLs' trainers · Team Lead → their trainers
+// People come from the staff logins joined to their trainer records; a meeting belongs to its host.
+const trainingRoleOf = (role) => {
+  const r = String(role || '').toLowerCase();
+  return /head|chief/.test(r) ? 'head' : /manager/.test(r) ? 'manager' : /\btl\b|team\s*lead/.test(r) ? 'tl' : 'trainer';
+};
+function meetingTeamOf(viewer, viewerRole, users, trainers) {
+  const clean = (v) => String(v || '').trim();
+  const mail = (v) => clean(v).toLowerCase();
+  const people = users.map((u) => ({
+    keys: new Set([clean(u._id)]), email: mail(u.email), name: clean(u.name), role: trainingRoleOf(u.role), branch: clean(u.branch),
+    tl: [], managers: [{ id: clean(u.managerId), name: clean(u.managerName) }]
+  }));
+  const count = (list, f) => list.reduce((m, x) => m.set(f(x), (m.get(f(x)) || 0) + 1), new Map());
+  const userNames = count(people, (p) => normName(p.name));
+  const byId = new Map(people.map((p) => [[...p.keys][0], p]));
+  const byEmail = new Map(people.filter((p) => p.email).map((p) => [p.email, p]));
+  const byName = new Map(people.filter((p) => userNames.get(normName(p.name)) === 1).map((p) => [normName(p.name), p]));
+  for (const t of trainers) {
+    // Email or id is certain; the name only when one login has it and the record has no other email
+    const p = byId.get(clean(t.trainerId)) || byEmail.get(mail(t.email)) || byEmail.get(mail(t.zoomEmail)) || (!mail(t.email) ? byName.get(normName(t.trainerName)) : null);
+    if (!p) continue;
+    p.keys.add(clean(t.trainerId));
+    p.branch = clean(t.branchName) || p.branch;
+    p.tl.push({ id: clean(t.teamLeadId), name: clean(t.teamLeadName) });
+    p.managers.push({ id: clean(t.managerId), name: clean(t.managerName) });
+  }
+  const myIds = new Set([viewer.id, viewer._id, viewer.sub, viewer.trainerId, viewer.leaderId].map(clean).filter(Boolean));
+  const isMe = (p) => [...p.keys].some((k) => myIds.has(k)) || Boolean(p.email && p.email === mail(viewer.email));
+  // Does a "reports to" entry point at this person? The id decides; the name only when it matches one login
+  const pointsAt = (ref, ids, name) => (ref.id && ids.has(ref.id)) || Boolean(ref.name && name && normName(ref.name) === normName(name) && (userNames.get(normName(name)) || 0) <= 1);
+  const supervised = new Set((viewer.supervisedTrainers || []).map(clean));
+  const underMe = (refs) => refs.some((r) => pointsAt(r, myIds, viewer.name));
+  const others = people.filter((p) => !isMe(p));
+  const tls = others.filter((p) => p.role === 'tl');
+  const tlOf = (p) => tls.find((t) => p.tl.some((r) => pointsAt(r, t.keys, t.name)));
+  let team;
+  if (viewerRole === 'head') team = others.filter((p) => p.role !== 'head');
+  else if (viewerRole === 'manager') {
+    const direct = others.filter((p) => p.role === 'trainer' && (underMe(p.managers) || [...p.keys].some((k) => supervised.has(k))));
+    const myTls = tls.filter((t) => underMe(t.managers) || direct.some((p) => tlOf(p) === t));
+    team = [...myTls, ...others.filter((p) => p.role === 'trainer' && (direct.includes(p) || myTls.some((t) => underMe(t.managers) && tlOf(p) === t)))];
+  } else team = others.filter((p) => p.role === 'trainer' && (underMe(p.tl) || [...p.keys].some((k) => supervised.has(k))));
+  return team.map((p) => ({ keys: [...p.keys].filter(Boolean), name: p.name, role: p.role, branch: p.branch, teamLead: p.role === 'trainer' ? tlOf(p)?.name || p.tl.find((r) => r.name)?.name || '' : '' }));
+}
+
+router.get('/meetings/team', async (req, res) => {
+  try {
+    const role = isScopedBranchManager(req) ? '' : isStrictTrainingHead(req) ? 'head' : isTrainerReq(req) ? trainingLeaderRole(req) : '';
+    if (!role) return res.status(403).json({ error: 'Only the Head of Training, Trainer Managers and Team Leads can see team meetings.' });
+    const isDay = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) && !Number.isNaN(new Date(d).getTime());
+    const from = isDay(req.query.from) ? req.query.from : todayStr();
+    const to = isDay(req.query.to) && req.query.to >= from ? req.query.to : from;
+    const start = new Date(`${from}T00:00:00+05:30`), end = new Date(`${to}T23:59:59.999+05:30`);
+    if (end - start > 100 * 864e5) return res.status(400).json({ error: 'Choose up to 3 months at a time.' });
+    const [users, trainers] = await Promise.all([
+      User.find(ACTIVE_USER).select('name email role department branch managerId managerName').lean(),
+      Trainer.find({}).select('trainerId trainerName email zoomEmail branchName teamLeadId teamLeadName managerId managerName').lean()
+    ]);
+    const team = meetingTeamOf(req.user || {}, role, users.filter((u) => dashboardOf(u) === 'training'), trainers);
+    const owner = new Map(team.flatMap((p) => p.keys.map((k) => [k, p])));
+    const docs = owner.size ? await StaffMeeting.find({ hostKey: { $in: [...owner.keys()] }, scheduledAt: { $gte: start, $lte: end } })
+      .select('title kind hostKey coHosts.name scheduledAt durationMin status startedAt endedAt participants invitees.name').sort({ scheduledAt: -1 }).limit(3000).lean() : [];
+    const now = Date.now();
+    const rows = new Map(team.map((p) => [p, { name: p.name, role: p.role, branch: p.branch, teamLead: p.teamLead, live: 0, held: 0, upcoming: 0, notHeld: 0, cancelled: 0, minutes: 0, joined: 0 }]));
+    const meetings = docs.map((m) => {
+      const p = owner.get(m.hostKey);
+      const live = meetingIsLive(m);
+      // Scheduled time passed and the host never started it → not held
+      const state = live ? 'live' : m.status === 'cancelled' ? 'cancelled' : m.startedAt ? 'held'
+        : new Date(m.scheduledAt).getTime() + (m.durationMin || 60) * 60000 < now ? 'notHeld' : 'upcoming';
+      const people = uniqueMeetingPeople(m.participants);
+      // Real length, known only when the host ended the meeting
+      const minutes = state === 'held' && m.endedAt ? Math.max(0, Math.round((new Date(m.endedAt) - new Date(m.startedAt)) / 60000)) : null;
+      const r = rows.get(p);
+      r[state] += 1;
+      r.minutes += minutes || 0;
+      r.joined += people.length;
+      return {
+        _id: String(m._id), title: m.title, kind: m.kind, host: p.name, hostRole: p.role, branch: p.branch, teamLead: p.teamLead,
+        scheduledAt: m.scheduledAt, startedAt: m.startedAt, endedAt: m.endedAt, durationMin: m.durationMin, minutes, state,
+        invited: (m.invitees || []).length, joined: people.length, people: people.map((x) => ({ name: x.name, guest: x.guest })), coHosts: (m.coHosts || []).map((c) => c.name).filter(Boolean)
+      };
+    });
+    res.json({ role, from, to, people: [...rows.values()].sort((a, b) => (b.live + b.held) - (a.live + a.held) || b.upcoming - a.upcoming || a.name.localeCompare(b.name)), meetings });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }

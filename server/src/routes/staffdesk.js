@@ -6,6 +6,7 @@ import AppSetting from '../models/AppSetting.js';
 import LeaveRequest from '../models/LeaveRequest.js';
 import Approval from '../models/Approval.js';
 import { loadRosterSchedules, rosterDay, rosterNameKey, isWeekOffType, shiftStartMin } from '../utils/rosterDays.js';
+import { isPartTimeRole, partTimePlan } from '../utils/partTime.js';
 import { zonedParts, addDays, weekdayOf } from '../utils/trainerAvailability.js';
 import AttendanceEdit from '../models/AttendanceEdit.js';
 import AttendanceSheet from '../models/AttendanceSheet.js';
@@ -216,16 +217,34 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
     // else the trainer's shift, else the office start time
     const rosterShift = ctx.rosters ? rosterDay(ctx.rosters.get(rosterNameKey(emp.name)), date) : null;
     const rosterStart = rosterShift?.explicit && rosterShift.kind === 'work' ? shiftStartMin(rosterShift.timing) : null;
-    const startMin = rosterStart ?? (tr && Number(tr.shiftStartMin) > 0 ? tr.shiftStartMin : policy.officeStartMin);
-    const late = edit?.late ? edit.late === 'yes' : loginMin !== null && loginMin > startMin + (policy.graceMin || 0);
+    // Part-time trainers: hours a day from their roster Duration; no half days, and late
+    // only when their timing has a start (e.g. 6–9)
+    const partTime = isPartTimeRole(emp.role);
+    const plan = partTime ? partTimePlan(ctx.rosters?.get(rosterNameKey(emp.name)), date) : null;
+    const startMin = partTime ? plan.startMin : rosterStart ?? (tr && Number(tr.shiftStartMin) > 0 ? tr.shiftStartMin : policy.officeStartMin);
+    const late = edit?.late ? edit.late === 'yes' : loginMin !== null && startMin !== null && loginMin > startMin + (policy.graceMin || 0);
     const mins = attMinutes(a);
     const out = {
-      date, login, logout, loginMin, logoutMin: minutesOf(logout), minutes: mins, late, lateBy: late && loginMin !== null ? Math.max(0, loginMin - startMin) : 0,
+      date, login, logout, loginMin, logoutMin: minutesOf(logout), minutes: mins, late, lateBy: late && loginMin !== null && startMin !== null ? Math.max(0, loginMin - startMin) : 0,
       loginAddress: a?.loginAddress || a?.loginLocation?.address || '', loginMap: a?.loginLocation?.mapsUrl || '',
       logoutAddress: a?.logoutAddress || a?.logoutLocation?.address || '', breakMinutes: a?.breakMinutes || 0,
       leaveType: lr?.leaveType || (tl ? 'Trainer leave' : ''), pendingLeave: pending ? pending.leaveType : '',
       edited: Boolean(edit), editedBy: edit?.editedBy || ''
     };
+    if (partTime) {
+      // Paid minutes = time between login and logout (breaks out), up to the day's planned hours
+      const cap = plan.minutes;
+      const status = editStatus(edit, recorded);
+      let worked = mins;
+      // Marked Present / Half day by Admin without times → the planned hours / half of them
+      if (!mins && cap && status === 'P') worked = cap;
+      if (!mins && cap && status === 'HD') worked = Math.round(cap / 2);
+      if (status === 'A') worked = 0;
+      Object.assign(out, {
+        partTime: true, plannedMinutes: cap, payMinutes: cap ? Math.min(worked, cap) : worked,
+        logoutMissing: Boolean(login && !logout && !worked && status !== 'A' && date < now.date)
+      });
+    }
     const working = Boolean(login && !logout);
     // Present / Half day / Absent set by Admin comes before leave, roster and login
     const forced = editStatus(edit, recorded);
@@ -260,12 +279,12 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
     if (!rd.explicit && (policy.weeklyOff || []).includes(weekdayOf(date)) && !login) return { ...out, code: 'WO', label: 'Week off' };
     if (login) {
       if (lr && lr.halfDay) return { ...out, code: 'HL', label: `Half-day ${lr.leaveType}`, working };
-      if (!working && mins > 0 && mins < (policy.halfDayMinutes || 240)) return { ...out, code: 'HD', label: 'Half day', working };
+      if (!partTime && !working && mins > 0 && mins < (policy.halfDayMinutes || 240)) return { ...out, code: 'HD', label: 'Half day', working };
       return { ...out, code: 'P', label: working ? 'Working' : 'Present', working };
     }
     if (lr && lr.halfDay) return { ...out, code: 'HL', label: `Half-day ${lr.leaveType}` };
     if (date > now.date) return { ...out, code: '', label: '' };
-    if (date === now.date && now.min < startMin + (policy.graceMin || 0)) return { ...out, code: 'NY', label: 'Not yet in' };
+    if (date === now.date && (startMin === null || now.min < startMin + (policy.graceMin || 0))) return { ...out, code: 'NY', label: 'Not yet in' };
     return { ...out, code: 'A', label: 'Absent' };
   }
 

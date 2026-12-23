@@ -49,6 +49,7 @@ export default function MeetingJoinPage({ code }) {
         <LiveClassroom
           getJoinDetails={() => joinPublicMeeting(code, { name: name.trim(), email: email.trim().toLowerCase(), guestId: guestId() })}
           canRaiseHand={false}
+          floatingPanel
           height="100%"
           onLeft={(reason) => {
             setInMeeting(false);

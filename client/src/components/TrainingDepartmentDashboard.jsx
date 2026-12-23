@@ -326,6 +326,14 @@ export default function TrainingDepartmentDashboard({
     onClose,
     showToast: showWorkToast
   });
+  // "Log out" on the part-time logout reminder popup → the normal logout confirmation
+  const logoutClickRef = React.useRef(null);
+  logoutClickRef.current = workSession.handleLogoutClick;
+  useEffect(() => {
+    const closeWork = () => logoutClickRef.current?.();
+    window.addEventListener('tf-close-work', closeWork);
+    return () => window.removeEventListener('tf-close-work', closeWork);
+  }, []);
   // Head of Trainer (or Academic Leadership, Admin, or Branch Trainer/Faculty) has the authority to allocate/reassign students to trainers
   const isHeadOfTrainer = Boolean(
     currentUser?.role === 'Department Head of Training' ||

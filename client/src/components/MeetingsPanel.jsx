@@ -210,6 +210,7 @@ export default function MeetingsPanel({ roster: trainerRoster = [], myKey = '' }
             getJoinDetails={() => joinMeeting(inMeeting._id)}
             isHost={Boolean(inMeeting.isHost)}
             canRaiseHand={false}
+            floatingPanel
             height="100%"
             onLeft={() => { setInMeeting(null); setMinimized(false); load(); }}
           />

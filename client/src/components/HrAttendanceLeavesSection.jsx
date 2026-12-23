@@ -63,6 +63,7 @@ export const leaveKind = (leaveType = '') => {
   // Only Week Off and Medical Leave are named; every other leave (LOP, casual, sick,
   // type not set …) is shown simply as "Leave" in red
   if (/week\s*-?\s*off/.test(t)) return { label: 'Week Off', cls: 'bg-sky-100 text-sky-800' };
+  if (/long\s*break/.test(t)) return { label: 'Long Break', cls: 'bg-amber-100 text-amber-800' };
   if (/medical|\bml\b/.test(t)) return { label: /half/.test(t) ? 'Half Day ML' : 'Medical Leave (ML)', cls: 'bg-rose-100 text-rose-800' };
   if (/half/.test(t)) return { label: 'Half Day Leave', cls: 'bg-red-100 text-red-700' };
   return { label: 'Leave', cls: 'bg-red-100 text-red-700' };
@@ -894,7 +895,8 @@ export default function HrAttendanceLeavesSection({
                     <option value="Half Day Medical Leave (ML)">Half Day Medical Leave (ML) — paid</option>
                     <option value="Leave">Leave</option>
                     <option value="Half Day Leave">Half Day Leave</option>
-                    {leaveModal.leaveType && !['Week Off', 'Medical Leave (ML)', 'Half Day Medical Leave (ML)', 'Leave', 'Half Day Leave'].includes(leaveModal.leaveType) && (
+                    <option value="Long Break">Long Break — weeks or months (e.g. 10 Dec to 20 Feb)</option>
+                    {leaveModal.leaveType && !['Week Off', 'Medical Leave (ML)', 'Half Day Medical Leave (ML)', 'Leave', 'Half Day Leave', 'Long Break'].includes(leaveModal.leaveType) && (
                       <option value={leaveModal.leaveType}>Leave</option>
                     )}
                   </select>

@@ -32,12 +32,50 @@ export function getCurrentWeekScheduleDays() {
       dayKey,
       dayName: dayNames[idx],
       dateStr,
-      fullDate: d.toISOString().split('T')[0],
+      fullDate: localDateKey(d),
       type,
       timing,
       ...(isToday ? { isToday: true } : {})
     };
   });
+}
+
+// The saved week doubles as the pattern for other weeks. Leave marked on one of its dates is
+// for that date only, so the pattern uses the shift the day had before (same as the server).
+export function rosterPatternDay(w) {
+  if (!w || (w.timing !== 'On Leave' && !w.prevTiming)) return w || null;
+  if (!w.prevTiming) return null;
+  const { prevTiming, leaveType, ...rest } = w;
+  const off = /week\s*-?\s*off/i.test(prevTiming);
+  return { ...rest, timing: prevTiming, type: off ? 'off' : 'work', isOff: off };
+}
+
+// This week (Mon–Sun) of one roster record: the month roster for each date, else the
+// saved week, else the default
+export function rosterWeekOf(member) {
+  const weekly = Array.isArray(member?.weeklySchedule) ? member.weeklySchedule : [];
+  return getCurrentWeekScheduleDays().map((d) => {
+    const month = member?.monthlySchedule?.[d.fullDate.slice(0, 7)];
+    const hit = (Array.isArray(month) ? month.find((x) => x?.fullDate === d.fullDate) : null)
+      || weekly.find((x) => x?.fullDate === d.fullDate)
+      || rosterPatternDay(weekly.find((x) => String(x?.dayKey || x?.day || x?.dayName || '').trim().slice(0, 3).toUpperCase() === d.dayKey));
+    if (!hit) return d;
+    const isOff = hit.timing === 'Week Off' || hit.timing === 'On Leave' || hit.type === 'off' || Boolean(hit.isOff);
+    return { ...d, timing: hit.timing || d.timing, type: isOff ? 'off' : 'work', isOff, ...(hit.leaveType ? { leaveType: hit.leaveType } : {}) };
+  });
+}
+
+// Long breaks (e.g. 10 Dec to 20 Feb) in a roster record → [{ from, to }]
+export const isLongBreakType = (t) => /long\s*break/i.test(String(t || ''));
+export function longBreaksOf(member) {
+  const dates = Object.values(member?.monthlySchedule || {}).flatMap((days) => (Array.isArray(days) ? days : []))
+    .filter((d) => d?.timing === 'On Leave' && isLongBreakType(d.leaveType) && d.fullDate).map((d) => d.fullDate);
+  const out = [];
+  [...new Set(dates)].sort().forEach((d) => {
+    const last = out[out.length - 1];
+    if (last && new Date(d) - new Date(last.to) === 86400000) last.to = d; else out.push({ from: d, to: d });
+  });
+  return out;
 }
 
 export function getWeekRangeString() {

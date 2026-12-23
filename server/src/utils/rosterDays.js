@@ -28,8 +28,17 @@ const kindOf = (d) => {
   if (d.timing === 'Week Off' || d.type === 'off' || d.isOff) return 'Week Off';
   return 'work';
 };
-const weeklyFor = (sched, dayKey) => (Array.isArray(sched?.weeklySchedule) ? sched.weeklySchedule : [])
-  .find((w) => String(w?.dayKey || w?.day || w?.dayName || '').trim().slice(0, 3).toUpperCase() === dayKey);
+// The saved week is also the pattern for months without a plan. A leave marked on one of
+// its dates belongs to that date only, so the pattern uses the shift the day had before.
+const asPattern = (w) => {
+  if (!w || (w.timing !== 'On Leave' && !w.prevTiming)) return w;
+  if (!w.prevTiming) return undefined;
+  const { prevTiming, leaveType: _lt, ...rest } = w;
+  const off = isWeekOffType(prevTiming);
+  return { ...rest, timing: prevTiming, type: off ? 'off' : 'work', isOff: off };
+};
+const weeklyFor = (sched, dayKey) => asPattern((Array.isArray(sched?.weeklySchedule) ? sched.weeklySchedule : [])
+  .find((w) => String(w?.dayKey || w?.day || w?.dayName || '').trim().slice(0, 3).toUpperCase() === dayKey));
 
 // The roster for one date — same reading as the roster board: the month-wise plan
 // for that date, then the weekly plan (by date, else weekday).
@@ -72,7 +81,7 @@ function rosterDocs(from, to) {
   const key = months.join(',');
   const hit = rosterCache.get(key);
   if (hit && hit.version === teamDataVersion() && Date.now() - hit.at < ROSTER_TTL_MS) return hit.docs;
-  const docs = TeamMember.find({}).select(['name', 'weeklySchedule', 'updatedAt', ...months.map((k) => `monthlySchedule.${k}`)].join(' ')).lean()
+  const docs = TeamMember.find({}).select(['name', 'role', 'shift', 'weeklySchedule', 'updatedAt', ...months.map((k) => `monthlySchedule.${k}`)].join(' ')).lean()
     .then((list) => list.sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0)));
   if (rosterCache.size > 20) rosterCache.clear();
   const entry = { at: Date.now(), version: teamDataVersion(), docs };
@@ -88,6 +97,8 @@ export async function loadRosterSchedules(keyFn, from, to = from) {
     if (!key) continue;
     const cur = out.get(key) || { weeklySchedule: null, monthlySchedule: {} };
     if (!cur.weeklySchedule && Array.isArray(d.weeklySchedule) && d.weeklySchedule.length) cur.weeklySchedule = d.weeklySchedule;
+    // Part-time trainers: hours a day set as their Duration (utils/partTime.js)
+    if (!cur.partTimeShift && d.shift && /part.?time/i.test(d.role || '')) cur.partTimeShift = d.shift;
     if (d.monthlySchedule && typeof d.monthlySchedule === 'object') {
       for (const [mk, days] of Object.entries(d.monthlySchedule)) {
         if (!cur.monthlySchedule[mk] && Array.isArray(days) && days.length) cur.monthlySchedule[mk] = days;
@@ -143,19 +154,24 @@ const applyKind = (cur, kind, leaveType, fallbackTiming) => {
     return {
       ...rest, timing: kind, type: 'off', isOff: true,
       ...(kind === 'On Leave' && leaveType ? { leaveType: String(leaveType).slice(0, 60) } : {}),
-      ...(wasWork ? { prevTiming: cur.timing } : (prevTiming ? { prevTiming } : {}))
+      // A week off covered by leave is remembered too, so it comes back as a week off
+      ...(wasWork ? { prevTiming: cur.timing }
+        : prevTiming ? { prevTiming }
+          : kind === 'On Leave' && kindOf(cur) === 'Week Off' ? { prevTiming: 'Week Off' } : {})
     };
   }
-  return { ...rest, timing: prevTiming || fallbackTiming, type: 'work', isOff: false };
+  const timing = prevTiming || fallbackTiming;
+  const off = isWeekOffType(timing);
+  return { ...rest, timing, type: off ? 'off' : 'work', isOff: off };
 };
 
 // Put leave / week off on (or take it off) every roster record of this person for
-// each date from..to (max 62 days). Clearing only touches days that are off because
+// each date from..to (max 400 days, for long breaks). Clearing only touches days that are off because
 // of leave / week off set here or on the board.
 export async function setRosterDays(name, from, to, kind, leaveType = '') {
   if (!name || !isDate(from) || !isDate(to) || to < from) return 0;
   const dates = [];
-  for (let d = new Date(`${from}T00:00:00Z`), i = 0; i < 62; d.setUTCDate(d.getUTCDate() + 1), i++) {
+  for (let d = new Date(`${from}T00:00:00Z`), i = 0; i < 400; d.setUTCDate(d.getUTCDate() + 1), i++) {
     const k = d.toISOString().slice(0, 10);
     if (k > to) break;
     dates.push(k);
@@ -184,6 +200,23 @@ export async function setRosterDays(name, from, to, kind, leaveType = '') {
     await doc.save();
   }
   return docs.length;
+}
+
+// Long Break: a leave of weeks or months with a start and end date (e.g. 10 Dec to 20 Feb).
+// Unpaid like any leave that is not medical.
+export const LONG_BREAK = 'Long Break';
+export const isLongBreak = (t) => /long\s*break/i.test(String(t || ''));
+// A person's long breaks, read from their month rosters → [{ from, to }]
+export function longBreakRanges(monthlySchedule) {
+  const dates = Object.values(monthlySchedule && typeof monthlySchedule === 'object' ? monthlySchedule : {})
+    .flatMap((days) => (Array.isArray(days) ? days : []))
+    .filter((d) => d?.timing === 'On Leave' && isLongBreak(d.leaveType) && isDate(d.fullDate)).map((d) => d.fullDate);
+  const out = [];
+  for (const d of [...new Set(dates)].sort()) {
+    const last = out[out.length - 1];
+    if (last && (new Date(d) - new Date(last.to)) === 864e5) last.to = d; else out.push({ from: d, to: d });
+  }
+  return out;
 }
 
 // Roster kind for a leave type: Week Off, or On Leave for every other leave
