@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { localDateKey } from '../utils/dateUtils';
 import LiveClassroom from './LiveClassroom';
 import { handedOverOnly } from '../utils/handover';
+import StudentLoginDetails from './StudentLoginDetails';
+import { StudentLoginSelectBar } from './CopyStudentLogins';
 import { weakStatusOf, WEAK_PASS } from '../utils/weakStudents';
 import SchedulingCalendar from './scheduling/SchedulingCalendar';
 import { CalendarRange as MyCalendarIcon } from 'lucide-react';
@@ -480,6 +482,7 @@ export default function TrainingDepartmentDashboard({
   const [showConversionModal, setShowConversionModal] = useState(false);
   const [selectedBatchDrilldown, setSelectedBatchDrilldown] = useState(null);
   const [cccpToast, setCccpToast] = useState(null);
+  const [loginSelectedIds, setLoginSelectedIds] = useState([]); // My Students: ticked for Copy logins
   const [myStudentModeFilter, setMyStudentModeFilter] = useState('all'); // 'all' | 'online' | 'classroom'
   const [activeWeakStudentModal, setActiveWeakStudentModal] = useState(null);
   const [remedialNote, setRemedialNote] = useState('');
@@ -3950,6 +3953,8 @@ export default function TrainingDepartmentDashboard({
                   ))}
                 </div>
 
+                {myStudents.length > 0 && <StudentLoginSelectBar visibleIds={myStudentsByMode.map((s) => s._id || s.studentId)} selected={loginSelectedIds} onChange={setLoginSelectedIds} />}
+
                 {/* Real Students Rows */}
                 <div className="space-y-3">
                   {myStudents.length === 0 && (
@@ -3970,6 +3975,16 @@ export default function TrainingDepartmentDashboard({
                         className="rounded-2xl border border-slate-200/90 p-4 sm:p-4.5 flex items-center justify-between hover:border-slate-300 transition-all bg-white shadow-none group"
                       >
                         <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${student.name}`}
+                            checked={loginSelectedIds.includes(sId)}
+                            onChange={(e) => {
+                              const on = e.target.checked;
+                              setLoginSelectedIds((prev) => (on ? [...prev, sId] : prev.filter((x) => x !== sId)));
+                            }}
+                            className="w-4 h-4 shrink-0 accent-teal-600 cursor-pointer"
+                          />
                           <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-sm shrink-0 ${
                             isWeak ? 'bg-[#f8fafc] text-slate-500 border border-slate-200/70' : 'bg-[#f1f5f9] text-slate-700'
                           }`}>
@@ -4059,6 +4074,7 @@ export default function TrainingDepartmentDashboard({
                             {student.trainerNote && (
                               <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1 mt-1.5">HR note: {student.trainerNote}</div>
                             )}
+                            <div className="mt-1.5"><StudentLoginDetails student={student} /></div>
                           </div>
                         </div>
 

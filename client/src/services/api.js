@@ -796,6 +796,11 @@ export const resetStudentLogin = async (id) => {
   return res.data;
 };
 
+// Trainer dashboards: portal login of a handed-over student → { email, password, active }
+export const getStudentLoginDetails = async (id) => (await api.get(`/students/${encodeURIComponent(id)}/login-details`, { skipCache: true })).data;
+// Several students at once → { logins: [{ name, studentId, email, password }], skipped: [{ id, name, reason }] }
+export const getStudentLoginsBulk = async (ids) => (await api.post('/students/login-details', { ids })).data;
+
 export const updateStudent = async (id, studentData) => {
   const res = await api.put(`/students/${id}`, studentData);
   notifyDataUpdate('students');

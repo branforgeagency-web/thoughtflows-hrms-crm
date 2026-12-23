@@ -147,6 +147,7 @@ const STAFF_RULES = [
   // HR may delete only their own admissions (owner / team / branch check is in the route)
   ['DELETE', /^\/students\/[^/]+$/, ['hr']],
   ['POST', /^\/students\/[^/]+\/reset-login$/, ['hr']],
+  ['POST', /^\/students\/login-details$/, ['training']], // copy several logins — own-student check is in the route
   ['PUT', /^\/students\/[^/]+$/, ['hr', 'cccp', 'training']],
   ['POST', /^\/students\/[^/]+\/handover(-to-head)?$/, ['hr']],
   ['POST', /^\/students\/[^/]+\/allocate-trainer$/, ['training']],
@@ -230,7 +231,9 @@ const STAFF_RULES = [
 // Reads that stay with the owning department
 const READ_RULES = [
   [/^\/leads(\/(?!pipeline$)|$)/, ['hr', 'marketing', 'cccp']], // pipeline counts stay open
-  [/^\/(recordings|closures|calls)(\/|$)/, ['hr']]
+  [/^\/(recordings|closures|calls)(\/|$)/, ['hr']],
+  // Student login (email + password) in trainer dashboards — own-student check is in the route
+  [/^\/students\/[^/]+\/login-details$/, ['training']]
 ];
 
 export function normalizeDept(dept = '', role = '') {

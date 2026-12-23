@@ -4,10 +4,12 @@ import LiveClassroom from './LiveClassroom';
 import { getPublicMeeting, joinPublicMeeting } from '../services/api';
 
 // Public meeting page: /join/meet/<code> — anyone with the link (no login).
-// Enter your name, wait for the host to start, then join.
+// Enter your name and email ID (both required), wait for the host to start, then join.
 const ROOM_DELETED = 5; // LiveKit DisconnectReason: host ended the meeting
 const NAME_KEY = 'tf_meeting_guest_name';
+const EMAIL_KEY = 'tf_meeting_guest_email';
 const GUEST_KEY = 'tf_meeting_guest_id';
+const validEmail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
 const readLS = (k) => { try { return localStorage.getItem(k) || ''; } catch (_) { return ''; } };
 const writeLS = (k, v) => { try { localStorage.setItem(k, v); } catch (_) {} };
 const guestId = () => {
@@ -20,6 +22,7 @@ export default function MeetingJoinPage({ code }) {
   const [info, setInfo] = useState(null);
   const [error, setError] = useState('');
   const [name, setName] = useState(readLS(NAME_KEY));
+  const [email, setEmail] = useState(readLS(EMAIL_KEY));
   const [inMeeting, setInMeeting] = useState(false);
   const [ended, setEnded] = useState(false);
 
@@ -44,7 +47,7 @@ export default function MeetingJoinPage({ code }) {
     return (
       <div className="fixed inset-0 bg-[#030b0f]">
         <LiveClassroom
-          getJoinDetails={() => joinPublicMeeting(code, { name: name.trim(), guestId: guestId() })}
+          getJoinDetails={() => joinPublicMeeting(code, { name: name.trim(), email: email.trim().toLowerCase(), guestId: guestId() })}
           canRaiseHand={false}
           height="100%"
           onLeft={(reason) => {
@@ -56,7 +59,7 @@ export default function MeetingJoinPage({ code }) {
     );
   }
 
-  const canJoin = info?.isLive && info.allowGuests && name.trim().length >= 2;
+  const canJoin = info?.isLive && info.allowGuests && name.trim().length >= 2 && validEmail(email);
   return (
     <div className="min-h-[100dvh] bg-gradient-to-b from-[#e8f7f5] to-white flex items-center justify-center p-4 font-sans">
       <div className="w-full max-w-md bg-white rounded-3xl shadow-xl border border-teal-100 p-6 space-y-5">
@@ -94,8 +97,15 @@ export default function MeetingJoinPage({ code }) {
             ) : (
               <>
                 <label className="block">
-                  <span className="text-xs font-bold text-slate-600 block mb-1">Your name</span>
-                  <input value={name} onChange={(e) => { setName(e.target.value); writeLS(NAME_KEY, e.target.value); }} maxLength={60} placeholder="Enter your name" className="w-full px-4 py-3 rounded-xl border border-slate-300 text-sm font-semibold focus:outline-none focus:border-teal-600" />
+                  <span className="text-xs font-bold text-slate-600 block mb-1">Your name <span className="text-rose-600">*</span></span>
+                  <input required autoComplete="name" value={name} onChange={(e) => { setName(e.target.value); writeLS(NAME_KEY, e.target.value); }} maxLength={60} placeholder="Enter your name" className="w-full px-4 py-3 rounded-xl border border-slate-300 text-sm font-semibold focus:outline-none focus:border-teal-600" />
+                </label>
+                <label className="block">
+                  <span className="text-xs font-bold text-slate-600 block mb-1">Your email ID <span className="text-rose-600">*</span></span>
+                  <input required type="email" inputMode="email" autoComplete="email" autoCapitalize="none" value={email} onChange={(e) => { setEmail(e.target.value); writeLS(EMAIL_KEY, e.target.value.trim()); }} maxLength={120} placeholder="Enter your email ID" className="w-full px-4 py-3 rounded-xl border border-slate-300 text-sm font-semibold focus:outline-none focus:border-teal-600" />
+                  {email.trim() && !validEmail(email)
+                    ? <span className="text-xs text-rose-600 block mt-1">Enter a full email ID, like name@gmail.com</span>
+                    : <span className="text-xs text-slate-500 block mt-1">Students and staff: use the same email ID as your ThoughtFlows login.</span>}
                 </label>
                 {info.isLive ? (
                   <button onClick={() => setInMeeting(true)} disabled={!canJoin}

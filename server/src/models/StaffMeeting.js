@@ -23,7 +23,7 @@ const staffMeetingSchema = new mongoose.Schema(
       type: [{ key: { type: String, default: '' }, name: { type: String, default: '' }, branch: { type: String, default: '' } }],
       default: []
     },
-    // Anyone with the link can join without logging in (enter their name)
+    // Anyone with the link can join without logging in (enter their name and email id)
     allowGuests: { type: Boolean, default: true },
     joinCode: { type: String, required: true },
     roomName: { type: String, default: '' },
@@ -31,7 +31,7 @@ const staffMeetingSchema = new mongoose.Schema(
     startedAt: { type: Date, default: null },
     endedAt: { type: Date, default: null },
     participants: {
-      type: [{ key: String, name: String, guest: { type: Boolean, default: false }, joinedAt: Date, lastJoinAt: Date, count: { type: Number, default: 1 } }],
+      type: [{ key: String, name: String, email: { type: String, default: '' }, guest: { type: Boolean, default: false }, joinedAt: Date, lastJoinAt: Date, count: { type: Number, default: 1 } }],
       default: []
     },
     notes: { type: String, default: '' }, // host's minutes / notes after the meeting

@@ -8325,6 +8325,86 @@ router.post('/students/mis-extras', async (req, res) => {
   }
 });
 
+// Trainer dashboards: the Student Portal login of a handed-over student.
+// Head / Manager / TL (and Admin / Leadership) → any handed-over student; a trainer → only
+// students allocated to them. Uses the signed login only: the x-trainer-role header and
+// name matching used elsewhere are not safe enough for passwords.
+const HANDED_OVER_TO_TRAINING = ['Sent to Training', 'Handed Over to Head of Trainer', 'Handed Over to Department Head of Training'];
+const studentLoginAccess = (u, st) => {
+  if (!u || !st) return 'This student is not allocated to you.';
+  const dept = normalizeDept(u.department, u.role);
+  const branchDesk = dept === 'leadership' && (u.isBranchManager || /branch|business\s*lead/i.test(String(u.role || '')));
+  if (!['training', 'admin', 'leadership'].includes(dept) || branchDesk) return 'Only the Training department can see this.';
+  if (!(st.trainerId || st.trainerName || st.headOfTrainer || HANDED_OVER_TO_TRAINING.includes(st.handoverStatus))) return 'HR has not handed over this student yet.';
+  if (dept !== 'training') return '';
+  const role = String(u.trainerRole || '').toLowerCase();
+  const leader = role
+    ? ['head', 'manager', 'trainer_manager', 'tl'].includes(role)
+    : /\bhead\b|\bmanager\b|team lead|\btl\b/i.test(String(u.role || ''));
+  if (leader) return '';
+  const me = String(u.trainerId || '').trim();
+  const mine = [st.trainerId, st.secondaryTrainerId, st.tertiaryTrainerId].map((x) => String(x || '').trim());
+  return me && mine.includes(me) ? '' : 'You can see the login once this student is allocated to you.';
+};
+// → { login } or { status, reason }. `user` is the account saved with the student's email.
+const studentLoginOf = (viewer, st, user) => {
+  if (!st) return { status: 404, reason: 'Student not found' };
+  const refused = studentLoginAccess(viewer, st);
+  if (refused) return { status: 403, reason: refused };
+  // Never a staff login that happens to use the same email
+  if (!user || normalizeDept(user.department, user.role) !== 'student') {
+    return { status: 404, reason: String(st.email || '').trim() ? 'No student login yet. Ask HR to use Reset login on this student.' : 'No email on this student. Ask HR to add it and use Reset login.' };
+  }
+  const hidden = /^\$2[aby]\$/.test(String(user.password || '')); // encrypted: can't be read back
+  return { login: { email: user.email, password: hidden ? '' : user.password, active: !/inactive|disabled|suspended|relieved/i.test(user.status || '') } };
+};
+const LOGIN_USER_FIELDS = 'email password status role department';
+
+// Several ticked students at once (Copy logins)
+router.post('/students/login-details', async (req, res) => {
+  try {
+    res.set('Cache-Control', 'no-store');
+    const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map((x) => String(x || '').trim()).filter(Boolean))];
+    if (!ids.length) return res.status(400).json({ error: 'Select at least one student.' });
+    if (ids.length > 500) return res.status(400).json({ error: 'Select up to 500 students at a time.' });
+    const objectIds = ids.filter((x) => /^[0-9a-f]{24}$/i.test(x));
+    const list = await Student.find({ $or: [{ studentId: { $in: ids } }, { _id: { $in: objectIds } }] })
+      .select('name studentId email trainerId trainerName secondaryTrainerId tertiaryTrainerId headOfTrainer handoverStatus').lean();
+    const byId = new Map();
+    list.forEach((st) => { byId.set(String(st._id), st); if (st.studentId) byId.set(String(st.studentId), st); });
+    const emailOf = (st) => String(st?.email || '').trim().toLowerCase();
+    // Read passwords only for students this person may see
+    const emails = list.filter((st) => !studentLoginAccess(req.user, st)).map(emailOf).filter(Boolean);
+    const users = await User.find({ email: { $in: emails } }).select(LOGIN_USER_FIELDS).lean();
+    const byEmail = new Map(users.map((u) => [String(u.email).toLowerCase(), u]));
+    const logins = [], skipped = [];
+    for (const id of ids) {
+      const st = byId.get(id);
+      const { login, reason } = studentLoginOf(req.user, st, byEmail.get(emailOf(st)));
+      const why = reason || (!login.active ? 'This login is switched off.' : !login.password ? "Password can't be shown. Ask HR to use Reset login." : '');
+      if (why) skipped.push({ id, name: st?.name || '', reason: why });
+      else logins.push({ name: st.name, studentId: st.studentId || '', email: login.email, password: login.password });
+    }
+    res.json({ logins, skipped });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.get('/students/:id/login-details', async (req, res) => {
+  try {
+    res.set('Cache-Control', 'no-store');
+    const st = await findStudentByAnyId(req.params.id);
+    const email = String(st?.email || '').trim().toLowerCase();
+    const user = email ? await User.findOne({ email }).select(LOGIN_USER_FIELDS).lean() : null;
+    const { login, status, reason } = studentLoginOf(req.user, st, user);
+    if (!login) return res.status(status).json({ error: reason });
+    res.json(login);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // Issue / reset a student's portal login. Stored as-is like staff passwords so
 // admins can see it in the user management screen.
 router.post('/students/:id/reset-login', async (req, res) => {
@@ -25768,6 +25848,35 @@ async function uniqueMeetingCode() {
   }
   throw new Error('Could not create a meeting link, please try again');
 }
+// One entry per person, however many times they joined. Guests join with their email id, so
+// they are matched by email (staff who also open the guest link match their login's email).
+// Older meetings have no guest email — those guests are matched by name instead.
+// Staff are never matched by name: two colleagues with the same name stay separate.
+const uniqueMeetingPeople = (list) => {
+  const nameKey = (n) => String(n || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '');
+  const people = [];
+  const byKey = new Map();
+  const byEmail = new Map();
+  const byName = new Map();
+  const ordered = [...(list || [])].sort((a, b) => Number(Boolean(a.guest)) - Number(Boolean(b.guest)));
+  for (const p of ordered) {
+    const nk = nameKey(p.name);
+    const named = nk && nk !== 'guest'; // unnamed guests can't be told apart by name
+    const same = (p.key && byKey.get(p.key)) || (p.email && byEmail.get(p.email)) || (p.guest && !p.email && named && byName.get(nk));
+    if (same) {
+      if (p.joinedAt && (!same.joinedAt || new Date(p.joinedAt) < new Date(same.joinedAt))) same.joinedAt = p.joinedAt;
+      if (p.key) byKey.set(p.key, same);
+      if (p.email) byEmail.set(p.email, same);
+      continue;
+    }
+    const person = { name: p.name, guest: Boolean(p.guest), joinedAt: p.joinedAt };
+    people.push(person);
+    if (p.key) byKey.set(p.key, person);
+    if (p.email) byEmail.set(p.email, person);
+    if (named && !byName.has(nk)) byName.set(nk, person);
+  }
+  return people.sort((a, b) => new Date(a.joinedAt || 0) - new Date(b.joinedAt || 0));
+};
 const meetingView = (m, req, base = '') => {
   const live = meetingIsLive(m);
   return {
@@ -25787,7 +25896,7 @@ const meetingView = (m, req, base = '') => {
     isLive: live,
     startedAt: m.startedAt,
     endedAt: m.endedAt,
-    participants: (m.participants || []).map((p) => ({ name: p.name, guest: p.guest, joinedAt: p.joinedAt })),
+    participants: uniqueMeetingPeople(m.participants),
     notes: m.notes || '',
     isHost: req ? isMeetingHost(req, m) : false,
     isOwner: req ? m.hostKey === meetingKeyOf(req) : false,
@@ -25808,13 +25917,15 @@ async function notifyMeetingInvitees(m, { title, message, skipKey = '' }) {
   }
 }
 const fmtMeetingWhen = (d) => (d ? new Date(d).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'now');
-async function recordMeetingJoin(m, { key, name, guest }) {
+async function recordMeetingJoin(m, { key, name, guest, email = '' }) {
   const now = new Date();
-  const existing = (m.participants || []).find((p) => p.key === key);
-  if (existing) {
+  // Add only if this id isn't there yet (checked in the database, so a double click can't add it twice)
+  const added = await StaffMeeting.updateOne(
+    { _id: m._id, 'participants.key': { $ne: key } },
+    { $push: { participants: { key, name, email, guest: Boolean(guest), joinedAt: now, lastJoinAt: now, count: 1 } } }
+  );
+  if (!added.modifiedCount) {
     await StaffMeeting.updateOne({ _id: m._id, 'participants.key': key }, { $set: { 'participants.$.lastJoinAt': now }, $inc: { 'participants.$.count': 1 } });
-  } else {
-    await StaffMeeting.updateOne({ _id: m._id }, { $push: { participants: { key, name, guest: Boolean(guest), joinedAt: now, lastJoinAt: now, count: 1 } } });
   }
 }
 
@@ -26014,7 +26125,7 @@ router.get('/meetings/:id/join', async (req, res) => {
     if (!meetingIsLive(m)) return res.status(409).json({ error: host ? 'Start the meeting first' : 'The host has not started this meeting yet', waiting: true });
     const key = meetingKeyOf(req);
     const name = meetingNameOf(req);
-    await recordMeetingJoin(m, { key: `staff-${key}`, name, guest: false });
+    await recordMeetingJoin(m, { key: `staff-${key}`, name, guest: false, email: String(req.user?.email || '').trim().toLowerCase() });
     const token = livekitToken({ room: m.roomName, identity: `staff-${key}`, name, host, metadata: { meetingId: m._id.toString(), kind: 'meeting' } });
     res.json({ provider: 'livekit', serverUrl: livekitUrl(), token, roomName: m.roomName, host });
   } catch (e) {
@@ -26261,9 +26372,13 @@ router.post('/public/meeting/:code/join', async (req, res) => {
     if (!m.allowGuests) return res.status(403).json({ error: 'This meeting is only for invited staff. Please join from your ThoughtFlows dashboard.' });
     if (m.status === 'cancelled') return res.status(410).json({ error: 'This meeting was cancelled.' });
     if (!meetingIsLive(m)) return res.status(409).json({ error: 'The host has not started the meeting yet. Keep this page open — it will let you in as soon as it starts.', waiting: true });
-    const name = String(req.body?.name || '').trim().slice(0, 60) || 'Guest';
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (email.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Please refresh this page and enter your name and a valid email ID to join.' });
+    const name = String(req.body?.name || '').trim().slice(0, 60);
+    if (name.length < 2) return res.status(400).json({ error: 'Please enter your name to join.' });
+    // The room id stays per device and never contains the email (everyone in the call can see it)
     const guestId = `guest-${String(req.body?.guestId || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 24) || cryptoRandomInt(1e9)}`;
-    await recordMeetingJoin(m, { key: guestId, name, guest: true });
+    await recordMeetingJoin(m, { key: `email:${email}`, name, guest: true, email });
     const token = livekitToken({ room: m.roomName, identity: guestId, name, host: false, metadata: { meetingId: m._id.toString(), kind: 'meeting', guest: true } });
     res.json({ provider: 'livekit', serverUrl: livekitUrl(), token, roomName: m.roomName });
   } catch (e) {

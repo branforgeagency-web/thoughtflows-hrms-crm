@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import HeadSidebarNav from './HeadSidebarNav';
 import { handedOverOnly } from '../utils/handover';
+import StudentLoginDetails from './StudentLoginDetails';
+import CopyStudentLogins, { StudentLoginSelectBar } from './CopyStudentLogins';
 import { weakStatusOf, WEAK_PASS } from '../utils/weakStudents';
 import {
   LayoutDashboard as MenuOverviewIcon, PlayCircle as MenuLiveIcon, CalendarRange as MenuCalendarIcon,
@@ -306,6 +308,7 @@ export default function TrainerHeadDashboard({
   const [allocationTargetBatchId, setAllocationTargetBatchId] = useState('');
   const [allocationBatchMode, setAllocationBatchMode] = useState('existing'); // 'existing' | 'new'
   const [selectedAllocationIds, setSelectedAllocationIds] = useState([]);
+  const [loginSelectedIds, setLoginSelectedIds] = useState([]); // Students by Branch: ticked for Copy logins
   const [bulkAllocatingOpen, setBulkAllocatingOpen] = useState(false);
   const [sheetAllocOpen, setSheetAllocOpen] = useState(false);
   const [showCreateBatchModal, setShowCreateBatchModal] = useState(false);
@@ -3855,14 +3858,18 @@ export default function TrainerHeadDashboard({
                   ))}
                 </div>
 
+                <StudentLoginSelectBar visibleIds={filteredStudents.map((s) => s.studentId || s._id)} selected={loginSelectedIds} onChange={setLoginSelectedIds} />
+
                 <div className="overflow-x-auto border border-slate-200 rounded-xl">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
                       <tr>
+                        <th className="py-3 px-3 w-8"><span className="sr-only">Select</span></th>
                         <th className="py-3 px-3">Student ID</th>
                         <th className="py-3 px-3">Student Name</th>
                         <th className="py-3 px-3">Mode</th>
                         <th className="py-3 px-3">Contact</th>
+                        <th className="py-3 px-3">Student Login</th>
                         <th className="py-3 px-3">Branch</th>
                         <th className="py-3 px-3">Course</th>
                         <th className="py-3 px-3">Batch</th>
@@ -3880,6 +3887,19 @@ export default function TrainerHeadDashboard({
                         const isRisk = att < 75;
                         return (
                           <tr key={st.studentId || st._id} className="hover:bg-slate-50">
+                            <td className="py-3 px-3">
+                              <input
+                                type="checkbox"
+                                aria-label={`Select ${st.name}`}
+                                checked={loginSelectedIds.includes(st.studentId || st._id)}
+                                onChange={(e) => {
+                                  const id = st.studentId || st._id;
+                                  const on = e.target.checked;
+                                  setLoginSelectedIds((prev) => (on ? [...prev, id] : prev.filter((x) => x !== id)));
+                                }}
+                                className="w-4 h-4 accent-teal-600 cursor-pointer"
+                              />
+                            </td>
                             <td className="py-3 px-3 font-mono font-bold text-[#00897b]">{st.studentId || 'ID-N/A'}</td>
                             <td className="py-3 px-3">
                               <div className="font-extrabold text-slate-900">{st.name}</div>
@@ -3897,6 +3917,7 @@ export default function TrainerHeadDashboard({
                               )}
                             </td>
                             <td className="py-3 px-3 font-mono text-[11px] text-slate-500">{st.phone || 'N/A'}</td>
+                            <td className="py-3 px-3"><StudentLoginDetails student={st} inTable /></td>
                             <td className="py-3 px-3">{st.branch || st.location || st.leadBranch || '—'}</td>
                             <td className="py-3 px-3 font-semibold text-teal-700">{st.course || '—'}</td>
                             <td className="py-3 px-3">{st.batch || st.batchName || 'General'}</td>
@@ -3979,7 +4000,7 @@ export default function TrainerHeadDashboard({
                       })}
                       {filteredStudents.length === 0 && (
                         <tr>
-                          <td colSpan={13} className="py-8 text-center text-xs text-slate-400">
+                          <td colSpan={15} className="py-8 text-center text-xs text-slate-400">
                             No students match the selected filter criteria.
                           </td>
                         </tr>
@@ -5997,7 +6018,7 @@ export default function TrainerHeadDashboard({
                         ? ' · Exceeds 15-student target (consider splitting)'
                         : ' · Recommended: 10–15 per batch'}
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-start gap-2">
                       <button
                         type="button"
                         onClick={() => setSelectedAllocationIds([])}
@@ -6005,6 +6026,7 @@ export default function TrainerHeadDashboard({
                       >
                         Clear
                       </button>
+                      <CopyStudentLogins ids={selectedAllocationIds} />
                       <button
                         type="button"
                         onClick={() => openAllocation(scopedStudents.filter((s) => selectedAllocationIds.includes(s.studentId || s._id)), false)}
@@ -6046,6 +6068,7 @@ export default function TrainerHeadDashboard({
                         <th className="py-3 px-3">Student Name</th>
                         <th className="py-3 px-3">Course</th>
                         <th className="py-3 px-3">Branch</th>
+                        <th className="py-3 px-3">Student Login</th>
                         <th className="py-3 px-3">Handover Info</th>
                         <th className="py-3 px-3">HR Handover Note</th>
                         <th className="py-3 px-3">Assigned Faculty</th>
@@ -6090,6 +6113,7 @@ export default function TrainerHeadDashboard({
                             <td className="py-3 px-3">
                               {st.branch || st.location || st.leadBranch || '—'}
                             </td>
+                            <td className="py-3 px-3"><StudentLoginDetails student={st} inTable /></td>
                             <td className="py-3 px-3">
                               <div className="text-[11px] text-slate-600">
                                 {st.headOfTrainer ? (
@@ -6154,7 +6178,7 @@ export default function TrainerHeadDashboard({
                       })}
                       {displayedAllocationList.length === 0 && (
                         <tr>
-                          <td colSpan={10} className="py-10 text-center text-slate-400">
+                          <td colSpan={11} className="py-10 text-center text-slate-400">
                             No students match the selected allocation filters.
                           </td>
                         </tr>

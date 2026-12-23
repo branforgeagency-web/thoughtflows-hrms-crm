@@ -549,7 +549,7 @@ function MeetingForm({ instant, roster, myKey, onClose, onCreated }) {
 
         <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
           <input type="checkbox" checked={allowGuests} onChange={(e) => setAllowGuests(e.target.checked)} className="w-4 h-4 accent-teal-600" />
-          Anyone with the link can join <span className="text-slate-400">(guests outside the app — they just enter their name)</span>
+          Anyone with the link can join <span className="text-slate-400">(guests outside the app — they enter their name and email ID)</span>
         </label>
 
         <div className="flex justify-end gap-2 pt-1">
