@@ -23,7 +23,8 @@ import {
   Trash2,
   Loader2,
   ChevronDown,
-  FileText
+  FileText,
+  FileSpreadsheet
 } from 'lucide-react';
 
 import { getLeads, getLeadFilterOptions, updateLead, deleteLead, createEscalation } from '../services/api';
@@ -169,6 +170,7 @@ export default function HrPipelineView({
   leads: propLeads, 
   onRefreshLeads, 
   onAddLeadClick,
+  onBulkUploadClick,
   onAdmitLead,
   onCallLead,
   initialViewMode = 'kanban',
@@ -1086,6 +1088,17 @@ export default function HrPipelineView({
             </button>
           </div>
 
+          {onBulkUploadClick && (
+            <button
+              type="button"
+              onClick={onBulkUploadClick}
+              title="Upload many enquiries from a Google Sheet or CSV"
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 shadow-xs transition-all active:scale-95 cursor-pointer whitespace-nowrap"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+              <span>Bulk Upload</span>
+            </button>
+          )}
           {onAddLeadClick && (
             <button
               onClick={onAddLeadClick}

@@ -40,4 +40,7 @@ const collegePartnerSchema = new mongoose.Schema({
   timestamps: true
 });
 
+collegePartnerSchema.index({ stage: 1, updatedAt: 1 }); // Master Home: colleges with no response
+collegePartnerSchema.index({ createdAt: -1 });
+
 export default mongoose.models.CollegePartner || mongoose.model('CollegePartner', collegePartnerSchema);

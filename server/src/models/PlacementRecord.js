@@ -39,5 +39,7 @@ const placementRecordSchema = new mongoose.Schema({
 // Indexes for the dashboard / portal queries that filter and sort on these fields
 placementRecordSchema.index({ studentId: 1 });
 placementRecordSchema.index({ tfId: 1 });
+placementRecordSchema.index({ status: 1, interviewDate: 1 }); // Master Home: interviews with no outcome
+placementRecordSchema.index({ createdAt: -1 });
 
 export default mongoose.models.PlacementRecord || mongoose.model('PlacementRecord', placementRecordSchema);

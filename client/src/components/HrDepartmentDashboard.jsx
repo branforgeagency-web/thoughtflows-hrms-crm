@@ -2052,7 +2052,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
                     : 'rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700'
           }`}>
             <FileSpreadsheet className="w-3.5 h-3.5 stroke-[2.2] text-emerald-600" />
-            <span className="hidden min-[1700px]:inline">Bulk Upload</span>
+            <span>Bulk Upload</span>
           </button>
 
           <button
@@ -2518,6 +2518,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             leads={scopedPipelineLeads} 
             onRefreshLeads={loadAllData} 
             onAddLeadClick={() => { setAddLeadModalMode('single'); setShowAddLeadModal(true); }} 
+            onBulkUploadClick={() => { setAddLeadModalMode('bulk'); setShowAddLeadModal(true); }}
             onAdmitLead={setAdmittingLead}
             onCallLead={(lead) => openCallFor(lead, false)}
             initialViewMode={activeTab === 'Follow-up Board' ? 'followup' : 'kanban'}

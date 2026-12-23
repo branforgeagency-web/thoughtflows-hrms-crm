@@ -69,7 +69,8 @@ function numberCell(v) {
   if (!Number.isFinite(x)) return String(v);
   if (x >= 0 && x < 1) { const m = Math.round(x * 1440); return `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}`; }
   if (x > 20000 && x < 80000) { const d = new Date(Date.UTC(1899, 11, 30) + Math.floor(x) * 86400000); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`; }
-  return String(v);
+  // Large numbers may be saved as 7.72E9 (a mobile number) — write them out in full
+  return String(/e/i.test(v) ? x : v);
 }
 
 async function readXlsx(buf) {

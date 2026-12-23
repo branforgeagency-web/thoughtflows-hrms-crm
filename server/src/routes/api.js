@@ -115,6 +115,10 @@ import { registerNationalCalendarRoutes } from './nationalCalendar.js';
 import { registerTrainingAlertRoutes } from './trainingAlerts.js';
 import { registerStudentHubRoutes } from './studentHub.js';
 import { registerDailyTargetRoutes } from './dailyTargets.js';
+import { registerPlacementTrackerRoutes } from './placementTracker.js';
+import { registerCccpStudentRoutes } from './cccpStudents.js';
+import { registerCccpHomeRoute } from './cccpHome.js';
+import { registerPlacementMatchRoutes } from './placementMatch.js';
 import { putObjectBuffer } from '../utils/s3Storage.js';
 import { readPaymentProof } from '../utils/paymentProof.js';
 import { isS3Configured, copyRemoteRecordingToS3, putRecordingBuffer, streamS3Object, signedUrlForStoredFile, streamS3File, getObjectBuffer, deleteObjectIn, s3Bucket, presignPutUrl, headObject, checkObject, streamRecording, checkRecordingObject } from '../utils/s3Storage.js';
@@ -2530,6 +2534,7 @@ const canAssignHrTargets = (req) => {
   const dept = String(req.user?.department || '').toLowerCase();
   if (['admin', 'leadership'].includes(dept) || /admin/i.test(role)) return true;
   if (isScopedBranchManager(req)) return true;
+  if (/^cccp\b/i.test(role)) return false; // the CCCP Head leads CCCP, not the HR team
   return /\bhead\b|\bhod\b|director|founder/i.test(role);
 };
 const TARGET_METRICS = {
@@ -12432,7 +12437,7 @@ const mapRoleOrDeptToDashboard = (role = '', department = '') => {
       color: '#ea580c'
     };
   }
-  if (r.includes('placement') || d.includes('placement') || d.includes('cccp')) {
+  if (r.includes('cccp') || r.includes('placement') || d.includes('placement') || d.includes('cccp')) {
     return {
       department: 'cccp',
       departmentCode: 'CCCP',
@@ -18900,8 +18905,23 @@ router.put('/cccp/colleges/:id', async (req, res) => {
     const body = { ...req.body };
     delete body._id; delete body.id; delete body.mou;
     if (body.mouStatus !== undefined) body.mouStatus = normaliseMou(body.mouStatus);
+    if (body.name !== undefined) {
+      body.name = String(body.name).trim();
+      if (!body.name) return res.status(400).json({ error: 'College name is required' });
+    }
+    const before = body.name !== undefined ? await CollegePartner.findById(req.params.id).select('name').lean() : null;
     const updated = await CollegePartner.findByIdAndUpdate(req.params.id, { $set: body }, { new: true });
     if (!updated) return res.status(404).json({ error: 'College not found' });
+    // Leads and students handed to HR carry the college name as their source — rename it
+    // there too, otherwise the college's HR results would drop to zero
+    if (before?.name && before.name !== updated.name) {
+      const was = `Campus — ${before.name}`;
+      const now = `Campus — ${updated.name}`;
+      await Promise.all([
+        StudentLead.updateMany({ sourceName: was }, { $set: { sourceName: now } }),
+        Student.updateMany({ source: was }, { $set: { source: now } })
+      ]);
+    }
     res.json(collegeView(updated));
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -18993,9 +19013,15 @@ router.put('/cccp/companies/:id', async (req, res) => {
   try {
     const body = { ...req.body };
     delete body._id; delete body.id;
-    const before = await CorporatePartner.findById(req.params.id).select('stage').lean();
+    if (body.name !== undefined) {
+      body.name = String(body.name).trim();
+      if (!body.name) return res.status(400).json({ error: 'Company name is required' });
+    }
+    const before = await CorporatePartner.findById(req.params.id).select('stage name').lean();
     const updated = await CorporatePartner.findByIdAndUpdate(req.params.id, { $set: body }, { new: true });
     if (!updated) return res.status(404).json({ error: 'Corporate partner not found' });
+    // Students mapped to this company show the corrected name
+    if (before?.name && before.name !== updated.name) await PlacementRecord.updateMany({ company: before.name }, { $set: { company: updated.name } });
     // Corporate training deal closed → every trainer's bell (Training plans the batch)
     if (updated.stage === 'Training Active' && before?.stage !== 'Training Active') {
       await pushNotification({
@@ -19042,7 +19068,7 @@ async function syncStageFromRecord(studentId, status, company = '') {
   if (target <= current) { await st.save(); return ''; }
   // A CCCP record carries the company / interview / offer itself, so the
   // steps in between are implied — only the Talentera gate applies here
-  if (autoStage(st) < 3 && current < 4) { await st.save(); return `Student stage not moved. ${blockReason(st, 4)}`; }
+  if (autoStage(st) < 3 && current < 4) { await st.save(); return `Student stage not moved. ${blockReason(st, 4).replace('Not Talentera Synced yet — pending:', 'Still pending:')}`; }
   st.placementStage = target;
   await st.save();
   return '';
@@ -19072,7 +19098,9 @@ router.put('/cccp/placements/:id', async (req, res) => {
   try {
     const updated = await PlacementRecord.findByIdAndUpdate(req.params.id, { $set: req.body }, { new: true });
     if (!updated) return res.status(404).json({ error: 'Placement record not found' });
-    const stageNote = updated.studentId ? await syncStageFromRecord(updated.studentId, updated.status || 'Interview Scheduled', updated.company) : '';
+    // Only a new status or company concerns the student's own record (not a role or date correction)
+    const touchesStudent = 'status' in (req.body || {}) || 'company' in (req.body || {});
+    const stageNote = updated.studentId && touchesStudent ? await syncStageFromRecord(updated.studentId, updated.status || 'Interview Scheduled', updated.company) : '';
     res.json({ id: updated._id.toString(), _id: updated._id.toString(), ...updated.toObject(), stageNote });
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -19556,7 +19584,7 @@ const canEditHrSheets = (req) => {
   if (['admin', 'leadership'].includes(dept) || /admin/i.test(role)) return true;
   if (isDeptHeadRole(role)) return true;
   // HR Department Head (not an HR Team Lead)
-  if (/\bhead\b|\bhod\b/i.test(role) && !/team\s*lead|\btl\b/i.test(role)) return true;
+  if (/\bhead\b|\bhod\b/i.test(role) && !/team\s*lead|\btl\b|^cccp\b/i.test(role)) return true;
   return role === 'Branch Manager' || BRANCH_ROLE_RX.test(role) || Boolean(req.user?.isBranchManager);
 };
 
@@ -25910,6 +25938,14 @@ async function hrPerformanceFor({ name, branch = '', months = 3 }) {
 }
 registerStaffDeskRoutes(router, { pushNotification, hrPerformanceFor });
 // Role-based daily targets: one combined achievement % per employee (routes/dailyTargets.js)
+// CCCP Placement Tracker: openings, interview schedule, placed, certifications (routes/placementTracker.js)
+// CCCP Certification / Placement pages: counts and one page of students at a time (routes/cccpStudents.js)
+const cccpStudentTools = registerCccpStudentRoutes(router, { Student, PlacementRecord, studentRoleScope, fastStudentScope, contactFilter, escapeRegex, getHrCache, setHrCache, FIELDS: CCCP_STUDENT_FIELDS });
+// CCCP Master Home: totals and the few rows on screen, in one reply (routes/cccpHome.js)
+registerCccpHomeRoute(router, { ...cccpStudentTools, todayStr, escapeRegex, isScopedBranchManager, branchShort, deptHeadNameSet, normName });
+// Match tracker rows to student records — must stay above the tracker's /:kind routes (routes/placementMatch.js)
+registerPlacementMatchRoutes(router, { Student, escapeRegex, clearCache: clearHrDashboardCache });
+registerPlacementTrackerRoutes(router, { Student, todayStr, escapeRegex, syncStageFromRecord });
 registerDailyTargetRoutes(router, {
   canAssignHrTargets, isScopedBranchManager, getBranchManagerBranch, branchHrNames,
   counselorNameRx, exactNameRx, escapeRegex, HR_STAFF, ACTIVE_USER, dayKeyIst, todayStr

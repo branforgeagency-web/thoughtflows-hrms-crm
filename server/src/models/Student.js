@@ -628,6 +628,16 @@ studentSchema.index({ registeredAt: -1 });
 studentSchema.index({ admissionDate: -1 });
 studentSchema.index({ feeStatus: 1 });
 studentSchema.index({ pendingBalance: 1 });
+// CCCP Certification page: newest first, with every field the exam stage needs, so stage
+// counts and stage pages are answered from the index alone (routes/cccpStudents.js)
+studentSchema.index({
+  createdAt: -1, _id: -1, certified: 1, examStatus: 1, feeStatus: 1, trainerRecommendation: 1, syllabusCompleted: 1,
+  examApprovalStatus: 1, examApprovedByTrainer: 1, readinessScore: 1, mockScore: 1, mockInterview: 1, studentId: 1
+}, { name: 'cccp_exam_stage' });
+studentSchema.index({
+  placementStage: 1, handoverStatus: 1, attendancePct: 1, mockScore: 1, trainerRecommendation: 1, jobReadyStatus: 1,
+  resumeStatus: 1, videoIntroStatus: 1, studentId: 1, _id: 1
+}, { name: 'cccp_placement_stage' });
 
 // Scoreboard / Toppers match students by this month's fee receipts ($or with
 // registeredAt / createdAt) — without these the whole $or falls back to a full scan

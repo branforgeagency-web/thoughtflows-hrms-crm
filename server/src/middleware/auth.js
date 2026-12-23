@@ -232,6 +232,8 @@ const STAFF_RULES = [
 const READ_RULES = [
   [/^\/leads(\/(?!pipeline$)|$)/, ['hr', 'marketing', 'cccp']], // pipeline counts stay open
   [/^\/(recordings|closures|calls)(\/|$)/, ['hr']],
+  // Placement Tracker and CCCP student pages hold mobile numbers, emails and fees
+  [/^\/cccp\/(home|tracker|students)(\/|$)/, ['cccp']],
   // Student login (email + password) in trainer dashboards — own-student check is in the route
   [/^\/students\/[^/]+\/login-details$/, ['training']]
 ];
@@ -240,6 +242,9 @@ export function normalizeDept(dept = '', role = '') {
   const d = String(dept || '').toLowerCase().trim();
   const r = String(role || '').toLowerCase().trim();
 
+  // CCCP Head / CCCP Executive work in CCCP only. Without this, the word "head" below would
+  // give the CCCP Head the full Leadership access (user accounts, deleting students …).
+  if (/^cccp (head|executive|team)$/.test(r)) return 'cccp';
   if (d === 'admin' || d.includes('admin') || r.includes('admin') || r === 'super admin' || r === 'management' || r === 'mis') return 'admin';
   if (r.includes('trainer') || r.includes('faculty') || d.includes('faculty') || d.includes('training')) return 'training';
   if (d === 'leadership' || d.includes('leadership') || d.includes('operations') || r.includes('head') || r.includes('manager') || r.includes('director')) return 'leadership';

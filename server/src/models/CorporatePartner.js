@@ -38,4 +38,6 @@ const corporatePartnerSchema = new mongoose.Schema({
   timestamps: true
 });
 
+corporatePartnerSchema.index({ createdAt: -1 });
+
 export default mongoose.models.CorporatePartner || mongoose.model('CorporatePartner', corporatePartnerSchema);

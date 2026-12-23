@@ -85,13 +85,11 @@ const ACADEMY_ROLES = [
   'MIS',
   'OUTDOOR MARKETING',
   'Student',
-  'Branch Manager',
-  'Regional Manager',
-  'Management',
-  'CCCP Team',
-  'Marketing Team'
+  'CCCP Head',
+  'CCCP Executive'
 ];
 
+// Also holds roles no longer offered above, so accounts saved with them keep their department
 const ROLE_TO_DEPARTMENT = {
   'HR': 'Admissions & Counseling',
   'HR TL': 'Admissions & Counseling',
@@ -124,7 +122,9 @@ const ROLE_TO_DEPARTMENT = {
   'Dept Head · CCCP': 'Corporate Placements',
   'Operational Head': 'Leadership & Operations',
   'Management': 'Admin & Management',
-  'CCCP Team': 'Corporate Placements',
+  'CCCP Head': 'Corporate Placements',
+  'CCCP Executive': 'Corporate Placements',
+  'CCCP Team': 'Corporate Placements', // older accounts; no longer offered in the role list
   'Marketing Team': 'Growth & Marketing'
 };
 
@@ -165,7 +165,7 @@ const dashboardOfUser = (u) => {
   if (r.includes('trainer') || r.includes('faculty') || d.includes('faculty') || d.includes('training')) return 'training';
   if (r.includes('admin') || d.includes('admin')) return 'leadership';
   if (r.includes('counsel') || r.includes('advisor') || d.includes('counsel') || d.includes('admission') || d === 'hr') return 'hr';
-  if (r.includes('placement') || d.includes('placement') || d.includes('cccp')) return 'cccp';
+  if (r.includes('cccp') || r.includes('placement') || d.includes('placement') || d.includes('cccp')) return 'cccp';
   if (r.includes('growth') || r.includes('marketing') || d.includes('marketing')) return 'marketing';
   if (r.includes('student') || r.includes('scholar') || d.includes('student')) return 'student';
   return 'leadership';

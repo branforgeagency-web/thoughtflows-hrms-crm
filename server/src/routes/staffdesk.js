@@ -90,7 +90,7 @@ function canHeadApprove(approver, leave) {
   if (!isHead(approver) || deptOf(approver) !== leave.department) return false;
   if (norm(approver.email) === norm(leave.email)) return false;
   const sameBranch = !leave.branch || !approver.branch || branchKey(approver.branch) === branchKey(leave.branch);
-  return sameBranch || /department head|dept head|head of|manager|director/i.test(approver.role || '');
+  return sameBranch || /department head|dept head|head of|manager|director|cccp head/i.test(approver.role || '');
 }
 
 async function loadPolicy() {

@@ -1992,6 +1992,34 @@ export const deleteCompany = async (id) => {
   return res.data;
 };
 
+// ---- CCCP student pages: totals counted by the server, tables one page at a time ----
+// Everything Master Home shows, in one reply
+export const getCccpHome = async (params) => (await api.get('/cccp/home', { params, skipCache: true })).data;
+export const getCccpExamStudents = async (params) => (await api.get('/cccp/students/certification', { params, skipCache: true })).data;
+export const getCccpFromTraining = async (params) => (await api.get('/cccp/students/from-training', { params, skipCache: true })).data;
+export const getCccpReadyStudents = async (params) => (await api.get('/cccp/students/ready', { params, skipCache: true })).data;
+export const lookupCccpStudents = async (ids) => (await api.post('/cccp/students/lookup', { ids })).data;
+
+// ---- CCCP Placement Tracker (openings, schedules, placed, certs) ----
+const trackerChanged = (data) => { notifyDataUpdate('cccp-tracker'); return data; };
+export const getTrackerOverview = async (params) => (await api.get('/cccp/tracker/overview', { params, skipCache: true })).data;
+export const getTrackerOptions = async () => (await api.get('/cccp/tracker/options', { skipCache: true })).data;
+export const getTrackerList = async (kind, params) => (await api.get(`/cccp/tracker/${kind}`, { params, skipCache: true })).data;
+export const searchTrackerStudents = async (q) => (await api.get('/cccp/tracker/students', { params: { q }, skipCache: true })).data;
+export const saveTrackerRow = async (kind, id, row) => trackerChanged((id ? await api.put(`/cccp/tracker/${kind}/${id}`, row) : await api.post(`/cccp/tracker/${kind}`, row)).data);
+export const deleteTrackerRow = async (kind, id) => trackerChanged((await api.delete(`/cccp/tracker/${kind}/${id}`)).data);
+export const bulkTrackerSchedules = async (body) => trackerChanged((await api.post('/cccp/tracker/schedules/bulk', body)).data);
+// The importer refreshes the screens once, after the last batch
+export const importTrackerRows = async (kind, rows) => (await api.post('/cccp/tracker/import', { kind, rows }, { timeout: 120000 })).data;
+// Match Students: link sheet rows to student records, then mark those records placed / certified
+export const getTrackerMatch = async () => (await api.get('/cccp/tracker/match', { skipCache: true })).data;
+export const getTrackerUnmatched = async (params) => (await api.get('/cccp/tracker/match/unmatched', { params, skipCache: true })).data;
+export const runTrackerMatch = async () => trackerChanged((await api.post('/cccp/tracker/match/run', {}, { timeout: 120000 })).data);
+export const linkTrackerRow = async (body) => trackerChanged((await api.post('/cccp/tracker/match/link', body)).data);
+const studentsChanged = (data) => { notifyDataUpdate('students'); return trackerChanged(data); };
+export const applyTrackerMatch = async (body) => studentsChanged((await api.post('/cccp/tracker/match/apply', body, { timeout: 180000 })).data);
+export const undoTrackerMatch = async () => studentsChanged((await api.post('/cccp/tracker/match/undo', {}, { timeout: 180000 })).data);
+
 export const getPlacements = async () => {
   const res = await api.get('/cccp/placements');
   return res.data;

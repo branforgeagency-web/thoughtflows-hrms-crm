@@ -24,4 +24,7 @@ const billingDealSchema = new mongoose.Schema({
   timestamps: true
 });
 
+billingDealSchema.index({ status: 1, updatedAt: 1 }); // Master Home: pending and overdue billing
+billingDealSchema.index({ createdAt: -1 });
+
 export default mongoose.models.BillingDeal || mongoose.model('BillingDeal', billingDealSchema);

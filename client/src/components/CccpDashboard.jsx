@@ -16,6 +16,9 @@ import {
   X, 
   LogOut, 
   Repeat, 
+  Trash2,
+  Pencil,
+  Loader2,
   Plus, 
   Search, 
   Filter, 
@@ -34,7 +37,8 @@ import {
 } from 'lucide-react';
 import logoImg from '../assets/thoughtflows-logo.png';
 import { 
-  getStudents, 
+  getCccpHome,
+  lookupCccpStudents,
   updateStudent, 
   getColleges, 
   createCollege, 
@@ -54,11 +58,17 @@ import {
   getCourseFeeRates,
   getBranches,
   handoverCollegeStudents,
-  getStudentTickets,
   respondStudentTicket,
+  deleteCollege,
+  deleteCompany,
+  deletePlacement,
+  deleteBillingDeal,
+  deleteCccpFollowUp,
   onDataUpdate 
 } from '../services/api';
-import { effectiveStage } from '../utils/placement';
+import { studentReadiness, inr, feeBalance, isCertified, examStageOf } from '../utils/cccpStudents';
+import usePagedRows from './cccp/usePagedRows';
+import { CertificationPool, ReadyFromTraining, FromTrainingTable, ExamStageList, StudentPicker, StudentNameOptions } from './cccp/CccpStudents';
 import { COURSE_CATEGORIES } from '../constants/courses';
 import NotificationBell from './NotificationBell';
 import BreakControl from './BreakControl';
@@ -67,57 +77,16 @@ import { StartWorkConfirmationModal, CloseWorkConfirmationModal } from './WorkSe
 import { useWorkSession, formatWorkTimeDisplay } from '../hooks/useWorkSession';
 import TeamRosterBoard from './TeamRosterBoard';
 import BrandforgeSharePanel from './BrandforgeSharePanel';
+import EditRowModal from './cccp/EditRowModal';
+import FollowUpCalendar from './cccp/FollowUpCalendar';
+import PlacementTracker, { PlacementTrackerStrip } from './cccp/PlacementTracker';
 import { Share2 as BfShareIcon } from 'lucide-react';
 import { TodayTab as StaffTodayAttendance, LogTab as StaffLoginLog } from './staffdesk/AttendanceLeaveDesk';
 
-// Readiness comes from the Training dashboard (tests + attendance + mock +
-// trainer scores → Student.readinessScore). Older records fall back to the
-// mock-interview text. null = not assessed yet (no invented number).
-const studentReadiness = (st) => {
-  if (!st) return null;
-  if (typeof st.readinessScore === 'number' && st.readinessScore > 0) return Math.round(st.readinessScore);
-  if (typeof st.mockScore === 'number' && st.mockScore > 0) return Math.round(st.mockScore);
-  if (st.mockInterview?.includes('/')) return parseInt(st.mockInterview, 10);
-  if (st.mockInterview?.includes('Cleared')) return 90;
-  if (st.certified?.includes('Certified')) return 95;
-  return null;
-};
-const trainerSaysReady = (st) => st?.trainerRecommendation === 'Ready' || Boolean(st?.syllabusCompleted) || st?.examApprovalStatus === 'Approved' || st?.examApprovedByTrainer === true;
-// ---- Shared data from HR (fees) and Training (progress) shown on the CCCP cells ----
-const inr = (n) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
-const pctOrNull = (v) => (typeof v === 'number' && v > 0 ? Math.round(v) : null);
-const feeBalance = (st) => {
-  if (typeof st?.pendingBalance === 'number') return Math.max(0, st.pendingBalance);
-  return Math.max(0, (Number(st?.courseFee) || 0) - (Number(st?.paidAmount) || 0));
-};
-// Trainer's exam go-ahead (Training dashboard → Exam approval)
-const trainerExamApproval = (st) => (st?.examApprovalStatus === 'Approved' || st?.examApprovedByTrainer === true
-  ? 'Approved' : st?.examApprovalStatus === 'Declined' ? 'Declined' : 'Pending');
-// Exam fee from the HR admission: paid inside the course fee, paid separately, or due
-const examFeeState = (st) => (st?.examTransactionId ? 'Paid' : st?.examPaidWithCourseFee === false ? 'Due' : 'In course fee');
-
-// 'Non-certified' also contains "certified" — match the real thing only
-const isCertified = (st) => /certified/i.test(st?.certified || '') && !/non[\s-]?certified/i.test(st?.certified || '');
-const feePending = (st) => st?.feeStatus === 'Part Paid' || st?.feeStatus === 'Pending';
-// One certification stage per student, read from the fields HR / Student portal also write
-const examStageOf = (st) => {
-  const ex = String(st?.examStatus || '').toLowerCase();
-  if (isCertified(st)) return 'Certified';
-  if (/fail|not cleared|retake/.test(ex)) return 'Not Cleared';
-  if (/written|appeared|result/.test(ex)) return 'Exam Written';
-  // "Not Booked" also contains "booked" — exclude the negative status
-  if (/booked|scheduled/.test(ex) && !/not[\s-]?(booked|scheduled)/.test(ex)) return 'Voucher Booked';
-  if (feePending(st)) return 'Payment Pending';
-  const r = studentReadiness(st);
-  if (trainerSaysReady(st) || (r !== null && r >= 80)) return 'Exam-ready';
-  return 'Interested';
-};
-const courseCodeOf = (st) => String(st?.course || '').split(/[\s—–-]/)[0].trim().toUpperCase() || 'AAPC';
 const localDateKey = (d = new Date()) => {
   const x = new Date(d);
   return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
 };
-const daysSince = (d) => (d ? Math.floor((Date.now() - new Date(d).getTime()) / 86400000) : 0);
 // SLA (days) before an item counts as stuck
 const SLA_DAYS = { collegeContact: 7, billing: 15 };
 const COLLEGE_STAGES = ['College Identified','Contacted','Decision-Maker Connected','Appointment Fixed','Visit Completed','Workshop Completed','Student Data Collected','HR Handover Done','MOU Signed'];
@@ -127,7 +96,8 @@ const HIDDEN_DETAIL_KEYS = new Set(['_id', 'id', '__v', 'createdAt', 'updatedAt'
 
 // ---- Instant open: last data shown at once, refreshed quietly in the background ----
 // Kept for the browser tab session (sessionStorage) and in memory between opens.
-const CCCP_SNAP_KEY = 'tf_cccp_snapshot_v1';
+const CCCP_SNAP_KEY = 'tf_cccp_snapshot_v2';
+try { sessionStorage.removeItem('tf_cccp_snapshot_v1'); } catch (_) { /* old copy held every student */ }
 let cccpSnapMem = null;
 let cccpSnapTimer = null;
 const getCccpSnap = () => {
@@ -144,6 +114,17 @@ const saveCccpSnap = (part, value) => {
 };
 const snapList = (part) => (Array.isArray(getCccpSnap()[part]) ? getCccpSnap()[part] : []);
 
+const RowActions = ({ name, onEdit, onDelete }) => (
+  <div className="inline-flex items-center gap-0.5">
+    <button type="button" onClick={onEdit} aria-label={`Edit ${name || 'entry'}`} title="Edit" className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors">
+      <Pencil className="w-4 h-4" />
+    </button>
+    <button type="button" onClick={onDelete} aria-label={`Delete ${name || 'entry'}`} title="Delete" className="p-2 rounded-lg text-rose-600 hover:bg-rose-50 transition-colors">
+      <Trash2 className="w-4 h-4" />
+    </button>
+  </div>
+);
+
 export default function CccpDashboard({
   onClose,
   currentUser,
@@ -157,6 +138,8 @@ export default function CccpDashboard({
   const [dashMenuOpen, setDashMenuOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState(null);
   const [examCourseCategory, setExamCourseCategory] = useState('ALL');
+  const [followUpView, setFollowUpView] = useState('calendar'); // Follow-up Calendar page: 'calendar' | 'list'
+  const [certTab, setCertTab] = useState('pool'); // Certification page: 'pool' | 'fees'
   const [dateDisplay, setDateDisplay] = useState(
     new Date().toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })
   );
@@ -183,8 +166,14 @@ export default function CccpDashboard({
   // =========================================================================
   // REAL LIVE DATA: CCCP VERTICALS (From MongoDB API)
   // =========================================================================
-  const [students, setStudents] = useState(() => snapList('students'));
-  const [loadingStudents, setLoadingStudents] = useState(() => !snapList('students').length);
+  // Student totals come counted from the server; tables load one page at a time
+  // Master Home, page headers and side-menu badges read one small reply (GET /cccp/home)
+  const [home, setHome] = useState(() => getCccpSnap().home || null);
+  const studentSummary = home?.students || null;
+  const [studentTick, setStudentTick] = useState(0); // changes when student data may have changed
+  const [linkedStudents, setLinkedStudents] = useState([]); // students behind the placement rows
+  const studentTotal = studentSummary?.total || 0;
+  const loadingStudents = !studentSummary;
   const [collegesList, setCollegesList] = useState(() => snapList('colleges'));
   const [companiesList, setCompaniesList] = useState(() => snapList('companies'));
   const [placementStudents, setPlacementStudents] = useState(() => snapList('placements'));
@@ -192,46 +181,34 @@ export default function CccpDashboard({
   const [followUps, setFollowUps] = useState(() => snapList('followUps'));
   const [feeRates, setFeeRates] = useState(() => snapList('feeRates'));
   const [branchList, setBranchList] = useState(() => snapList('branches'));
-  const [cccpTickets, setCccpTickets] = useState(() => snapList('tickets'));
+  const cccpTickets = home?.tickets?.items || [];
   const [ticketReply, setTicketReply] = useState({}); // ticket id → reply text
   const [ticketBusy, setTicketBusy] = useState('');
 
-  // Each panel is applied (and remembered) as soon as its own request lands.
-  // The spinner only shows on the very first open, when nothing is remembered yet;
-  // after that the last data shows instantly and refreshes quietly.
+  // Opening the dashboard asks for the Master Home figures only. The last figures show
+  // instantly and refresh quietly; `studentTick` tells the open page to refresh too.
+  const ticketLimit = React.useRef(5); // student requests shown; "Show more" raises it
+  const [moreTickets, setMoreTickets] = useState(false);
+  const showMoreTickets = async () => {
+    ticketLimit.current += 10;
+    setMoreTickets(true);
+    try { setHome(await getCccpHome({ tickets: ticketLimit.current })); } catch (_) { ticketLimit.current -= 10; showToast('Could not load more requests'); } finally { setMoreTickets(false); }
+  };
   const fetchInFlight = React.useRef(false);
   const lastFetchAt = React.useRef(0);
   const fetchLiveCccpData = async () => {
     if (fetchInFlight.current) return;
     fetchInFlight.current = true;
     lastFetchAt.current = Date.now();
-    const keep = (part, setter, transform) => (r) => {
-      if (!Array.isArray(r)) return;
-      const v = transform ? transform(r) : r;
-      setter(v);
-      saveCccpSnap(part, v);
-    };
     try {
-      if (!snapList('students').length) setLoadingStudents(true);
-      const jobs = [
-        getColleges().then(keep('colleges', setCollegesList)),
-        getCompanies().then(keep('companies', setCompaniesList)),
-        getPlacements().then(keep('placements', setPlacementStudents)),
-        getBillingDeals().then(keep('billing', setBillingDeals)),
-        getCccpFollowUps().then(keep('followUps', setFollowUps)),
-        getCourseFeeRates().then(keep('feeRates', setFeeRates)),
-        getBranches().then(keep('branches', setBranchList)),
-        // Student-portal tickets for this cell: Certificate Release & Placement Team Inquiry
-        getStudentTickets().then(keep('tickets', setCccpTickets, (r) => r.filter((t) => String(t.departmentCode || '').toUpperCase() === 'CCCP' || /certificate|placement/i.test(`${t.type || ''} ${t.title || ''}`)))),
-        // Light CCCP feed: only the fields this page shows (HR fees, training progress, portal status)
-        getStudents({ scope: 'cccp' }).then(keep('students', setStudents)).finally(() => setLoadingStudents(false))
-      ].map((p) => p.catch(() => {}));
-      await Promise.all(jobs);
+      const r = await getCccpHome({ tickets: ticketLimit.current });
+      setHome(r);
+      saveCccpSnap('home', r);
     } catch (err) {
       console.warn('CCCP live fetch notice:', err.message);
     } finally {
       fetchInFlight.current = false;
-      setLoadingStudents(false);
+      setStudentTick((t) => t + 1);
     }
   };
 
@@ -260,7 +237,7 @@ export default function CccpDashboard({
     setTicketBusy(id);
     try {
       const updated = await respondStudentTicket(id, { action, response });
-      setCccpTickets((prev) => prev.map((x) => ((x._id || x.id) === id ? { ...x, ...updated } : x)));
+      setHome((h) => (h ? { ...h, tickets: { ...h.tickets, count: Math.max(0, h.tickets.count - (['open', 'in-progress'].includes(updated?.status) ? 0 : 1)), items: h.tickets.items.map((x) => ((x._id || x.id) === id ? { ...x, ...updated } : x)) } } : h));
       setTicketReply((p) => ({ ...p, [id]: '' }));
       showToast(`✓ Ticket ${action === 'in-progress' ? 'picked up' : action} · the student is notified`);
     } catch (err) {
@@ -273,11 +250,12 @@ export default function CccpDashboard({
   const handleUpdateStudentExam = async (studentId, examStatus, certified) => {
     try {
       await updateStudent(studentId, { examStatus, certified });
-      setStudents(prev => prev.map(s => (s._id === studentId || s.studentId === studentId) ? { ...s, examStatus, certified } : s));
       showToast(`✓ Exam status saved: ${examStatus}${isCertified({ certified }) ? ` · ${certified}` : ''}`);
+      return true;
     } catch (err) {
       console.error('Failed to update student exam status:', err);
       showToast(err?.response?.data?.error || 'Error saving exam status');
+      return false;
     }
   };
 
@@ -411,6 +389,42 @@ export default function CccpDashboard({
     }
   };
 
+  // Edit a row of any CCCP table; the saved row replaces the one on screen
+  const [editing, setEditing] = useState(null); // { kind, row }
+  const handleEdited = (kind, row, updated) => {
+    const id = row._id || row.id;
+    DELETE_KINDS[kind].set((prev) => prev.map((x) => ((x._id || x.id) === id ? { ...x, ...updated } : x)));
+    setEditing(null);
+    showToast(updated?.stageNote ? `✓ Saved · ⚠ ${updated.stageNote}` : '✓ Changes saved');
+  };
+
+  // Delete a row from any CCCP table (always confirmed first)
+  const [deleting, setDeleting] = useState(null); // { kind, row, name }
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const DELETE_KINDS = {
+    college: { label: 'college', run: deleteCollege, set: setCollegesList, note: 'Leads already handed over to HR stay with HR.' },
+    company: { label: 'company', run: deleteCompany, set: setCompaniesList, note: 'Students already mapped to this company stay in Student Movement.' },
+    placement: { label: 'placement entry', run: deletePlacement, set: setPlacementStudents, note: "Only this entry is removed. The student's record and status are not changed." },
+    billing: { label: 'billing entry', run: deleteBillingDeal, set: setBillingDeals, note: '' },
+    followUp: { label: 'follow-up', run: deleteCccpFollowUp, set: setFollowUps, note: '' }
+  };
+  const confirmDelete = async () => {
+    const { kind, row, name } = deleting;
+    const { run, set } = DELETE_KINDS[kind];
+    const id = row._id || row.id;
+    setDeleteBusy(true);
+    try {
+      await run(id);
+      set((prev) => prev.filter((x) => (x._id || x.id) !== id));
+      setDeleting(null);
+      showToast(`✓ Deleted: ${name}`);
+    } catch (err) {
+      showToast(err?.response?.data?.error || 'Could not delete. Please try again.');
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
   const handleCompleteFollowUp = async (item) => {
     try {
       const updated = await updateCccpFollowUp(item._id || item.id, { status: 'Done' });
@@ -423,8 +437,8 @@ export default function CccpDashboard({
 
   // Placement handlers
   const [isMapStudentOpen, setIsMapStudentOpen] = useState(false);
+  const [mapStudent, setMapStudent] = useState(null);
   const [mapForm, setMapForm] = useState({
-    studentId: '',
     company: '',
     role: 'Medical Coder',
     interviewDate: ''
@@ -432,10 +446,8 @@ export default function CccpDashboard({
 
   const handleSaveMapping = async (e) => {
     e.preventDefault();
-    if (!mapForm.studentId) return;
-
-    const targetStudent = students.find(s => s.studentId === mapForm.studentId);
-    if (!targetStudent) { showToast('Pick a student from the admitted pool'); return; }
+    const targetStudent = mapStudent;
+    if (!targetStudent?.studentId) { showToast('Pick a student from the admitted pool'); return; }
     if (!mapForm.company) { showToast('Pick a company from the Corporate master'); return; }
     const candidateName = targetStudent.name;
     const candidateTfId = targetStudent.studentId;
@@ -459,7 +471,8 @@ export default function CccpDashboard({
       const created = await createPlacement(newRecord);
       setPlacementStudents(prev => [created, ...prev.filter(p => p.studentId !== candidateTfId)]);
       setIsMapStudentOpen(false);
-      setMapForm({ studentId: '', company: '', role: 'Medical Coder', interviewDate: '' });
+      setMapStudent(null);
+      setMapForm({ company: '', role: 'Medical Coder', interviewDate: '' });
       showToast(created?.stageNote ? `✓ Mapped ${candidateName} · ⚠ ${created.stageNote}` : `✓ Mapped ${candidateName} to ${newRecord.company}`);
     } catch (err) {
       showToast(err?.response?.data?.error || 'Error saving placement mapping');
@@ -568,18 +581,43 @@ export default function CccpDashboard({
   // REAL-TIME DYNAMIC METRICS CALCULATION (Zero Mock Data)
   // =========================================================================
   // Certification Metrics — one stage per student (see examStageOf)
-  const examStageCounts = useMemo(() => {
-    const counts = {};
-    students.forEach((st) => { const k = examStageOf(st); counts[k] = (counts[k] || 0) + 1; });
-    return counts;
-  }, [students]);
+  const examStageCounts = studentSummary?.stages || {};
   const certifiedCount = examStageCounts['Certified'] || 0;
   const voucherBookedCount = examStageCounts['Voucher Booked'] || 0;
-  const paymentPendingCount = examStageCounts['Payment Pending'] || 0;
   const interestedCount = examStageCounts['Interested'] || 0;
   const examWrittenCount = examStageCounts['Exam Written'] || 0;
   const examReadyCount = examStageCounts['Exam-ready'] || 0;
-  const notClearedCount = examStageCounts['Not Cleared'] || 0;
+
+  // Full lists load only when a page or window that shows them is open
+  const listsNeeded = [...new Set([
+    ...({ certification: certTab === 'fees' ? ['feeRates'] : [], campus: ['colleges'], corporate: ['companies'], placement: ['placements'], billing: ['billing'], calendar: ['followUps'] }[activeNav] || []),
+    ...(isMapStudentOpen || editing?.kind === 'placement' ? ['companies'] : []),
+    ...(isAddFollowUpOpen ? ['colleges', 'companies'] : []),
+    ...(handoverCollege ? ['branches'] : []),
+    ...(selectedDetail && !selectedDetail.item ? { campus: ['colleges'], corporate: ['companies'], placement: ['placements'] }[selectedDetail.type] || [] : [])
+  ])].sort().join(',');
+  const listLoadedAt = React.useRef({}); // list → refresh number it was last loaded for
+  const [listState, setListState] = useState({}); // list → 'ok' | 'failed'
+  useEffect(() => {
+    const source = {
+      colleges: [getColleges, setCollegesList], companies: [getCompanies, setCompaniesList], placements: [getPlacements, setPlacementStudents],
+      billing: [getBillingDeals, setBillingDeals], followUps: [getCccpFollowUps, setFollowUps], feeRates: [getCourseFeeRates, setFeeRates], branches: [getBranches, setBranchList]
+    };
+    listsNeeded.split(',').filter((p) => p && listLoadedAt.current[p] !== studentTick).forEach((part) => {
+      listLoadedAt.current[part] = studentTick;
+      const [get, set] = source[part];
+      get().then((r) => {
+        if (!Array.isArray(r)) return;
+        set(r);
+        saveCccpSnap(part, r);
+        setListState((s) => ({ ...s, [part]: 'ok' }));
+      }).catch(() => {
+        listLoadedAt.current[part] = -1;
+        setListState((s) => (s[part] === 'ok' ? s : { ...s, [part]: 'failed' }));
+      });
+    });
+  }, [listsNeeded, studentTick]);
+  const listText = (part, empty) => (listState[part] === 'ok' ? empty : listState[part] === 'failed' ? 'Could not load this list. It will try again in a minute.' : 'Loading…');
 
   // Live exam voucher fee per course code from HR's fee schedule
   const examFeeByCode = useMemo(() => {
@@ -589,113 +627,45 @@ export default function CccpDashboard({
   }, [feeRates]);
 
   // Live readiness for a placement row (falls back to the snapshot saved on mapping)
-  const studentById = useMemo(() => new Map(students.map((st) => [st.studentId, st])), [students]);
+  const linkedIds = useMemo(() => [...new Set([...placementStudents.map((p) => p.studentId)].filter(Boolean))].sort(), [placementStudents]);
+  const linkedKey = linkedIds.join('|');
+  useEffect(() => {
+    if (activeNav !== 'placement' || !linkedIds.length) return undefined;
+    let live = true;
+    lookupCccpStudents(linkedIds).then((r) => { if (live) setLinkedStudents(r); }).catch(() => {});
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkedKey, studentTick, activeNav]);
+  const studentById = useMemo(() => new Map([...(home?.tickets?.students || []), ...linkedStudents].map((st) => [st.studentId, st])), [home, linkedStudents]);
 
-  // ---- Placement Cell: candidates coming from Training (not yet mapped to a company) ----
-  // Placement Ready (attendance ≥ 80% + mock pass / trainer "Ready" / Job Ready),
-  // Talentera Synced (resume + video approved) or certified — read live from the
-  // student record the Training dashboard and Student portal keep updated.
-  const [readyQuery, setReadyQuery] = useState('');
-  const [readyShowAll, setReadyShowAll] = useState(false);
-  const readyFromTraining = useMemo(() => {
-    const mapped = new Set(placementStudents.map((p) => p.studentId));
-    const q = readyQuery.trim().toLowerCase();
-    return students
-      .filter((st) => st.studentId && !mapped.has(st.studentId) && st.statusGroup !== 'placed')
-      .filter((st) => {
-        const stage = effectiveStage(st);
-        return (stage >= 2 && stage <= 3) || isCertified(st) || st.jobReadyStatus === 'Job Ready' || st.trainerRecommendation === 'Ready';
-      })
-      .filter((st) => !q || `${st.name} ${st.studentId} ${st.course} ${st.branch || st.location || ''} ${st.trainerName || ''} ${st.hrName || ''} ${(st.preferredLocations || []).join(' ')}`.toLowerCase().includes(q))
-      .map((st) => ({ st, stage: effectiveStage(st), readiness: studentReadiness(st) }))
-      .sort((a, b) => b.stage - a.stage || (b.readiness ?? -1) - (a.readiness ?? -1));
-  }, [students, placementStudents, readyQuery]);
+  // Counted by the server (GET /cccp/home)
+  const { total: collegeTotal = 0, signed: mouSignedCount = 0, contacted: collegesContactedCount = 0, appointment: collegesApptCount = 0, workshop: collegesWorkshopCount = 0 } = home?.colleges || {};
+  const { total: companyTotal = 0, contacted: corpContactedCount = 0, meeting: corpMeetingCount = 0, requirement: corpReqCount = 0, training: corpTrainingCount = 0 } = home?.companies || {};
+  const corpDealsCount = corpReqCount + corpTrainingCount;
+  const { total: placementTotal = 0, mapped: placementMappedCount = 0, interview: placementInterviewCount = 0, selected: placementSelectedCount = 0, joined: placementJoinedCount = 0 } = home?.placements || {};
+  const pendingBillingCount = home?.billing?.pending || 0;
 
-  // Campus Metrics
-  const mouSignedCount = useMemo(() => 
-    collegesList.filter(c => c.mou === 'Signed' || c.stage === 'MOU Signed').length
-  , [collegesList]);
-
-  const collegesContactedCount = useMemo(() => 
-    collegesList.filter(c => c.stage === 'Contacted' || c.stage === 'Decision-Maker Connected').length
-  , [collegesList]);
-
-  const collegesApptCount = useMemo(() => 
-    collegesList.filter(c => c.stage === 'Appointment Fixed' || c.stage === 'Visit Completed').length
-  , [collegesList]);
-
-  const collegesWorkshopCount = useMemo(() => 
-    collegesList.filter(c => ['Workshop Completed', 'Student Data Collected', 'HR Handover Done'].includes(c.stage)).length
-  , [collegesList]);
-
-  // Corporate Metrics
-  const corpDealsCount = useMemo(() => 
-    companiesList.filter(c => c.stage === 'Training Active' || c.stage === 'Requirement Received').length
-  , [companiesList]);
-
-  const corpContactedCount = useMemo(() => 
-    companiesList.filter(c => c.stage === 'Contacted' || c.stage === 'Decision-Maker Connected').length
-  , [companiesList]);
-
-  const corpMeetingCount = useMemo(() => 
-    companiesList.filter(c => c.stage === 'Meeting Fixed' || c.stage === 'Meeting Done').length
-  , [companiesList]);
-
-  const corpReqCount = useMemo(() => 
-    companiesList.filter(c => c.stage === 'Requirement Received').length
-  , [companiesList]);
-
-  const corpTrainingCount = useMemo(() => 
-    companiesList.filter(c => c.stage === 'Training Active').length
-  , [companiesList]);
-
-  // Placement Metrics
-  const placementMappedCount = useMemo(() => 
-    placementStudents.filter(p => p.company && p.company !== '— unmapped —' && p.company !== '—').length
-  , [placementStudents]);
-
-  const placementInterviewCount = useMemo(() => 
-    placementStudents.filter(p => p.status === 'Interview Scheduled').length
-  , [placementStudents]);
-
-  const placementSelectedCount = useMemo(() => 
-    placementStudents.filter(p => p.status === 'Selected').length
-  , [placementStudents]);
-
-  const placementJoinedCount = useMemo(() => 
-    placementStudents.filter(p => p.status === 'Joined').length
-  , [placementStudents]);
-
-  // Billing Metrics
-  const pendingBillingCount = useMemo(() => 
-    billingDeals.filter(b => b.status === 'Payment Pending' || b.status === 'Invoice Raised').length
-  , [billingDeals]);
-
-  // Follow-ups: open items due today or overdue
+  // Follow-ups due today or overdue, and items past their SLA — the first few rows with the full count
   const todayKey = localDateKey();
+  // Open follow-ups first (earliest due on top), then the finished ones (latest on top)
+  const followUpsInOrder = useMemo(() => {
+    const at = (f) => `${f.date || ''}${f.time || ''}`;
+    const open = followUps.filter((f) => f.status !== 'Done').sort((a, b) => at(a).localeCompare(at(b)));
+    return [...open, ...followUps.filter((f) => f.status === 'Done').sort((a, b) => at(b).localeCompare(at(a)))];
+  }, [followUps]);
+  const collegePage = usePagedRows(collegesList, 'colleges');
+  const companyPage = usePagedRows(companiesList, 'companies');
+  const movementPage = usePagedRows(placementStudents, 'students');
+  const billingPage = usePagedRows(billingDeals, 'deals');
+  const followUpPage = usePagedRows(followUpsInOrder, 'follow-ups');
   const openFollowUps = useMemo(() => followUps.filter(f => f.status !== 'Done'), [followUps]);
-  const dueFollowUps = useMemo(() => openFollowUps
-    .filter(f => !f.date || f.date <= todayKey)
-    .sort((a, b) => `${a.date || ''}${a.time || ''}`.localeCompare(`${b.date || ''}${b.time || ''}`)), [openFollowUps, todayKey]);
-
-  // Stuck items: past an SLA with no movement
-  const stuckItems = useMemo(() => {
-    const items = [];
-    collegesList.filter(c => ['Contacted', 'Decision-Maker Connected'].includes(c.stage) && daysSince(c.updatedAt) > SLA_DAYS.collegeContact)
-      .forEach(c => items.push({ key: `clg-${c.id}`, label: `${c.name} — no response`, tag: `${daysSince(c.updatedAt)}d`, title: `${c.name} - response pending`, item: c, nav: 'campus' }));
-    placementStudents.filter(p => p.status === 'Interview Scheduled' && p.interviewDate && new Date(p.interviewDate) < new Date(todayKey))
-      .forEach(p => items.push({ key: `plc-${p.id}`, label: `${p.name} — interview outcome missing`, tag: p.interview || 'Past', title: `${p.name} - ${p.company}`, item: p, nav: 'placement' }));
-    billingDeals.filter(b => ['Payment Pending', 'Invoice Raised'].includes(b.status) && daysSince(b.updatedAt || b.createdAt) > SLA_DAYS.billing)
-      .forEach(b => items.push({ key: `bil-${b.id}`, label: `${b.deal} — ${b.status.toLowerCase()}`, tag: `${daysSince(b.updatedAt || b.createdAt)}d`, title: b.deal, item: b, nav: 'billing' }));
-    followUps.filter(f => f.status !== 'Done' && f.date && f.date < todayKey)
-      .forEach(f => items.push({ key: `fu-${f.id}`, label: `${f.who}: ${f.action}`, tag: 'Overdue', title: f.action, item: f, nav: 'calendar' }));
-    return items;
-  }, [collegesList, placementStudents, billingDeals, followUps, todayKey]);
+  const dueFollowUps = home?.followUps?.items || [];
+  const dueFollowUpCount = home?.followUps?.due || 0;
+  const stuckItems = home?.stuck?.items || [];
+  const stuckCount = home?.stuck?.count || 0;
 
   // Records behind a pipeline pill (drill-down shows the real list)
   const recordsForStage = (type, label) => {
-    const certMap = { Interested: 'Interested', 'Exam-ready': 'Exam-ready', 'Voucher booked': 'Voucher Booked', 'Exam written': 'Exam Written', Certified: 'Certified' };
-    if (type === 'cert') return students.filter(st => examStageOf(st) === certMap[label]).map(st => ({ key: st._id || st.studentId, name: st.name, sub: `${st.studentId} · ${st.course || ''}` }));
     if (type === 'campus') {
       const pick = {
         Listed: () => true,
@@ -727,16 +697,17 @@ export default function CccpDashboard({
     }
     return [];
   };
+  const CERT_STAGE_OF = { 'Voucher booked': 'Voucher Booked', 'Exam written': 'Exam Written' }; // pill label → exam stage
   const NAV_BY_TYPE = { cert: 'certification', campus: 'campus', corporate: 'corporate', placement: 'placement', followup: 'calendar' };
 
   // Real Counts for Sidebar Badges
   const navCounts = {
-    certification: students.length,
-    campus: collegesList.length,
-    corporate: companiesList.length,
-    placement: placementStudents.length,
+    certification: studentTotal,
+    campus: collegeTotal,
+    corporate: companyTotal,
+    placement: placementTotal,
     billing: pendingBillingCount,
-    calendar: dueFollowUps.length
+    calendar: dueFollowUpCount
   };
 
   // Real Pipeline Stages
@@ -749,7 +720,7 @@ export default function CccpDashboard({
   ];
 
   const campusStages = [
-    { label: 'Listed', count: collegesList.length, color: 'bg-slate-100 text-slate-700 hover:bg-slate-200' },
+    { label: 'Listed', count: collegeTotal, color: 'bg-slate-100 text-slate-700 hover:bg-slate-200' },
     { label: 'Contacted', count: collegesContactedCount, color: 'bg-[#fef3c7] text-[#92400e] border border-amber-200/70 hover:bg-amber-200/80' },
     { label: 'Appt fixed', count: collegesApptCount, color: 'bg-[#e0f2fe] text-[#0369a1] border border-sky-200/70 hover:bg-sky-200/80' },
     { label: 'Demo done', count: collegesWorkshopCount, color: 'bg-[#ccfbf1] text-[#115e59] border border-teal-200/70 hover:bg-teal-200/80' },
@@ -757,7 +728,7 @@ export default function CccpDashboard({
   ];
 
   const corporateStages = [
-    { label: 'Listed', count: companiesList.length, color: 'bg-slate-100 text-slate-700 hover:bg-slate-200' },
+    { label: 'Listed', count: companyTotal, color: 'bg-slate-100 text-slate-700 hover:bg-slate-200' },
     { label: 'Contacted', count: corpContactedCount, color: 'bg-[#fef3c7] text-[#92400e] border border-amber-200/70 hover:bg-amber-200/80' },
     { label: 'Meeting', count: corpMeetingCount, color: 'bg-[#e0f2fe] text-[#0369a1] border border-sky-200/70 hover:bg-sky-200/80' },
     { label: 'Requirement', count: corpReqCount, color: 'bg-[#ede9fe] text-[#5b21b6] border border-indigo-200/70 hover:bg-indigo-200/80' },
@@ -804,10 +775,11 @@ export default function CccpDashboard({
         }}
       />
       {/* ================= LEFT SIDEBAR ================= */}
-      <aside className="w-[220px] sm:w-[240px] bg-white border-r border-slate-200/80 flex flex-col justify-between p-4 shrink-0 z-20 shadow-[2px_0_12px_rgba(0,0,0,0.02)]">
-        <div>
+      <aside className="w-[240px] sm:w-[280px] h-full min-h-0 bg-white border-r border-slate-200/80 flex flex-col justify-between p-4 shrink-0 z-20 shadow-[2px_0_12px_rgba(0,0,0,0.02)]">
+        {/* Logo and Logout stay in place; only the menu scrolls */}
+        <div className="flex-1 min-h-0 flex flex-col">
           {/* Top Sidebar Header with Centered Thoughtflows Logo */}
-          <div className="pt-1 pb-4 border-b border-slate-100 mb-3.5 flex flex-col items-center justify-center text-center">
+          <div className="shrink-0 pt-1 pb-4 border-b border-slate-100 mb-3.5 flex flex-col items-center justify-center text-center">
             <img 
               src={logoImg} 
               alt="Thoughtflows" 
@@ -819,7 +791,7 @@ export default function CccpDashboard({
           </div>
 
           {/* Navigation Links */}
-          <nav className="space-y-1.5">
+          <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-1.5 -mx-2 px-2 pb-3">
             {/* Master Home */}
             <button
               onClick={() => setActiveNav('home')}
@@ -909,6 +881,25 @@ export default function CccpDashboard({
               }`}>
                 {navCounts.corporate}
               </span>
+            </button>
+
+            {/* Placement Tracker */}
+            <button
+              onClick={() => setActiveNav('tracker')}
+              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition-all ${
+                activeNav === 'tracker'
+                  ? 'bg-[#102a45] text-white shadow-md'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${
+                  activeNav === 'tracker' ? 'bg-[#1d3d60] text-teal-300' : 'bg-slate-100 text-slate-600'
+                }`}>
+                  <Briefcase className="w-4 h-4 text-teal-600" />
+                </div>
+                <span className="text-sm font-semibold tracking-tight">Placement Tracker</span>
+              </div>
             </button>
 
             {/* Placement Desk */}
@@ -1052,7 +1043,7 @@ export default function CccpDashboard({
         </div>
 
         {/* Bottom Sidebar User Info & Logout */}
-        <div className="pt-3 border-t border-slate-100 space-y-2 relative">
+        <div className="shrink-0 pt-3 border-t border-slate-100 space-y-2 relative">
           <div className="px-2.5 py-1.5 rounded-lg bg-slate-50 flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-full bg-[#102a45] text-white text-xs font-bold flex items-center justify-center shrink-0">
               {(currentUser?.name || 'CCCP').split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase()}
@@ -1112,7 +1103,7 @@ export default function CccpDashboard({
                 <div className="bg-white rounded-2xl border border-purple-200 shadow-sm p-5 mb-5 space-y-3">
                   <div className="flex items-center justify-between flex-wrap gap-2">
                     <div>
-                      <h3 className="text-sm font-bold text-slate-900">Student requests · {cccpTickets.filter((t) => ['open', 'in-progress'].includes(t.status)).length} open</h3>
+                      <h3 className="text-sm font-bold text-slate-900">Student requests · {home?.tickets?.count || 0} open</h3>
                       <p className="text-[11px] text-slate-500">Raised from the Student portal — certificate release and placement questions. Your reply reaches the student's portal; their HR sees the ticket too.</p>
                     </div>
                   </div>
@@ -1148,6 +1139,11 @@ export default function CccpDashboard({
                       );
                     })}
                   </div>
+                  {(home?.tickets?.count || 0) > cccpTickets.length && (
+                    <button type="button" disabled={moreTickets} onClick={showMoreTickets} className="text-xs font-bold text-purple-700 hover:underline disabled:opacity-50">
+                      {moreTickets ? 'Loading…' : `Show more (${home.tickets.count - cccpTickets.length} older)`}
+                    </button>
+                  )}
                 </div>
               )}
               {/* Header: Business Movement • Today */}
@@ -1173,35 +1169,12 @@ export default function CccpDashboard({
                 </div>
               </div>
 
-              {/* FROM TRAINING: syllabus complete / trainer says Ready, not yet mapped */}
-              {(() => {
-                const mapped = new Set((placementStudents || []).map((p) => p.studentId || p.tfId));
-                const ready = students.filter((s) => trainerSaysReady(s) && !mapped.has(s.studentId));
-                if (!ready.length) return null;
-                return (
-                  <section className="bg-white rounded-2xl border border-emerald-200 p-4 sm:p-5">
-                    <div className="flex items-center justify-between mb-3">
-                      <div>
-                        <div className="text-[10px] font-extrabold tracking-wider text-emerald-700 uppercase">From Training</div>
-                        <div className="font-bold text-slate-900">{ready.length} student{ready.length > 1 ? 's' : ''} ready for placement mapping</div>
-                      </div>
-                      <button type="button" onClick={() => setActiveNav('placement')} className="text-xs font-semibold text-white bg-emerald-600 px-3 py-1.5 rounded-lg hover:bg-emerald-700">Open placements</button>
-                    </div>
-                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                      {ready.slice(0, 9).map((s) => {
-                        const r = studentReadiness(s);
-                        return (
-                          <div key={s._id || s.studentId} className="border border-slate-200 rounded-xl px-3 py-2 text-xs">
-                            <div className="flex justify-between gap-2"><b className="text-slate-800 truncate">{s.name}</b><span className={`font-black ${r !== null && r >= 80 ? 'text-emerald-600' : 'text-amber-600'}`}>{r === null ? '—' : `${r}%`}</span></div>
-                            <div className="text-slate-500 truncate">{s.studentId} · {s.course}</div>
-                            <div className="text-[11px] mt-1 text-slate-600">{s.trainerName || 'Trainer'}: {s.trainerRecommendation || 'Syllabus complete'}{typeof s.attendancePct === 'number' ? ` · attendance ${s.attendancePct}%` : ''}</div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </section>
-                );
-              })()}
+              {/* FROM TRAINING: finished with the trainer, not yet mapped to a company */}
+              {(home?.students?.ready?.count || 0) > 0 && (
+                <FromTrainingTable tick={studentTick} onOpen={() => setActiveNav('placement')} onMap={(st) => { setMapStudent(st); setIsMapStudentOpen(true); }} />
+              )}
+
+              <PlacementTrackerStrip data={home?.tracker} onOpen={() => setActiveNav('tracker')} />
 
               {/* TOP ROW: 5 SUMMARY KPI CARDS */}
               <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 sm:gap-5">
@@ -1219,7 +1192,7 @@ export default function CccpDashboard({
                   </div>
                   <div className="my-2.5">
                     <span className="text-3xl sm:text-4xl font-black text-slate-900 tracking-tight">
-                      {loadingStudents ? '...' : students.length}
+                      {loadingStudents ? '...' : studentTotal}
                     </span>
                   </div>
                   <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
@@ -1242,7 +1215,7 @@ export default function CccpDashboard({
                   </div>
                   <div className="my-2.5">
                     <span className="text-3xl sm:text-4xl font-black text-slate-900 tracking-tight">
-                      {collegesList.length}
+                      {home ? collegeTotal : '...'}
                     </span>
                   </div>
                   <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
@@ -1265,7 +1238,7 @@ export default function CccpDashboard({
                   </div>
                   <div className="my-2.5">
                     <span className="text-3xl sm:text-4xl font-black text-slate-900 tracking-tight">
-                      {companiesList.length}
+                      {home ? companyTotal : '...'}
                     </span>
                   </div>
                   <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
@@ -1288,7 +1261,7 @@ export default function CccpDashboard({
                   </div>
                   <div className="my-2.5">
                     <span className="text-3xl sm:text-4xl font-black text-slate-900 tracking-tight">
-                      {placementStudents.length}
+                      {home ? placementTotal : '...'}
                     </span>
                   </div>
                   <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
@@ -1460,6 +1433,7 @@ export default function CccpDashboard({
                         <Calendar className="w-4 h-4" />
                       </div>
                       <h2 className="text-sm font-bold text-slate-900">Follow-ups Today</h2>
+                      {dueFollowUpCount > dueFollowUps.length && <button type="button" onClick={() => setActiveNav('calendar')} className="ml-auto text-xs font-bold text-amber-800 hover:underline">All {dueFollowUpCount}</button>}
                     </div>
                     <div className="font-mono text-xs text-slate-400 mb-3">
                       due today or overdue · all verticals
@@ -1469,10 +1443,10 @@ export default function CccpDashboard({
                   <div className="space-y-2">
                     {dueFollowUps.length === 0 ? (
                       <div className="py-6 text-center text-xs text-slate-400">
-                        No pending follow-ups today
+                        {home ? 'No pending follow-ups today' : 'Loading…'}
                       </div>
                     ) : (
-                      dueFollowUps.slice(0, 6).map(item => (
+                      dueFollowUps.map(item => (
                         <div
                           key={item.id}
                           onClick={() => setSelectedDetail({ title: item.title || item.action, item, type: 'followup' })}
@@ -1501,6 +1475,7 @@ export default function CccpDashboard({
                         <AlertTriangle className="w-4 h-4" />
                       </div>
                       <h2 className="text-sm font-bold text-slate-900">Stuck Items</h2>
+                      {stuckCount > stuckItems.length && <span className="ml-auto text-xs font-bold text-rose-700">{stuckItems.length} of {stuckCount}</span>}
                     </div>
                     <div className="font-mono text-xs text-slate-400 mb-3">
                       past SLA · college {SLA_DAYS.collegeContact}d · billing {SLA_DAYS.billing}d · interviews &amp; follow-ups past due
@@ -1510,10 +1485,10 @@ export default function CccpDashboard({
                   <div className="space-y-2">
                     {stuckItems.length === 0 ? (
                       <div className="py-6 text-center text-xs text-slate-400">
-                        No SLA-breached items
+                        {home ? 'No SLA-breached items' : 'Loading…'}
                       </div>
                     ) : (
-                      stuckItems.slice(0, 6).map(it => (
+                      stuckItems.map(it => (
                         <div
                           key={it.key}
                           onClick={() => setSelectedDetail({ title: it.title, item: it.item, type: 'stuck', nav: it.nav })}
@@ -1544,7 +1519,7 @@ export default function CccpDashboard({
                       ACADEMIC & CERTIFICATION
                     </span>
                     <span className="text-xs font-mono font-medium text-slate-400">
-                      {students.length} students tracked
+                      {loadingStudents ? 'Counting' : studentTotal} students tracked
                     </span>
                   </div>
                   <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
@@ -1556,56 +1531,22 @@ export default function CccpDashboard({
                 </div>
               </div>
 
-              {/* Live Synced Notice Banner */}
-              <div className="bg-gradient-to-r from-sky-50/90 to-indigo-50/70 border border-sky-200/70 rounded-2xl p-4 flex items-center gap-3.5 shadow-xs">
-                <span className="bg-white text-emerald-800 border border-emerald-200/80 rounded-full px-3 py-1 text-[11px] font-bold shrink-0 flex items-center gap-1.5 shadow-2xs">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                  LIVE SYNCED
-                </span>
-                <p className="text-slate-700 text-xs font-medium leading-relaxed">
-                  Pulled from the <strong className="text-slate-900 font-bold">Training dashboard</strong>: readiness score, mock scores &amp; trainer recommendation come from the trainer's saved evaluations. Exam status is shared with HR and the Student portal. Students the trainer hasn't scored yet show <span className="font-semibold text-amber-800 bg-amber-100/60 px-2 py-0.5 rounded">—</span>.
-                </p>
+              {/* Student pool and exam fees are separate tabs, so neither is far down the page */}
+              <div role="tablist" aria-label="Certification" className="flex gap-1 border-b border-slate-200">
+                {[['pool', 'Student Pool', studentTotal], ['fees', 'Exam Fees by Course', null]].map(([key, label, count]) => (
+                  <button key={key} type="button" role="tab" aria-selected={certTab === key} onClick={() => setCertTab(key)}
+                    className={`px-4 py-2.5 text-sm font-bold whitespace-nowrap border-b-2 -mb-px transition-colors ${certTab === key ? 'border-[#102a45] text-[#102a45]' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>
+                    {label}{count !== null && <span className="ml-2 px-2 py-0.5 rounded-full text-[11px] bg-slate-100 text-slate-600">{count.toLocaleString('en-IN')}</span>}
+                  </button>
+                ))}
               </div>
 
-              {/* 11-Stage Stepper Flow */}
-              <div className="bg-white/95 backdrop-blur-md rounded-2xl border border-slate-200/80 p-5 shadow-[0_4px_20px_-4px_rgba(15,23,42,0.03)]">
-                <div className="flex items-center justify-between overflow-x-auto pb-1 gap-2 min-w-[800px]">
-                  {[
-                    { step: 1, label: 'Pool', count: students.length },
-                    { step: 2, label: 'Interested', count: interestedCount },
-                    { step: 3, label: 'Payment Pending', count: paymentPendingCount },
-                    { step: 4, label: 'Exam-ready', count: examReadyCount },
-                    { step: 5, label: 'Voucher Booked', count: voucherBookedCount },
-                    { step: 6, label: 'Exam Written', count: examWrittenCount },
-                    { step: 7, label: 'Not Cleared', count: notClearedCount },
-                    { step: 8, label: 'Certified', count: certifiedCount }
-                  ].map((item) => ({ ...item, done: item.count > 0 })).map((item, idx, arr) => (
-                    <React.Fragment key={item.step}>
-                      <div className="flex flex-col items-center gap-2 flex-1 min-w-[60px]">
-                        <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs transition-all ${
-                          item.done 
-                            ? 'bg-[#102a45] text-white shadow-xs' 
-                            : 'bg-slate-100 text-slate-500 font-medium'
-                        }`}>
-                          {item.step}
-                        </div>
-                        <span className={`text-[11px] font-semibold text-center whitespace-nowrap ${
-                          item.done ? 'text-slate-900 font-bold' : 'text-slate-500'
-                        }`}>
-                          {item.label}
-                        </span>
-                        <span className="text-[10px] font-mono text-slate-500">{item.count} students</span>
-                      </div>
-                      {idx < arr.length - 1 && (
-                        <div className={`h-0.5 flex-1 select-none -mt-5 mx-0.5 rounded-full ${
-                          item.done ? 'bg-[#102a45]' : 'bg-slate-200'
-                        }`} />
-                      )}
-                    </React.Fragment>
-                  ))}
-                </div>
-              </div>
+              {certTab === 'pool' && (
+                <CertificationPool total={studentTotal} stages={examStageCounts} tick={studentTick} onUpdateExam={handleUpdateStudentExam}
+                  onForward={(st) => { setActiveNav('placement'); setMapStudent(st); setIsMapStudentOpen(true); }} />
+              )}
 
+              {certTab === 'fees' && (<>
               {/* Exam Fees by Course Section */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
@@ -1647,11 +1588,11 @@ export default function CccpDashboard({
                       className="bg-white/95 backdrop-blur-md rounded-2xl p-3.5 border border-slate-200/80 shadow-[0_4px_16px_-4px_rgba(15,23,42,0.03)] hover:shadow-md hover:-translate-y-0.5 flex flex-col justify-between text-center transition-all"
                     >
                       <div>
-                        <div className="flex items-center justify-between mb-1">
+                        <div className="flex flex-col items-center gap-1 mb-1">
                           <span className="inline-block px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-slate-100 text-slate-700">
                             {c.code}
                           </span>
-                          <span className="text-[9px] font-bold text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded">
+                          <span className="max-w-full text-[10px] font-bold text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded">
                             {c.cat}
                           </span>
                         </div>
@@ -1676,238 +1617,7 @@ export default function CccpDashboard({
                   Exam voucher rates are read from HR's course fee schedule; a change saved there shows here on the next refresh.
                 </div>
               </div>
-
-              {/* 5 Metric Status Cards */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-                <div className="bg-white/95 backdrop-blur-md rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-[0_4px_16px_-4px_rgba(15,23,42,0.04)] relative overflow-hidden">
-                  <div className="absolute top-0 left-0 right-0 h-1 bg-slate-400" />
-                  <div className="text-[10px] font-extrabold tracking-wider text-slate-500 uppercase">INTERESTED / READY</div>
-                  <div className="text-3xl font-black text-slate-900 my-1.5">{interestedCount + examReadyCount}</div>
-                  <div className="text-[11px] text-slate-500">{examReadyCount} exam-ready</div>
-                </div>
-
-                <div className="bg-white/95 backdrop-blur-md rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-[0_4px_16px_-4px_rgba(15,23,42,0.04)] relative overflow-hidden">
-                  <div className="absolute top-0 left-0 right-0 h-1 bg-amber-500" />
-                  <div className="text-[10px] font-extrabold tracking-wider text-slate-500 uppercase">PAYMENT PENDING</div>
-                  <div className="text-3xl font-black text-slate-900 my-1.5">{paymentPendingCount}</div>
-                  <div className="text-[11px] text-amber-600 font-medium">fee follow-up</div>
-                </div>
-
-                <div className="bg-white/95 backdrop-blur-md rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-[0_4px_16px_-4px_rgba(15,23,42,0.04)] relative overflow-hidden">
-                  <div className="absolute top-0 left-0 right-0 h-1 bg-sky-500" />
-                  <div className="text-[10px] font-extrabold tracking-wider text-slate-500 uppercase">VOUCHER BOOKED</div>
-                  <div className="text-3xl font-black text-slate-900 my-1.5">{voucherBookedCount}</div>
-                  <div className="text-[11px] text-sky-600 font-medium">exam scheduled</div>
-                </div>
-
-                <div className="bg-white/95 backdrop-blur-md rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-[0_4px_16px_-4px_rgba(15,23,42,0.04)] relative overflow-hidden">
-                  <div className="absolute top-0 left-0 right-0 h-1 bg-indigo-500" />
-                  <div className="text-[10px] font-extrabold tracking-wider text-slate-500 uppercase">EXAM WRITTEN</div>
-                  <div className="text-3xl font-black text-slate-900 my-1.5">{examWrittenCount}</div>
-                  <div className="text-[11px] text-indigo-600 font-medium">awaiting result</div>
-                </div>
-
-                <div className="bg-white/95 backdrop-blur-md rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-[0_4px_16px_-4px_rgba(15,23,42,0.04)] relative overflow-hidden">
-                  <div className="absolute top-0 left-0 right-0 h-1 bg-emerald-500" />
-                  <div className="text-[10px] font-extrabold tracking-wider text-slate-500 uppercase">CERTIFIED</div>
-                  <div className="text-3xl font-black text-slate-900 my-1.5">{certifiedCount}</div>
-                  <div className="text-[11px] text-emerald-600 font-bold">→ placement desk</div>
-                </div>
-              </div>
-
-              {/* Certification Student Pool Table */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-base font-bold text-slate-900">
-                    Certification Student Pool <span className="font-normal text-slate-400 text-xs">· {students.length} students</span>
-                  </h2>
-                </div>
-
-                <div className="bg-white/95 backdrop-blur-md rounded-2xl border border-slate-200/80 overflow-hidden shadow-[0_4px_20px_-4px_rgba(15,23,42,0.04)]">
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-gradient-to-r from-slate-50 to-slate-100/70 text-slate-400 font-bold border-b border-slate-100 uppercase tracking-wider text-[10px]">
-                        <tr>
-                          <th className="py-3.5 px-4 font-bold text-slate-600">STUDENT</th>
-                          <th className="py-3.5 px-4 font-bold text-slate-600">TF ID</th>
-                          <th className="py-3.5 px-4 font-bold text-slate-600">COURSE</th>
-                          <th className="py-3.5 px-4 font-bold text-slate-600" title="From the Training dashboard">TRAINING · TRAINER</th>
-                          <th className="py-3.5 px-4 font-bold text-slate-600">READINESS ⚡</th>
-                          <th className="py-3.5 px-4 font-bold text-slate-600">TRAINER REC</th>
-                          <th className="py-3.5 px-4 font-bold text-slate-600" title="From the HR admission & fee records">FEES · HR</th>
-                          <th className="py-3.5 px-4 font-bold text-slate-600">STAGE</th>
-                          <th className="py-3.5 px-4 font-bold text-slate-600">NEXT ACTION</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 text-slate-700">
-                        {students.length === 0 ? (
-                          <tr>
-                            <td colSpan={9} className="py-12 text-center text-slate-400 text-xs">
-                              {loadingStudents ? 'Loading real student records from database...' : 'No student records found in the database.'}
-                            </td>
-                          </tr>
-                        ) : (
-                          students.map((st) => {
-                            const readinessRaw = studentReadiness(st);
-                            const readiness = readinessRaw ?? 0;
-                            const isReady = trainerSaysReady(st) || readiness >= 80 || isCertified(st);
-                            const stage = examStageOf(st);
-                            const code = courseCodeOf(st);
-                            const initials = (st.name || 'TF').split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase();
-
-                            return (
-                              <tr key={st._id || st.studentId} className="hover:bg-slate-50/80 transition-colors">
-                                <td className="py-3.5 px-4">
-                                  <div className="flex items-center gap-2.5">
-                                    <div className="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-700 font-bold text-[11px] flex items-center justify-center shrink-0">
-                                      {initials}
-                                    </div>
-                                    <span className="font-bold text-slate-900">{st.name}</span>
-                                  </div>
-                                </td>
-                                <td className="py-3.5 px-4 font-mono text-[11px] text-slate-500 font-medium">{st.studentId}</td>
-                                <td className="py-3.5 px-4">
-                                  <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 font-semibold text-[11px]">
-                                    {st.course?.split('—')[0]?.trim() || st.course}
-                                  </span>
-                                </td>
-                                <td className="py-3.5 px-4">
-                                  {(() => {
-                                    const att = pctOrNull(st.attendancePct);
-                                    const syl = st.syllabusCompleted ? 100 : pctOrNull(st.syllabusProgressPct);
-                                    const asm = pctOrNull(st.assessmentScore);
-                                    const appr = trainerExamApproval(st);
-                                    return (
-                                      <div className="space-y-1 min-w-[150px]">
-                                        <div className="text-[11px] font-semibold text-slate-700 truncate" title={st.batchName || ''}>{st.trainerName || <span className="text-slate-400 italic">No trainer yet</span>}</div>
-                                        <div className="flex flex-wrap gap-1 text-[10px] font-bold">
-                                          <span className={`px-1.5 py-0.5 rounded ${att === null ? 'bg-slate-50 text-slate-400' : att >= 80 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`} title="Attendance">Att {att === null ? '—' : `${att}%`}</span>
-                                          <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700" title="Syllabus covered">Syl {syl === null ? '—' : `${syl}%`}</span>
-                                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700" title="Assessment average">Test {asm === null ? '—' : `${asm}%`}</span>
-                                        </div>
-                                        <span className={`inline-block text-[10px] font-bold px-1.5 py-0.5 rounded border ${
-                                          appr === 'Approved' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : appr === 'Declined' ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-amber-50 text-amber-700 border-amber-200'
-                                        }`} title={st.examTrainerNotes || ''}>Exam approval: {appr}</span>
-                                      </div>
-                                    );
-                                  })()}
-                                </td>
-                                <td className="py-3.5 px-4">
-                                  <div className="flex items-center gap-2">
-                                    <span className={`font-black ${readinessRaw === null ? 'text-slate-400' : readiness >= 80 ? 'text-emerald-600' : 'text-amber-600'}`} title={st.trainerRecommendation ? `Trainer: ${st.trainerRecommendation}` : 'From Training dashboard'}>{readinessRaw === null ? '—' : `${readiness}%`}</span>
-                                    <div className="w-12 h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                                      <div 
-                                        className={`h-full rounded-full ${readiness >= 80 ? 'bg-emerald-500' : 'bg-amber-500'}`}
-                                        style={{ width: `${readiness}%` }}
-                                      />
-                                    </div>
-                                  </div>
-                                </td>
-                                <td className="py-3.5 px-4">
-                                  <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                                    isReady ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-600/20' : 'bg-amber-50 text-amber-700 ring-1 ring-amber-600/20'
-                                  }`}>
-                                    <span className={`w-1.5 h-1.5 rounded-full ${isReady ? 'bg-emerald-500' : 'bg-amber-500'}`}></span>
-                                    {isReady ? 'Ready' : 'Needs Revision'}
-                                  </span>
-                                </td>
-                                <td className="py-3.5 px-4">
-                                  {(() => {
-                                    const bal = feeBalance(st);
-                                    const exf = examFeeState(st);
-                                    return (
-                                      <div className="space-y-1 min-w-[130px] text-[11px]">
-                                        <div className={`font-bold ${bal > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>{bal > 0 ? `${inr(bal)} pending` : 'Course fee paid'}</div>
-                                        <div className={`text-[10px] font-semibold ${exf === 'Due' ? 'text-rose-600' : 'text-slate-500'}`}>Exam fee: {exf}</div>
-                                        <div className="text-[10px] text-slate-400 truncate">HR: {st.hrName || '—'}</div>
-                                      </div>
-                                    );
-                                  })()}
-                                </td>
-                                <td className="py-3.5 px-4">
-                                  <span className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
-                                    stage === 'Certified'
-                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                      : stage === 'Voucher Booked' || stage === 'Exam Written'
-                                      ? 'bg-sky-50 text-sky-700 border border-sky-200'
-                                      : stage === 'Payment Pending' || stage === 'Not Cleared'
-                                      ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                                      : 'bg-slate-100 text-slate-700'
-                                  }`}>
-                                    {stage}
-                                  </span>
-                                </td>
-                                <td className="py-3.5 px-4 font-semibold text-slate-800">
-                                  <div className="flex items-center gap-1.5 flex-wrap">
-                                    {['Interested', 'Exam-ready', 'Not Cleared'].includes(stage) && trainerExamApproval(st) !== 'Approved' && (
-                                      <span className="text-[10px] font-bold text-amber-700" title="The trainer has not approved this student for the exam yet">Trainer approval pending ·</span>
-                                    )}
-                                    {['Interested', 'Exam-ready', 'Not Cleared'].includes(stage) && (
-                                      <button
-                                        onClick={() => handleUpdateStudentExam(st._id || st.studentId, `${code} Exam Booked`, st.certified || 'Non-certified')}
-                                        className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-sky-50 text-sky-700 hover:bg-sky-100 border border-sky-200 transition-all active:scale-95 cursor-pointer"
-                                      >
-                                        Book {code} Exam
-                                      </button>
-                                    )}
-                                    {stage === 'Payment Pending' && (
-                                      <span className="text-[10px] font-bold text-amber-700">{inr(feeBalance(st))} due · HR {st.hrName || ''} collects</span>
-                                    )}
-                                    {stage === 'Voucher Booked' && (
-                                      <button
-                                        onClick={() => handleUpdateStudentExam(st._id || st.studentId, `${code} Exam Written`, st.certified || 'Non-certified')}
-                                        className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition-all active:scale-95 cursor-pointer"
-                                      >
-                                        Mark Written
-                                      </button>
-                                    )}
-                                    {stage === 'Exam Written' && (
-                                      <>
-                                        <button
-                                          onClick={() => handleUpdateStudentExam(st._id || st.studentId, 'Cleared', `${code} Certified ✓`)}
-                                          className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs transition-all active:scale-95 cursor-pointer"
-                                        >
-                                          Cleared ✓
-                                        </button>
-                                        <button
-                                          onClick={() => handleUpdateStudentExam(st._id || st.studentId, `${code} Not Cleared`, 'Non-certified')}
-                                          className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition-all active:scale-95 cursor-pointer"
-                                        >
-                                          Not cleared
-                                        </button>
-                                      </>
-                                    )}
-                                    {stage === 'Certified' && (
-                                      <button
-                                        onClick={() => {
-                                          // Stage moves are gated (Talentera sync first) — map the student from the Placement desk
-                                          setActiveNav('placement');
-                                          setIsMapStudentOpen(true);
-                                        }}
-                                        className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200 transition-all active:scale-95 cursor-pointer"
-                                      >
-                                        Forward to Placements →
-                                      </button>
-                                    )}
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </div>
-
-              {/* Bottom Integration Footer */}
-              <div className="bg-gradient-to-r from-emerald-50/80 to-teal-50/80 border border-emerald-200/80 rounded-2xl p-4 text-xs text-emerald-950 flex items-center gap-2.5 shadow-2xs font-medium leading-relaxed">
-                <span className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs font-bold shrink-0">✓</span>
-                <span>
-                  Exam status and certification are saved on the student record — HR's Admitted Students view and the Student portal show the same status. Certified students are then mapped from the Placement desk.
-                </span>
-              </div>
+              </>)}
             </div>
           )}
 
@@ -1925,7 +1635,7 @@ export default function CccpDashboard({
                       CAMPUS PARTNERSHIPS
                     </span>
                     <span className="text-xs font-mono font-medium text-slate-400">
-                      {collegesList.length} institutions tracked
+                      {collegeTotal} institutions tracked
                     </span>
                   </div>
                   <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
@@ -1951,7 +1661,7 @@ export default function CccpDashboard({
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <h2 className="text-base font-bold text-slate-900">
-                    College Master Database <span className="font-normal text-slate-400 text-xs">· {collegesList.length} colleges</span>
+                    College Master Database <span className="font-normal text-slate-400 text-xs">· {collegeTotal} colleges</span>
                   </h2>
                   <button
                     onClick={() => setIsAddCollegeOpen(true)}
@@ -1977,17 +1687,18 @@ export default function CccpDashboard({
                           <th className="py-3.5 px-4 font-bold text-slate-600">STAGE</th>
                           <th className="py-3.5 px-4 font-bold text-slate-600" title="Campus leads handed to HR and what became of them">HR RESULTS</th>
                           <th className="py-3.5 px-4 font-bold text-slate-600 text-right">HR</th>
+                          <th className="py-3.5 px-4 font-bold text-slate-600 text-right sticky right-0 bg-slate-50">ACTIONS</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-slate-700">
                         {collegesList.length === 0 ? (
                           <tr>
-                            <td colSpan={9} className="py-12 text-center text-slate-400 text-xs">
-                              No colleges registered yet. Click "+ Add College" above to add your first campus partnership.
+                            <td colSpan={10} className="py-12 text-center text-slate-400 text-xs">
+                              {listText('colleges', 'No colleges registered yet. Click "+ Add College" above to add your first campus partnership.')}
                             </td>
                           </tr>
                         ) : (
-                          collegesList.map((col) => (
+                          collegePage.rows.map((col) => (
                             <tr key={col.id} className="hover:bg-slate-50/80 transition-colors">
                               <td className="py-3.5 px-4">
                                 <div className="flex items-center gap-2.5">
@@ -2048,6 +1759,7 @@ export default function CccpDashboard({
                                   Students → HR
                                 </button>
                               </td>
+                              <td className="py-3.5 px-4 text-right sticky right-0 bg-white"><RowActions name={col.name} onEdit={() => setEditing({ kind: 'college', row: col })} onDelete={() => setDeleting({ kind: 'college', row: col, name: col.name })} /></td>
                             </tr>
                           ))
                         )}
@@ -2055,6 +1767,7 @@ export default function CccpDashboard({
                     </table>
                   </div>
                 </div>
+                {collegePage.bar}
               </div>
             </div>
           )}
@@ -2073,7 +1786,7 @@ export default function CccpDashboard({
                       CORPORATE PARTNERSHIPS
                     </span>
                     <span className="text-xs font-mono font-medium text-slate-400">
-                      {companiesList.length} companies tracked
+                      {companyTotal} companies tracked
                     </span>
                   </div>
                   <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
@@ -2099,7 +1812,7 @@ export default function CccpDashboard({
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <h2 className="text-base font-bold text-slate-900">
-                    Company Master Database <span className="font-normal text-slate-400 text-xs">· {companiesList.length} companies</span>
+                    Company Master Database <span className="font-normal text-slate-400 text-xs">· {companyTotal} companies</span>
                   </h2>
                   <button
                     onClick={() => setIsAddCompanyOpen(true)}
@@ -2123,17 +1836,18 @@ export default function CccpDashboard({
                           <th className="py-3.5 px-4 font-bold text-slate-600">CONTACT</th>
                           <th className="py-3.5 px-4 font-bold text-slate-600">HIRING</th>
                           <th className="py-3.5 px-4 font-bold text-slate-600">STAGE</th>
+                          <th className="py-3.5 px-4 font-bold text-slate-600 text-right sticky right-0 bg-slate-50">ACTIONS</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-slate-700">
                         {companiesList.length === 0 ? (
                           <tr>
-                            <td colSpan={7} className="py-12 text-center text-slate-400 text-xs">
-                              No corporate companies registered yet. Click "+ Add Company" above to add a corporate partner.
+                            <td colSpan={8} className="py-12 text-center text-slate-400 text-xs">
+                              {listText('companies', 'No corporate companies registered yet. Click "+ Add Company" above to add a corporate partner.')}
                             </td>
                           </tr>
                         ) : (
-                          companiesList.map((cmp) => (
+                          companyPage.rows.map((cmp) => (
                             <tr key={cmp.id} className="hover:bg-slate-50/80 transition-colors">
                               <td className="py-3.5 px-4">
                                 <div className="flex items-center gap-2.5">
@@ -2175,6 +1889,7 @@ export default function CccpDashboard({
                                   {(COMPANY_STAGES.includes(cmp.stage) ? COMPANY_STAGES : [cmp.stage, ...COMPANY_STAGES]).map(o => <option key={o} value={o}>{o}</option>)}
                                 </select>
                               </td>
+                              <td className="py-3.5 px-4 text-right sticky right-0 bg-white"><RowActions name={cmp.name} onEdit={() => setEditing({ kind: 'company', row: cmp })} onDelete={() => setDeleting({ kind: 'company', row: cmp, name: cmp.name })} /></td>
                             </tr>
                           ))
                         )}
@@ -2182,6 +1897,7 @@ export default function CccpDashboard({
                     </table>
                   </div>
                 </div>
+                {companyPage.bar}
               </div>
             </div>
           )}
@@ -2200,7 +1916,7 @@ export default function CccpDashboard({
                       CAREER & PLACEMENT
                     </span>
                     <span className="text-xs font-mono font-medium text-slate-400">
-                      {placementStudents.length} candidates in transit
+                      {placementTotal} candidates in transit
                     </span>
                   </div>
                   <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
@@ -2229,7 +1945,7 @@ export default function CccpDashboard({
                   <div className="absolute top-0 left-0 right-0 h-1 bg-[#102a45]" />
                   <div className="text-[10px] font-extrabold tracking-wider text-slate-500 uppercase">MAPPED</div>
                   <div className="text-3xl font-black text-slate-900 my-1.5">
-                    {placementStudents.filter(s => s.company && s.company !== '— unmapped —' && s.company !== '—').length}
+                    {placementMappedCount}
                   </div>
                   <div className="text-xs text-slate-400 font-medium">to hiring partners</div>
                 </div>
@@ -2238,7 +1954,7 @@ export default function CccpDashboard({
                   <div className="absolute top-0 left-0 right-0 h-1 bg-blue-500" />
                   <div className="text-[10px] font-extrabold tracking-wider text-slate-500 uppercase">INTERVIEWS</div>
                   <div className="text-3xl font-black text-slate-900 my-1.5">
-                    {placementStudents.filter(s => s.status === 'Interview Scheduled').length}
+                    {placementInterviewCount}
                   </div>
                   <div className="text-xs text-blue-600 font-medium">interview rounds fixed</div>
                 </div>
@@ -2247,7 +1963,7 @@ export default function CccpDashboard({
                   <div className="absolute top-0 left-0 right-0 h-1 bg-purple-500" />
                   <div className="text-[10px] font-extrabold tracking-wider text-slate-500 uppercase">SELECTED</div>
                   <div className="text-3xl font-black text-slate-900 my-1.5">
-                    {placementStudents.filter(s => s.status === 'Selected').length}
+                    {placementSelectedCount}
                   </div>
                   <div className="text-xs text-purple-600 font-medium">offers received</div>
                 </div>
@@ -2256,26 +1972,25 @@ export default function CccpDashboard({
                   <div className="absolute top-0 left-0 right-0 h-1 bg-emerald-500" />
                   <div className="text-[10px] font-extrabold tracking-wider text-slate-500 uppercase">JOINED</div>
                   <div className="text-3xl font-black text-slate-900 my-1.5">
-                    {placementStudents.filter(s => s.status === 'Joined').length}
+                    {placementJoinedCount}
                   </div>
                   <div className="text-xs text-emerald-600 font-bold">placement complete</div>
                 </div>
               </div>
 
-              {/* 7-Stage Stepper */}
+              {/* 6-step stepper: student stages 2 and 3 are shown together as Placement Ready */}
               <div className="bg-white/95 backdrop-blur-md rounded-2xl border border-slate-200/80 p-5 shadow-[0_4px_20px_-4px_rgba(15,23,42,0.03)]">
                 <div className="flex items-center justify-between max-w-4xl mx-auto overflow-x-auto py-1">
                   {[
-                    { step: 1, label: 'Pool' },
-                    { step: 2, label: 'Placement Ready' },
-                    { step: 3, label: 'Talentera Synced' },
-                    { step: 4, label: 'Company Mapped' },
-                    { step: 5, label: 'Interview' },
-                    { step: 6, label: 'Offer' },
-                    { step: 7, label: 'Joined' }
+                    { step: 1, label: 'Pool', stages: [1] },
+                    { step: 2, label: 'Placement Ready', stages: [2, 3] },
+                    { step: 3, label: 'Company Mapped', stages: [4] },
+                    { step: 4, label: 'Interview', stages: [5] },
+                    { step: 5, label: 'Offer', stages: [6] },
+                    { step: 6, label: 'Joined', stages: [7] }
                   ].map((item) => {
                     // Live count of students currently at this stage
-                    const count = students.filter((s) => effectiveStage(s) === item.step).length;
+                    const count = item.stages.reduce((sum, n) => sum + (studentSummary?.placementStages?.[n] || 0), 0);
                     return { ...item, count, completed: count > 0 };
                   }).map((item, idx, arr) => (
                     <React.Fragment key={item.step}>
@@ -2304,94 +2019,13 @@ export default function CccpDashboard({
               </div>
 
               {/* Ready from Training — live from the Training dashboard & Student portal */}
-              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-sm space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-base font-bold text-slate-900 tracking-tight">Ready from Training · {readyFromTraining.length} not yet mapped</h3>
-                    <p className="text-[11px] text-slate-500">Attendance, mock, readiness & trainer verdict come from the Training dashboard; resume, video intro & preferred locations from the Student portal; branch & HR from the admission.</p>
-                  </div>
-                  <input value={readyQuery} onChange={(e) => setReadyQuery(e.target.value)} placeholder="Search name, course, branch, trainer, location…"
-                    className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs w-64 focus:outline-none focus:border-purple-400" />
-                </div>
-                <div className="overflow-x-auto border border-slate-100 rounded-xl">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500 border-b border-slate-100">
-                      <tr>
-                        <th className="py-2.5 px-3">Student</th>
-                        <th className="py-2.5 px-3">Branch · HR</th>
-                        <th className="py-2.5 px-3">Trainer · batch</th>
-                        <th className="py-2.5 px-3">Att · Mock · Readiness</th>
-                        <th className="py-2.5 px-3">Trainer verdict</th>
-                        <th className="py-2.5 px-3">Resume · Video</th>
-                        <th className="py-2.5 px-3">Preferred locations · skills</th>
-                        <th className="py-2.5 px-3 text-right">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-slate-700">
-                      {(readyShowAll ? readyFromTraining : readyFromTraining.slice(0, 25)).map(({ st, stage, readiness }) => {
-                        const att = pctOrNull(st.attendancePct);
-                        const mock = pctOrNull(st.mockScore);
-                        const badge = (v) => (v === 'Approved' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : v === 'Needs Revision' ? 'bg-rose-50 text-rose-700 border-rose-200' : v ? 'bg-sky-50 text-sky-700 border-sky-200' : 'bg-slate-50 text-slate-400 border-slate-200');
-                        return (
-                          <tr key={st._id || st.studentId} className="hover:bg-slate-50/70">
-                            <td className="py-2.5 px-3">
-                              <div className="font-bold text-slate-900">{st.name}</div>
-                              <div className="text-[10px] text-slate-400 font-mono">{st.studentId} · {st.course?.split('—')[0]?.trim() || st.course}</div>
-                              <span className="text-[9.5px] font-black px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200">{isCertified(st) ? 'CERTIFIED · ' : ''}{stage >= 3 ? 'TALENTERA SYNCED' : stage === 2 ? 'PLACEMENT READY' : 'TRAINER READY'}</span>
-                            </td>
-                            <td className="py-2.5 px-3"><div className="font-semibold">{st.branch || st.location || '—'}</div><div className="text-[10px] text-slate-400">HR: {st.hrName || '—'}</div></td>
-                            <td className="py-2.5 px-3"><div className="font-semibold">{st.trainerName || '—'}</div><div className="text-[10px] text-slate-400 truncate max-w-[160px]">{st.batchName || ''}</div></td>
-                            <td className="py-2.5 px-3">
-                              <div className="flex flex-wrap gap-1 text-[10px] font-bold">
-                                <span className={`px-1.5 py-0.5 rounded ${att === null ? 'bg-slate-50 text-slate-400' : att >= 80 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>Att {att === null ? '—' : `${att}%`}</span>
-                                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">Mock {mock === null ? '—' : `${mock}%`}</span>
-                                <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">Ready {readiness === null ? '—' : `${readiness}%`}</span>
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-3 text-[11px]">
-                              <div className="font-semibold">{st.jobReadyStatus || st.trainerRecommendation || '—'}</div>
-                              {st.readinessFeedback && <div className="text-[10px] text-slate-400 line-clamp-2 max-w-[180px]" title={st.readinessFeedback}>{st.readinessFeedback}</div>}
-                            </td>
-                            <td className="py-2.5 px-3">
-                              <div className="flex flex-col gap-1 text-[10px] font-bold">
-                                <span className={`px-1.5 py-0.5 rounded border w-fit ${badge(st.resumeStatus)}`}>Resume: {st.resumeStatus || 'Not sent'}</span>
-                                <span className={`px-1.5 py-0.5 rounded border w-fit ${badge(st.videoIntroStatus)}`}>Video: {st.videoIntroStatus || 'Not sent'}</span>
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-3 text-[11px] max-w-[200px]">
-                              <div className="truncate" title={(st.preferredLocations || []).join(', ')}>{(st.preferredLocations || []).length ? st.preferredLocations.join(', ') : '—'}</div>
-                              <div className="text-[10px] text-slate-400 truncate" title={(st.skills || []).map((k) => (typeof k === 'string' ? k : k?.name)).join(', ')}>{(st.skills || []).map((k) => (typeof k === 'string' ? k : k?.name)).filter(Boolean).join(', ')}</div>
-                            </td>
-                            <td className="py-2.5 px-3 text-right">
-                              <button
-                                type="button"
-                                onClick={() => { setMapForm((f) => ({ ...f, studentId: st.studentId })); setIsMapStudentOpen(true); }}
-                                className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-purple-600 hover:bg-purple-700 text-white shadow-xs cursor-pointer"
-                              >
-                                Map to company →
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                      {readyFromTraining.length === 0 && (
-                        <tr><td colSpan={8} className="py-8 text-center text-slate-400">{loadingStudents ? 'Loading students…' : 'No trained students waiting for a company right now.'}</td></tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-                {readyFromTraining.length > 25 && (
-                  <button type="button" onClick={() => setReadyShowAll((v) => !v)} className="text-xs font-bold text-purple-700 hover:underline">
-                    {readyShowAll ? 'Show fewer' : `Show all ${readyFromTraining.length}`}
-                  </button>
-                )}
-              </div>
+              <ReadyFromTraining tick={studentTick} onMap={(st) => { setMapStudent(st); setIsMapStudentOpen(true); }} />
 
               {/* Student Movement Table */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-base font-bold text-slate-900 tracking-tight">
-                    Student Movement · {placementStudents.length} tracked
+                    Student Movement · {placementTotal} tracked
                   </h3>
                   <button
                     onClick={() => setIsMapStudentOpen(true)}
@@ -2416,17 +2050,18 @@ export default function CccpDashboard({
                           <th className="py-3.5 px-4 font-bold text-slate-600">INTERVIEW</th>
                           <th className="py-3.5 px-4 font-bold text-slate-600">STATUS</th>
                           <th className="py-3.5 px-4 font-bold text-slate-600 text-right">ACTION</th>
+                          <th className="py-3.5 px-4 font-bold text-slate-600 text-right sticky right-0 bg-slate-50">ACTIONS</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 font-sans">
                         {placementStudents.length === 0 ? (
                           <tr>
-                            <td colSpan={9} className="py-12 text-center text-slate-400 text-xs">
-                              No students mapped to companies yet. Click "+ Map Student to Company" above to start placement movement.
+                            <td colSpan={10} className="py-12 text-center text-slate-400 text-xs">
+                              {listText('placements', 'No students mapped to companies yet. Click "+ Map Student to Company" above to start placement movement.')}
                             </td>
                           </tr>
                         ) : (
-                          placementStudents.map((st) => {
+                          movementPage.rows.map((st) => {
                             const live = studentById.get(st.studentId);
                             const liveReadiness = studentReadiness(live);
                             const readinessRaw = liveReadiness !== null ? liveReadiness : (parseInt(st.readiness, 10) || null);
@@ -2504,6 +2139,7 @@ export default function CccpDashboard({
                                     <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
                                   </button>
                                 </td>
+                                <td className="py-3.5 px-4 text-right sticky right-0 bg-white"><RowActions name={st.name} onEdit={() => setEditing({ kind: 'placement', row: st })} onDelete={() => setDeleting({ kind: 'placement', row: st, name: st.name })} /></td>
                               </tr>
                             );
                           })
@@ -2512,6 +2148,7 @@ export default function CccpDashboard({
                     </table>
                   </div>
                 </div>
+                {movementPage.bar}
               </div>
             </div>
           )}
@@ -2576,17 +2213,18 @@ export default function CccpDashboard({
                           <th className="py-3.5 px-6 font-bold text-slate-600">DEAL DESCRIPTION</th>
                           <th className="py-3.5 px-6 font-bold text-slate-600">VERTICAL</th>
                           <th className="py-3.5 px-6 font-bold text-slate-600">STATUS</th>
+                          <th className="py-3.5 px-6 font-bold text-slate-600 text-right sticky right-0 bg-slate-50">ACTIONS</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 font-sans">
                         {billingDeals.length === 0 ? (
                           <tr>
-                            <td colSpan={3} className="py-12 text-center text-slate-400 text-xs">
-                              No deals tracked yet. Click "+ Record Deal Status" above to log a new billing coordination item.
+                            <td colSpan={4} className="py-12 text-center text-slate-400 text-xs">
+                              {listText('billing', 'No deals tracked yet. Click "+ Record Deal Status" above to log a new billing coordination item.')}
                             </td>
                           </tr>
                         ) : (
-                          billingDeals.map((row) => (
+                          billingPage.rows.map((row) => (
                             <tr key={row.id} className="hover:bg-slate-50/80 transition-colors">
                               <td className="py-4 px-6 font-bold text-slate-900">
                                 {row.deal}
@@ -2615,6 +2253,7 @@ export default function CccpDashboard({
                                   {(BILLING_STATUSES.includes(row.status) ? BILLING_STATUSES : [row.status, ...BILLING_STATUSES]).map(o => <option key={o} value={o}>{o}</option>)}
                                 </select>
                               </td>
+                              <td className="py-4 px-6 text-right sticky right-0 bg-white"><RowActions name={row.deal} onEdit={() => setEditing({ kind: 'billing', row: row })} onDelete={() => setDeleting({ kind: 'billing', row: row, name: row.deal })} /></td>
                             </tr>
                           ))
                         )}
@@ -2622,6 +2261,7 @@ export default function CccpDashboard({
                     </table>
                   </div>
                 </div>
+                {billingPage.bar}
               </div>
             </div>
           )}
@@ -2640,7 +2280,7 @@ export default function CccpDashboard({
                       ACTIVITY SCHEDULE
                     </span>
                     <span className="text-xs font-mono font-medium text-slate-400">
-                      {openFollowUps.length} open · {dueFollowUps.length} due
+                      {openFollowUps.length} open · {dueFollowUpCount} due
                     </span>
                   </div>
                   <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
@@ -2658,6 +2298,12 @@ export default function CccpDashboard({
                   <h3 className="text-base font-bold text-slate-900 tracking-tight">
                     Scheduled Agendas <span className="font-normal text-slate-400 text-xs">· {followUps.length} appointments</span>
                   </h3>
+                  <div role="group" aria-label="View" className="ml-auto mr-3 inline-flex rounded-xl border border-slate-200 bg-white p-0.5">
+                    {[['calendar', 'Calendar'], ['list', 'List']].map(([key, label]) => (
+                      <button key={key} type="button" aria-pressed={followUpView === key} onClick={() => setFollowUpView(key)}
+                        className={`h-9 px-3.5 rounded-[10px] text-xs font-bold ${followUpView === key ? 'bg-[#102a45] text-white' : 'text-slate-600 hover:text-slate-900'}`}>{label}</button>
+                    ))}
+                  </div>
                   <button
                     onClick={() => setIsAddFollowUpOpen(true)}
                     className="bg-gradient-to-r from-sky-600 to-blue-600 hover:from-sky-700 hover:to-blue-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl flex items-center gap-1.5 shadow-sm hover:shadow-md transition-all active:scale-95"
@@ -2667,6 +2313,19 @@ export default function CccpDashboard({
                   </button>
                 </div>
 
+                {followUpView === 'calendar' && (
+                  <FollowUpCalendar
+                    items={followUps}
+                    today={todayKey}
+                    emptyText={followUps.length ? '' : listText('followUps', 'No follow-ups yet. Choose a day and press Add.')}
+                    onAdd={(date) => { setFollowUpForm({ ...emptyFollowUp(), date }); setIsAddFollowUpOpen(true); }}
+                    onDone={handleCompleteFollowUp}
+                    onEdit={(row) => setEditing({ kind: 'followUp', row })}
+                    onDelete={(row) => setDeleting({ kind: 'followUp', row, name: row.action || row.title })}
+                  />
+                )}
+
+                {followUpView === 'list' && (<>
                 {/* Table */}
                 <div className="bg-white/95 backdrop-blur-md rounded-2xl border border-slate-200/80 overflow-hidden shadow-[0_4px_20px_-4px_rgba(15,23,42,0.04)]">
                   <div className="overflow-x-auto">
@@ -2678,17 +2337,18 @@ export default function CccpDashboard({
                           <th className="py-3.5 px-6 font-bold text-slate-600">PARTNER / CANDIDATE</th>
                           <th className="py-3.5 px-6 font-bold text-slate-600">ACTION REQUIRED</th>
                           <th className="py-3.5 px-6 font-bold text-slate-600 text-right">STATUS</th>
+                          <th className="py-3.5 px-6 font-bold text-slate-600 text-right sticky right-0 bg-slate-50">ACTIONS</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 font-sans">
                         {followUps.length === 0 ? (
                           <tr>
-                            <td colSpan={5} className="py-12 text-center text-slate-400 text-xs">
-                              No follow-up appointments scheduled yet. Click "+ Add Follow-up" above to schedule an agenda item.
+                            <td colSpan={6} className="py-12 text-center text-slate-400 text-xs">
+                              {listText('followUps', 'No follow-up appointments scheduled yet. Click "+ Add Follow-up" above to schedule an agenda item.')}
                             </td>
                           </tr>
                         ) : (
-                          followUps.map((row) => (
+                          followUpPage.rows.map((row) => (
                             <tr key={row.id} className="hover:bg-slate-50/80 transition-colors">
                               <td className="py-4 px-6">
                                 <span className={`font-mono font-black text-xs px-2.5 py-1 rounded-md ${row.status !== 'Done' && row.date && row.date < todayKey ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-900'}`}>
@@ -2726,6 +2386,7 @@ export default function CccpDashboard({
                                   </button>
                                 )}
                               </td>
+                              <td className="py-4 px-6 text-right sticky right-0 bg-white"><RowActions name={row.action} onEdit={() => setEditing({ kind: 'followUp', row: row })} onDelete={() => setDeleting({ kind: 'followUp', row: row, name: row.action })} /></td>
                             </tr>
                           ))
                         )}
@@ -2733,6 +2394,8 @@ export default function CccpDashboard({
                     </table>
                   </div>
                 </div>
+                {followUpPage.bar}
+                </>)}
               </div>
             </div>
           )}
@@ -2772,6 +2435,7 @@ export default function CccpDashboard({
             </div>
           )}
 
+          {activeNav === 'tracker' && <PlacementTracker currentUser={currentUser} />}
           {activeNav === 'brandforge' && <BrandforgeSharePanel team="cccp" />}
 
           {activeNav === 'roster' && (
@@ -2862,7 +2526,7 @@ export default function CccpDashboard({
                   </div>
                   <div className="flex flex-wrap items-center gap-2.5 mt-5">
                     <span className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold">
-                      Colleges <strong className="text-slate-900 ml-1">{collegesList.length}</strong>
+                      Colleges <strong className="text-slate-900 ml-1">{collegeTotal}</strong>
                     </span>
                     <span className="px-3 py-1.5 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 text-xs font-semibold">
                       Contacted <strong className="text-amber-950 ml-1">{collegesContactedCount}</strong>
@@ -2895,7 +2559,7 @@ export default function CccpDashboard({
                   </div>
                   <div className="flex flex-wrap items-center gap-2.5 mt-5">
                     <span className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold">
-                      Companies <strong className="text-slate-900 ml-1">{companiesList.length}</strong>
+                      Companies <strong className="text-slate-900 ml-1">{companyTotal}</strong>
                     </span>
                     <span className="px-3 py-1.5 rounded-xl bg-sky-50 text-sky-800 border border-sky-200 text-xs font-semibold">
                       Meetings <strong className="text-sky-950 ml-1">{corpMeetingCount}</strong>
@@ -2981,13 +2645,14 @@ export default function CccpDashboard({
                 </div>
               ) : (() => {
                 const label = String(selectedDetail.title || '').split(': ').pop();
+                if (selectedDetail.type === 'cert') return <ExamStageList stage={CERT_STAGE_OF[label] || label} />;
                 const rows = recordsForStage(selectedDetail.type, label);
                 return (
                   <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-100 space-y-2 max-h-[50vh] overflow-y-auto">
-                    <p className="text-xs text-slate-500">{rows.length} record{rows.length === 1 ? '' : 's'} in this stage</p>
+                    <p className="text-xs text-slate-500">{rows.length} record{rows.length === 1 ? '' : 's'} in this stage{rows.length > 100 ? ' · first 100 shown' : ''}</p>
                     {rows.length === 0 ? (
-                      <p className="text-sm text-slate-400 py-4 text-center">Nothing here yet.</p>
-                    ) : rows.map(r => (
+                      <p className="text-sm text-slate-400 py-4 text-center">{listText({ campus: 'colleges', corporate: 'companies', placement: 'placements' }[selectedDetail.type], 'Nothing here yet.')}</p>
+                    ) : rows.slice(0, 100).map(r => (
                       <div key={r.key} className="bg-white border border-slate-100 rounded-xl px-3 py-2 text-xs">
                         <div className="font-bold text-slate-800">{r.name}</div>
                         <div className="text-slate-500">{r.sub}</div>
@@ -3045,6 +2710,20 @@ export default function CccpDashboard({
       )}
 
       {/* ================= MODAL: CAMPUS STUDENTS → HR ================= */}
+      {editing && <EditRowModal kind={editing.kind} row={editing.row} companies={companiesList} onClose={() => setEditing(null)} onSaved={handleEdited} />}
+      {deleting && (
+        <div className="fixed inset-0 z-[70] bg-slate-950/40 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={`Delete ${DELETE_KINDS[deleting.kind].label}`}>
+          <div className="bg-white rounded-2xl w-full max-w-md shadow-2xl border border-slate-200 p-6">
+            <h3 className="text-base font-bold text-slate-900">Delete this {DELETE_KINDS[deleting.kind].label}?</h3>
+            <p className="text-sm text-slate-700 mt-2"><b>{deleting.name}</b> will be deleted. This cannot be undone.</p>
+            {DELETE_KINDS[deleting.kind].note && <p className="text-xs text-slate-500 mt-1.5">{DELETE_KINDS[deleting.kind].note}</p>}
+            <div className="flex justify-end gap-2 mt-5">
+              <button type="button" disabled={deleteBusy} onClick={() => setDeleting(null)} className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700">Keep</button>
+              <button type="button" disabled={deleteBusy} onClick={confirmDelete} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white disabled:opacity-50">{deleteBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}Delete</button>
+            </div>
+          </div>
+        </div>
+      )}
       {handoverCollege && (
         <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
           <form onSubmit={handleHandover} className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200/80 space-y-4 max-h-[90vh] overflow-y-auto">
@@ -3428,19 +3107,7 @@ export default function CccpDashboard({
                   <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
                     Student (Admitted Pool)
                   </label>
-                  <select
-                    value={mapForm.studentId}
-                    onChange={e => setMapForm({ ...mapForm, studentId: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 hover:bg-slate-50 focus:bg-white text-sm text-slate-800 font-medium transition-all focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500"
-                    required
-                  >
-                    <option value="">Select Student...</option>
-                    {students.map(st => (
-                      <option key={st._id || st.studentId} value={st.studentId}>
-                        {st.name} · {st.studentId}
-                      </option>
-                    ))}
-                  </select>
+                  <StudentPicker value={mapStudent} onChange={setMapStudent} />
                 </div>
 
                 <div>
@@ -3455,7 +3122,7 @@ export default function CccpDashboard({
                   >
                     <option value="">Select Company...</option>
                     {companiesList.length === 0 ? (
-                      <option value="" disabled>No companies added yet (Add via Corporate Cell)</option>
+                      <option value="" disabled>{listText('companies', 'No companies added yet (Add via Corporate Cell)')}</option>
                     ) : (
                       companiesList.map(c => (
                         <option key={c.id} value={c.name}>
@@ -3686,7 +3353,8 @@ export default function CccpDashboard({
                   placeholder="Pick or type a college, company or student" list="cccp-followup-who"
                 />
                 <datalist id="cccp-followup-who">
-                  {[...collegesList.map(c => c.name), ...companiesList.map(c => c.name), ...students.map(st => `${st.name} · ${st.studentId}`)].map(n => <option key={n} value={n} />)}
+                  {[...collegesList.map(c => c.name), ...companiesList.map(c => c.name)].map(n => <option key={n} value={n} />)}
+                  <StudentNameOptions q={followUpForm.who} />
                 </datalist>
               </div>
 
