@@ -1,7 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useChat, useLocalParticipant, useParticipants } from '@livekit/components-react';
-import { MessageSquare, Users, Mic, MicOff, MonitorOff, Send, X, PictureInPicture2, Crown, MonitorUp, ChevronUp, ChevronDown } from 'lucide-react';
+import { useChat, useLocalParticipant, useParticipants, useTracks } from '@livekit/components-react';
+import { Track } from 'livekit-client';
+import VideoTile from './meeting/VideoTile';
+import { hasVideo } from './meeting/meetingUtils';
+import { MessageSquare, Users, Mic, MicOff, Video, VideoOff, MonitorOff, Send, X, PictureInPicture2, Crown, MonitorUp, ChevronUp, ChevronDown } from 'lucide-react';
 
 // ---------------------------------------------------------------------------
 // Floating presenter panel (class trainer / host; in meetings anyone who shares).
@@ -11,6 +14,7 @@ import { MessageSquare, Users, Mic, MicOff, MonitorOff, Send, X, PictureInPictur
 // "who is talking" highlight) is hidden behind it. This panel pops those
 // things out into a small always-on-top window (Chrome / Edge "Document
 // Picture-in-Picture") that floats over every other app while sharing:
+//   • Video         – everyone whose camera is on
 //   • Talking now   – who is speaking, live
 //   • Raised hands  – queue, with Lower / Lower all
 //   • Chat          – full chat of the class, can reply from the panel
@@ -49,16 +53,22 @@ function copyStyles(fromDoc, toDoc) {
   });
 }
 
-export default function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll, label = 'Class', buttonTop = 58 }) {
-  const { localParticipant, isScreenShareEnabled, isMicrophoneEnabled } = useLocalParticipant();
+// `chat` (meetings): the meeting's own chat, which also holds private messages. hideButton: opened
+// from the meeting toolbar through the ref instead of the button in the corner.
+function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll, label = 'Class', buttonTop = 58, chat = null, chatBlocked = false, hideButton = false }, ref) {
+  const { localParticipant, isScreenShareEnabled, isMicrophoneEnabled, isCameraEnabled } = useLocalParticipant();
   const participants = useParticipants();
-  const { chatMessages, send, isSending } = useChat();
+  const roomChat = useChat();
+  const chatMessages = chat?.messages || roomChat.chatMessages;
+  const send = chat?.send || roomChat.send;
+  const isSending = chat ? chat.isSending : roomChat.isSending;
 
   const [win, setWin] = useState(null);        // the floating window
   const [mount, setMount] = useState(null);    // element inside it we portal into
   const [prompt, setPrompt] = useState(false); // "open floating panel?" card in the class tab
   const winRef = useRef(null);
   const wasSharing = useRef(false);
+  const openedForShare = useRef(false); // opened by itself: closes when the share stops
   // The call is still running but not on screen (meeting "Minimize", or the trainer
   // moved to another section like LMS). Then show an in-page mini panel instead.
   const anchorRef = useRef(null);
@@ -159,7 +169,7 @@ export default function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll
     return true;
   }, [label]);
 
-  // Zoom-like: the moment the trainer clicks "Share" in the browser's screen
+  // The moment the trainer clicks "Share" in the browser's screen
   // picker, open the floating panel. The browser only allows opening it right
   // after a click, so we hook the screen-share request itself instead of waiting
   // for the shared screen to reach the call (that can be too late).
@@ -172,7 +182,7 @@ export default function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll
       return original.apply(this, args).then((stream) => {
         if (!winRef.current) {
           autoTried.current = true;
-          openPanel(true, true).then((ok) => { if (!ok) setPrompt(true); });
+          openPanel(true, true).then((ok) => { openedForShare.current = ok; if (!ok) setPrompt(true); });
         }
         return stream;
       });
@@ -187,19 +197,22 @@ export default function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll
     if (isScreenShareEnabled && !wasSharing.current) {
       wasSharing.current = true;
       if (!winRef.current && !autoTried.current) {
-        openPanel(true).then((ok) => { if (!ok) setPrompt(true); });
+        openPanel(true).then((ok) => { openedForShare.current = ok; if (!ok) setPrompt(true); });
       }
       autoTried.current = false;
     } else if (!isScreenShareEnabled && wasSharing.current) {
       wasSharing.current = false;
       setPrompt(false);
+      if (openedForShare.current) { openedForShare.current = false; closePanel(); }
     }
-  }, [isScreenShareEnabled, openPanel]);
+  }, [isScreenShareEnabled, openPanel, closePanel]);
+  useImperativeHandle(ref, () => ({ open: () => openPanel(false) }), [openPanel]);
 
   // Leaving the class closes the floating window
   useEffect(() => () => { try { if (winRef.current && !winRef.current.closed) winRef.current.close(); } catch (_) { /* ignore */ } }, []);
 
   const toggleMic = () => { localParticipant?.setMicrophoneEnabled(!isMicrophoneEnabled).catch?.(() => {}); };
+  const toggleCam = () => { localParticipant?.setCameraEnabled(!isCameraEnabled).catch?.(() => {}); };
   const stopShare = () => { localParticipant?.setScreenShareEnabled(false).catch?.(() => {}); };
 
   const btn = (bg) => ({ background: bg, color: '#fff', border: 'none', borderRadius: 12, padding: '8px 14px', fontWeight: 700, fontSize: 13, cursor: 'pointer', boxShadow: '0 4px 14px rgba(0,0,0,.35)', display: 'inline-flex', alignItems: 'center', gap: 6 });
@@ -211,7 +224,7 @@ export default function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll
     <>
       <span ref={anchorRef} style={{ position: 'absolute', top: 0, left: 0, width: 1, height: 1, pointerEvents: 'none' }} />
 
-      {/* Zoom-like mini panel on top of whatever section the trainer is in */}
+      {/* Mini panel on top of whatever section the trainer is in */}
       {showMini && typeof document !== 'undefined' && createPortal(
         <div style={{ position: 'fixed', left: 16, bottom: 16, zIndex: 2147483000, width: miniOpen ? 'min(360px, 92vw)' : 'auto', maxWidth: '92vw', fontFamily: 'Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif', boxShadow: '0 12px 36px rgba(0,0,0,.45)', borderRadius: 16, overflow: 'hidden', border: '1px solid rgba(45,212,191,.45)', background: '#07151c', color: '#fff' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', background: '#0c1921' }}>
@@ -234,7 +247,7 @@ export default function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll
                 me={localParticipant?.identity}
                 chatMessages={chatMessages}
                 send={send}
-                isSending={isSending}
+                isSending={isSending} chatBlocked={chatBlocked} camOn={isCameraEnabled} onToggleCam={toggleCam}
                 hands={hands}
                 onLowerHand={onLowerHand}
                 onLowerAll={onLowerAll}
@@ -251,19 +264,19 @@ export default function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll
       )}
 
       {/* Pop-out button in the class tab (under the hands button) */}
-      <div style={{ position: 'absolute', top: buttonTop, left: 12, zIndex: 19 }}>
+      {!hideButton && <div style={{ position: 'absolute', top: buttonTop, left: 12, zIndex: 19 }}>
         <button type="button" onClick={() => (win ? closePanel() : openPanel(false))} style={btn(win ? '#0d9488' : 'rgba(15,33,45,.85)')}
           title={win ? 'Close the floating chat & participants window' : 'Open chat, participants and who is talking in a small window that stays on top while you share your screen'}>
-          <PictureInPicture2 size={15} /> {win ? 'Close floating panel' : 'Pop-out chat & people'}
+          <PictureInPicture2 size={15} /> {win ? 'Close floating panel' : 'Pop-out video & chat'}
         </button>
-      </div>
+      </div>}
 
       {/* Asked once when screen share starts and the window could not open by itself */}
       {prompt && !win && (
         <div style={{ position: 'absolute', top: 48, left: '50%', transform: 'translateX(-50%)', zIndex: 45, width: 'min(420px, 92vw)', background: 'rgba(7,21,28,.97)', color: '#fff', borderRadius: 14, padding: 14, boxShadow: '0 10px 30px rgba(0,0,0,.5)', border: '1px solid rgba(45,212,191,.35)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 800, fontSize: 14 }}><MonitorUp size={16} color="#2dd4bf" /> You are sharing your screen</div>
           <div style={{ fontSize: 12.5, color: '#cbd5e1', marginTop: 6, lineHeight: 1.45 }}>
-            Open a small floating window with <b>chat</b>, <b>participants</b>, <b>raised hands</b> and <b>who is talking</b>. It stays on top of your slides / other apps, so you don't need to come back to this tab.
+            Open a small floating window with everyone's <b>video</b>, <b>chat</b>, <b>participants</b>, <b>raised hands</b> and <b>who is talking</b>. It stays on top of your slides / other apps, so you don't need to come back to this tab.
           </div>
           <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
             <button type="button" onClick={() => openPanel(false)} style={{ ...btn('#0d9488'), flex: 1, justifyContent: 'center' }}><PictureInPicture2 size={15} /> Open floating panel</button>
@@ -278,7 +291,7 @@ export default function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll
           me={localParticipant?.identity}
           chatMessages={chatMessages}
           send={send}
-          isSending={isSending}
+          isSending={isSending} chatBlocked={chatBlocked} camOn={isCameraEnabled} onToggleCam={toggleCam}
           hands={hands}
           onLowerHand={onLowerHand}
           onLowerAll={onLowerAll}
@@ -294,8 +307,25 @@ export default function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll
   );
 }
 
-function FloatingContent({ participants, me, chatMessages, send, isSending, hands, onLowerHand, onLowerAll, micOn, sharing, onToggleMic, onStopShare, onClose }) {
-  const [tab, setTab] = useState('chat');
+export default forwardRef(LivePresenterPanel);
+
+// Cameras that are on. While someone has no camera, their name shows under "Talking now".
+function PeopleVideos({ tiles, me }) {
+  const on = tiles.filter(hasVideo).sort((a, b) => Number(a.participant.identity === me) - Number(b.participant.identity === me));
+  if (!on.length) return <div style={{ flex: 1, display: 'grid', placeItems: 'center', padding: 24, textAlign: 'center', fontSize: 13, color: '#94a3b8' }}>No one has their video on. It shows here as soon as someone starts it.</div>;
+  return (
+    <div data-floating-videos style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 8, display: 'grid', gap: 8, alignContent: 'start', gridAutoRows: 'max-content', gridTemplateColumns: on.length > 3 ? '1fr 1fr' : '1fr' }}>
+      {on.map((t) => <VideoTile key={t.participant.identity} tile={t} isMe={t.participant.identity === me} small style={{ width: '100%', aspectRatio: '16 / 9' }} />)}
+    </div>
+  );
+}
+
+function FloatingContent({ participants, me, chatMessages, send, isSending, chatBlocked, hands, onLowerHand, onLowerAll, micOn, camOn, sharing, onToggleMic, onToggleCam, onStopShare, onClose }) {
+  const tiles = useTracks([Track.Source.Camera], { onlySubscribed: false });
+  const videos = tiles.filter(hasVideo).length;
+  // Opens on the videos when anyone has one on; after that the person's own choice stays
+  const [picked, setTab] = useState('');
+  const tab = picked || (videos ? 'video' : 'chat');
   const [text, setText] = useState('');
   const [seen, setSeen] = useState(chatMessages.length);
   const listRef = useRef(null);
@@ -373,9 +403,12 @@ function FloatingContent({ participants, me, chatMessages, send, isSending, hand
 
       {/* Tabs */}
       <div style={{ display: 'flex', borderBottom: '1px solid rgba(255,255,255,.08)' }}>
+        {tabBtn('video', `Video (${videos})`, <Video size={14} />, 0)}
         {tabBtn('chat', 'Chat', <MessageSquare size={14} />, tab === 'chat' ? 0 : unread)}
         {tabBtn('people', `People (${participants.length})`, <Users size={14} />, 0)}
       </div>
+
+      {tab === 'video' && <PeopleVideos tiles={tiles} me={me} />}
 
       {/* Chat */}
       {tab === 'chat' && (
@@ -386,20 +419,20 @@ function FloatingContent({ participants, me, chatMessages, send, isSending, hand
               const mine = m.from?.identity === me;
               return (
                 <div key={`${m.id || i}-${m.timestamp}`} style={{ display: 'flex', flexDirection: 'column', alignItems: mine ? 'flex-end' : 'flex-start', margin: '6px 0' }}>
-                  <div style={{ fontSize: 10.5, color: '#94a3b8', marginBottom: 2 }}>{mine ? 'You' : nameOf(m.from)} · {timeOf(m.timestamp)}</div>
+                  <div style={{ fontSize: 10.5, color: '#94a3b8', marginBottom: 2 }}>{mine ? 'You' : nameOf(m.from)}{m.private ? ` (${m.private}, private)` : ''} · {timeOf(m.timestamp)}</div>
                   <div style={{ maxWidth: '88%', background: mine ? '#0d9488' : 'rgba(255,255,255,.08)', borderRadius: 10, padding: '6px 10px', fontSize: 13, lineHeight: 1.4, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.message}</div>
                 </div>
               );
             })}
           </div>
-          <form onSubmit={submit} style={{ display: 'flex', gap: 6, padding: '8px 10px', borderTop: '1px solid rgba(255,255,255,.08)' }}>
-            <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Message everyone…"
+          {chatBlocked ? <div style={{ padding: 12, textAlign: 'center', fontSize: 12, color: '#94a3b8' }}>The host has turned off chat.</div> : <form onSubmit={submit} style={{ display: 'flex', gap: 6, padding: '8px 10px', borderTop: '1px solid rgba(255,255,255,.08)' }}>
+            <input value={text} onFocus={() => setTab('chat')} onChange={(e) => setText(e.target.value)} placeholder="Message everyone…"
               style={{ flex: 1, background: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.12)', borderRadius: 10, padding: '8px 10px', color: '#fff', fontSize: 13, outline: 'none' }} />
             <button type="submit" disabled={!text.trim() || isSending} title="Send"
               style={{ background: text.trim() ? '#0d9488' : '#334155', color: '#fff', border: 'none', borderRadius: 10, padding: '0 12px', cursor: text.trim() ? 'pointer' : 'default', display: 'flex', alignItems: 'center' }}>
               <Send size={15} />
             </button>
-          </form>
+          </form>}
         </>
       )}
 
@@ -436,6 +469,9 @@ function FloatingContent({ participants, me, chatMessages, send, isSending, hand
       <div style={{ display: 'flex', gap: 6, padding: '8px 10px', borderTop: '1px solid rgba(255,255,255,.08)', background: 'rgba(15,33,45,.9)' }}>
         <button type="button" onClick={onToggleMic} style={ctl(micOn ? '#334155' : '#e11d48')} title={micOn ? 'Mute my mic' : 'Unmute my mic'}>
           {micOn ? <Mic size={14} /> : <MicOff size={14} />} {micOn ? 'Mute' : 'Unmute'}
+        </button>
+        <button type="button" onClick={onToggleCam} style={ctl(camOn ? '#334155' : '#e11d48')} title={camOn ? 'Stop my video' : 'Start my video'}>
+          {camOn ? <Video size={14} /> : <VideoOff size={14} />} Video
         </button>
         {sharing && (
           <button type="button" onClick={onStopShare} style={ctl('#b45309')} title="Stop sharing my screen">

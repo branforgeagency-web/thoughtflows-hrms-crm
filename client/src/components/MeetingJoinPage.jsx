@@ -6,6 +6,8 @@ import { getPublicMeeting, joinPublicMeeting } from '../services/api';
 // Public meeting page: /join/meet/<code> — anyone with the link (no login).
 // Enter your name and email ID (both required), wait for the host to start, then join.
 const ROOM_DELETED = 5; // LiveKit DisconnectReason: host ended the meeting
+const REMOVED = 4; // …the host removed this person
+const MEETING = {};
 const NAME_KEY = 'tf_meeting_guest_name';
 const EMAIL_KEY = 'tf_meeting_guest_email';
 const GUEST_KEY = 'tf_meeting_guest_id';
@@ -48,11 +50,11 @@ export default function MeetingJoinPage({ code }) {
       <div className="fixed inset-0 bg-[#030b0f]">
         <LiveClassroom
           getJoinDetails={() => joinPublicMeeting(code, { name: name.trim(), email: email.trim().toLowerCase(), guestId: guestId() })}
-          canRaiseHand={false}
-          floatingPanel
+          meeting={MEETING}
           height="100%"
           onLeft={(reason) => {
             setInMeeting(false);
+            if (reason === REMOVED) setError('The host removed you from this meeting.');
             if (reason === ROOM_DELETED) { setEnded(true); setInfo((i) => (i ? { ...i, isLive: false } : i)); }
           }}
         />

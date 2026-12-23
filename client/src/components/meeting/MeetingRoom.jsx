@@ -1,0 +1,421 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { RoomAudioRenderer, StartAudio, VideoTrack, useConnectionState, useIsRecording, useLocalParticipant, useMediaDeviceSelect, useParticipants, useRoomContext, useRoomInfo, useTracks } from '@livekit/components-react';
+import { ConnectionState, RoomEvent, Track } from 'livekit-client';
+import { Check, ChevronLeft, ChevronRight, ChevronUp, Crown, EyeOff, Grid3x3, Lock, LogOut, Maximize2, MessageSquare, Mic, MicOff, Minimize2, MonitorOff, MonitorUp, MoreHorizontal, PictureInPicture2, ShieldCheck, Smile, Users, UserSquare2, Video, VideoOff } from 'lucide-react';
+import { moderateLiveParticipant, setMeetingHost, setMeetingRoom } from '../../services/api';
+import LivePresenterPanel from '../LivePresenterPanel';
+import VideoTile from './VideoTile';
+import { ChatPanel, PeoplePanel } from './MeetingSidePanel';
+import { fitGrid, hasVideo, isStaff, nameOf, parseJson, sendData, useData, useMeetingChat, useSize } from './meetingUtils';
+
+// ---------------------------------------------------------------------------
+// Meeting screen (Meetings on every dashboard, and the /join/meet link).
+//   • Gallery and speaker view, pin, spotlight, full screen
+//   • While a screen is shared: the screen is large and people with their video on are
+//     beside it. The person sharing sees everyone here, and in the small window that
+//     stays on top of other apps (LivePresenterPanel).
+//   • One toolbar: mic, video, participants, chat, share, reactions, view, host controls
+// The lock, the rules (who may share, chat…), hosts and spotlight come from the room's
+// metadata, written only by the server (POST /meetings/:id/room and /hosts).
+// ---------------------------------------------------------------------------
+const REACT = 'tf-react';
+const ASK = 'tf-ask';
+const EMOJI = ['👍', '👏', '❤️', '😂', '😮', '🎉', '🙏', '✅'];
+const RULES = [['mic', 'Unmute themselves'], ['video', 'Start video'], ['share', 'Share screen'], ['chat', 'Chat']];
+const canShare = () => typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getDisplayMedia);
+const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement;
+const errText = (e) => e?.response?.data?.error || 'Could not do that. Please try again.';
+
+export default function MeetingRoom({ isHost, token, hand, tools = {}, startCamera = false }) {
+  const room = useRoomContext();
+  const state = useConnectionState();
+  const recording = useIsRecording();
+  const participants = useParticipants();
+  const { localParticipant, isMicrophoneEnabled: micOn, isCameraEnabled: camOn, isScreenShareEnabled: sharing } = useLocalParticipant();
+  const cameras = useTracks([{ source: Track.Source.Camera, withPlaceholder: true }], { onlySubscribed: false });
+  const shares = useTracks([Track.Source.ScreenShare], { onlySubscribed: false }).filter((t) => !t.participant.isLocal && !t.publication?.isMuted);
+  const { metadata } = useRoomInfo();
+  const info = useMemo(() => parseJson(metadata), [metadata]);
+  const hosts = useMemo(() => info.hosts || [], [info]);
+  const me = localParticipant?.identity;
+  const meetingId = tools.meeting?._id;
+  const iAmHost = Boolean(isHost) || hosts.includes(me);
+  const may = (k) => iAmHost || info.allow?.[k] !== false;
+
+  const [view, setView] = useState('gallery'); // gallery | speaker
+  const [panel, setPanel] = useState(''); // '' | people | chat
+  const [menu, setMenu] = useState(''); // which menu is open
+  const [pinned, setPinned] = useState('');
+  const [strip, setStrip] = useState('video'); // beside a shared screen: video (video on) | all | none
+  const [hideMe, setHideMe] = useState(false);
+  const [page, setPage] = useState(0);
+  const [shareFrom, setShareFrom] = useState('');
+  const [full, setFull] = useState(false);
+  const [notes, setNotes] = useState([]); // short messages at the top
+  const [asked, setAsked] = useState(''); // host asked me to: mic | video
+  const [reactions, setReactions] = useState({});
+  const [to, setTo] = useState('');
+  const [speaker, setSpeaker] = useState('');
+  const presenter = useRef(null);
+  const [rootRef, { w: rootW }] = useSize();
+  const rootEl = useRef(null);
+  const phone = rootW > 0 && rootW < 720;
+
+  const say = useCallback((text) => {
+    const id = Math.random();
+    setNotes((l) => [...l.slice(-2), { id, text }]);
+    setTimeout(() => setNotes((l) => l.filter((n) => n.id !== id)), 4000);
+  }, []);
+
+  // ---- entering / leaving
+  const { onConnected } = tools;
+  useEffect(() => { onConnected?.(true); return () => onConnected?.(false); }, [onConnected]);
+  const connected = state === ConnectionState.Connected;
+  const entered = useRef(false);
+  useEffect(() => {
+    if (!connected || entered.current) return;
+    entered.current = true;
+    // The host comes in with mic and camera on. No camera on this computer? The meeting still opens.
+    if (!isHost) return;
+    localParticipant.setMicrophoneEnabled(true).catch(() => say('Your microphone could not be started. Check the browser\'s permission.'));
+    if (startCamera) localParticipant.setCameraEnabled(true).catch(() => say('Your camera could not be started. Check the browser\'s permission.'));
+  }, [connected]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!room) return undefined;
+    const joined = (p) => say(`${nameOf(p)} joined`);
+    const left = (p) => { say(`${nameOf(p)} left`); setPinned((x) => (x === p.identity ? '' : x)); };
+    room.on(RoomEvent.ParticipantConnected, joined).on(RoomEvent.ParticipantDisconnected, left);
+    return () => { room.off(RoomEvent.ParticipantConnected, joined).off(RoomEvent.ParticipantDisconnected, left); };
+  }, [room, say]);
+
+  // The last person who talked stays large until someone else talks
+  useEffect(() => {
+    if (!room) return undefined;
+    const on = (list) => { const p = list.find((x) => !x.isLocal); if (p) setSpeaker(p.identity); };
+    room.on(RoomEvent.ActiveSpeakersChanged, on);
+    return () => { room.off(RoomEvent.ActiveSpeakersChanged, on); };
+  }, [room]);
+
+  // ---- chat, reactions, requests from the host
+  const chat = useMeetingChat();
+  const [seen, setSeen] = useState(0);
+  useEffect(() => { if (panel === 'chat') setSeen(chat.messages.length); }, [panel, chat.messages.length]);
+  const unread = Math.max(0, chat.messages.length - seen);
+  const showReaction = useCallback((identity, emoji) => {
+    const at = Date.now();
+    setReactions((r) => ({ ...r, [identity]: { emoji, at } }));
+    setTimeout(() => setReactions((r) => { if (r[identity]?.at !== at) return r; const n = { ...r }; delete n[identity]; return n; }), 5000);
+  }, []);
+  useData(REACT, useCallback((m, from) => { if (EMOJI.includes(m?.emoji)) showReaction(from.identity, m.emoji); }, [showReaction]));
+  const react = (emoji) => { showReaction(me, emoji); sendData(room, REACT, { emoji }); setMenu(''); };
+  useData(ASK, useCallback((m, from) => {
+    if (!hosts.includes(from.identity)) return; // only a host may ask
+    if (m?.what === 'stopShare') { localParticipant.setScreenShareEnabled(false).catch(() => {}); say('The host stopped your screen share.'); return; }
+    if (m?.what === 'mic' && !localParticipant.isMicrophoneEnabled) setAsked('mic');
+    if (m?.what === 'video' && !localParticipant.isCameraEnabled) setAsked('video');
+  }, [hosts, localParticipant, say]));
+
+  // ---- my mic, video, screen
+  const why = (e, what) => (e?.name === 'NotAllowedError' ? `Allow the ${what} in your browser, then try again.` : `The ${what} could not be started.`);
+  const toggleMic = () => (!micOn && !may('mic') ? say('The host has not allowed people to unmute.') : localParticipant.setMicrophoneEnabled(!micOn).catch((e) => say(why(e, 'microphone'))));
+  const toggleCam = () => (!camOn && !may('video') ? say('The host has not allowed people to start video.') : localParticipant.setCameraEnabled(!camOn).catch((e) => say(why(e, 'camera'))));
+  const toggleShare = () => {
+    if (!sharing && !may('share')) { say('Only the host can share a screen in this meeting.'); return; }
+    localParticipant.setScreenShareEnabled(!sharing, { audio: true, contentHint: 'detail' }).catch((e) => { if (e?.name !== 'NotAllowedError') say('Your screen could not be shared.'); });
+  };
+  const toggleFull = () => { (fsElement() ? document.exitFullscreen?.() : document.documentElement.requestFullscreen?.())?.catch?.(() => {}); };
+  useEffect(() => {
+    const on = () => setFull(Boolean(fsElement()));
+    document.addEventListener('fullscreenchange', on);
+    return () => { document.removeEventListener('fullscreenchange', on); if (fsElement() === document.documentElement) document.exitFullscreen?.().catch(() => {}); };
+  }, []);
+
+  // ---- host actions
+  const run = async (fn, done) => { setMenu(''); try { await fn(); if (done) say(done); } catch (e) { say(errText(e)); } };
+  const setRoom = (data, done) => run(() => setMeetingRoom(meetingId, data), done);
+  const moderate = (identity, what, done) => run(async () => {
+    await moderateLiveParticipant({ token, identity, what });
+    sendData(room, 'tf-mod', { type: 'muted', what }, identity === '*' ? undefined : identity);
+  }, done);
+  const ask = (identity, what) => { setMenu(''); sendData(room, ASK, { what }, identity); say(what === 'mic' ? 'Asked to unmute' : 'Asked to start video'); };
+  const stopTheirShare = (p) => { sendData(room, ASK, { what: 'stopShare' }, p.identity); moderate(p.identity, 'screen', `Stopped ${nameOf(p)}'s screen share`); };
+  const hostRole = (p, action, done) => run(() => setMeetingHost(meetingId, { key: p.identity.slice(6), name: nameOf(p), action }), done);
+
+  // ---- keyboard: Alt+A mic, Alt+V video, Alt+S share, Alt+H chat, Alt+U people, Alt+Y hand, hold Space to talk
+  const keys = useRef({});
+  keys.current = { KeyA: toggleMic, KeyV: toggleCam, KeyS: toggleShare, KeyH: () => setPanel((x) => (x === 'chat' ? '' : 'chat')), KeyU: () => setPanel((x) => (x === 'people' ? '' : 'people')), KeyY: hand.toggleMine, micOn, mayTalk: may('mic') };
+  useEffect(() => {
+    let talking = false;
+    const away = () => !rootEl.current || Boolean(rootEl.current.closest('[aria-hidden="true"]')); // minimized
+    const down = (e) => {
+      if (away()) return;
+      if (e.code === 'Escape') setMenu('');
+      if (e.altKey && !e.ctrlKey && !e.metaKey && typeof keys.current[e.code] === 'function' && !e.repeat) { e.preventDefault(); keys.current[e.code](); return; }
+      if (e.code === 'Space' && !e.repeat && document.activeElement === document.body && !keys.current.micOn && keys.current.mayTalk) {
+        e.preventDefault(); talking = true; localParticipant.setMicrophoneEnabled(true).catch(() => {});
+      }
+    };
+    const up = (e) => { if (e.code === 'Space' && talking) { talking = false; localParticipant.setMicrophoneEnabled(false).catch(() => {}); } };
+    const blur = () => { if (talking) up({ code: 'Space' }); };
+    window.addEventListener('keydown', down); window.addEventListener('keyup', up); window.addEventListener('blur', blur);
+    return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); };
+  }, [localParticipant]);
+
+  // ---- who is shown where
+  const handIds = useMemo(() => new Set([...hand.queue.map(([id]) => id), ...(hand.myHand ? [me] : [])]), [hand.queue, hand.myHand, me]);
+  const people = useMemo(() => [...cameras].filter((t) => !(hideMe && t.participant.isLocal)).sort((a, b) =>
+    Number(handIds.has(b.participant.identity)) - Number(handIds.has(a.participant.identity))
+    || Number(hasVideo(b)) - Number(hasVideo(a))
+    || (a.participant.joinedAt?.getTime() || 0) - (b.participant.joinedAt?.getTime() || 0)), [cameras, handIds, hideMe]);
+  const byId = (id) => people.find((t) => t.participant.identity === id);
+  const share = shares.find((s) => s.participant.identity === shareFrom) || shares[shares.length - 1] || null;
+  const big = byId(pinned) || byId(info.spotlight) || null;
+  const speakerView = !share && (view === 'speaker' || Boolean(big)) && people.length > 1;
+  const main = speakerView ? big || byId(speaker) || people.find((t) => !t.participant.isLocal) || people[0] : null;
+  const beside = share
+    ? (strip === 'none' ? [] : people.filter((t) => strip === 'all' || hasVideo(t) || t.participant.identity === speaker || t === big))
+    : people.filter((t) => t !== main);
+  if (share && big) beside.sort((a, b) => Number(b === big) - Number(a === big));
+
+  // ---- the ⋯ menu of a person
+  const personMenu = (p, where) => {
+    const id = p.identity;
+    const mine = id === me;
+    const theyHost = hosts.includes(id);
+    const items = [
+      [pinned === id ? 'Remove pin' : 'Pin (only for me)', () => { setPinned(pinned === id ? '' : id); setMenu(''); }],
+      !mine && [`Chat with ${nameOf(p)}`, () => { setTo(id); setPanel('chat'); setMenu(''); }],
+      mine && [hideMe ? 'Show my video to me' : 'Hide my own view', () => { setHideMe(!hideMe); setMenu(''); }]
+    ];
+    if (iAmHost && meetingId) {
+      items.push([info.spotlight === id ? 'Remove spotlight' : 'Spotlight for everyone', () => setRoom({ spotlight: info.spotlight === id ? '' : id })]);
+      if (!mine) {
+        items.push(
+          p.isMicrophoneEnabled ? ['Mute', () => moderate(id, 'mic', `Muted ${nameOf(p)}`)] : ['Ask to unmute', () => ask(id, 'mic')],
+          p.isCameraEnabled ? ['Stop video', () => moderate(id, 'camera', `Stopped ${nameOf(p)}'s video`)] : ['Ask to start video', () => ask(id, 'video')],
+          p.isScreenShareEnabled && ['Stop their screen share', () => stopTheirShare(p)],
+          handIds.has(id) && ['Lower hand', () => { hand.lowerOne(id); setMenu(''); }],
+          isStaff(id) && id !== info.owner && (theyHost ? ['Remove co-host', () => hostRole(p, 'remove_cohost', `${nameOf(p)} is no longer co-host`)] : ['Make co-host', () => hostRole(p, 'add_cohost', `${nameOf(p)} is now co-host`)]),
+          isStaff(id) && id !== info.owner && ['Make host', () => { if (window.confirm(`Make ${nameOf(p)} the host? You will stay as co-host.`)) hostRole(p, 'make_host', `${nameOf(p)} is now the host`); }],
+          !theyHost && ['Remove from meeting', () => { if (window.confirm(`Remove ${nameOf(p)}? They can't join this meeting again.`)) setRoom({ remove: id }, `${nameOf(p)} was removed`); }, true]
+        );
+      }
+    }
+    const key = `${where}:${id}`;
+    return (
+      <Menu open={menu === key} onToggle={() => setMenu(menu === key ? '' : key)} label={`More for ${nameOf(p)}`} down
+        trigger={<span className={`grid h-7 w-7 place-items-center rounded-lg hover:bg-[#0b5cff] ${where === 'tile' ? 'bg-black/60 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100' : ''} ${menu === key ? '!opacity-100' : ''}`}><MoreHorizontal className="h-4 w-4" /></span>}>
+        {items.filter(Boolean).map(([label, fn, red]) => <Item key={label} onClick={fn} red={red}>{label}</Item>)}
+      </Menu>
+    );
+  };
+  const tile = (t, extra = {}) => {
+    const id = t.participant.identity;
+    return <VideoTile key={id} tile={t} isMe={t.participant.isLocal} hand={handIds.has(id)} reaction={reactions[id]?.emoji} pinned={pinned === id} spotlight={info.spotlight === id}
+      host={hosts.includes(id)} menu={personMenu(t.participant, 'tile')} onDoubleClick={() => setPinned((x) => (x === id ? '' : id))} {...extra} />;
+  };
+
+  const leave = () => (tools.onLeave ? tools.onLeave() : room.disconnect());
+  const share1 = { icon: sharing ? MonitorOff : MonitorUp, label: sharing ? 'Stop share' : 'Share screen', onClick: toggleShare, green: !sharing, red: sharing };
+  const fullItem = <Item key="full" icon={full ? Minimize2 : Maximize2} onClick={() => { toggleFull(); setMenu(''); }}>{full ? 'Exit full screen' : 'Full screen'}</Item>;
+  const viewItems = [
+    <Item key="g" icon={Grid3x3} on={view === 'gallery' && !big} onClick={() => { setView('gallery'); setPinned(''); setMenu(''); }}>Gallery view</Item>,
+    <Item key="s" icon={UserSquare2} on={view === 'speaker'} onClick={() => { setView('speaker'); setMenu(''); }}>Speaker view</Item>,
+    ...(share ? [
+      <Head key="h">Beside the shared screen</Head>,
+      ...[['video', 'People with video on'], ['all', 'Everyone'], ['none', 'No one']].map(([k, l]) => <Item key={k} on={strip === k} onClick={() => { setStrip(k); setMenu(''); }}>{l}</Item>)
+    ] : []),
+    <Head key="o">Other</Head>,
+    <Item key="me" icon={EyeOff} on={hideMe} onClick={() => { setHideMe(!hideMe); setMenu(''); }}>Hide my own view</Item>,
+    canShare() && <Item key="pip" icon={PictureInPicture2} onClick={() => { presenter.current?.open(); setMenu(''); }}>Small window on top</Item>,
+    fullItem
+  ];
+  const reactionBox = (
+    <div className="w-[232px] p-1.5">
+      <div className="grid grid-cols-4 gap-1">{EMOJI.map((e) => <button key={e} type="button" onClick={() => react(e)} className="rounded-lg p-1.5 text-2xl hover:bg-white/10" aria-label={`React ${e}`}>{e}</button>)}</div>
+      <button type="button" onClick={() => { hand.toggleMine(); setMenu(''); }} className="mt-1.5 w-full rounded-lg bg-[#33383f] py-2 text-sm font-bold hover:bg-[#424850]">✋ {hand.myHand ? 'Lower hand' : 'Raise hand'}</button>
+    </div>
+  );
+  const securityItems = [
+    <Item key="lock" icon={Lock} on={Boolean(info.locked)} onClick={() => setRoom({ locked: !info.locked }, info.locked ? 'Meeting unlocked' : 'Meeting locked. No one new can join.')}>Lock meeting</Item>,
+    <Head key="h">Let participants</Head>,
+    ...RULES.map(([k, l]) => <Item key={k} on={info.allow?.[k] !== false} onClick={() => setRoom({ allow: { [k]: info.allow?.[k] === false } })}>{l}</Item>),
+    <Head key="h2">Hosts</Head>,
+    tools.onManageHosts && <Item key="hosts" icon={Crown} onClick={() => { tools.onManageHosts(); setMenu(''); }}>Host and co-hosts</Item>
+  ];
+  const open = (id) => ({ open: menu === id, onToggle: () => setMenu(menu === id ? '' : id) });
+
+  return (
+    <div ref={(el) => { rootRef(el); rootEl.current = el; }} data-meeting-room className="absolute inset-0 flex flex-col bg-[#111418] text-white">
+      <RoomAudioRenderer />
+      <div className="relative flex min-h-0 flex-1">
+        <div className="relative flex min-w-0 flex-1 flex-col">
+          {sharing && (
+            <div className="flex flex-wrap items-center justify-center gap-3 bg-[#1a7f37] px-3 py-1.5 text-sm font-bold">
+              You are sharing your screen
+              <button type="button" onClick={() => presenter.current?.open()} className="rounded-lg bg-white/20 px-3 py-1 text-xs hover:bg-white/30">Show people on top</button>
+              <button type="button" onClick={toggleShare} className="rounded-lg bg-[#e02828] px-3 py-1 text-xs hover:bg-[#c81e1e]">Stop share</button>
+            </div>
+          )}
+          {share && (
+            <div className="flex flex-wrap items-center justify-center gap-2 px-3 py-1.5 text-xs">
+              {shares.length > 1 ? shares.map((s) => (
+                <button key={s.participant.identity} type="button" onClick={() => setShareFrom(s.participant.identity)} className={`rounded-lg px-3 py-1 font-bold ${s === share ? 'bg-[#1a7f37]' : 'bg-[#33383f]'}`}>{nameOf(s.participant)}'s screen</button>
+              )) : <span className="rounded-lg bg-[#1a7f37] px-3 py-1 font-bold">You are viewing {nameOf(share.participant)}'s screen</span>}
+            </div>
+          )}
+
+          <div className={`flex min-h-0 flex-1 gap-2 p-2 ${share && !phone ? 'flex-row-reverse' : 'flex-col'}`}>
+            {(share || main) && beside.length > 0 && (
+              <div data-strip className={share && !phone ? 'flex w-[17%] min-w-[180px] max-w-[260px] shrink-0 flex-col gap-2 overflow-y-auto' : 'flex h-[104px] shrink-0 gap-2 overflow-x-auto sm:h-[120px] [&>*:first-child]:ml-auto [&>*:last-child]:mr-auto'}>
+                {beside.map((t) => tile(t, { small: true, className: share && !phone ? 'aspect-video w-full' : 'aspect-video h-full' }))}
+              </div>
+            )}
+            {share && (
+              <div data-stage="screen" onDoubleClick={toggleFull} className="min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl bg-black">
+                <VideoTrack trackRef={share} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+              </div>
+            )}
+            {main && <div data-stage="speaker" className="min-h-0 min-w-0 flex-1">{tile(main, { className: 'h-full w-full' })}</div>}
+            {!share && !main && <Gallery people={people} page={page} setPage={setPage} tile={tile} />}
+          </div>
+        </div>
+
+        {panel && (
+          <aside aria-label={panel === 'chat' ? 'Chat' : 'Participants'} className={`flex flex-col bg-[#1f2329] ${phone ? 'absolute inset-0 z-30' : 'w-[320px] shrink-0 border-l border-white/10'}`}>
+            {panel === 'people' ? (
+              <PeoplePanel people={participants} me={me} hosts={hosts} owner={info.owner} iAmHost={iAmHost} menuFor={personMenu}
+                hands={[...hand.queue, ...(hand.myHand ? [[me, { at: 1 }]] : [])]}
+                onMuteAll={() => moderate('*', 'mic', 'Everyone is muted')} onStopAllVideo={() => moderate('*', 'camera', 'Everyone\'s video is stopped')}
+                onAskAll={() => { participants.filter((p) => !p.isLocal && !p.isMicrophoneEnabled).forEach((p) => sendData(room, ASK, { what: 'mic' }, p.identity)); say('Asked everyone to unmute'); }}
+                onCopyLink={tools.onCopyLink} onClose={() => setPanel('')} />
+            ) : <ChatPanel chat={chat} people={participants} me={me} blocked={!may('chat')} to={to} setTo={setTo} onClose={() => setPanel('')} />}
+          </aside>
+        )}
+
+        {/* Status and short messages */}
+        <div className="pointer-events-none absolute left-3 top-3 z-20 flex gap-2 text-[11px] font-bold">
+          {recording && <span className="flex items-center gap-1.5 rounded-lg bg-[#e02828] px-2 py-1"><span className="h-2 w-2 animate-pulse rounded-full bg-white" />REC</span>}
+          {info.locked && <span className="flex items-center gap-1 rounded-lg bg-black/70 px-2 py-1"><Lock className="h-3 w-3" /><span className={phone ? 'sr-only' : ''}>Locked</span></span>}
+        </div>
+        <div role="status" className="pointer-events-none absolute left-1/2 top-12 z-40 flex w-max max-w-[90%] -translate-x-1/2 flex-col items-center gap-1.5">
+          {state === ConnectionState.Reconnecting && <span className="rounded-lg bg-amber-500 px-3 py-1.5 text-sm font-bold text-black">Your internet is weak. Connecting again…</span>}
+          {notes.map((x) => <span key={x.id} className="rounded-lg bg-black/85 px-3 py-1.5 text-sm font-semibold">{x.text}</span>)}
+        </div>
+        {asked && (
+          <div role="dialog" aria-label="Request from the host" className="absolute left-1/2 top-1/3 z-50 w-[min(340px,90%)] -translate-x-1/2 rounded-2xl bg-white p-5 text-center text-slate-900 shadow-2xl">
+            <p className="font-bold">{asked === 'mic' ? 'The host would like you to unmute' : 'The host would like you to start your video'}</p>
+            <div className="mt-4 flex gap-2">
+              <button type="button" onClick={() => setAsked('')} className="flex-1 rounded-xl border border-slate-300 py-2 text-sm font-bold">{asked === 'mic' ? 'Stay muted' : 'Later'}</button>
+              <button type="button" onClick={() => { const w = asked; setAsked(''); if (w === 'mic') toggleMic(); else toggleCam(); }} className="flex-1 rounded-xl bg-[#0b5cff] py-2 text-sm font-bold text-white">{asked === 'mic' ? 'Unmute' : 'Start video'}</button>
+            </div>
+          </div>
+        )}
+        <div className="absolute bottom-4 left-1/2 z-40 -translate-x-1/2"><StartAudio label="Click here to hear the meeting" className="rounded-xl bg-[#0b5cff] px-5 py-3 text-sm font-bold text-white shadow-xl" /></div>
+      </div>
+
+      {/* Toolbar */}
+      <div role="toolbar" aria-label="Meeting controls" className="relative flex items-stretch justify-between gap-1 bg-[#1b1f24] px-2 py-1.5">
+        <div className="flex">
+          <Tool icon={micOn ? Mic : MicOff} label={micOn ? 'Mute' : 'Unmute'} red={!micOn} onClick={toggleMic} title="Mic (Alt+A). Hold Space to talk" menu={!phone && <Menu {...open('mic')} label="Choose microphone and speaker" trigger={<Caret />} left><Devices kind="audioinput" title="Microphone" onDone={() => setMenu('')} /><Devices kind="audiooutput" title="Speaker" onDone={() => setMenu('')} /></Menu>} />
+          <Tool icon={camOn ? Video : VideoOff} label={camOn ? 'Stop video' : 'Start video'} red={!camOn} onClick={toggleCam} title="Video (Alt+V)" menu={!phone && <Menu {...open('cam')} label="Choose camera" trigger={<Caret />} left><Devices kind="videoinput" title="Camera" onDone={() => setMenu('')} /></Menu>} />
+        </div>
+        <div className="flex justify-center">
+          {iAmHost && meetingId && !phone && <Menu {...open('sec')} label="Security" trigger={<ToolFace icon={ShieldCheck} label="Security" />}>{securityItems}</Menu>}
+          <Tool icon={Users} label={phone ? 'People' : 'Participants'} count={participants.length} badge={hand.queue.length ? '✋' : ''} on={panel === 'people'} onClick={() => setPanel(panel === 'people' ? '' : 'people')} title="Participants (Alt+U)" />
+          <Tool icon={MessageSquare} label="Chat" badge={unread || ''} on={panel === 'chat'} onClick={() => setPanel(panel === 'chat' ? '' : 'chat')} title="Chat (Alt+H)" />
+          {canShare() && !phone && <Tool {...share1} title="Share screen (Alt+S)" />}
+          {!phone && <Menu {...open('react')} label="Reactions" trigger={<ToolFace icon={Smile} label={hand.myHand ? 'Hand raised' : 'Reactions'} on={hand.myHand} />}>{reactionBox}</Menu>}
+          {!phone && <Menu {...open('view')} label="View" trigger={<ToolFace icon={view === 'speaker' ? UserSquare2 : Grid3x3} label="View" />}>{viewItems}</Menu>}
+          {phone && (
+            <Menu {...open('more')} label="More" trigger={<ToolFace icon={MoreHorizontal} label="More" />}>
+              {reactionBox}
+              {canShare() && <Item icon={share1.icon} onClick={() => { toggleShare(); setMenu(''); }}>{share1.label}</Item>}
+              <Head>View</Head>{viewItems}
+              {iAmHost && meetingId && <><Head>Security</Head>{securityItems}</>}
+            </Menu>
+          )}
+        </div>
+        <button type="button" onClick={leave} className="my-1 inline-flex items-center gap-1.5 self-center rounded-xl bg-[#e02828] p-2.5 text-sm font-bold hover:bg-[#c81e1e] sm:px-4 sm:py-2"><LogOut className="h-4 w-4" /><span className={phone ? 'sr-only' : ''}>{iAmHost && tools.onLeave ? 'End' : 'Leave'}</span></button>
+      </div>
+
+      <LivePresenterPanel ref={presenter} hideButton label="Meeting" hands={hand.queue} onLowerHand={iAmHost ? hand.lowerOne : undefined} onLowerAll={iAmHost ? hand.lowerAll : undefined} chat={chat} chatBlocked={!may('chat')} />
+    </div>
+  );
+}
+
+function Gallery({ people, page, setPage, tile }) {
+  const [ref, { w, h }] = useSize();
+  const size = w < 640 ? 6 : w < 1100 ? 12 : 25;
+  const pages = Math.max(1, Math.ceil(people.length / size));
+  const at = Math.min(page, pages - 1);
+  const shown = people.slice(at * size, at * size + size);
+  const { width } = fitGrid(shown.length, w, h);
+  const arrow = 'absolute top-1/2 z-10 grid h-11 w-9 -translate-y-1/2 place-items-center rounded-lg bg-black/60 hover:bg-black/80 disabled:hidden';
+  return (
+    <div ref={ref} data-stage="gallery" className="relative flex min-h-0 min-w-0 flex-1 flex-wrap content-center justify-center gap-2 overflow-hidden">
+      {width > 0 && shown.map((t) => tile(t, { small: width < 220, style: { width, height: Math.floor((width * 9) / 16) } }))}
+      {pages > 1 && <>
+        <button type="button" aria-label="Previous people" disabled={at === 0} onClick={() => setPage(at - 1)} className={`${arrow} left-1`}><ChevronLeft className="h-5 w-5" /></button>
+        <button type="button" aria-label="More people" disabled={at === pages - 1} onClick={() => setPage(at + 1)} className={`${arrow} right-1`}><ChevronRight className="h-5 w-5" /></button>
+        <span className="absolute bottom-1 left-1/2 -translate-x-1/2 rounded-md bg-black/70 px-2 py-0.5 text-[11px] font-bold">{at + 1} / {pages}</span>
+      </>}
+    </div>
+  );
+}
+
+const Caret = () => <span className="grid h-6 w-5 place-items-center rounded-md hover:bg-white/10"><ChevronUp className="h-3.5 w-3.5" /></span>;
+function ToolFace({ icon: Icon, label, count, badge, red, green, on }) {
+  return (
+    <span className={`relative flex min-w-[46px] flex-col items-center gap-1 rounded-xl px-1 py-1.5 sm:min-w-[76px] sm:px-2 ${on ? 'bg-white/15' : 'hover:bg-white/10'}`}>
+      <span className="relative"><Icon className={`h-5 w-5 ${red ? 'text-[#ff5b5b]' : green ? 'text-[#4ade80]' : ''}`} />
+        {count != null && <span className="absolute -right-4 -top-1 text-[11px] font-bold">{count}</span>}
+        {badge !== '' && badge != null && <span className={`absolute -top-2 min-w-[17px] rounded-full px-1 text-center text-[10px] font-bold leading-[17px] ${count != null ? '-left-4 bg-amber-400' : '-right-3 bg-[#e02828]'}`}>{badge}</span>}
+      </span>
+      <span className="whitespace-nowrap text-[10px] font-semibold sm:text-[11px]">{label}</span>
+    </span>
+  );
+}
+function Tool({ onClick, title, menu, ...face }) {
+  return <span className="flex items-center"><button type="button" onClick={onClick} title={title} aria-label={face.label} aria-pressed={face.on}><ToolFace {...face} /></button>{menu}</span>;
+}
+function Menu({ open, onToggle, label, trigger, children, down, left }) {
+  // Menus of people sit in lists that scroll and tiles that clip, so they are placed on the page itself
+  const btn = useRef(null);
+  const [at, setAt] = useState(null);
+  useEffect(() => {
+    if (!open || !btn.current) { setAt(null); return; }
+    const r = btn.current.getBoundingClientRect();
+    const W = window.innerWidth, H = window.innerHeight;
+    const vertical = down && r.bottom < H * 0.6 ? { top: r.bottom + 4, maxHeight: H - r.bottom - 12 } : { bottom: H - r.top + 6, maxHeight: r.top - 12 };
+    const x = down ? { right: Math.max(8, W - r.right) } : left ? { left: Math.max(8, r.left - 60) } : { left: Math.min(Math.max(8, r.left + r.width / 2 - 120), W - 250) };
+    setAt({ ...vertical, ...x });
+  }, [open, down, left]);
+  return (
+    <span className="flex items-center">
+      <button ref={btn} type="button" aria-haspopup="menu" aria-expanded={open} aria-label={label} title={label} onClick={(e) => { e.stopPropagation(); onToggle(); }} onDoubleClick={(e) => e.stopPropagation()}>{trigger}</button>
+      {open && at && createPortal(<div onDoubleClick={(e) => e.stopPropagation()}>
+        <button type="button" aria-label="Close menu" tabIndex={-1} onClick={onToggle} className="fixed inset-0 z-[210] cursor-default" />
+        <div role="menu" style={at} className="fixed z-[211] min-w-[220px] max-w-[290px] overflow-y-auto rounded-xl border border-white/10 bg-[#24292f] p-1 text-left text-white shadow-2xl">{children}</div>
+      </div>, document.body)}
+    </span>
+  );
+}
+const Head = ({ children }) => <div className="px-2.5 pb-1 pt-2 text-[11px] font-bold text-slate-400">{children}</div>;
+function Item({ icon: Icon, on, red, onClick, children }) {
+  return (
+    <button type="button" role={on === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={on} onClick={onClick} className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] font-semibold hover:bg-[#0b5cff] ${red ? 'text-[#ff8080] hover:text-white' : ''}`}>
+      {Icon && <Icon className="h-4 w-4 shrink-0" />}<span className="min-w-0 flex-1 truncate">{children}</span>{on && <Check className="h-4 w-4 shrink-0" />}
+    </button>
+  );
+}
+function Devices({ kind, title, onDone }) {
+  const { devices, activeDeviceId, setActiveMediaDevice } = useMediaDeviceSelect({ kind });
+  if (!devices.length) return kind === 'audiooutput' ? null : <><Head>{title}</Head><div className="px-2.5 py-1.5 text-xs text-slate-400">Turn it on once to see the list</div></>;
+  return (
+    <><Head>{title}</Head>
+      {devices.map((d) => <Item key={d.deviceId} on={d.deviceId === activeDeviceId} onClick={() => { setActiveMediaDevice(d.deviceId).catch(() => {}); onDone(); }}>{d.label || title}</Item>)}
+    </>
+  );
+}

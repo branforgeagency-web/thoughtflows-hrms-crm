@@ -27,12 +27,21 @@ export const classRoomName = (sess) => `tf-class-${sess._id}`;
 export const LIVEKIT_NOT_CONFIGURED =
   'The live classroom is not set up yet. Add LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET to the server environment.';
 
+// Room rules → LiveKit source names
+const allowedSources = (allow) => [
+  ...(allow.mic !== false ? ['microphone'] : []),
+  ...(allow.video !== false ? ['camera'] : []),
+  ...(allow.share !== false ? ['screen_share', 'screen_share_audio'] : [])
+];
+
 // Join token for one person in one room.
 //   host=true  → trainer: room admin (can mute / remove others)
 //   host=false → student: can talk, share camera/screen when allowed, chat
-export function livekitToken({ room, identity, name = '', host = false, metadata = {}, ttlSeconds = 6 * 3600 }) {
+//   allow       → meetings: { mic, video, share } a non-host may use (default: everything)
+export function livekitToken({ room, identity, name = '', host = false, metadata = {}, ttlSeconds = 6 * 3600, allow = null }) {
   const c = cfg();
   const now = Math.floor(Date.now() / 1000);
+  const sources = host || !allow ? null : allowedSources(allow);
   return jwt.sign(
     {
       iss: c.key,
@@ -46,10 +55,11 @@ export function livekitToken({ room, identity, name = '', host = false, metadata
         room,
         roomJoin: true,
         roomAdmin: Boolean(host),
-        canPublish: true,
+        canPublish: !sources || sources.length > 0,
         canSubscribe: true,
         canPublishData: true,
-        canUpdateOwnMetadata: true
+        canUpdateOwnMetadata: true,
+        ...(sources?.length ? { canPublishSources: sources } : {})
       }
     },
     c.secret,
@@ -57,12 +67,12 @@ export function livekitToken({ room, identity, name = '', host = false, metadata
   );
 }
 
-// Server-side admin token (RoomService API)
-function adminToken() {
+// Server-side admin token (RoomService API). Admin rights count only for the room named in it.
+function adminToken(room = '') {
   const c = cfg();
   const now = Math.floor(Date.now() / 1000);
   return jwt.sign(
-    { iss: c.key, sub: 'thoughtflows-server', nbf: now - 10, exp: now + 300, video: { roomCreate: true, roomList: true, roomAdmin: true } },
+    { iss: c.key, sub: 'thoughtflows-server', nbf: now - 10, exp: now + 300, video: { roomCreate: true, roomList: true, roomAdmin: true, ...(room ? { room } : {}) } },
     c.secret,
     { algorithm: 'HS256' }
   );
@@ -73,7 +83,7 @@ async function roomService(method, body) {
   const base = livekitUrl().replace(/^ws(s?):\/\//i, 'http$1://').replace(/\/+$/, '');
   const res = await fetch(`${base}/twirp/livekit.RoomService/${method}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken()}` },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken(body?.room)}` },
     body: JSON.stringify(body || {})
   });
   const data = await res.json().catch(() => ({}));
@@ -99,6 +109,29 @@ export async function listLivekitParticipants(room) {
 // Trainer removes a participant from the room
 export async function removeLivekitParticipant(room, identity) {
   return roomService('RemoveParticipant', { room, identity });
+}
+
+// Meeting state every screen reads (locked, what is allowed, who is host, spotlight).
+// It lives on the room itself, so people who join later get it too.
+export async function setLivekitRoomState(room, state) {
+  const metadata = JSON.stringify(state || {});
+  const r = await roomService('UpdateRoomMetadata', { room, metadata });
+  // Nobody has joined yet: open the room with it
+  if (r && !r.ok) await roomService('CreateRoom', { name: room, metadata, empty_timeout: 600 });
+}
+
+// What everyone in the room may do, after the host changed the rules or the hosts.
+// isHost(identity) → true for people the rules don't apply to.
+export async function applyLivekitRules(room, allow, isHost) {
+  const r = await roomService('ListParticipants', { room });
+  if (!r?.ok) return;
+  await Promise.all((r.data?.participants || []).map((p) => {
+    const sources = isHost(p.identity) ? ['microphone', 'camera', 'screen_share', 'screen_share_audio'] : allowedSources(allow);
+    return roomService('UpdateParticipant', {
+      room, identity: p.identity,
+      permission: { can_subscribe: true, can_publish: sources.length > 0, can_publish_data: true, can_update_metadata: true, can_publish_sources: sources.map((s) => s.toUpperCase()) }
+    });
+  }));
 }
 
 // ---- Class recording (LiveKit Egress → our S3 bucket) ---------------------

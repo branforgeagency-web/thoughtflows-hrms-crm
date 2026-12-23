@@ -124,7 +124,7 @@ import { registerPlacementMatchRoutes } from './placementMatch.js';
 import { putObjectBuffer } from '../utils/s3Storage.js';
 import { readPaymentProof } from '../utils/paymentProof.js';
 import { isS3Configured, copyRemoteRecordingToS3, putRecordingBuffer, streamS3Object, signedUrlForStoredFile, streamS3File, getObjectBuffer, deleteObjectIn, s3Bucket, presignPutUrl, headObject, checkObject, streamRecording, checkRecordingObject } from '../utils/s3Storage.js';
-import { listLivekitParticipants, verifyLivekitToken, muteLivekitTracks } from '../utils/livekit.js';
+import { listLivekitParticipants, verifyLivekitToken, muteLivekitTracks, removeLivekitParticipant, setLivekitRoomState, applyLivekitRules } from '../utils/livekit.js';
 import { livekitConfigured, livekitUrl, livekitToken, classRoomName, endLivekitRoom, LIVEKIT_NOT_CONFIGURED, classRecordingEnabled, startRoomRecording, stopRoomRecording } from '../utils/livekit.js';
 import { randomInt as cryptoRandomInt } from 'crypto';
 import { NEW_YEAR_2027_OFFER, isOfferActive } from '../constants/feeOffers.js';
@@ -26057,6 +26057,20 @@ const isMeetingHost = (req, m) => {
   const key = meetingKeyOf(req);
   return Boolean(key) && (m?.hostKey === key || (m?.coHosts || []).some((c) => c.key === key));
 };
+// What people who are not hosts may do (older meetings have no setting: everything)
+const meetingAllow = (m) => Object.fromEntries(['mic', 'video', 'share', 'chat'].map((k) => [k, m?.allow?.[k] !== false]));
+const meetingHostIds = (m) => [m.hostKey, ...(m.coHosts || []).map((c) => c.key)].filter(Boolean).map((k) => `staff-${k}`);
+// Tell the live room: hosts, lock, what is allowed, spotlight. The meeting goes on if this can't be sent.
+async function syncMeetingRoom(m, { rules = false } = {}) {
+  if (!m.roomName) return;
+  const hosts = meetingHostIds(m);
+  try {
+    await setLivekitRoomState(m.roomName, { hosts, owner: `staff-${m.hostKey}`, locked: Boolean(m.locked), allow: meetingAllow(m), spotlight: m.spotlight || '' });
+    if (rules) await applyLivekitRules(m.roomName, meetingAllow(m), (id) => hosts.includes(id));
+  } catch (e) { console.warn('Meeting room state:', e.message); }
+}
+const MEETING_LOCKED = 'The host has locked this meeting. Ask the host to unlock it so you can join.';
+const MEETING_REMOVED = 'The host removed you from this meeting, so you can\'t join it again.';
 const isMeetingInvitee = (req, m) => {
   const key = meetingKeyOf(req);
   const name = meetingNameOf(req).toLowerCase();
@@ -26123,6 +26137,8 @@ const meetingView = (m, req, base = '') => {
     isHost: req ? isMeetingHost(req, m) : false,
     isOwner: req ? m.hostKey === meetingKeyOf(req) : false,
     coHosts: (m.coHosts || []).map((c) => ({ key: c.key, name: c.name })),
+    locked: Boolean(m.locked),
+    allow: meetingAllow(m),
     joinLink: base ? `${base}/join/meet/${m.joinCode}` : '',
     createdAt: m.createdAt
   };
@@ -26419,7 +26435,11 @@ router.post('/meetings/:id/start', async (req, res) => {
       m.startedAt = new Date();
       m.endedAt = null;
       m.roomName = `tf-meet-${m._id}`;
+      m.locked = false;
+      m.spotlight = '';
+      m.removed = [];
       await m.save();
+      await syncMeetingRoom(m);
       await notifyMeetingInvitees(m, { title: `Meeting live now: ${m.title}`, message: `${m.hostName} has started "${m.title}". Open Meetings on your dashboard and click Join.` });
     }
     res.json(meetingView(m, req, publicAppBase(req)));
@@ -26440,8 +26460,12 @@ router.get('/meetings/:id/join', async (req, res) => {
     if (!meetingIsLive(m)) return res.status(409).json({ error: host ? 'Start the meeting first' : 'The host has not started this meeting yet', waiting: true });
     const key = meetingKeyOf(req);
     const name = meetingNameOf(req);
+    const wasIn = (m.participants || []).some((p) => p.key === `staff-${key}`); // came back after a network drop
+    if (!host && (m.removed || []).includes(`staff-${key}`)) return res.status(403).json({ error: MEETING_REMOVED });
+    if (!host && m.locked && !wasIn) return res.status(423).json({ error: MEETING_LOCKED });
+    await syncMeetingRoom(m);
     await recordMeetingJoin(m, { key: `staff-${key}`, name, guest: false, email: String(req.user?.email || '').trim().toLowerCase() });
-    const token = livekitToken({ room: m.roomName, identity: `staff-${key}`, name, host, metadata: { meetingId: m._id.toString(), kind: 'meeting' } });
+    const token = livekitToken({ room: m.roomName, identity: `staff-${key}`, name, host, allow: meetingAllow(m), metadata: { meetingId: m._id.toString(), kind: 'meeting' } });
     res.json({ provider: 'livekit', serverUrl: livekitUrl(), token, roomName: m.roomName, host });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -26608,7 +26632,7 @@ router.post('/live/moderate', async (req, res) => {
     if (!identity) return res.status(400).json({ error: 'Pick a participant' });
     if (identity === t.identity) return res.status(400).json({ error: 'Use your own mic / camera buttons' });
     const what = String(req.body?.what || 'mic');
-    const kinds = what === 'both' ? ['mic', 'camera'] : what === 'camera' ? ['camera'] : ['mic'];
+    const kinds = what === 'both' ? ['mic', 'camera'] : what === 'camera' ? ['camera'] : what === 'screen' ? ['screen'] : ['mic'];
     const muted = await muteLivekitTracks(t.room, identity, kinds, t.identity);
     res.json({ ok: true, muted });
   } catch (e) {
@@ -26657,6 +26681,45 @@ router.post('/meetings/:id/hosts', async (req, res) => {
       return res.status(400).json({ error: 'Unknown action' });
     }
     await m.save();
+    if (meetingIsLive(m)) await syncMeetingRoom(m, { rules: true });
+    res.json(meetingView(m, req, publicAppBase(req)));
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+// Lock, what others may do, spotlight, remove a person — hosts and co-hosts, while the meeting is live
+//   body: { locked?, allow?: { mic, video, share, chat }, spotlight?: '<identity>' | '', remove?: '<identity>' }
+router.post('/meetings/:id/room', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid meeting' });
+    const m = await StaffMeeting.findById(req.params.id);
+    if (!m) return res.status(404).json({ error: 'Meeting not found' });
+    if (!isMeetingHost(req, m)) return res.status(403).json({ error: 'Only the host can do this' });
+    if (!meetingIsLive(m) || !m.roomName) return res.status(409).json({ error: 'This works only while the meeting is live.' });
+    const b = req.body || {};
+    const by = meetingNameOf(req);
+    if (typeof b.locked === 'boolean') m.locked = b.locked;
+    if (typeof b.spotlight === 'string') m.spotlight = b.spotlight.slice(0, 200);
+    let rules = false;
+    for (const k of ['mic', 'video', 'share', 'chat']) {
+      if (typeof b.allow?.[k] !== 'boolean') continue;
+      m.set(`allow.${k}`, b.allow[k]);
+      rules = true;
+    }
+    if (b.remove) {
+      const id = String(b.remove).slice(0, 200);
+      if (id === `staff-${meetingKeyOf(req)}`) return res.status(400).json({ error: 'Use Leave to go out of the meeting yourself.' });
+      if (meetingHostIds(m).includes(id)) return res.status(400).json({ error: 'A host can\'t be removed. Remove them as co-host first.' });
+      const name = (await listLivekitParticipants(m.roomName)).find((p) => p.identity === id)?.name || id;
+      if (!m.removed.includes(id)) m.removed.push(id);
+      if (m.spotlight === id) m.spotlight = '';
+      m.hostLog.push({ by, text: `${name} removed from the meeting` });
+      await m.save();
+      await removeLivekitParticipant(m.roomName, id);
+      if ((await listLivekitParticipants(m.roomName)).some((p) => p.identity === id)) return res.status(502).json({ error: 'Could not remove them. Please try again.' });
+    } else await m.save();
+    await syncMeetingRoom(m, { rules });
     res.json(meetingView(m, req, publicAppBase(req)));
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -26693,8 +26756,10 @@ router.post('/public/meeting/:code/join', async (req, res) => {
     if (name.length < 2) return res.status(400).json({ error: 'Please enter your name to join.' });
     // The room id stays per device and never contains the email (everyone in the call can see it)
     const guestId = `guest-${String(req.body?.guestId || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 24) || cryptoRandomInt(1e9)}`;
+    if ((m.removed || []).includes(guestId)) return res.status(403).json({ error: MEETING_REMOVED });
+    if (m.locked && !(m.participants || []).some((p) => p.key === `email:${email}`)) return res.status(423).json({ error: MEETING_LOCKED });
     await recordMeetingJoin(m, { key: `email:${email}`, name, guest: true, email });
-    const token = livekitToken({ room: m.roomName, identity: guestId, name, host: false, metadata: { meetingId: m._id.toString(), kind: 'meeting', guest: true } });
+    const token = livekitToken({ room: m.roomName, identity: guestId, name, host: false, allow: meetingAllow(m), metadata: { meetingId: m._id.toString(), kind: 'meeting', guest: true } });
     res.json({ provider: 'livekit', serverUrl: livekitUrl(), token, roomName: m.roomName });
   } catch (e) {
     res.status(500).json({ error: e.message });

@@ -6,6 +6,7 @@ import { RoomEvent, Track } from 'livekit-client';
 import '@livekit/components-styles';
 import './LiveClassroomCall.css';
 import LivePresenterPanel from './LivePresenterPanel';
+import MeetingRoom from './meeting/MeetingRoom';
 
 // The actual video call (LiveKit prefab conference: video grid, screen share,
 // chat, mic/camera/leave controls) plus Wise-style "raise hand". Loaded lazily
@@ -16,8 +17,10 @@ import LivePresenterPanel from './LivePresenterPanel';
 // and stops sending video layers nobody is watching (dynacast).
 // Microphone: echo cancellation, noise suppression and auto volume on for everyone
 // (browsers usually default to this, but some laptops / headsets turn it off).
+// The small window of a person sharing stays on top while this tab is hidden. Chrome / Edge keep its
+// videos running; other browsers get a normal window, so there the videos must not pause.
 const ROOM_OPTIONS = {
-  adaptiveStream: true,
+  adaptiveStream: typeof window !== 'undefined' && window.documentPictureInPicture ? true : { pauseVideoInBackground: false },
   dynacast: true,
   audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
   publishDefaults: { dtx: true, red: true }
@@ -48,7 +51,7 @@ function useSafeScreenShareAudio() {
   }, []);
 }
 
-export default function LiveClassroomCall({ serverUrl, token, isHost, startCamera, canRaiseHand, floatingPanel, onDisconnected, onError }) {
+export default function LiveClassroomCall({ serverUrl, token, isHost, startCamera, canRaiseHand, floatingPanel, meeting, onDisconnected, onError }) {
   useSafeScreenShareAudio();
   const studentHand = canRaiseHand ?? !isHost;
   const cameraOn = Boolean(isHost) && startCamera !== false;
@@ -59,8 +62,9 @@ export default function LiveClassroomCall({ serverUrl, token, isHost, startCamer
       connect
       options={ROOM_OPTIONS}
       // Host comes in with mic on (camera too, except live classes: screen share only); students join muted
-      video={cameraOn}
-      audio={Boolean(isHost)}
+      // (the meeting screen starts them itself, so a missing camera doesn't stop the meeting)
+      video={!meeting && cameraOn}
+      audio={!meeting && Boolean(isHost)}
       data-lk-theme="default"
       className="tf-call"
       style={{ height: '100%', width: '100%', position: 'relative' }}
@@ -68,6 +72,7 @@ export default function LiveClassroomCall({ serverUrl, token, isHost, startCamer
       onError={onError}
     >
       <HandProvider>
+        {meeting ? <><MeetingBridge isHost={Boolean(isHost)} token={token} tools={meeting} startCamera={cameraOn} /><ModerationNotice /></> : <>
         <VideoConference />
         <RecordingBadge />
         <ParticipantsPanel isHost={Boolean(isHost)} token={token} />
@@ -77,6 +82,7 @@ export default function LiveClassroomCall({ serverUrl, token, isHost, startCamer
         {/* Trainer (in meetings: everyone): chat, participants, raised hands and who is talking in a
             floating window that stays on top while sharing the screen */}
         {(isHost || (floatingPanel && canShareScreen())) && <PresenterPanelBridge label={floatingPanel ? 'Meeting' : 'Class'} buttonTop={isHost || studentHand ? 58 : 12} />}
+        </>}
       </HandProvider>
     </LiveKitRoom>
   );
@@ -151,6 +157,10 @@ function HandProvider({ children }) {
   const queue = useMemo(() => Object.entries(hands).sort((a, b) => a[1].at - b[1].at), [hands]);
   const value = useMemo(() => ({ myHand, toggleMine, queue, lowerOne, lowerAll, pulse }), [myHand, queue, pulse]); // eslint-disable-line react-hooks/exhaustive-deps
   return <HandContext.Provider value={value}>{children}</HandContext.Provider>;
+}
+
+function MeetingBridge(props) {
+  return <MeetingRoom {...props} hand={useContext(HandContext)} />;
 }
 
 function PresenterPanelBridge({ label, buttonTop }) {

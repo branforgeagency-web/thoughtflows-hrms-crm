@@ -34,6 +34,16 @@ const staffMeetingSchema = new mongoose.Schema(
       type: [{ key: String, name: String, email: { type: String, default: '' }, guest: { type: Boolean, default: false }, joinedAt: Date, lastJoinAt: Date, count: { type: Number, default: 1 } }],
       default: []
     },
+    // Host settings while the meeting runs
+    locked: { type: Boolean, default: false }, // nobody new can join
+    allow: { // what people who are not hosts may do
+      mic: { type: Boolean, default: true },
+      video: { type: Boolean, default: true },
+      share: { type: Boolean, default: true },
+      chat: { type: Boolean, default: true }
+    },
+    spotlight: { type: String, default: '' }, // person shown large to everyone (room identity)
+    removed: { type: [String], default: [] }, // taken out by the host: can't come back to this meeting
     notes: { type: String, default: '' }, // host's minutes / notes after the meeting
     // Manual recording — host clicks Record (never automatic). Watch only, no download.
     recording: {

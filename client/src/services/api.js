@@ -1332,6 +1332,8 @@ export const getMeeting = async (id) => (await api.get(`/meetings/${encodeURICom
 export const getMeetingPeople = async (id) => (await api.get(`/meetings/${encodeURIComponent(id)}/people`, { skipCache: true })).data;
 // action: 'make_host' | 'add_cohost' | 'remove_cohost'; leave=true with make_host = hand over and leave
 export const setMeetingHost = async (id, data) => { const r = await api.post(`/meetings/${encodeURIComponent(id)}/hosts`, data); notifyDataUpdate('meetings'); return r.data; };
+// Host settings while live: { locked, allow: { mic, video, share, chat }, spotlight, remove }
+export const setMeetingRoom = async (id, data) => (await api.post(`/meetings/${encodeURIComponent(id)}/room`, data)).data;
 export const endMeeting = async (id) => { const r = await api.post(`/meetings/${encodeURIComponent(id)}/end`); notifyDataUpdate('meetings'); return r.data; };
 export const getPublicMeeting = async (code) => (await api.get(`/public/meeting/${encodeURIComponent(code)}`, { skipCache: true })).data;
 export const joinPublicMeeting = async (code, data) => (await api.post(`/public/meeting/${encodeURIComponent(code)}/join`, data)).data;

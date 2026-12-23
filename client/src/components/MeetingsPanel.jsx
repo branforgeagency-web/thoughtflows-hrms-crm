@@ -50,6 +50,7 @@ export default function MeetingsPanel({ roster: trainerRoster = [], myKey = '' }
   const [minimized, setMinimized] = useState(false);
   const [notesFor, setNotesFor] = useState(null);
   const [hostPanel, setHostPanel] = useState(null); // null | 'manage' | 'leave'
+  const [inRoom, setInRoom] = useState(false); // connected: the meeting's own toolbar has Leave
   const meetingId = inMeeting?._id;
   // While in the call, keep host status fresh (someone may make you host / co-host, or end it)
   useEffect(() => {
@@ -138,6 +139,9 @@ export default function MeetingsPanel({ roster: trainerRoster = [], myKey = '' }
     try { await updateMeeting(m._id, { cancel: true }); flash('Meeting cancelled'); load(); } catch (e) { flash(`⚠ ${errOf(e, 'Could not cancel')}`); }
   };
 
+  // Host: hand over, leave or end for all. Others just go out.
+  const leaveCall = () => { if (inMeeting?.isHost) setHostPanel('leave'); else { setInMeeting(null); setMinimized(false); load(); } };
+
   // ------------------------------------------------------------- in the call
   const callOverlay = inMeeting ? (
     <>
@@ -187,9 +191,6 @@ export default function MeetingsPanel({ roster: trainerRoster = [], myKey = '' }
             {inMeeting.joinLink && (
               <button onClick={() => copyLink(inMeeting)} className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"><Copy className="w-3.5 h-3.5" /><span className="hidden sm:inline">Copy link</span></button>
             )}
-            {inMeeting.isHost && (
-              <button onClick={() => setHostPanel('manage')} className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"><Crown className="w-3.5 h-3.5" /><span className="hidden sm:inline">Hosts</span></button>
-            )}
             <button onClick={() => setMinimized(true)} className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer" title="Minimize meeting (keeps screen share & audio active)">
               <Minimize2 className="w-3.5 h-3.5" /><span className="hidden sm:inline">Minimize</span>
             </button>
@@ -197,10 +198,7 @@ export default function MeetingsPanel({ roster: trainerRoster = [], myKey = '' }
               <ClassRecordButton kind="meeting" sessionId={inMeeting._id} getState={getMeetingRecordState} setRecording={setMeetingRecording}
                 onMessage={(m) => { setToast(m); setTimeout(() => setToast(''), 6000); }} />
             )}
-            {inMeeting.isHost && (
-              <button onClick={() => end(inMeeting)} className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer">End for all</button>
-            )}
-            <button onClick={() => { if (inMeeting.isHost) setHostPanel('leave'); else { setInMeeting(null); setMinimized(false); load(); } }} className="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"><X className="w-3.5 h-3.5" />Leave</button>
+            {!inRoom && <button onClick={leaveCall} className="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"><X className="w-3.5 h-3.5" />Leave</button>}
           </div>
         </div>
         {!minimized && toast && <div className="px-4 py-2 bg-slate-900 text-white text-xs font-semibold">{toast}</div>}
@@ -209,10 +207,9 @@ export default function MeetingsPanel({ roster: trainerRoster = [], myKey = '' }
             key={inMeeting._id}
             getJoinDetails={() => joinMeeting(inMeeting._id)}
             isHost={Boolean(inMeeting.isHost)}
-            canRaiseHand={false}
-            floatingPanel
+            meeting={{ meeting: inMeeting, onLeave: leaveCall, onManageHosts: () => setHostPanel('manage'), onCopyLink: inMeeting.joinLink ? () => copyLink(inMeeting) : null, onConnected: setInRoom }}
             height="100%"
-            onLeft={() => { setInMeeting(null); setMinimized(false); load(); }}
+            onLeft={(reason) => { setInMeeting(null); setMinimized(false); setHostPanel(null); if (reason === 4) flash('The host removed you from this meeting.', 6000); load(); }}
           />
         </div>
         {hostPanel && (
@@ -343,7 +340,7 @@ export default function MeetingsPanel({ roster: trainerRoster = [], myKey = '' }
   );
 }
 
-// Zoom-style host controls
+// Host controls
 //   manage → make someone host (hand over) or co-host, remove co-hosts
 //   leave  → "Assign a new host and leave" · "Leave (meeting keeps running)" · "End for all"
 function HostControls({ meeting, mode, onClose, onUpdated, onLeave, onEndAll }) {

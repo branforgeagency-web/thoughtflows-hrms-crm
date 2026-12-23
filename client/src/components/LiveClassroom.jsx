@@ -19,6 +19,9 @@ export default function LiveClassroom({
   height = '100%',
   // Meetings: anyone sharing their screen gets the floating chat & people window (not only the host)
   floatingPanel = false,
+  // Meetings: the full meeting screen (meeting/MeetingRoom.jsx). An object of actions for its
+  // toolbar: { meeting, onLeave, onManageHosts, onCopyLink, onConnected }, all optional
+  meeting = null,
   // Host starts with the camera on? Live classes pass false (screen share only).
   startCamera,
   // Called when the person leaves, or the trainer ends the class for everyone
@@ -78,6 +81,7 @@ export default function LiveClassroom({
             startCamera={startCamera}
             canRaiseHand={canRaiseHand}
             floatingPanel={floatingPanel}
+            meeting={meeting}
             onDisconnected={handleDisconnected}
             onError={handleError}
           />
