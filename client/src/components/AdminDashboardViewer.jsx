@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Eye, Crown, Users, GraduationCap, BookOpen, Search, ArrowRight, ShieldCheck
+  Eye, Store, Crown, Users, GraduationCap, BookOpen, Search, ArrowRight, ShieldCheck
 } from 'lucide-react';
 import { getStudents, getHrMyTeam } from '../services/api';
 
@@ -21,6 +21,7 @@ const branchShort = (b) => String(b || '').replace(/\s*branch\b.*$/i, '').trim()
 const isTrainingUser = (u) => /trainer|faculty/i.test(roleOf(u)) || /faculty|training/.test(deptOf(u));
 const isHrStaff = (u) => !isTrainingUser(u) && (deptOf(u) === 'hr' || /counsel|admission/.test(deptOf(u)) || /\bhr\b|counsel|advisor/i.test(roleOf(u)));
 const isBranchLead = (u) => /branch\s*(head|manager)|business\s*(lead|head)|\bbm\b/i.test(roleOf(u));
+const isFranchise = (u) => /franchise/i.test(roleOf(u));
 const isHrTl = (u) => isHrStaff(u) && /\btl\b|team\s*lead/i.test(roleOf(u)) && !/\bhead\b|\bhod\b/i.test(roleOf(u));
 const isHrPlain = (u) => isHrStaff(u) && !isBranchLead(u) && !/\btl\b|team\s*lead|\bhead\b|\bhod\b|manager/i.test(roleOf(u));
 const isTrainerManager = (u) => isTrainingUser(u) && /trainer manager|training (team )?manager|\bmanager\b/i.test(roleOf(u));
@@ -93,6 +94,7 @@ export default function AdminDashboardViewer({ users = [], branches = [], onOpen
   const hrPeople = useMemo(() => staff.filter(isHrPlain).sort(byName), [staff]);
   const hrTls = useMemo(() => staff.filter(isHrTl).sort(byName), [staff]);
   const branchLeads = useMemo(() => staff.filter(isBranchLead).sort(byName), [staff]);
+  const partners = useMemo(() => staff.filter(isFranchise).sort(byName), [staff]);
   const trainerManagers = useMemo(() => staff.filter(isTrainerManager).sort(byName), [staff]);
   const trainingTls = useMemo(() => staff.filter(isTrainingTl).sort(byName), [staff]);
   const trainers = useMemo(() => staff.filter(isPlainTrainer).sort(byName), [staff]);
@@ -107,6 +109,7 @@ export default function AdminDashboardViewer({ users = [], branches = [], onOpen
   const [hrPick, setHrPick] = useState('');
   const [tlPick, setTlPick] = useState('');
   const [branchPick, setBranchPick] = useState('');
+  const [partnerPick, setPartnerPick] = useState('');
   const [mgrPick, setMgrPick] = useState('');
   const [ttlPick, setTtlPick] = useState('');
   const [trainerPick, setTrainerPick] = useState('');
@@ -259,6 +262,19 @@ export default function AdminDashboardViewer({ users = [], branches = [], onOpen
             onClick={() => {
               const u = find(trainers, trainerPick);
               open({ dept: 'training', desk: 'trainer', label: `Trainer Desk · ${u.name}`, as: { ...u, trainerRole: /part.?time/i.test(roleOf(u)) ? 'part_time' : 'trainer' } });
+            }}
+          />
+        </Desk>
+      </Section>
+
+      <Section icon={Store} accent="bg-amber-700" title="Franchise" subtitle="See the dashboard exactly as one franchise partner sees it">
+        <Desk title="Franchise Partner" hint="Pick a partner to see their branch counts and dashboards">
+          <Picker value={partnerPick} onChange={setPartnerPick} placeholder={partners.length ? 'Select partner…' : 'No franchise partners found'} options={opt(partners)} />
+          <OpenButton
+            disabled={!find(partners, partnerPick)}
+            onClick={() => {
+              const u = find(partners, partnerPick);
+              open({ dept: 'franchise', label: `Franchise Partner · ${u.name}`, as: { ...u, department: 'franchise' } });
             }}
           />
         </Desk>

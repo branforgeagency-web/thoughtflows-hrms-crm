@@ -6,6 +6,7 @@ const collegePartnerSchema = new mongoose.Schema({
     required: true
   },
   code: { type: String, default: '' },
+  branch: { type: String, default: '' }, // set when a franchise partner adds it; empty = Head Office
   city: {
     type: String,
     default: ''

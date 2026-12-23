@@ -19,7 +19,8 @@ const billingDealSchema = new mongoose.Schema({
   },
   invoiceDate: String,
   paidDate: String,
-  notes: String
+  notes: String,
+  branch: { type: String, default: '' } // set when a franchise partner adds it; empty = Head Office
 }, {
   timestamps: true
 });

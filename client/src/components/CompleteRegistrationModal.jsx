@@ -69,7 +69,9 @@ function CompleteRegistrationModalContent({
 
   // Course Selection
   const [course, setCourse] = useState(initialData?.courseName || initialData?.course || 'CPC - Certified Professional Coder');
-  const [branch, setBranch] = useState(initialData?.branchName || initialData?.branch || 'Saravanampatti');
+  // A franchise partner's new student starts on the partner's own branch
+  const ownBranch = currentUser?.franchise ? String(currentUser.branch || '').replace(/\s*branch\b.*$/i, '').trim() : '';
+  const [branch, setBranch] = useState(initialData?.branchName || initialData?.branch || ownBranch || 'Saravanampatti');
   const [courseType, setCourseType] = useState(initialData?.typeName || initialData?.mode || 'Online');
   const [batchTiming, setBatchTiming] = useState(initialData?.batchTiming || '');
   const [batchType, setBatchType] = useState(initialData?.batchType || 'Weekdays');

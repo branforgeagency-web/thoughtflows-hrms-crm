@@ -644,4 +644,9 @@ studentSchema.index({
 studentSchema.index({ 'receipts.date': 1 });
 studentSchema.index({ 'receipts.at': 1 });
 
+// Landing / Admin totals: counted from the index alone (GET /stats/students)
+studentSchema.index({
+  statusGroup: 1, placementStatus: 1, placementStage: 1, jobReadyStatus: 1, isPlacementReady: 1, syllabusCompleted: 1
+}, { name: 'stats_counts' });
+
 export default mongoose.models.Student || mongoose.model('Student', studentSchema);

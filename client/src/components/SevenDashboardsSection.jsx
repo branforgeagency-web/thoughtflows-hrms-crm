@@ -9,7 +9,8 @@ import {
   Crown, 
   ArrowRight,
   Lock,
-  CheckCircle2
+  CheckCircle2,
+  Store
 } from 'lucide-react';
 import { getStats, onDataUpdate } from '../services/api';
 
@@ -126,6 +127,22 @@ const DASHBOARD_CARDS = [
     cornerGlow: 'from-indigo-50/40',
     icon: Crown,
   },
+  {
+    id: 'franchise',
+    title: 'Franchise Dashboard',
+    status: 'PARTNERS',
+    statusColor: 'text-[#b45309]',
+    statusDotBg: 'bg-[#b45309]',
+    description: 'Franchise partners see their own branch in one place · overall counts, HR, Trainer & CCCP dashboards',
+    tag: 'HR · TRAINER · CCCP',
+    tagStyle: 'bg-[#fef3c7]/70 text-[#b45309] border-[#fde68a]',
+    ctaText: 'ENTER DASHBOARD',
+    ctaColor: 'text-[#b45309] hover:text-[#92400e]',
+    iconGradient: 'from-[#f59e0b] to-[#b45309]',
+    iconShadow: 'shadow-amber-500/20',
+    cornerGlow: 'from-amber-50/40',
+    icon: Store,
+  },
 ];
 
 const CLAY_CARD_CLASSES = {
@@ -145,11 +162,10 @@ export default function SevenDashboardsSection({ onSelectDashboard, currentUser,
   const [stats, setStats] = useState(null);
 
   useEffect(() => {
-    getStats().then(setStats).catch(() => {});
-
-    const unsub = onDataUpdate(() => {
-      getStats().then(setStats).catch(() => {});
-    });
+    // Each part of the totals is shown as soon as it arrives
+    const load = () => getStats((part) => setStats((cur) => ({ ...cur, ...part }))).catch(() => {});
+    load();
+    const unsub = onDataUpdate(load);
     return () => unsub();
   }, []);
 
@@ -159,13 +175,14 @@ export default function SevenDashboardsSection({ onSelectDashboard, currentUser,
       case 'training':
         return `${stats.trainerRolesCount ?? 5} ROLES`;
       case 'cccp':
-        return `${(stats.cccpToday ?? 0).toLocaleString()} TODAY`;
+        return stats.cccpToday == null ? c.status : `${stats.cccpToday.toLocaleString()} TODAY`;
       case 'leadership':
         return `${stats.leadershipRolesCount ?? 4} ROLES`;
       case 'student':
-        return `${(stats.onlineStudents ?? 0).toLocaleString()} ONLINE`;
+        return stats.onlineStudents == null ? c.status : `${stats.onlineStudents.toLocaleString()} ONLINE`;
       case 'admin': {
-        const alerts = stats.adminAlerts ?? 0;
+        if (stats.adminAlerts == null) return c.status;
+        const alerts = stats.adminAlerts;
         return `${alerts.toLocaleString()} ${alerts === 1 ? 'ALERT' : 'ALERTS'}`;
       }
       default:
@@ -185,22 +202,24 @@ export default function SevenDashboardsSection({ onSelectDashboard, currentUser,
     if (!stats) return c.tag;
     switch (c.id) {
       case 'hr':
-        return `${(stats.activeLeads ?? 0).toLocaleString()} ACTIVE LEADS`;
+        return stats.activeLeads == null ? c.tag : `${stats.activeLeads.toLocaleString()} ACTIVE LEADS`;
       case 'training':
         return stats.activeTrainers != null
           ? `${stats.trainerRolesCount ?? 5} ROLES · ${stats.activeTrainers.toLocaleString()} FACULTY · DEPT HEAD · MANAGER · TL`
           : c.tag;
       case 'cccp':
-        return `${(stats.jobReadyStudents ?? 0).toLocaleString()} JOB-READY`;
+        return stats.jobReadyStudents == null ? c.tag : `${stats.jobReadyStudents.toLocaleString()} JOB-READY`;
       case 'marketing': {
-        const leads = (stats.marketingLeads ?? 0).toLocaleString();
+        if (stats.marketingLeads == null) return c.tag;
+        const leads = stats.marketingLeads.toLocaleString();
         return stats.marketingCpl != null
           ? `${leads} LEADS · ₹${stats.marketingCpl.toLocaleString('en-IN')} CPL`
           : `${leads} LEADS`;
       }
       case 'student':
-        return `${(stats.activeStudents ?? 0).toLocaleString()} ENROLLED · ${(stats.jobReadyStudents ?? 0).toLocaleString()} READY`;
+        return stats.activeStudents == null ? c.tag : `${stats.activeStudents.toLocaleString()} ENROLLED · ${(stats.jobReadyStudents ?? 0).toLocaleString()} READY`;
       case 'admin':
+        if (stats.placementRate == null || (stats.mtdRevenue == null && stats.branchesCount == null)) return c.tag;
         return stats.mtdRevenue != null
           ? `MTD ₹${Math.round(stats.mtdRevenue).toLocaleString('en-IN')} · ${stats.placementRate || '0.0%'} PLACEMENT`
           : `${stats.placementRate || '0.0%'} PLACEMENT · ${(stats.branchesCount ?? 0).toLocaleString()} BRANCHES`;
@@ -317,18 +336,18 @@ export default function SevenDashboardsSection({ onSelectDashboard, currentUser,
               : 'bg-[#dcfce7]/60 border border-[#86efac]/70 backdrop-blur-sm'
           }`}>
             <span className="text-[10.5px] font-extrabold tracking-[0.22em] text-[#065f46] uppercase">
-              SEVEN DASHBOARDS &nbsp;•&nbsp; ONE MISSION
+              EIGHT DASHBOARDS &nbsp;•&nbsp; ONE MISSION
             </span>
           </div>
 
           {/* Headline */}
           <h2 className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-[#073734] tracking-tight leading-[1.15]">
-            Seven dashboards. <span className="text-[#009688]">One mission.</span>
+            Eight dashboards. <span className="text-[#009688]">One mission.</span>
           </h2>
 
           {/* Subtitle */}
           <p className="mt-4 text-xs sm:text-sm md:text-[15px] text-[#426a66] leading-relaxed">
-            From the first lead to the first paycheck — seven dashboards for everyone who makes Thoughtflows run. Including the students themselves.
+            From the first lead to the first paycheck — eight dashboards for everyone who makes Thoughtflows run. Including the students themselves.
           </p>
         </div>
 
@@ -337,8 +356,8 @@ export default function SevenDashboardsSection({ onSelectDashboard, currentUser,
           {rowOneCards.map(renderCard)}
         </div>
 
-        {/* Row 2: 3 Cards Centered (desktop: matching width of row 1) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 lg:gap-6 max-w-[1014px] mx-auto mt-5 lg:mt-6">
+        {/* Row 2: 4 Cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 lg:gap-6 mt-5 lg:mt-6">
           {rowTwoCards.map(renderCard)}
         </div>
       </div>

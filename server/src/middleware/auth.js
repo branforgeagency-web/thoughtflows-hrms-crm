@@ -1,3 +1,4 @@
+import { FRANCHISE_RX, FRANCHISE_DESKS, isFranchiseUser, franchisePersona } from '../utils/franchiseScope.js';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
@@ -94,7 +95,7 @@ const PUBLIC_ROUTES = [
   ['GET', /^\/auth\/departments$/],
   ['GET', /^\/auth\/trainer-credentials$/],
   ['GET', /^\/departments$/],
-  ['GET', /^\/stats$/],
+  ['GET', /^\/stats(\/(students|leads|today))?$/],
   ['GET', /^\/hr\/hub-summary$/],
   ['POST', /^\/calls\/knowlarity\/webhook$/],
   ['GET', /^\/calls\/knowlarity\/webhook$/],
@@ -241,6 +242,10 @@ const READ_RULES = [
 export function normalizeDept(dept = '', role = '') {
   const d = String(dept || '').toLowerCase().trim();
   const r = String(role || '').toLowerCase().trim();
+
+  // Franchise Partner: the dashboard they have open, never the full Leadership access that
+  // "head" gives below. What they may open is listed in routes/franchise.js.
+  if (FRANCHISE_RX.test(r) || d === 'franchise') return FRANCHISE_DESKS.includes(d) ? d : 'franchise';
 
   // CCCP Head / CCCP Executive work in CCCP only. Without this, the word "head" below would
   // give the CCCP Head the full Leadership access (user accounts, deleting students …).
@@ -434,7 +439,7 @@ export async function requireAuth(req, res, next) {
     if (header.startsWith('Bearer ')) {
       try {
         const user = jwt.verify(header.slice(7), secret());
-        if (user.typ !== 'file' && user.typ !== 'device') req.user = user;
+        if (user.typ !== 'file' && user.typ !== 'device') req.user = isFranchiseUser(user) ? franchisePersona(user, req) : user;
       } catch (_) {}
     }
     return next();
@@ -501,6 +506,8 @@ export async function requireAuth(req, res, next) {
       }
     } catch (_) { /* bad header → normal Admin view */ }
   }
+
+  if (isFranchiseUser(user)) { user = franchisePersona(req.user, req); req.user = user; }
 
   const normDept = normalizeDept(user.department, user.role);
   if (normDept === 'student') {

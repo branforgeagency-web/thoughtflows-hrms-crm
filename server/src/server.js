@@ -1,3 +1,4 @@
+import './utils/franchiseScope.js'; // first: its Mongoose plugin only reaches models loaded after it
 import express from 'express';
 import cors from 'cors';
 import morgan from 'morgan';
@@ -67,7 +68,7 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin', 'X-View-As-Tl', 'X-Active-Branch']
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin', 'X-View-As', 'X-View-As-Tl', 'X-View-As-Branch', 'X-Active-Branch', 'X-Franchise-Desk']
 }));
 app.options('*', cors());
 // Compress JSON responses before anything else writes a body. Dashboard list

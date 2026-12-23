@@ -86,8 +86,12 @@ const ACADEMY_ROLES = [
   'OUTDOOR MARKETING',
   'Student',
   'CCCP Head',
-  'CCCP Executive'
+  'CCCP Executive',
+  'FRANCHISE PARTNER'
 ];
+
+// How a role is shown on screen. Accounts are saved with 'Student', so only the label changes.
+const roleLabel = (role) => (role === 'Student' ? 'STUDENT' : role);
 
 // Also holds roles no longer offered above, so accounts saved with them keep their department
 const ROLE_TO_DEPARTMENT = {
@@ -125,7 +129,8 @@ const ROLE_TO_DEPARTMENT = {
   'CCCP Head': 'Corporate Placements',
   'CCCP Executive': 'Corporate Placements',
   'CCCP Team': 'Corporate Placements', // older accounts; no longer offered in the role list
-  'Marketing Team': 'Growth & Marketing'
+  'Marketing Team': 'Growth & Marketing',
+  'FRANCHISE PARTNER': 'Franchise'
 };
 
 // Extra inputs a Trainer login needs beyond the generic staff account —
@@ -155,12 +160,14 @@ const DIRECTORY_GROUPS = [
   { key: 'training', label: 'Training & Faculty', borderAccent: 'border-l-4 border-l-blue-600', avatarBg: 'bg-[#2563eb]' },
   { key: 'cccp', label: 'CCCP — Placement', borderAccent: 'border-l-4 border-l-teal-500', avatarBg: 'bg-[#0d9488]' },
   { key: 'marketing', label: 'Marketing', borderAccent: 'border-l-4 border-l-amber-500', avatarBg: 'bg-[#ea580c]' },
+  { key: 'franchise', label: 'Franchise Partners', borderAccent: 'border-l-4 border-l-amber-700', avatarBg: 'bg-[#b45309]' },
   { key: 'wiseapp', label: 'WiseApp LMS Hub', borderAccent: 'border-l-4 border-l-emerald-600', avatarBg: 'bg-[#00a65a]' }
 ];
 // Same role/department → dashboard mapping the server uses at login
 const dashboardOfUser = (u) => {
   const r = String(u?.role || '').toLowerCase();
   const d = String(u?.department || '').toLowerCase();
+  if (r.includes('franchise') || d === 'franchise') return 'franchise';
   if (r.includes('wiseapp') || d.includes('wiseapp')) return 'wiseapp';
   if (r.includes('trainer') || r.includes('faculty') || d.includes('faculty') || d.includes('training')) return 'training';
   if (r.includes('admin') || d.includes('admin')) return 'leadership';
@@ -192,8 +199,9 @@ const trainerTierOf = (role) => {
   return hit ? hit.key : 'trainer';
 };
 
-// Branch Head / Business Lead may look after more than one branch
-const isMultiBranchRole = (role) => /branch\s*(head|manager)|business\s*(lead|head)/i.test(String(role || ''));
+const isFranchiseRole = (role) => /franchise/i.test(String(role || ''));
+// Branch Head / Business Lead / Franchise Partner may look after more than one branch
+const isMultiBranchRole = (role) => /branch\s*(head|manager)|business\s*(lead|head)|franchise/i.test(String(role || ''));
 function ExtraBranchesPicker({ branches = [], home = '', value = [], onChange }) {
   const sel = new Set((value || []).map((b) => b.toLowerCase()));
   const options = branches.map((b) => b.name).filter((n) => n && n.toLowerCase() !== String(home || '').toLowerCase());
@@ -236,8 +244,8 @@ export default function AdminManagementDashboard({
 
   const fetchLiveExecutiveStats = async () => {
     try {
-      const stats = await getStats();
-      if (stats) setExecutiveStats(stats);
+      // Each part of the totals is shown as soon as it arrives
+      await getStats((part) => setExecutiveStats((cur) => ({ ...cur, ...part })));
     } catch (err) {
       console.warn('Live executive stats fetch notice:', err.message);
     }
@@ -561,6 +569,11 @@ export default function AdminManagementDashboard({
       return;
     }
 
+    if (isFranchiseRole(newUserForm.role) && !newUserForm.branch) {
+      showToast('⚠️ Campus Branch is required for a Franchise Partner. They see only that branch.');
+      return;
+    }
+
     const isTrainerAccount = newUserForm.role === 'TRAINER' || newUserForm.role === 'PART TIME TRAINER';
 
     if (isTrainerAccount) {
@@ -779,6 +792,10 @@ export default function AdminManagementDashboard({
       showToast('⚠️ Please enter full name and email address.');
       return;
     }
+    if (isFranchiseRole(editUserForm.role) && !editUserForm.branch) {
+      showToast('⚠️ Campus Branch is required for a Franchise Partner. They see only that branch.');
+      return;
+    }
     const isTrainerAccount = editUserForm.role === 'TRAINER' || editUserForm.role === 'PART TIME TRAINER';
     if (isTrainerAccount) {
       if (!editUserForm.trainerLanguages || editUserForm.trainerLanguages.length === 0) {
@@ -947,28 +964,28 @@ export default function AdminManagementDashboard({
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
           <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-2xs">
             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 font-mono">Fees Collected MTD</div>
-            <div className="text-2xl font-black text-slate-900 mt-1">{executiveStats ? `₹${(executiveStats.mtdRevenue || 0).toLocaleString('en-IN')}` : '…'}</div>
+            <div className="text-2xl font-black text-slate-900 mt-1">{executiveStats?.mtdRevenue != null ? `₹${(executiveStats.mtdRevenue || 0).toLocaleString('en-IN')}` : '…'}</div>
             <div className="text-[10.5px] font-bold text-emerald-600 mt-1 flex items-center gap-1">
-              <TrendingUp className="w-3 h-3" /> {executiveStats ? `₹${(executiveStats.grossRevenue || 0).toLocaleString('en-IN')} collected all-time` : 'Loading…'}
+              <TrendingUp className="w-3 h-3" /> {executiveStats?.grossRevenue != null ? `₹${(executiveStats.grossRevenue || 0).toLocaleString('en-IN')} collected all-time` : 'Loading…'}
             </div>
           </div>
 
           <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-2xs">
             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 font-mono">Enrolled Students</div>
-            <div className="text-2xl font-black text-indigo-700 mt-1">{executiveStats ? executiveStats.activeStudents.toLocaleString() : '…'}</div>
-            <div className="text-[10.5px] font-medium text-slate-500 mt-1">{executiveStats ? `Across ${executiveStats.branchesCount} branches · ${executiveStats.activeLeads} open leads` : 'Loading…'}</div>
+            <div className="text-2xl font-black text-indigo-700 mt-1">{executiveStats?.activeStudents != null ? executiveStats.activeStudents.toLocaleString() : '…'}</div>
+            <div className="text-[10.5px] font-medium text-slate-500 mt-1">{executiveStats?.branchesCount != null && executiveStats.activeLeads != null ? `Across ${executiveStats.branchesCount} branches · ${executiveStats.activeLeads} open leads` : 'Loading…'}</div>
           </div>
 
           <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-2xs">
             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 font-mono">Placement Success</div>
-            <div className="text-2xl font-black text-emerald-600 mt-1">{executiveStats ? executiveStats.placementRate : '…'}</div>
-            <div className="text-[10.5px] font-medium text-slate-500 mt-1">{executiveStats ? `${executiveStats.placedStudents} placed` : 'Loading…'}</div>
+            <div className="text-2xl font-black text-emerald-600 mt-1">{executiveStats?.placementRate != null ? executiveStats.placementRate : '…'}</div>
+            <div className="text-[10.5px] font-medium text-slate-500 mt-1">{executiveStats?.placedStudents != null ? `${executiveStats.placedStudents} placed` : 'Loading…'}</div>
           </div>
 
           <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-2xs">
             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 font-mono">Active Staff & Faculty</div>
-            <div className="text-2xl font-black text-slate-900 mt-1">{executiveStats ? executiveStats.activeStaff : '…'}</div>
-            <div className="text-[10.5px] font-bold text-indigo-600 mt-1">{executiveStats ? `${executiveStats.teamsCount} departments` : 'Loading…'}</div>
+            <div className="text-2xl font-black text-slate-900 mt-1">{executiveStats?.activeStaff != null ? executiveStats.activeStaff : '…'}</div>
+            <div className="text-[10.5px] font-bold text-indigo-600 mt-1">{executiveStats?.teamsCount != null ? `${executiveStats.teamsCount} departments` : 'Loading…'}</div>
           </div>
         </div>
 
@@ -1731,7 +1748,7 @@ export default function AdminManagementDashboard({
                       <option value="All">All Roles ({users.length})</option>
                       {ACADEMY_ROLES.map((r) => (
                         <option key={r} value={r}>
-                          {r}
+                          {roleLabel(r)}
                         </option>
                       ))}
                     </select>
@@ -1864,7 +1881,7 @@ export default function AdminManagementDashboard({
                             </td>
                             <td className="p-4">
                               <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-purple-50 text-purple-700 border border-purple-200/60">
-                                {u.role}
+                                {roleLabel(u.role)}
                               </span>
                             </td>
                             <td className="p-4 text-slate-700 font-medium">{u.department}</td>
@@ -2746,7 +2763,7 @@ export default function AdminManagementDashboard({
               </div>
               <div className="p-5 rounded-3xl bg-white border border-slate-200/90 shadow-2xs">
                 <div className="text-xs font-bold text-slate-400 uppercase">Placement Rate</div>
-                <div className="text-2xl font-black text-purple-700 mt-1">{executiveStats ? executiveStats.placementRate : '…'}</div>
+                <div className="text-2xl font-black text-purple-700 mt-1">{executiveStats?.placementRate != null ? executiveStats.placementRate : '…'}</div>
                 <div className="text-[11px] text-purple-700 font-bold mt-1">{partnerCount === null ? '—' : `${partnerCount} partner companies`}</div>
               </div>
             </div>
@@ -2902,7 +2919,7 @@ export default function AdminManagementDashboard({
                       : 'border-slate-200 hover:border-slate-300 bg-white'
                   }`}
                 >
-                  <span>{newUserForm.role || 'HR'}</span>
+                  <span>{roleLabel(newUserForm.role || 'HR')}</span>
                   <ChevronDown className={`w-4 h-4 text-slate-500 stroke-[2.5] transition-transform ${isRoleDropdownOpen ? 'rotate-180 text-blue-600' : ''}`} />
                 </div>
 
@@ -2930,7 +2947,7 @@ export default function AdminManagementDashboard({
                               : 'text-slate-800 hover:bg-slate-100'
                           }`}
                         >
-                          {role}
+                          {roleLabel(role)}
                         </div>
                       );
                     })}
@@ -3011,7 +3028,7 @@ export default function AdminManagementDashboard({
               <div>
                 <label className="text-[#2563eb] font-extrabold text-[11px] tracking-wider uppercase mb-1.5 block flex items-center justify-between">
                   <span>CAMPUS BRANCH</span>
-                  {(newUserForm.role === 'TRAINER' || newUserForm.role === 'PART TIME TRAINER') && (
+                  {(newUserForm.role === 'TRAINER' || newUserForm.role === 'PART TIME TRAINER' || isFranchiseRole(newUserForm.role)) && (
                     <span className="text-rose-500 font-bold text-[10px]">* REQUIRED</span>
                   )}
                 </label>
@@ -3300,7 +3317,7 @@ export default function AdminManagementDashboard({
                   onClick={() => setIsEditRoleDropdownOpen(!isEditRoleDropdownOpen)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 cursor-pointer flex items-center justify-between shadow-2xs hover:border-blue-400 transition-colors"
                 >
-                  <span>{editUserForm.role}</span>
+                  <span>{roleLabel(editUserForm.role)}</span>
                   <ChevronDown className="w-4 h-4 text-slate-400" />
                 </div>
                 {isEditRoleDropdownOpen && (
@@ -3318,7 +3335,7 @@ export default function AdminManagementDashboard({
                           editUserForm.role === r ? 'bg-blue-50 text-blue-700 font-bold' : 'text-slate-700 hover:bg-slate-50'
                         }`}
                       >
-                        {r}
+                        {roleLabel(r)}
                       </button>
                     ))}
                   </div>

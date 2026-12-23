@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { outsideFranchise } from '../utils/franchiseScope.js';
 import { JobOpening, InterviewSchedule, PlacedStudent, CertificationCleared, RemovedSheetRow } from '../models/PlacementTracker.js';
 
 // ============================================================================
@@ -58,7 +59,8 @@ export function registerPlacementTrackerRoutes(router, { Student, todayStr, esca
 
   // Mobile number → portal student. Kept for a minute so adding many candidates does not reload it each time.
   let phoneBook = { at: 0, map: new Map() };
-  async function studentIdsByPhone() {
+  const studentIdsByPhone = () => outsideFranchise(loadPhoneBook);
+  async function loadPhoneBook() {
     if (Date.now() - phoneBook.at < 60000) return phoneBook.map;
     const map = new Map();
     for (const st of await Student.find({}).select('studentId name phone whatsappNumber').lean()) {

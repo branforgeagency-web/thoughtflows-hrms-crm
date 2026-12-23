@@ -380,7 +380,8 @@ export default function TrainerHeadDashboard({
     setTimeout(() => setToastMessage(''), ms);
   }, []);
 
-  const hasSignedInUser = Boolean(currentUser?.name || currentUser?.userName || currentUser?.email);
+  // A franchise partner is not staff: no start / close work, breaks or attendance of their own
+  const hasSignedInUser = Boolean(currentUser?.name || currentUser?.userName || currentUser?.email) && !currentUser?.franchise;
   // My Profile (trainer details: branch, course, languages, shift, working days, demo availability)
   const [profileOpen, setProfileOpen] = useState(false);
   const workSession = useWorkSession({
@@ -760,7 +761,8 @@ export default function TrainerHeadDashboard({
   const [batchScopeAll, setBatchScopeAll] = useState(false);
 
   const scopedBatches = useMemo(() => {
-    if (roleType === 'head') return batches;
+    // Franchise partner: the server already sent only their branch
+    if (roleType === 'head' || currentUser?.franchise) return batches;
     return batches.filter((b) => {
       if (isMyBatch(b)) return true;
       const bTrainer = String(b.trainer || b.faculty || '').toLowerCase();
@@ -769,7 +771,7 @@ export default function TrainerHeadDashboard({
       const bBranch = String(b.branch || '').toLowerCase();
       return scopedBranchNames.some((sbn) => sbn.toLowerCase() === bBranch);
     });
-  }, [batches, roleType, scopedTrainerNames, scopedTrainerIds, scopedBranchNames, isMyBatch]);
+  }, [batches, roleType, scopedTrainerNames, scopedTrainerIds, scopedBranchNames, isMyBatch, currentUser]);
 
   // 4. Scoped Students (students handled by scoped trainers or in scoped batches/branches)
   // Who "me" is for a handover: HR picks a Department Head of Training / Manager
@@ -789,7 +791,7 @@ export default function TrainerHeadDashboard({
   }, [myLeaderKeys]);
 
   const scopedStudents = useMemo(() => {
-    if (roleType === 'head') return students;
+    if (roleType === 'head' || currentUser?.franchise) return students;
     return students.filter((s) => {
       // Students HR handed over to this Manager / TL by name
       if (isHandedToMe(s)) return true;
@@ -806,7 +808,7 @@ export default function TrainerHeadDashboard({
         return b && sBranches.some((x) => x === b || x.includes(b) || b.includes(x));
       });
     });
-  }, [students, roleType, scopedTrainerIds, scopedTrainerNames, scopedBatches, scopedBranchNames, isHandedToMe]);
+  }, [students, roleType, scopedTrainerIds, scopedTrainerNames, scopedBatches, scopedBranchNames, isHandedToMe, currentUser]);
 
   // Milestone Status Classifiers
   const isStudentPlaced = useCallback((s) => {
@@ -1438,7 +1440,7 @@ export default function TrainerHeadDashboard({
 
   // 7. Demo Details
   const scopedDemos = useMemo(() => {
-    if (roleType === 'head') return demos;
+    if (roleType === 'head' || currentUser?.franchise) return demos;
     return demos.filter((d) => {
       // Unassigned demos: Trainer Manager should see unassigned demos in their branches (or all if not branch restricted)
       const isUnassigned = !d.trainer || d.trainer === 'Unassigned' || !d.trainerId;
@@ -1451,7 +1453,7 @@ export default function TrainerHeadDashboard({
       if (scopedTrainerNames.some((stn) => tName.includes(stn.toLowerCase()))) return true;
       return matchesBranch;
     });
-  }, [demos, roleType, scopedTrainerIds, scopedTrainerNames, scopedBranchNames]);
+  }, [demos, roleType, scopedTrainerIds, scopedTrainerNames, scopedBranchNames, currentUser]);
 
   const unassignedDemos = useMemo(() => {
     return scopedDemos.filter((d) => !d.trainer || d.trainer === 'Unassigned' || !d.trainerId);
@@ -1483,13 +1485,13 @@ export default function TrainerHeadDashboard({
 
   // 8. Doubt Box Details
   const scopedDoubts = useMemo(() => {
-    if (roleType === 'head') return doubts;
+    if (roleType === 'head' || currentUser?.franchise) return doubts;
     return doubts.filter((d) => {
       if (d.trainerId && scopedTrainerIds.includes(d.trainerId)) return true;
       const tName = String(d.trainerName || d.trainer || '').toLowerCase();
       return scopedTrainerNames.some((stn) => tName.includes(stn.toLowerCase()));
     });
-  }, [doubts, roleType, scopedTrainerIds, scopedTrainerNames]);
+  }, [doubts, roleType, scopedTrainerIds, scopedTrainerNames, currentUser]);
 
   const doubtsReport = useMemo(() => {
     const resolved = scopedDoubts.filter((d) => Boolean(d.reply || d.status === 'resolved' || d.answer));
@@ -1508,7 +1510,8 @@ export default function TrainerHeadDashboard({
     return currentUser?.trainerId || currentUser?._id || currentUser?.id || activeLeaderId || 'LEADER';
   }, [currentUser, activeLeaderId]);
 
-  const leaderHasOwnHome = Boolean(currentLeaderTrainerId) && currentLeaderTrainerId !== 'LEADER';
+  // A franchise partner has no classes of their own: Home shows their whole branch
+  const leaderHasOwnHome = !currentUser?.franchise && Boolean(currentLeaderTrainerId) && currentLeaderTrainerId !== 'LEADER';
 
   const currentLeaderTrainerName = useMemo(() => {
     return currentUser?.userName || currentUser?.name || (roleType === 'head' ? 'Department Head of Training' : roleType === 'manager' ? 'Trainer Manager' : 'Training Team Lead');
@@ -1569,15 +1572,27 @@ export default function TrainerHeadDashboard({
       if (!id) return;
       list.push({ trainerId: id, trainerName: l.name || l.userName, courseKey: label, branchName: l.branch || '', email, group });
     });
+    // A franchise partner gives batches to themselves or to their branch's trainers only
+    if (currentUser?.franchise) {
+      add([{ id: currentUser._id || currentUser.id, name: currentUser.name, email: currentUser.email, branch: currentUser.branch }], 'Franchise Partner', 'Franchise Partner');
+      return list;
+    }
     add(trainerCredentials?.head, 'Head of Trainer', 'Head of Trainer');
     add(trainerCredentials?.managers, 'Managers', 'Manager');
     add(trainerCredentials?.teamLeads, 'Team Leads', 'Team Lead');
     return list;
-  }, [scopedTrainers, trainerCredentials]);
+  }, [scopedTrainers, trainerCredentials, currentUser]);
 
   // Leaders start only their OWN batches; other trainers' classes are watched
   // from Today's Classes (Wise-style) instead of being started by the leader.
   const myBatchesForSessionRoom = useMemo(() => {
+    // A franchise partner may take any batch of their own branch (not those at other branches
+    // that their students attend)
+    if (currentUser?.franchise) {
+      const mine = String(currentUser.branch || '').trim().toLowerCase();
+      const ids = [...scopedTrainerIds.map(String), String(currentLeaderTrainerId || '')];
+      return formattedBatchesForSessionRoom.filter((b) => ids.includes(String(b.trainerId || '')) || (mine && String(b.branch || '').toLowerCase().includes(mine)));
+    }
     const myId = String(currentLeaderTrainerId || '');
     const myName = String(currentLeaderTrainerName || '').trim().toLowerCase();
     return formattedBatchesForSessionRoom.filter((b) => {
@@ -1585,7 +1600,7 @@ export default function TrainerHeadDashboard({
       const tname = String(b.trainerName || '').trim().toLowerCase();
       return (tid && tid === myId) || (myName && tname && tname === myName);
     });
-  }, [formattedBatchesForSessionRoom, currentLeaderTrainerId, currentLeaderTrainerName]);
+  }, [formattedBatchesForSessionRoom, currentLeaderTrainerId, currentLeaderTrainerName, currentUser, scopedTrainerIds]);
 
   const myAssignedDemos = useMemo(() => {
     const leaderName = currentLeaderTrainerName.toLowerCase();
@@ -2059,7 +2074,7 @@ export default function TrainerHeadDashboard({
     { id: 'workspace', title: 'Workspace', items: [
       // One Home, same as the trainer dashboard (no Team Overview / My Home sub-tabs)
       { id: 'overview', label: 'Home', icon: MenuOverviewIcon, hint: 'My home' },
-      { id: 'national_calendar', label: 'All India Classes & Calendar', icon: MenuCalendarIcon, hint: 'Every class across India · scheduling', tabs: [['national_calendar', 'All India Classes'], ['sched_calendar', 'Scheduling Calendar', !isHeadRole]] },
+      { id: 'national_calendar', label: currentUser?.franchise ? 'Classes & Calendar' : 'All India Classes & Calendar', icon: MenuCalendarIcon, hint: 'Every class across India · scheduling', tabs: [['national_calendar', 'All India Classes'], ['sched_calendar', 'Scheduling Calendar', !isHeadRole]] },
       { id: 'utilization', label: 'Work Plan & Utilization', icon: MenuUtilIcon, hint: "Today's plan · tomorrow's plan · EOD", tabs: [['utilization', "Today's Plan"], ['plan_tomorrow', "Tomorrow's Plan"], ['trainer_eod', 'Trainer EOD']] },
       { id: 'session_room', label: 'Class Session Room', icon: MenuLiveIcon, hint: "Today's classes · observe live · recordings · topic classes", tabs: [['session_room', 'Live Classes'], ['class_recordings', 'Class Recordings'], ['topic_allocation', 'Topic Allocation']] },
       { id: 'batches', label: 'Student Allocation & Batches', icon: MenuBatchIcon, alert: canMapTrainers ? pendingAllocationStudents.length : 0, count: scopedBatches.length, hint: 'Batches · students · handover', tabs: [['batches', 'Batches'], ['branches', 'Students by Branch'], ['allocation', 'Student Handover', !canMapTrainers]] },
@@ -2425,8 +2440,8 @@ export default function TrainerHeadDashboard({
             />
             <div className="space-y-3">
               <div className="flex items-center justify-between flex-wrap gap-2">
-                <h3 className="text-sm font-extrabold text-slate-900">My own classes</h3>
-                <span className="text-[11px] text-slate-500">Batches allocated to you ({myBatchesForSessionRoom.length})</span>
+                <h3 className="text-sm font-extrabold text-slate-900">{currentUser?.franchise ? "Take a class" : 'My own classes'}</h3>
+                <span className="text-[11px] text-slate-500">{currentUser?.franchise ? 'Batches of your branch' : 'Batches allocated to you'} ({myBatchesForSessionRoom.length})</span>
               </div>
               {myBatchesForSessionRoom.length > 0 && <ClassJoinRequestsPanel compact trainerId={currentLeaderTrainerId && currentLeaderTrainerId !== 'LEADER' ? currentLeaderTrainerId : ''} />}
               {myBatchesForSessionRoom.length > 0 ? (
@@ -2462,7 +2477,7 @@ export default function TrainerHeadDashboard({
                   onResumeWorkClick={workSession.handleConfirmStartWork}
                 />
               )}
-              <TodayBatchesCard scope="all" title="Today's Batches · All India" />
+              <TodayBatchesCard scope="all" title={currentUser?.franchise ? "Today's Batches" : "Today's Batches · All India"} onlyBranch={currentUser?.franchise ? currentUser.branch : ''} />
               <TrainerHomeOverview
                 team={!leaderHasOwnHome || isHeadRole}
                 trainerId={currentLeaderTrainerId}

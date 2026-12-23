@@ -299,6 +299,8 @@ studentLeadSchema.index({ sourceName: 1 });
 studentLeadSchema.index({ sourceBadge: 1 });
 
 // Marketing campaign attribution and student-portal referrals
+// Lead totals by stage and campaign, counted from the index alone (GET /stats/leads)
+studentLeadSchema.index({ stage: 1, campaignCode: 1, sourceName: 1 }, { name: 'stats_counts' });
 studentLeadSchema.index({ campaignCode: 1, createdAt: -1 });
 studentLeadSchema.index({ referredByStudentId: 1 }, { sparse: true });
 

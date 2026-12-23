@@ -464,11 +464,11 @@ export default function PlacementTracker({ currentUser }) {
         {!['import', 'match'].includes(tab) && <div className="flex flex-wrap gap-2">
           <Pick label="Year" className="!w-24" value={String(year)} onChange={(v) => setYear(Number(v))} options={[...new Set([year, ...years])].sort((a, b) => b - a).map(String)} />
           <Pick label="Month" className="!w-32" value={String(month)} onChange={(v) => setMonth(v ? Number(v) : '')} all="All months" options={MONTHS.map((m, i) => [String(i + 1), m])} />
-          {tab !== 'openings' && <Pick label="Branch" className="!w-40" value={branch} onChange={setBranch} all="All branches" options={options.branches?.length ? options.branches : BRANCHES} />}
+          {tab !== 'openings' && !currentUser?.franchise && <Pick label="Branch" className="!w-40" value={branch} onChange={setBranch} all="All branches" options={options.branches?.length ? options.branches : BRANCHES} />}
         </div>}
       </div>
       <div role="tablist" aria-label="Placement tracker" className="flex gap-1 overflow-x-auto border-b border-slate-200">
-        {TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} type="button" onClick={() => setTab(k)} className={`px-3.5 py-2.5 text-xs font-bold whitespace-nowrap border-b-2 -mb-px ${tab === k ? 'border-[#102a45] text-[#102a45]' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>{l}</button>)}
+        {TABS.filter(([k]) => !currentUser?.franchise || !['import', 'match'].includes(k)).map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} type="button" onClick={() => setTab(k)} className={`px-3.5 py-2.5 text-xs font-bold whitespace-nowrap border-b-2 -mb-px ${tab === k ? 'border-[#102a45] text-[#102a45]' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>{l}</button>)}
       </div>
       {tab === 'overview' && (err ? <div className={`${card} p-6 text-xs font-semibold text-rose-700 flex items-center gap-2`}><AlertTriangle className="w-4 h-4" />{err}<button type="button" className="underline" onClick={() => setVersion((v) => v + 1)}>Try again</button></div>
         : data ? <Overview data={data} scope={scope} setMonth={setMonth} go={go} /> : <div className={`${card} p-10 text-center text-xs text-slate-500`}>Loading…</div>)}

@@ -23,7 +23,7 @@ const STATUS = {
   needs_trainer: { label: 'Needs trainer', cls: 'bg-rose-50 text-rose-700 border border-rose-200' }
 };
 
-export default function TodayBatchesCard({ scope = 'all', trainerId = '', trainerName = '', branch = '', title = "Today's Batches", onOpenClass }) {
+export default function TodayBatchesCard({ scope = 'all', trainerId = '', trainerName = '', branch = '', title = "Today's Batches", onOpenClass, onlyBranch = '' }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -56,7 +56,8 @@ export default function TodayBatchesCard({ scope = 'all', trainerId = '', traine
     || (!trainerId && trainerName && norm(i.trainerName) === norm(trainerName));
   const inBranch = (i) => branch && String(i.branch || '').split(',').some((b) => norm(b) && (norm(b).includes(norm(branch)) || norm(branch).includes(norm(b))));
   const narrowOk = scope === 'mine' ? (trainerId || trainerName) : scope === 'branch' ? Boolean(branch) : false;
-  const base = !wide && narrowOk ? all.filter(scope === 'mine' ? isMine : inBranch) : all;
+  // onlyBranch (franchise partner): the server sent this branch's classes only, so there is nothing to switch to
+  const base = !wide && narrowOk && !onlyBranch ? all.filter(scope === 'mine' ? isMine : inBranch) : all;
   const needle = q.trim().toLowerCase();
   const rows = base.filter((i) => !needle || `${i.batch} ${i.course} ${i.trainerName} ${i.branch}`.toLowerCase().includes(needle));
   const shown = showAll ? rows : rows.slice(0, 8);
@@ -71,11 +72,11 @@ export default function TodayBatchesCard({ scope = 'all', trainerId = '', traine
           <div>
             <div className="text-sm font-extrabold">{title}</div>
             <div className="text-[11px] text-slate-500">
-              {new Date().toLocaleDateString('en-IN', { weekday: 'long', day: '2-digit', month: 'short' })} · {narrowOk && !wide ? narrowLabel : scope === 'branch' || scope === 'mine' ? 'All India' : 'All branches'}
+              {new Date().toLocaleDateString('en-IN', { weekday: 'long', day: '2-digit', month: 'short' })} · {onlyBranch ? `${onlyBranch} branch` : narrowOk && !wide ? narrowLabel : scope === 'branch' || scope === 'mine' ? 'All India' : 'All branches'}
             </div>
           </div>
         </div>
-        {narrowOk && (
+        {narrowOk && !onlyBranch && (
           <div className="flex bg-slate-100 rounded-lg p-0.5 text-[11px] font-bold">
             <button type="button" onClick={() => setWide(false)} className={`px-2.5 py-1 rounded-md ${!wide ? 'bg-white shadow-xs text-slate-900' : 'text-slate-500'}`}>{scope === 'mine' ? 'Mine' : 'My branch'}</button>
             <button type="button" onClick={() => setWide(true)} className={`px-2.5 py-1 rounded-md ${wide ? 'bg-white shadow-xs text-slate-900' : 'text-slate-500'}`}>{scope === 'mine' ? 'All India' : 'All branches'}</button>

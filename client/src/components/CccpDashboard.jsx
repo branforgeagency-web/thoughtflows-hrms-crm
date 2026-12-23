@@ -146,7 +146,8 @@ export default function CccpDashboard({
 
   // ---- Login / logout attendance, breaks and roster (same as the HR & Trainer desks) ----
   const staffName = String(currentUser?.name || currentUser?.userName || '').trim();
-  const hasSignedInUser = Boolean(staffName) && !/^cccp desk$/i.test(staffName);
+  // A franchise partner is not staff: no start / close work, breaks or attendance of their own
+  const hasSignedInUser = Boolean(staffName) && !/^cccp desk$/i.test(staffName) && !currentUser?.franchise;
   const isCccpHead = /\b(head|hod|manager|lead|chief|director)\b/i.test(String(currentUser?.role || ''))
     || /admin|leadership/i.test(String(currentUser?.department || ''));
   const workSession = useWorkSession({

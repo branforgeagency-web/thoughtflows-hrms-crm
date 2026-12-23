@@ -1,3 +1,4 @@
+import { franchiseTag, outsideFranchise, isFranchiseUser } from '../utils/franchiseScope.js'; // keep first (see that file)
 import express from 'express';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
@@ -118,6 +119,7 @@ import { registerDailyTargetRoutes } from './dailyTargets.js';
 import { registerPlacementTrackerRoutes } from './placementTracker.js';
 import { registerCccpStudentRoutes } from './cccpStudents.js';
 import { registerCccpHomeRoute } from './cccpHome.js';
+import { registerFranchiseRoutes } from './franchise.js';
 import { registerPlacementMatchRoutes } from './placementMatch.js';
 import { putObjectBuffer } from '../utils/s3Storage.js';
 import { readPaymentProof } from '../utils/paymentProof.js';
@@ -145,15 +147,18 @@ const STUDENT_SCOPE_IDS_TTL_MS = 90000;
 // workload). A save anywhere only marks entries old: the next request still gets
 // the last result at once, and a fresh one is built in the background.
 const swrCache = new Map(); // key → { at, data, stale, building }
-async function swrGet(key, build, { freshMs = 60000, maxStaleMs = 30 * 60000 } = {}) {
+async function swrGet(rawKey, build, { freshMs = 60000, maxStaleMs = 30 * 60000, wait = false } = {}) {
+  const key = franchiseTag() + rawKey;
   const e = swrCache.get(key);
   const age = e ? Date.now() - e.at : Infinity;
   const rebuild = () => {
     if (e?.building) return e.building;
+    const startedAt = Date.now();
     const p = (async () => {
       try {
         const data = await build();
-        swrCache.set(key, { at: Date.now(), data, stale: false, building: null });
+        // Something was saved while this was being counted: it is already old
+        swrCache.set(key, { at: Date.now(), data, stale: (swrCache.get(key)?.dirtyAt || 0) >= startedAt, building: null });
         return data;
       } catch (err) {
         const cur = swrCache.get(key);
@@ -164,18 +169,30 @@ async function swrGet(key, build, { freshMs = 60000, maxStaleMs = 30 * 60000 } =
     if (e) e.building = p; else swrCache.set(key, { at: 0, data: undefined, stale: true, building: p });
     return p;
   };
-  if (e && e.data !== undefined && age < maxStaleMs) {
+  if (e && e.data !== undefined && age < maxStaleMs && !(wait && (e.stale || age >= freshMs))) {
     if (e.stale || age >= freshMs) rebuild().catch((err) => console.warn('[swr]', key, err.message));
     return e.data;
   }
   return rebuild();
 }
+// One part of a page's totals. The last result is sent at once with old: true when a newer count
+// is being made; the page then asks again with ?fresh=1, which waits for that newer count.
+async function sendPart(req, res, key, build, opts = {}) {
+  const e = swrCache.get(franchiseTag() + key);
+  const { freshMs = 60000, maxStaleMs = 30 * 60000 } = opts;
+  const age = e ? Date.now() - e.at : Infinity;
+  const wait = req.query.fresh === '1';
+  const old = !wait && e?.data !== undefined && age < maxStaleMs && (e.stale || age >= freshMs);
+  const data = await swrGet(key, build, { ...opts, wait });
+  res.json(old ? { ...data, old: true } : data);
+}
 const clearHrDashboardCache = () => {
   hrDashboardCache.clear();
   studentScopeIdCache.clear();
-  swrCache.forEach((v) => { v.stale = true; });
+  swrCache.forEach((v) => { v.stale = true; v.dirtyAt = Date.now(); });
 };
-const getHrCache = (key) => {
+const getHrCache = (rawKey) => {
+  const key = franchiseTag() + rawKey;
   const hit = hrDashboardCache.get(key);
   if (!hit) return null;
   if (Date.now() - hit.at > HR_CACHE_TTL_MS) { hrDashboardCache.delete(key); return null; }
@@ -183,7 +200,7 @@ const getHrCache = (key) => {
 };
 const setHrCache = (key, data) => {
   if (hrDashboardCache.size >= 400) hrDashboardCache.clear();
-  hrDashboardCache.set(key, { at: Date.now(), data });
+  hrDashboardCache.set(franchiseTag() + key, { at: Date.now(), data });
   return data;
 };
 
@@ -254,22 +271,33 @@ router.use(async (req, res, next) => {
     const key = String(u.sub || u.email || '').toLowerCase();
     if (!key) return next();
     let hit = liveUserCache.get(key);
-    if (!hit || Date.now() - hit.at > 60000) {
+    const readUser = async () => {
       const or = [];
       if (mongoose.isValidObjectId(u.sub)) or.push({ _id: u.sub });
       // User.email is stored lowercased + unique, so an exact match uses the index (a regex scans every user)
       if (u.email) or.push({ email: String(u.email).trim().toLowerCase() });
       const doc = or.length ? await User.findOne({ $or: or }).select('role branch').lean() : null;
-      hit = { at: Date.now(), doc };
-      liveUserCache.set(key, hit);
+      const row = { at: Date.now(), doc };
+      liveUserCache.set(key, row);
+      return row;
+    };
+    const age = hit ? Date.now() - hit.at : Infinity;
+    // Checked every minute, in the background, so small requests never queue behind a busy database
+    if (age > 5 * 60000) hit = await readUser();
+    else if (age > 60000 && !hit.reading) {
+      hit.reading = true;
+      readUser().catch(() => { hit.reading = false; });
     }
+    // The partner's account was changed to another role: this login no longer applies
+    if (u.franchise && hit.doc && !isFranchiseUser(hit.doc)) return res.status(401).json({ error: 'Your account has changed. Please log in again.', code: 'AUTH_EXPIRED' });
     if (hit.doc) {
       // Only role & branch: the token's department is the login mapping (e.g. HR Department
       // Head → leadership desk), not the raw User.department, so it must be kept as is.
       req.user = {
         ...u,
-        role: hit.doc.role || u.role || '',
-        branch: hit.doc.branch || u.branch || ''
+        role: u.franchise ? u.role : hit.doc.role || u.role || '',
+        // homeBranch is set when another of the account's own branches was picked in the switcher
+        branch: (u.homeBranch && u.branch) || hit.doc.branch || u.branch || ''
       };
     }
   } catch (_) { /* keep the token's values */ }
@@ -285,6 +313,15 @@ router.use((req, res, next) => {
     return res.status(403).json({ error: 'No branch is set on this account. Ask Admin to set the branch.' });
   }
   next();
+});
+
+// Franchise Partner: allowed pages, own branch only, and their home page (routes/franchise.js).
+// Above every other route so none can answer a partner first.
+registerFranchiseRoutes(router, {
+  escapeRegex: (v) => escapeRegex(v), sendPart,
+  branchShort: (v) => branchShort(v), branchList: () => branchList(), matchBranch: (v, l) => matchBranch(v, l),
+  branchStudentQuery: (b) => branchStudentQuery(b), branchAllocationQuery: (b) => branchAllocationQuery(b),
+  batchMatchKey: (v) => batchMatchKey(v), branchHrNames: (b) => branchHrNames(b), dayKeyIst: (v) => dayKeyIst(v), todayStr: () => todayStr()
 });
 
 // HR Team Lead: the names whose records they may see / change (own + team).
@@ -3051,7 +3088,7 @@ const monthStartIST = () => {
 };
 const LEAD_FUNNEL = ['new', 'contacted', 'demo_booked', 'demo_attended', 'fee_followup', 'admitted'];
 const funnelIdx = (stage) => LEAD_FUNNEL.indexOf(stage);
-const isStaffUser = (u) => u && !/inactive|disabled|suspended|relieved/i.test(u.status || '') && dashboardOf(u) !== 'student';
+const isStaffUser = (u) => u && !/inactive|disabled|suspended|relieved/i.test(u.status || '') && !['student', 'franchise'].includes(dashboardOf(u));
 const dashboardOf = (u) => mapRoleOrDeptToDashboard(u?.role, u?.department).department;
 
 // Master data is inserted once (tracked in AppSetting) — after that Admin owns
@@ -3172,6 +3209,10 @@ const isTrainerTLUser = (req) => {
   return u.trainerRole === 'tl' || /training team lead|trainer team lead|team lead|trainer tl|training tl/i.test(u.role || '');
 };
 
+// Franchise partner on the Trainer dashboard: every query is already limited to their branch, including
+// its students in other trainers' classes. Narrowing again by trainer here would hide those.
+const byDatabaseScope = (req) => req.user?.franchiseDesk === 'training';
+
 const isIndividualTrainerUser = (req) => {
   const u = req.user;
   if (!u) return false;
@@ -3198,110 +3239,86 @@ const HEAD_ROLE_RX = /dept head|head of|department head|operational head|managem
 
 const todayKeyIST = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
 
-router.get('/stats', async (req, res) => {
-  try {
-    const cached = getHrCache('global-stats');
-    if (cached) {
-      if (!req.user) {
-        const { grossRevenue, mtdRevenue, ...pub } = cached;
-        return res.json(pub);
-      }
-      return res.json(cached);
-    }
-    const monthStart = monthStartIST();
-    const todayKey = todayKeyIST();
-    const [
-      deptCount,
-      branchCount,
-      [stAgg],
-      allLeads,
-      users,
-      campaigns,
-      cccpToday,
-      liveSessions,
-      pendingApprovals,
-      openEscalations
-    ] = await Promise.all([
-      Department.countDocuments(),
-      Branch.countDocuments(),
-      Student.aggregate([
-        {
-          $project: {
-            isPlaced: {
-              $or: [
-                { $eq: ['$statusGroup', 'placed'] },
-                { $regexMatch: { input: { $ifNull: ['$placementStatus', ''] }, regex: /placed/i } },
-                { $gte: [{ $convert: { input: '$placementStage', to: 'double', onError: 0, onNull: 0 } }, 7] }
-              ]
-            },
-            isJobReady: {
-              $or: [
-                { $eq: ['$jobReadyStatus', 'Job Ready'] },
-                { $eq: ['$placementStatus', 'Ready'] },
-                { $eq: ['$isPlacementReady', true] },
-                { $eq: ['$syllabusCompleted', true] }
-              ]
-            },
-            paid: { $convert: { input: '$paidAmount', to: 'double', onError: 0, onNull: 0 } },
-            mtd: {
-              $reduce: {
-                input: { $ifNull: ['$receipts', []] },
-                initialValue: 0,
-                in: {
-                  $add: [
-                    '$$value',
-                    {
-                      $cond: [
-                        { $gte: [{ $convert: { input: { $ifNull: ['$$this.at', '$$this.date'] }, to: 'date', onError: null, onNull: null } }, monthStart] },
-                        { $convert: { input: '$$this.amount', to: 'double', onError: 0, onNull: 0 } },
-                        0
-                      ]
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        },
-        {
-          $group: {
-            _id: null,
-            activeStudents: { $sum: 1 },
-            placedStudents: { $sum: { $cond: ['$isPlaced', 1, 0] } },
-            jobReadyStudents: { $sum: { $cond: [{ $and: ['$isJobReady', { $not: '$isPlaced' }] }, 1, 0] } },
-            grossRevenue: { $sum: '$paid' },
-            mtdRevenue: { $sum: '$mtd' }
+// ---- Academy totals (landing page, Admin) ----
+// Four small parts, each its own request, so a slow one never holds back the others.
+// Counts come from an index; only `fees` has to read the student records.
+const withIndex = async (Model, pipeline, index) => {
+  try { return await Model.aggregate(pipeline).hint(index); } catch (e) {
+    // The index is still being built (first start after an update): same count without it
+    if (!/hint|index/i.test(e.message)) throw e;
+    return Model.aggregate(pipeline).allowDiskUse(true);
+  }
+};
+
+const STATS_PARTS = {
+  students: async () => {
+    const [r] = await withIndex(Student, [
+      {
+        $project: {
+          _id: 0,
+          isPlaced: {
+            $or: [
+              { $eq: ['$statusGroup', 'placed'] },
+              { $regexMatch: { input: { $ifNull: ['$placementStatus', ''] }, regex: /placed/i } },
+              { $gte: [{ $convert: { input: '$placementStage', to: 'double', onError: 0, onNull: 0 } }, 7] }
+            ]
+          },
+          isJobReady: {
+            $or: [
+              { $eq: ['$jobReadyStatus', 'Job Ready'] },
+              { $eq: ['$placementStatus', 'Ready'] },
+              { $eq: ['$isPlacementReady', true] },
+              { $eq: ['$syllabusCompleted', true] }
+            ]
           }
         }
-      ]),
-      groupedRows(StudentLead, ['stage', 'campaignCode', 'sourceName']),
+      },
+      {
+        $group: {
+          _id: null,
+          activeStudents: { $sum: 1 },
+          placedStudents: { $sum: { $cond: ['$isPlaced', 1, 0] } },
+          jobReadyStudents: { $sum: { $cond: [{ $and: ['$isJobReady', { $not: '$isPlaced' }] }, 1, 0] } }
+        }
+      }
+    ], 'stats_counts');
+    const { activeStudents = 0, placedStudents = 0, jobReadyStudents = 0 } = r || {};
+    return {
+      activeStudents, placedStudents, jobReadyStudents,
+      placementRate: activeStudents > 0 ? `${((placedStudents / activeStudents) * 100).toFixed(1)}%` : '0.0%'
+    };
+  },
+
+  leads: async () => {
+    const [rows, campaigns] = await Promise.all([
+      withIndex(StudentLead, [{ $group: { _id: { stage: '$stage', campaignCode: '$campaignCode', sourceName: '$sourceName' }, n: { $sum: 1 } } }], 'stats_counts'),
+      MarketingCampaign.find().select('code name spent').lean()
+    ]);
+    // allLeads = grouped rows { stage, campaignCode, sourceName, n }
+    const allLeads = rows.map((r) => ({ ...(r._id || {}), n: r.n }));
+    const activeLeads = allLeads.reduce((s, l) => s + (l.stage !== 'admitted' && l.stage !== 'closed' ? l.n : 0), 0);
+    const totalLeads = allLeads.reduce((s, l) => s + l.n, 0);
+    const totalSpend = campaigns.reduce((s, c) => s + (Number(c.spent) || 0), 0);
+    const campaignLeads = campaigns.reduce((sum, c) => sum + allLeads.reduce((n, l) => n + (
+      (l.campaignCode && l.campaignCode === c.code) || (!l.campaignCode && l.sourceName && l.sourceName === c.name) ? l.n : 0
+    ), 0), 0);
+    const marketingLeads = campaignLeads > 0 ? campaignLeads : totalLeads;
+    return { activeLeads, totalLeads, marketingLeads, marketingCpl: totalSpend && marketingLeads ? Math.round(totalSpend / marketingLeads) : null };
+  },
+
+  today: async () => {
+    const [teamsCount, branchesCount, users, cccpToday, liveSessions, pendingApprovals, openEscalations] = await Promise.all([
+      Department.countDocuments(),
+      Branch.countDocuments(),
       User.find().select('role department status').lean(),
-      MarketingCampaign.find().select('code name spent').lean(),
       CccpFollowUp.countDocuments({
         status: { $ne: 'Done' },
-        $or: [{ date: { $lte: todayKey } }, { date: { $in: ['', null] } }]
+        $or: [{ date: { $lte: todayKeyIST() } }, { date: { $in: ['', null] } }]
       }),
       LiveClassSession.find({ isLive: true }).select('joins.studentId').lean(),
       Approval.countDocuments({ status: 'pending' }),
       Escalation.countDocuments({ status: { $nin: ['resolved', 'closed'] } })
     ]);
-    const activeStudents = stAgg?.activeStudents || 0;
-    const placedCount = stAgg?.placedStudents || 0;
-    const jobReadyStudents = stAgg?.jobReadyStudents || 0;
-    // allLeads = grouped rows { stage, campaignCode, sourceName, n }
-    const activeLeads = allLeads.reduce((s, l) => s + (l.stage !== 'admitted' && l.stage !== 'closed' ? l.n : 0), 0);
-    const totalLeads = allLeads.reduce((s, l) => s + l.n, 0);
-
-    const totalSpend = campaigns.reduce((s, c) => s + (Number(c.spent) || 0), 0);
-    const campaignLeads = campaigns.reduce((sum, c) => {
-      const matched = allLeads.reduce((n, l) => n + (
-        (l.campaignCode && l.campaignCode === c.code) || (!l.campaignCode && l.sourceName && l.sourceName === c.name) ? l.n : 0
-      ), 0);
-      return sum + matched;
-    }, 0);
-    const marketingLeads = campaignLeads > 0 ? campaignLeads : totalLeads;
-    const marketingCpl = totalSpend && marketingLeads ? Math.round(totalSpend / marketingLeads) : null;
-
     const onlineSet = new Set();
     let fallbackJoins = 0;
     for (const sess of liveSessions) {
@@ -3310,37 +3327,72 @@ router.get('/stats', async (req, res) => {
         else fallbackJoins += 1;
       }
     }
-    const onlineStudents = onlineSet.size + fallbackJoins;
-    const activeTrainers = users.filter((u) => isStaffUser(u) && dashboardOf(u) === 'training').length;
+    const staff = users.filter(isStaffUser);
+    return {
+      branchesCount, teamsCount, trainerRolesCount: 5, leadershipRolesCount: 4, cccpToday,
+      activeStaff: staff.length,
+      activeTrainers: staff.filter((u) => dashboardOf(u) === 'training').length,
+      onlineStudents: onlineSet.size + fallbackJoins,
+      adminAlerts: pendingApprovals + openEscalations
+    };
+  },
 
-    const payload = setHrCache('global-stats', {
-      branchesCount: branchCount,
-      teamsCount: deptCount,
-      activeStudents,
-      activeLeads,
-      totalLeads,
-      placedStudents: placedCount,
-      jobReadyStudents,
-      placementRate: activeStudents > 0 ? `${((placedCount / activeStudents) * 100).toFixed(1)}%` : '0.0%',
-      activeStaff: users.filter(isStaffUser).length,
-      activeTrainers,
-      trainerRolesCount: 5,
-      leadershipRolesCount: 4,
-      cccpToday,
-      marketingLeads,
-      marketingCpl,
-      onlineStudents,
-      adminAlerts: pendingApprovals + openEscalations,
-      // Fees actually collected (sum of receipts), all-time and this month
-      grossRevenue: stAgg?.grossRevenue || 0,
-      mtdRevenue: stAgg?.mtdRevenue || 0
-    });
+  // Fees actually collected (sum of receipts), all-time and this month
+  fees: async () => {
+    const monthStart = monthStartIST();
+    const [r] = await Student.aggregate([
+      {
+        $project: {
+          paid: { $convert: { input: '$paidAmount', to: 'double', onError: 0, onNull: 0 } },
+          mtd: {
+            $reduce: {
+              input: { $ifNull: ['$receipts', []] },
+              initialValue: 0,
+              in: {
+                $add: [
+                  '$$value',
+                  {
+                    $cond: [
+                      { $gte: [{ $convert: { input: { $ifNull: ['$$this.at', '$$this.date'] }, to: 'date', onError: null, onNull: null } }, monthStart] },
+                      { $convert: { input: '$$this.amount', to: 'double', onError: 0, onNull: 0 } },
+                      0
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      { $group: { _id: null, grossRevenue: { $sum: '$paid' }, mtdRevenue: { $sum: '$mtd' } } }
+    ]);
+    return { grossRevenue: r?.grossRevenue || 0, mtdRevenue: r?.mtdRevenue || 0 };
+  }
+};
+// Counted once after the server starts, so the first person to open the site doesn't wait for it
+const warmStats = () => setTimeout(async () => {
+  for (const part of Object.keys(STATS_PARTS)) await swrGet(`stats-${part}`, STATS_PARTS[part]).catch(() => {});
+}, 8000).unref();
+if (mongoose.connection.readyState === 1) warmStats(); else mongoose.connection.once('connected', warmStats);
+// Fees go to signed-in staff only, never to visitors or franchise partners
+const seesAcademyFees = (req) => Boolean(req.user) && !req.user.franchise;
 
-    if (!req.user) {
-      const { grossRevenue, mtdRevenue, ...pub } = payload;
-      return res.json(pub);
-    }
-    res.json(payload);
+router.get('/stats/:part(students|leads|today|fees)', async (req, res) => {
+  try {
+    const { part } = req.params;
+    if (part === 'fees' && !seesAcademyFees(req)) return res.json({});
+    await sendPart(req, res, `stats-${part}`, STATS_PARTS[part]);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Everything in one reply (older pages)
+router.get('/stats', async (req, res) => {
+  try {
+    const names = Object.keys(STATS_PARTS).filter((p) => p !== 'fees' || seesAcademyFees(req));
+    const parts = await Promise.all(names.map((p) => swrGet(`stats-${p}`, STATS_PARTS[p])));
+    res.json(Object.assign({}, ...parts));
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -4348,7 +4400,7 @@ const shiftDayKey = (dayKey, delta) => {
 };
 const daysInMonthKey = (m) => { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo, 0)).getUTCDate(); };
 
-async function computeHrToppers(today) {
+async function computeHrToppers(today, onlyBranch = '') {
   const month = today.slice(0, 7);
   const yesterday = shiftDayKey(today, -1);
   const yMonth = yesterday.slice(0, 7);
@@ -4369,8 +4421,10 @@ async function computeHrToppers(today) {
     if (!pool.has(k)) pool.set(k, { name: String(m.name).trim(), branch: branchShort(m.branchName || '') });
     else if (!pool.get(k).branch && m.branchName) pool.get(k).branch = branchShort(m.branchName);
   });
+  // onlyBranch (franchise partner): the toppers among that branch's own HRs
+  const inBranch = (h) => !onlyBranch || bClean(h.branch) === bClean(branchShort(onlyBranch));
   const hrs = [...pool.values()];
-  const stats = new Map(hrs.map((h) => [normName(h.name), { ...h, day: 0, dayFees: 0, yday: 0, ydayFees: 0, month: 0, monthFees: 0 }]));
+  const stats = new Map(hrs.filter(inBranch).map((h) => [normName(h.name), { ...h, day: 0, dayFees: 0, yday: 0, ydayFees: 0, month: 0, monthFees: 0 }]));
 
   const [students, tasks] = await Promise.all([
     Student.find(studentsSinceQuery(startUtc))
@@ -4386,6 +4440,7 @@ async function computeHrToppers(today) {
     const owner = ownerMemo.get(ok);
     if (!owner) continue;
     const row = stats.get(normName(owner.name));
+    if (!row) continue; // another branch's HR
     const admDay = String(dayKeyIst(s.registeredAt || s.admissionDate || s.createdAt) || '');
     if (admDay.slice(0, 7) === month) row.month += 1;
     if (admDay === today) row.day += 1;
@@ -4454,11 +4509,12 @@ async function computeHrToppers(today) {
   };
 }
 
+const branchToppers = async (branch, today) => getHrCache(`toppers:${today}:${branch}`) || setHrCache(`toppers:${today}:${branch}`, await computeHrToppers(today, branch));
 router.get('/hr/toppers', async (req, res) => {
   try {
     const today = dayKeyIst(new Date());
-    let data = toppersCache.data;
-    const fresh = data && toppersCache.day === today && Date.now() - toppersCache.at <= TOPPERS_TTL_MS;
+    let data = req.user?.franchise ? await branchToppers(req.user.branch, today) : toppersCache.data;
+    const fresh = req.user?.franchise || data && toppersCache.day === today && Date.now() - toppersCache.at <= TOPPERS_TTL_MS;
     // Same day, just older than a minute: answer with it now, refresh in the background
     const usable = data && toppersCache.day === today && Date.now() - toppersCache.at <= 15 * 60000;
     if (!fresh) {
@@ -4501,7 +4557,7 @@ router.post('/hr/toppers/congratulate', async (req, res) => {
     if (!sender) return res.status(400).json({ error: 'No employee on this login' });
     const kind = req.body?.kind === 'yesterday' ? 'yesterday' : 'today';
     const today = dayKeyIst(new Date());
-    let data = toppersCache.day === today && toppersCache.data ? toppersCache.data : null;
+    let data = req.user?.franchise ? await branchToppers(req.user.branch, today) : toppersCache.day === today && toppersCache.data ? toppersCache.data : null;
     if (!data) data = await computeHrToppers(today);
     const person = kind === 'today' ? data?.day : data?.yesterday;
     if (!person?.name) return res.status(404).json({ error: 'No topper to congratulate right now.' });
@@ -6873,7 +6929,7 @@ async function studentOverviewStats(query) {
 }
 
 async function studentScopeIds(conds) {
-  const key = JSON.stringify(conds, (_, v) => (v instanceof RegExp ? `/${v.source}/${v.flags}` : v));
+  const key = franchiseTag() + JSON.stringify(conds, (_, v) => (v instanceof RegExp ? `/${v.source}/${v.flags}` : v));
   const hit = studentScopeIdCache.get(key);
   if (hit?.ids && Date.now() - hit.at < STUDENT_SCOPE_IDS_TTL_MS) return hit.ids;
   if (hit?.promise) return hit.promise;
@@ -6901,6 +6957,7 @@ async function fastStudentScope(req, scope) {
 // Who may see which admitted students (role scope + the desk's branch / HR pick).
 // Shared by GET /students and GET /students/filter-options so both see the same rows.
 async function studentRoleScope(req, q = req.query) {
+  if (byDatabaseScope(req)) return { andConditions: [], isBM: true, userBranch: getBranchManagerBranch(req), isLeadershipOrHead: false };
   const hrName = isScopedHr(req) ? req.user?.name : q.hrName;
   const isBM = isScopedBranchManager(req);
   const requestedBranch = (q.branch && q.branch !== 'all') ? branchShort(q.branch) : '';
@@ -6922,6 +6979,8 @@ async function studentRoleScope(req, q = req.query) {
           ...(req.user.name ? [{ trainerName: new RegExp(`^\\s*${escapeRegex(String(req.user.name).trim())}\\s*$`, 'i') }] : [])
         ]
       });
+    } else if (byDatabaseScope(req)) {
+      // the partner's whole branch, limited in utils/franchiseScope.js
     } else if (isTrainerTLUser(req) || isTrainerManagerUser(req)) {
       const allowedTrainers = req.user.supervisedTrainers || [];
       const allowedBranches = (req.user.branches || []).map((b) => new RegExp(escapeRegex(b), 'i'));
@@ -10957,7 +11016,9 @@ router.get('/trainer/heads', async (req, res) => {
 const PART_TIME_RX = /part.?time/i;
 // Roster record made automatically for a part-time login (trainerId = the login's _id)
 const isAutoPartTimeRecord = (t) => t?.experienceLevel === 'part_time' && /^[0-9a-f]{24}$/i.test(String(t?.trainerId || '')) && /part.?time/i.test(t?.role || '');
-async function syncPartTimeTrainers() {
+// Compares with every trainer, whoever asks: a shorter list would add people a second time
+const syncPartTimeTrainers = () => outsideFranchise(syncPartTimeTrainersNow);
+async function syncPartTimeTrainersNow() {
   const users = await User.find({ role: PART_TIME_RX }).select('name email role branch status').lean();
   const active = users.filter((u) => !/inactive|disabled|suspended|relieved/i.test(u.status || ''));
   if (!active.length) return new Set();
@@ -11340,6 +11401,8 @@ router.get('/demos', async (req, res) => {
         conds.push({ trainer: rx }, { trainerMapping: rx });
       }
       andConditions.push({ $or: conds });
+    } else if (byDatabaseScope(req)) {
+      // the partner's whole branch, limited in utils/franchiseScope.js
     } else if (isTrainerTLUser(req) || isTrainerManagerUser(req)) {
       const allowedTrainers = req.user.supervisedTrainers || [];
       const allowedBranches = (req.user.branches || []).map((b) => new RegExp(escapeRegex(b), 'i'));
@@ -11349,7 +11412,7 @@ router.get('/demos', async (req, res) => {
       if (scopeConds.length) andConditions.push({ $or: scopeConds });
     }
 
-    if (isBM && targetBranch) {
+    if (isBM && !byDatabaseScope(req) && targetBranch) {
       const bRx = new RegExp(escapeRegex(targetBranch), 'i');
       andConditions.push({ $or: [{ location: bRx }, { branch: bRx }] });
     } else if (isScopedHr(req) || req.hrTeamNames || (qCounselor && qCounselor !== 'all')) {
@@ -12403,6 +12466,15 @@ const mapRoleOrDeptToDashboard = (role = '', department = '') => {
   const r = (role || '').toLowerCase();
   const d = (department || '').toLowerCase();
 
+  if (r.includes('franchise') || d === 'franchise') {
+    return {
+      department: 'franchise',
+      departmentCode: 'FRN',
+      departmentName: 'Franchise Partner',
+      color: '#b45309'
+    };
+  }
+
   // Business Lead's desk lives in the HR hub (Business Lead card), whatever
   // department the account was saved under — never the Marketing dashboard.
   if (/business\s*lead/.test(r)) {
@@ -12495,7 +12567,7 @@ const LOGIN_CARD_LABELS = {
   'training:head': 'Department Head of Training', 'training:manager': 'Trainer Manager', 'training:tl': 'Training Team Lead',
   'training:part_time': 'Part Time Trainer', 'training:trainer': 'Trainer',
   cccp: 'CCCP', marketing: 'Marketing', leadership: 'Leadership', 'leadership:branch': 'Branch',
-  student: 'Student', admin: 'Admin & Management', wiseapp: 'WiseApp'
+  student: 'Student', admin: 'Admin & Management', wiseapp: 'WiseApp', franchise: 'Franchise Partner'
 };
 const LOGIN_CARD_WHERE = {
   'hr:hr': 'the HR card in HR Department', 'hr:tl': 'the HR Team Lead card in HR Department',
@@ -12506,7 +12578,7 @@ const LOGIN_CARD_WHERE = {
   'training:trainer': 'the Full-Time Trainer card in Trainers Department',
   cccp: 'the CCCP Dashboard card', marketing: 'the Marketing Department card', leadership: 'the Leadership Hub card',
   'leadership:branch': 'the Leadership Hub card', student: 'the Student Dashboard card',
-  admin: 'the Admin & Management card', wiseapp: 'the WiseApp Academy Hub card'
+  admin: 'the Admin & Management card', wiseapp: 'the WiseApp Academy Hub card', franchise: 'the Franchise Dashboard card'
 };
 function loginCardsFor(user = {}) {
   const role = String(user.role || '');
@@ -12655,6 +12727,10 @@ router.post('/auth/login', async (req, res) => {
           else if (r.includes('tl') || r.includes('lead')) trainerRole = 'tl';
           else if (r.includes('part')) trainerRole = 'part_time';
           else trainerRole = 'trainer';
+        }
+
+        if (mapping.department === 'franchise' && !String(dbUser.branch || '').trim()) {
+          return res.status(403).json({ success: false, message: 'No branch is set on this franchise account. Ask Admin to set the branch.' });
         }
 
         const grantedUser = {
@@ -13624,6 +13700,8 @@ router.get('/trainer/doubts', async (req, res) => {
     const query = {};
     if (isIndividualTrainerUser(req)) {
       query.trainerId = req.user.trainerId;
+    } else if (byDatabaseScope(req)) {
+      // the partner's whole branch, limited in utils/franchiseScope.js
     } else if (isTrainerTLUser(req) || isTrainerManagerUser(req)) {
       const allowedTrainers = req.user.supervisedTrainers || [];
       if (allowedTrainers.length) {
@@ -13874,6 +13952,8 @@ router.get('/trainer/attendance', async (req, res) => {
     const query = {};
     if (isIndividualTrainerUser(req)) {
       query.trainerId = req.user.trainerId;
+    } else if (byDatabaseScope(req)) {
+      // the partner's whole branch, limited in utils/franchiseScope.js
     } else if (isTrainerTLUser(req) || isTrainerManagerUser(req)) {
       const allowedTrainers = req.user.supervisedTrainers || [];
       if (allowedTrainers.length) {
@@ -13974,7 +14054,8 @@ async function ensureBatchSyllabusDoc(batchName, course, trainerId = '', trainer
   return doc;
 }
 
-async function generateBatchCode(course = 'BATCH') {
+const generateBatchCode = (course) => outsideFranchise(() => generateBatchCodeNow(course));
+async function generateBatchCodeNow(course = 'BATCH') {
   const prefix = String(course || 'BATCH').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || 'BATCH';
   const count = await Batch.countDocuments();
   let seq = count + 1;
@@ -14041,7 +14122,7 @@ router.post('/trainer/attendance', async (req, res) => {
   try {
     const { trainerId: bodyTrainerId = '', trainerName = '', batch, date, topic, records: rawRecords = {}, isOnline, sessionId } = req.body || {};
     if (!batch) return res.status(400).json({ error: 'batch is required' });
-    const trainerId = isTrainerReq(req) ? myTrainerId(req) : bodyTrainerId;
+    const trainerId = req.user?.franchise ? String(req.user.sub) : isTrainerReq(req) ? myTrainerId(req) : bodyTrainerId;
     const records = {};
     let guestOk = null; // module-handover trainer marking this batch's attendance
     for (const [k, v] of Object.entries(rawRecords || {})) {
@@ -15741,6 +15822,7 @@ async function syncBatchStudentsConsistency(batchDoc) {
 let batchTimingsCache = { at: 0, rows: null };
 router.get('/batch-timings', async (req, res) => {
   try {
+    // Public list of every branch's timings, kept for everyone: a partner's shorter list must not be stored in it
     if (batchTimingsCache.rows && Date.now() - batchTimingsCache.at < 30000) return res.json(batchTimingsCache.rows);
     const [batches, trainers, branches] = await Promise.all([
       Batch.find({ status: { $in: ['Forming', 'Active'] } }).select('course scheduledTime mode branch days trainerId').lean(),
@@ -15986,7 +16068,7 @@ router.get('/batches/:id', async (req, res) => {
 // Batch trainer lookup. Heads of Trainer, Managers and Team Leads also take
 // batches: they are staff logins (User), not roster trainers, so the first time
 // one is picked their roster record is linked (same email) or created.
-const LEADER_ROLE_RX = /head|manager|team lead|\btl\b|chief|director/i;
+const LEADER_ROLE_RX = /head|manager|team lead|\btl\b|chief|director|franchise/i;
 async function rosterTrainerFor(id) {
   const key = String(id || '').trim();
   if (!key) return null;
@@ -15994,7 +16076,7 @@ async function rosterTrainerFor(id) {
   if (found) return found;
   if (!mongoose.isValidObjectId(key)) return null;
   const u = await User.findById(key).select('name email role department branch').lean();
-  if (!u || !/training|trainer|faculty/i.test(`${u.role || ''} ${u.department || ''}`)) return null;
+  if (!u || !/training|trainer|faculty|franchise/i.test(`${u.role || ''} ${u.department || ''}`)) return null;
   const email = String(u.email || '').trim().toLowerCase();
   if (email) {
     const byEmail = await Trainer.findOne({ email });
@@ -16133,7 +16215,7 @@ router.post('/batches', async (req, res) => {
     const cleanTime = scheduledTime.trim();
     const cleanName = tidyBatchName(rawName || `${cleanCourse} · ${cleanTime} · ${trainer.trainerName}`);
     const bKey = batchMatchKey(cleanName);
-    const existing = await Batch.findOne({ batchKey: bKey });
+    const existing = await outsideFranchise(() => Batch.findOne({ batchKey: bKey }).exec());
     if (existing) {
       return res.status(400).json({ error: `A batch named "${existing.batchName}" already exists.` });
     }
@@ -18170,6 +18252,7 @@ const MAX_PROXY_STREAM_BYTES = 12 * 1024 * 1024;
 // Only Head of Department (Training) and Trainer Manager (plus Admin/Leadership)
 // can upload, download, or delete LMS materials. TL & Trainers have view-only access.
 function canManageTrainingMaterials(req) {
+  if (req.user?.franchise) return false; // a partner's upload waits for approval, like a trainer's
   const u = req.user;
   if (!u) return false;
   const dept = normalizeDept(u.department, u.role);
@@ -18197,7 +18280,7 @@ function canManageTrainingMaterials(req) {
 // Head / Manager / Admin / Leadership see the whole library; everybody else in
 // Training (TLs, trainers, part-time) sees only files allocated to them.
 async function canSeeAllTrainingMaterials(req) {
-  if (canManageTrainingMaterials(req)) return true;
+  if (req.user?.franchise || canManageTrainingMaterials(req)) return true;
   try {
     return Boolean(await isHeadOfTrainerUser(req));
   } catch (_) {
@@ -22458,7 +22541,9 @@ router.get('/trainer/class-recordings/:id/url', async (req, res) => {
 router.post('/trainer/live-class/start', async (req, res) => {
   try {
     await ensureLiveIndexes();
-    const trainerId = sessionTrainerId(req);
+    // A franchise partner may take any batch of their own branch (checked in routes/franchise.js)
+    const partner = Boolean(req.user?.franchise);
+    const trainerId = partner ? String(req.user.sub) : sessionTrainerId(req);
     const batch = String(req.body?.batch || req.body?.batchName || req.query?.batch || '').trim();
     const topic = String(req.body?.topic || '').trim();
     const classroomMode = req.body?.classroomMode === true || req.body?.classroomMode === 'true';
@@ -22469,8 +22554,12 @@ router.post('/trainer/live-class/start', async (req, res) => {
 
     // A batch is run by its own trainer. Leaders watch other trainers' classes
     // from Today's Classes (join as observer) instead of starting them.
-    const owner = await Batch.findOne({ batchName: batch }).select('trainerId trainerName').lean();
-    if (owner?.trainerId && owner.trainerId !== trainerId && !(await guestModulesFor(trainerId, batch)).length && !(await coversBatchToday(trainerId, batch))) {
+    const owner = await Batch.findOne({ batchName: batch }).select('trainerId trainerName course').lean();
+    if (partner) {
+      const running = await LiveClassSession.findOne({ batch, isLive: true, trainerId: { $ne: trainerId } }).sort({ startedAt: -1 });
+      if (running && isSessionLive(running)) return res.status(409).json({ error: `${running.trainerName || 'The trainer'} is already taking ${batch}. Join it from Today's Classes.` });
+    }
+    if (!partner && owner?.trainerId && owner.trainerId !== trainerId && !(await guestModulesFor(trainerId, batch)).length && !(await coversBatchToday(trainerId, batch))) {
       return res.status(403).json({ error: `${batch} belongs to ${owner.trainerName || 'another trainer'}. Only they can start it — you can join it as an observer from Today's Classes once it is live.` });
     }
 
@@ -22509,7 +22598,7 @@ router.post('/trainer/live-class/start', async (req, res) => {
       trainerId,
       trainerName,
       batch,
-      course: sample?.course || (await BatchSyllabus.findOne({ batchKey: batchMatchKey(batch) }).select('course').lean())?.course || '',
+      course: sample?.course || (await BatchSyllabus.findOne({ batchKey: batchMatchKey(batch) }).select('course').lean())?.course || owner?.course || '',
       topic: String(topic).trim(),
       classroomMode,
       isLive: true,
@@ -23036,7 +23125,7 @@ async function trainerBranchOf(trainerId) {
 const canHandOverModules = (req) => !isTrainerReq(req) || isTrainerLeader(req);
 
 async function trainerTeachesBatch(req, batch) {
-  if (!isTrainerReq(req)) return true;
+  if (!isTrainerReq(req) || req.user?.franchise) return true; // a partner's batch is checked in routes/franchise.js
   if (/department head of training|head of trainer|chief trainer|faculty lead|trainer manager|training manager|trainer tl|training tl|training team lead|trainer team lead|team lead|admin|leadership/i.test(req.user?.role || '')) return true;
   const me = myTrainerId(req);
   if (!me || !batch) return false;
@@ -26186,7 +26275,8 @@ function meetingTeamOf(viewer, viewerRole, users, trainers) {
 
 router.get('/meetings/team', async (req, res) => {
   try {
-    const role = isScopedBranchManager(req) ? '' : isStrictTrainingHead(req) ? 'head' : isTrainerReq(req) ? trainingLeaderRole(req) : '';
+    // A franchise partner on the Trainer dashboard sees their own trainers' meetings, like a Trainer Manager
+    const role = isScopedBranchManager(req) && !req.user?.franchise ? '' : isStrictTrainingHead(req) ? 'head' : isTrainerReq(req) ? trainingLeaderRole(req) : '';
     if (!role) return res.status(403).json({ error: 'Only the Head of Training, Trainer Managers and Team Leads can see team meetings.' });
     const isDay = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) && !Number.isNaN(new Date(d).getTime());
     const from = isDay(req.query.from) ? req.query.from : todayStr();

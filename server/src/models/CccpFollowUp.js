@@ -16,7 +16,8 @@ const cccpFollowUpSchema = new mongoose.Schema({
     type: String,
     default: 'Upcoming'
   },
-  notes: String
+  notes: String,
+  branch: { type: String, default: '' } // set when a franchise partner adds it; empty = Head Office
 }, {
   timestamps: true
 });

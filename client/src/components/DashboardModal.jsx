@@ -70,11 +70,15 @@ const TrainersDepartmentHub = lazyDashboard(() => import('./TrainersDepartmentHu
 const CccpDashboard = lazyDashboard(() => import('./CccpDashboard'), 'CCCP');
 const MarketingDepartmentDashboard = lazyDashboard(() => import('./MarketingDepartmentDashboard'), 'Marketing');
 const LeadershipHubDashboard = lazyDashboard(() => import('./LeadershipHubDashboard'), 'Leadership Hub');
+const FranchiseDashboard = lazyDashboard(() => import('./FranchiseDashboard'), 'Franchise Dashboard');
 const WiseAppDashboard = lazyDashboard(() => import('./WiseAppDashboard'), 'WiseApp');
 // Single role desks, used when Admin opens one directly from "View Dashboards"
 const HrDeskDashboard = lazyDashboard(() => import('./HrDepartmentDashboard'), 'HR Desk');
 const TrainerHeadDeskDashboard = lazyDashboard(() => import('./TrainerHeadDashboard'), 'Training Desk');
 const TrainerDeskDashboard = lazyDashboard(() => import('./TrainingDepartmentDashboard'), 'Trainer Desk');
+
+// The three dashboards a franchise partner opens from their home page
+const FRANCHISE_DESKS = { hr: HrDeskDashboard, training: TrainerHeadDeskDashboard, cccp: CccpDashboard };
 
 // Warm every dashboard / desk chunk in the background while Admin is on the
 // Admin dashboard, so "View Dashboards" opens without waiting for downloads.
@@ -92,7 +96,8 @@ export const DASHBOARD_CHUNKS = {
   cccp: CccpDashboard,
   marketing: MarketingDepartmentDashboard,
   leadership: LeadershipHubDashboard,
-  wiseapp: WiseAppDashboard
+  wiseapp: WiseAppDashboard,
+  franchise: FranchiseDashboard
 };
 
 // Start fetching a dashboard's chunk before the user finishes signing in,
@@ -156,7 +161,7 @@ function DashboardModalInner({
   if (!userDept || userDept === 'Medical Coding Faculty') userDept = 'training';
 
   const deptId = selectedDashboard?.id || userDept || 'hr';
-  const usesLegacyFallbackView = !['training', 'hr', 'student', 'admin', 'cccp', 'marketing', 'leadership', 'wiseapp'].includes(deptId);
+  const usesLegacyFallbackView = !['training', 'hr', 'student', 'admin', 'cccp', 'marketing', 'leadership', 'wiseapp', 'franchise'].includes(deptId);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -240,6 +245,9 @@ function DashboardModalInner({
           onClose={back}
         />
       );
+    }
+    if (adminView.dept === 'franchise') {
+      return <FranchiseDashboard key={`admin-view-${adminView.label}`} currentUser={as} desks={FRANCHISE_DESKS} onSignOut={back} theme={theme} adminView />;
     }
     if (adminView.dept === 'student') {
       return (
@@ -340,6 +348,10 @@ function DashboardModalInner({
         onSwitchDepartment={onSwitchDepartment}
       />
     );
+  }
+
+  if (deptId === 'franchise') {
+    return <FranchiseDashboard currentUser={currentUser} desks={FRANCHISE_DESKS} onSignOut={handleSignOutAction} theme={theme} />;
   }
 
   if (deptId === 'wiseapp') {

@@ -88,8 +88,9 @@ export default function GlobalApiLoader() {
         />
       </div>
 
-      {/* Small chip at the bottom centre — never covers the top bar's buttons */}
-      <div className="fixed bottom-3 left-1/2 -translate-x-1/2">
+      {/* Small chip at the bottom centre — never covers the top bar's buttons. It moves up when a
+          "Back to …" button is there (heights set by FranchiseDashboard and App) */}
+      <div className="fixed left-1/2 -translate-x-1/2" style={{ bottom: 'calc(0.75rem + var(--tf-franchise-bar, 0px) + var(--tf-admin-bar, 0px))' }}>
         <div className="pointer-events-none flex items-center gap-2 rounded-full bg-white/92 backdrop-blur-sm border border-teal-500/25 shadow-md px-3 py-1">
           <span className="relative flex h-2 w-2">
             <span className="absolute inline-flex h-full w-full rounded-full bg-teal-400/70 animate-ping" />

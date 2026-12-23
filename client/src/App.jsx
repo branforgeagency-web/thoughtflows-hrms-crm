@@ -65,7 +65,8 @@ export default function App() {
     { id: 'leadership', title: 'Leadership Hub', status: '2 ROLES', description: 'Operational Head and Founders Hub — run every branch and see the whole business from live department data.' },
     { id: 'student', title: 'Student Dashboard', status: '247 ONLINE', description: 'Students log in here to track attendance, syllabus, exam slot bookings, assignments & placement opportunities' },
     { id: 'admin', title: 'Admin & Management', status: '3 ALERTS', description: "Founders' command bridge · back-office operations · strategy, red-line alerts & administration" },
-    { id: 'wiseapp', title: 'WiseApp Academy Hub', status: 'LMS LIVE', description: 'WiseApp-style LMS · tests, question bank, class schedules, allocations, videos, feedback & reports' }
+    { id: 'wiseapp', title: 'WiseApp Academy Hub', status: 'LMS LIVE', description: 'WiseApp-style LMS · tests, question bank, class schedules, allocations, videos, feedback & reports' },
+    { id: 'franchise', title: 'Franchise Dashboard', status: 'PARTNERS', description: 'Franchise partners — own branch counts with HR, Trainer and CCCP dashboards' }
   ];
 
   // Clear any old long-lived localStorage auth so past sessions cannot leak across window close
@@ -140,6 +141,12 @@ export default function App() {
   // Admin "View Dashboards": which dashboard / desk Admin is viewing (null = not viewing).
   // Kept in memory only — a refresh returns Admin to the Admin & Management dashboard.
   const [adminView, setAdminView] = useState(null);
+  // Room for the "Back to Admin" bar, so the "Syncing…" message sits above it
+  useEffect(() => {
+    if (!adminView) return undefined;
+    document.documentElement.style.setProperty('--tf-admin-bar', '52px');
+    return () => document.documentElement.style.removeProperty('--tf-admin-bar');
+  }, [Boolean(adminView)]);
 
   // Which HR hub desk is open ('hr' | 'tl' | 'branch' (Branch Head / Business Lead) | 'head' | null)
   const [hrRole, setHrRole] = useState(() => {
@@ -187,7 +194,7 @@ export default function App() {
   };
 
   const handleLoginSuccess = (user) => {
-    try { sessionStorage.removeItem('tf_active_branch'); } catch (_) {} // new sign-in starts on the home branch
+    try { sessionStorage.removeItem('tf_active_branch'); sessionStorage.removeItem('tf_franchise_desk'); } catch (_) {} // new sign-in starts on the home branch
     setCurrentUser(user);
     sessionStorage.setItem('thoughtflows_user', JSON.stringify(user));
     if (user?.trainerRole || user?.trainerId || user?.department === 'training') {
@@ -243,6 +250,7 @@ export default function App() {
     sessionStorage.removeItem('thoughtflows_hr_user');
     sessionStorage.removeItem('thoughtflows_hr_role');
     sessionStorage.removeItem('thoughtflows_hr_active_tab');
+    sessionStorage.removeItem('tf_franchise_desk');
     setHrRole(null);
     setAdminView(null);
     try {
@@ -283,6 +291,7 @@ export default function App() {
   // Admin opens any dashboard / role desk to view & check it (stays signed in as Admin)
   const handleAdminView = (view) => {
     if (!view?.dept) return;
+    try { sessionStorage.removeItem('tf_franchise_desk'); } catch (_) {}
     const card = DEPT_CARDS.find(c => c.id === view.dept) || { id: view.dept, title: view.label || view.dept };
     preloadDashboard(view.dept);
     setAdminView(view);

@@ -30,10 +30,23 @@ export const getAuthToken = () => {
   }
 };
 
+// Franchise partner: which of their three dashboards is open ('hr' | 'training' | 'cccp' | '').
+// Sent with every request; the server then answers for that dashboard, own branch only.
+const FRANCHISE_DESK_KEY = 'tf_franchise_desk';
+export const getFranchiseDesk = () => { try { return sessionStorage.getItem(FRANCHISE_DESK_KEY) || ''; } catch (_) { return ''; } };
+export const setFranchiseDesk = (desk) => {
+  if (getFranchiseDesk() === (desk || '')) return;
+  try { if (desk) sessionStorage.setItem(FRANCHISE_DESK_KEY, desk); else sessionStorage.removeItem(FRANCHISE_DESK_KEY); } catch (_) {}
+  clearApiGetCache(); // nothing from one dashboard is reused on another
+};
+const deskHeader = () => { const d = getFranchiseDesk(); return d ? { 'X-Franchise-Desk': d } : {}; };
+
 export const authHeaders = () => {
   const t = getAuthToken();
-  return t ? { Authorization: `Bearer ${t}` } : {};
+  return t ? { Authorization: `Bearer ${t}`, ...deskHeader() } : {};
 };
+// File links belong to the login and, for a franchise partner, to the open dashboard
+const fileSession = () => { const t = getAuthToken(); return t ? `${t}${getFranchiseDesk()}` : ''; };
 
 // For links opened directly by the browser (downloads, <audio>, <iframe>):
 // a short-lived *file* token from /auth/file-token — never the session token.
@@ -44,13 +57,13 @@ let fileTokenPromise = null;
 let fileTokenFailUntil = 0;
 const FILE_TOKEN_REFRESH_MS = 10 * 60 * 1000;
 export const ensureFileToken = () => {
-  const session = getAuthToken();
+  const session = fileSession();
   if (!session) return Promise.resolve('');
   const fresh = fileToken.value && fileToken.session === session && Date.now() - fileToken.at < FILE_TOKEN_REFRESH_MS;
   if (fresh) return Promise.resolve(fileToken.value);
   if (Date.now() < fileTokenFailUntil) return Promise.resolve(fileToken.value || '');
   if (!fileTokenPromise) {
-    fileTokenPromise = axios.post(`${API_BASE}/auth/file-token`, {}, { headers: { Authorization: `Bearer ${session}` } })
+    fileTokenPromise = axios.post(`${API_BASE}/auth/file-token`, {}, { headers: authHeaders() })
       .then((r) => {
         fileToken = { value: r.data?.token || '', at: Date.now(), session };
         fileTokenFailUntil = 0;
@@ -67,7 +80,7 @@ export const ensureFileToken = () => {
   return fileTokenPromise;
 };
 export const withAuthToken = (url) => {
-  const t = fileToken.session === getAuthToken() ? fileToken.value : '';
+  const t = fileToken.session === fileSession() ? fileToken.value : '';
   if (!t) ensureFileToken();
   return t ? `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(t)}` : url;
 };
@@ -256,6 +269,8 @@ const attachToken = (config) => {
     config.headers = config.headers || {};
     config.headers.Authorization = `Bearer ${t}`;
   }
+  const desk = deskHeader();
+  if (t && desk['X-Franchise-Desk']) config.headers = Object.assign(config.headers || {}, desk);
   // Multi-branch Branch Head: tell the server which of their branches is open
   // (the server only accepts the account's own assigned branches)
   const ab = getActiveBranch();
@@ -267,7 +282,7 @@ const attachToken = (config) => {
   if (
     t &&
     !String(config.url || '').includes('/auth/file-token') &&
-    (fileToken.session !== t || !fileToken.value) &&
+    (fileToken.session !== fileSession() || !fileToken.value) &&
     Date.now() > fileTokenFailUntil
   ) {
     setTimeout(() => ensureFileToken(), 150);
@@ -412,7 +427,7 @@ const buildGetCacheKey = (url, config) => {
   }
   // Admin viewing a TL / branch desk gets its own cache — never the all-branch answers
   const viewAs = `${api.defaults.headers.common['X-View-As'] || ''}~${api.defaults.headers.common['X-View-As-Tl'] || ''}~${api.defaults.headers.common['X-View-As-Branch'] || ''}`;
-  return `${url}|${paramStr}|${getAuthToken().slice(-12)}|${viewAs}`;
+  return `${url}|${paramStr}|${getAuthToken().slice(-12)}|${viewAs}|${getFranchiseDesk()}`;
 };
 
 const parseRetryAfterMs = (err, attempt) => {
@@ -557,7 +572,7 @@ api.get = (url, config = {}) => {
 
 // Warm the endpoints every dashboard needs, in the background, right after
 // login — so the first dashboard open reads them out of cache.
-const PREWARM_PATHS = ['/branches', '/departments', '/stats'];
+const PREWARM_PATHS = ['/branches', '/departments', '/stats/students', '/stats/leads', '/stats/today'];
 export const prewarmCommonData = () => {
   if (!getAuthToken()) return;
   PREWARM_PATHS.forEach((path) => {
@@ -1822,6 +1837,11 @@ export const setAdminViewAsBranch = (branch) => {
   else delete api.defaults.headers.common['X-View-As-Branch'];
 };
 
+// Franchise partner's own details and branch totals
+export const getFranchiseHome = async () => (await api.get('/franchise/home', { skipCache: true })).data;
+// Branch totals in three separate requests; onPart gets each one as soon as it arrives
+export const getFranchiseTotals = (onPart) => loadParts(['students', 'leads', 'classes'].map((p) => `/franchise/totals/${p}`), onPart, { skipCache: true });
+
 export const getHrMyTeam = async (params) => {
   const res = await api.get('/hr/my-team', params ? { params } : undefined);
   return res.data;
@@ -1930,10 +1950,26 @@ export const createAuditLog = async (data) => {
   return res.data;
 };
 
-export const getStats = async () => {
-  const res = await api.get('/stats');
-  return res.data;
+// Totals that come in several small requests. onPart(values) runs as each one arrives. When the
+// server answers with its last count (old: true), that part is asked once more for the new count.
+const loadParts = async (paths, onPart, config = {}) => {
+  const all = {};
+  const take = (data) => {
+    const { old, ...values } = data || {};
+    Object.assign(all, values);
+    onPart?.(values);
+    return old;
+  };
+  const done = await Promise.allSettled(paths.map(async (path) => {
+    const old = take((await api.get(path, config)).data);
+    if (old) await api.get(path, { ...config, params: { fresh: 1 }, silentLoader: true }).then((r) => take(r.data)).catch(() => {});
+  }));
+  const failed = done.find((r) => r.status === 'rejected');
+  if (failed) throw failed.reason;
+  return all;
 };
+// Academy totals; fees are only asked for by someone signed in
+export const getStats = (onPart) => loadParts(['students', 'leads', 'today', ...(getAuthToken() ? ['fees'] : [])].map((p) => `/stats/${p}`), onPart);
 
 // ==========================================
 // CCCP API (Colleges, Companies, Placements, Billing, Follow-ups)

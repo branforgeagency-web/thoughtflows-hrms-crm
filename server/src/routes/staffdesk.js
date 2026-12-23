@@ -81,6 +81,7 @@ const HR_FINAL_RX = /dept\.? head|department head|hr head|head of hr|hr manager|
 export const isHrApprover = (u = {}) => isOrg(u) || (deptOf(u) === 'hr' && HR_FINAL_RX.test(u.role || ''));
 // all | department | self
 export function viewScope(u = {}) {
+  if (/franchise/i.test(u.role || '')) return 'self'; // a partner is not Head Office: no staff attendance lists
   if (isOrg(u) || isHrApprover(u)) return 'all';
   if (isHead(u)) return 'department';
   return 'self';

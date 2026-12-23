@@ -30,7 +30,8 @@ export const RemovedSheetRow = mongoose.models.CccpRemovedSheetRow || mongoose.m
 
 export const JobOpening = make('CccpJobOpening', {
   date: S, company: { type: String, required: true }, location: S, speciality: S, description: S, experience: S, stream: S, certified: S, venue: S,
-  interviewDate: S, interviewTime: S, salary: S, openings: S, mode: S, shift: S, bond: S, deadline: S, taName: S, status: { type: String, default: 'Open' }
+  interviewDate: S, interviewTime: S, salary: S, openings: S, mode: S, shift: S, bond: S, deadline: S, taName: S, status: { type: String, default: 'Open' },
+  branch: S // set when a franchise partner adds it; empty = Head Office
 }, [{ status: 1 }]);
 
 export const InterviewSchedule = make('CccpInterviewSchedule', {

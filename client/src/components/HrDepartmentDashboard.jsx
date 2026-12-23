@@ -127,7 +127,8 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
     setAdminViewAsBranch(adminViewBranch);
     return () => setAdminViewAsBranch(null);
   }, [adminViewBranch]);
-  const isHrHeadDesk = viewScope?.mode === 'all' || isAdminViewing;
+  // A franchise partner is not staff: no start / close work, breaks or attendance of their own
+  const isHrHeadDesk = viewScope?.mode === 'all' || isAdminViewing || Boolean(currentUser?.franchise);
   // My Profile (navbar): own photo on the avatar + the profile editor
   const [profileOpen, setProfileOpen] = useState(false);
   // Side menu: drawer on small screens, collapsible (icons only) on desktop
@@ -2280,7 +2281,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             ))}
           </div>
 )}
-{!isAdminViewing && (
+{!isAdminViewing && !currentUser?.franchise && (
           <BreakControl
             ref={breakRef}
             branch={currentUser?.branch}
@@ -2663,6 +2664,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
           scope={scopeKind === 'all' || !(viewScope?.branch || branchName) ? 'all' : 'branch'}
           branch={viewScope?.branch || branchName}
           title="Today's Batches"
+          onlyBranch={currentUser?.franchise ? currentUser.branch : ''}
         />
 
         {/* Today's combined daily-target achievement — target picked by the employee's role / individual assignment */}
