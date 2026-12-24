@@ -394,7 +394,6 @@ export default function AdminManagementDashboard({
     // Trainer-only fields — shown when role === 'Trainer' and used to
     // seed the Trainer roster (Demo Booking eligibility engine)
     trainerId: '',
-    zoomEmail: '',
     expertCourse: 'CPC',
     trainerLanguages: [],
     shiftStart: '06:00',
@@ -419,7 +418,6 @@ export default function AdminManagementDashboard({
     password: '',
     status: 'Active',
     trainerId: '',
-    zoomEmail: '',
     expertCourse: 'CPC',
     trainerLanguages: ['English'],
     experienceType: '',
@@ -638,7 +636,6 @@ export default function AdminManagementDashboard({
           trainerName: newUserForm.name,
           // Login email links this roster record to the trainer's portal account
           email: (newUserForm.email || '').trim().toLowerCase(),
-          zoomEmail: (newUserForm.zoomEmail || newUserForm.email || '').trim().toLowerCase(),
           courseKey: newUserForm.expertCourse,
           expertCourse: courseLabel,
           specialization: courseLabel,
@@ -679,7 +676,6 @@ export default function AdminManagementDashboard({
       managedBranches: [],
       password: '',
       trainerId: '',
-      zoomEmail: '',
       expertCourse: 'CPC',
       trainerLanguages: [],
       shiftStart: '06:00',
@@ -754,7 +750,6 @@ export default function AdminManagementDashboard({
       password: '',
       status: u.status || 'Active',
       trainerId: u.trainerId || '',
-      zoomEmail: u.zoomEmail || u.email || '',
       expertCourse: u.expertCourse || 'CPC',
       trainerLanguages: Array.isArray(u.languages) && u.languages.length ? u.languages : ['English'],
       experienceType: u.experienceType || '',
@@ -773,7 +768,6 @@ export default function AdminManagementDashboard({
           setEditUserForm((prev) => ({
             ...prev,
             trainerId: hit.trainerId || prev.trainerId || `TR-${Math.floor(100 + Math.random() * 900)}`,
-            zoomEmail: hit.zoomEmail || hit.email || prev.zoomEmail,
             expertCourse: hit.courseKey || prev.expertCourse,
             trainerLanguages: Array.isArray(hit.languages) && hit.languages.length ? hit.languages : prev.trainerLanguages,
             experienceType: hit.experienceLevel || prev.experienceType,
@@ -841,7 +835,6 @@ export default function AdminManagementDashboard({
         await axios.put(`/api/trainer/settings/${encodeURIComponent(editUserForm.trainerId.trim())}`, {
           trainerName: editUserForm.name.trim(),
           email: (editUserForm.email || '').trim().toLowerCase(),
-          zoomEmail: (editUserForm.zoomEmail || editUserForm.email || '').trim().toLowerCase(),
           courseKey: editUserForm.expertCourse,
           expertCourse: courseLabel,
           specialization: courseLabel,
@@ -3110,19 +3103,6 @@ export default function AdminManagementDashboard({
 
                   <div>
                     <label className="text-[#2563eb] font-extrabold text-[11px] tracking-wider uppercase mb-1.5 block">
-                      ZOOM ACCOUNT EMAIL (HOST)
-                    </label>
-                    <input
-                      type="email"
-                      placeholder="Trainer's own Zoom user — defaults to login email"
-                      value={newUserForm.zoomEmail || ''}
-                      onChange={(e) => setNewUserForm({ ...newUserForm, zoomEmail: e.target.value })}
-                      className="w-full px-4 py-2.5 rounded-xl border border-slate-200 hover:border-slate-300 focus:border-blue-500 bg-white text-slate-800 placeholder:text-slate-400 focus:outline-none text-sm shadow-2xs font-medium transition-all"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[#2563eb] font-extrabold text-[11px] tracking-wider uppercase mb-1.5 block">
                       EXPERT COURSE / SPECIALIZATION
                     </label>
                     <div className="relative">
@@ -3506,19 +3486,6 @@ export default function AdminManagementDashboard({
                       placeholder="e.g., TR-809"
                       value={editUserForm.trainerId || ''}
                       onChange={(e) => setEditUserForm({ ...editUserForm, trainerId: e.target.value })}
-                      className="w-full px-4 py-2.5 rounded-xl border border-slate-200 hover:border-slate-300 focus:border-blue-500 bg-white text-slate-800 placeholder:text-slate-400 focus:outline-none text-sm shadow-2xs font-medium transition-all"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[#2563eb] font-extrabold text-[11px] tracking-wider uppercase mb-1.5 block">
-                      ZOOM ACCOUNT EMAIL (HOST)
-                    </label>
-                    <input
-                      type="email"
-                      placeholder="Trainer's own Zoom user — defaults to login email"
-                      value={editUserForm.zoomEmail || ''}
-                      onChange={(e) => setEditUserForm({ ...editUserForm, zoomEmail: e.target.value })}
                       className="w-full px-4 py-2.5 rounded-xl border border-slate-200 hover:border-slate-300 focus:border-blue-500 bg-white text-slate-800 placeholder:text-slate-400 focus:outline-none text-sm shadow-2xs font-medium transition-all"
                     />
                   </div>

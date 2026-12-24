@@ -4,9 +4,10 @@ import pongalLeft from '../assets/pongal/pongal-left.jpg';
 import pongalRight from '../assets/pongal/pongal-right.jpg';
 import pongalSun from '../assets/pongal/pongal-sun.jpg';
 import pongalGrass from '../assets/pongal/pongal-grass.jpg';
-import { getStudents, getHrTargets, getHrTargetProgress, getFestivalStandings, onDataUpdate } from '../services/api';
+import { getFestivalStandings, onDataUpdate } from '../services/api';
 import { useIncentivePolicy } from '../utils/incentive';
 import { matchesHrOwnerName, normHrName } from '../utils/hrNameMatch';
+import { admissionOwnedBy, festivalTargetFor } from '../utils/festivalStandings';
 import {
   activeFestivalOffer, liveFestivalOffers, festivalPayout, istDayKey, offerCoversBranch, offerBranchLabel
 } from '../constants/festivalOffers';
@@ -14,67 +15,37 @@ import {
 const inr = (n) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
 const fmtDay = (k) => new Date(`${k}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 
-// Same rule as the HR's own card: their named admission target, else "All HR"
-// (same branch first), else Admin's default target.
-function targetFor(rows, hr, policyTarget) {
-  const adm = rows.filter((t) => /admission|enrol/i.test(t.title || ''));
-  const own = adm.find((t) => matchesHrOwnerName(t.assignedTo, normHrName(hr.name), t.branch || '', hr.branch || ''));
-  const isAll = (t) => /^all\b/i.test(String(t.assignedTo || '').trim());
-  const all = adm.find((t) => isAll(t) && t.branch && String(t.branch).toLowerCase().includes(String(hr.branch || '').toLowerCase()) && hr.branch)
-    || adm.find((t) => isAll(t) && !t.branch) || adm.find(isAll);
-  const pick = own || all;
-  return pick && Number(pick.target) > 0 ? Number(pick.target) : policyTarget;
-}
-
 // Branch Head / HR Department Head: festival challenge standings for their HRs.
 // HR / HR TL (allHrs): every HR in the challenge branches, from /hr/festival-standings,
 // with the viewer's own row highlighted.
-export default function FestivalTeamBoard({ students: propStudents, scopeKind, branch = '', compact = false, onOpen, allHrs = false, myName = '' }) {
+export default function FestivalTeamBoard({ scopeKind, branch = '', compact = false, onOpen, allHrs = false, myName = '' }) {
   const offer = useMemo(
-    () => (scopeKind === 'branch' || allHrs ? activeFestivalOffer(branch) : (branch ? activeFestivalOffer(branch) : liveFestivalOffers()[0] || null)),
+    () => (scopeKind === 'branch' || allHrs ? activeFestivalOffer(branch) : liveFestivalOffers()[0] || null),
     [scopeKind, branch, allHrs]
   );
   const policy = useIncentivePolicy();
-  const [students, setStudents] = useState(propStudents || []);
+  const [students, setStudents] = useState([]);
   const [hrs, setHrs] = useState([]);
   const [targets, setTargets] = useState([]);
   const [branchFilter, setBranchFilter] = useState('');
 
-  // HR / HR TL desk: the whole challenge's standings come from one server call
+  // Every desk reads the same standings from the server. (The desk's own student list is
+  // only one page of 50, so it must not be used for counting.)
   useEffect(() => {
-    if (!offer || !allHrs) return undefined;
+    if (!offer) return undefined;
+    const ownOnly = scopeKind === 'branch' || allHrs; // only the Department Head sees every branch
     const load = () => getFestivalStandings({ start: offer.start, end: offer.end })
       .then((r) => {
-        setStudents(Array.isArray(r?.students) ? r.students : []);
-        // HR / HR TL: only their own branch's HRs
         const myLabel = offerBranchLabel(offer, branch);
-        setHrs((Array.isArray(r?.hrs) ? r.hrs : []).filter((h) => offerCoversBranch(offer, h.branch) && offerBranchLabel(offer, h.branch) === myLabel));
+        setStudents(Array.isArray(r?.students) ? r.students : []);
+        setHrs((Array.isArray(r?.hrs) ? r.hrs : []).filter((h) => offerCoversBranch(offer, h.branch)
+          && (!ownOnly || offerBranchLabel(offer, h.branch) === myLabel)));
         setTargets(Array.isArray(r?.targets) ? r.targets : []);
       })
       .catch(() => {});
     load();
     return onDataUpdate((e) => { if (e === 'students' || e === 'targets') load(); });
-  }, [offer, allHrs, branch]);
-
-  useEffect(() => {
-    if (!offer || allHrs) return undefined;
-    if (propStudents !== undefined) { setStudents(propStudents); return undefined; }
-    const load = () => getStudents().then((r) => { if (Array.isArray(r)) setStudents(r); }).catch(() => {});
-    load();
-    return onDataUpdate((e) => { if (e === 'students') load(); });
-  }, [offer, propStudents]);
-
-  useEffect(() => {
-    if (!offer || allHrs) return undefined;
-    const load = () => {
-      getHrTargetProgress({ ...(branch ? { branch } : {}) })
-        .then((res) => setHrs((Array.isArray(res?.hrs) ? res.hrs : []).filter((h) => offerCoversBranch(offer, h.branch))))
-        .catch(() => {});
-      getHrTargets({ period: 'month' }).then((r) => setTargets(Array.isArray(r) ? r : [])).catch(() => {});
-    };
-    load();
-    return onDataUpdate((e) => { if (e === 'targets') load(); });
-  }, [offer, branch, allHrs]);
+  }, [offer, scopeKind, allHrs, branch]);
 
   const policyTarget = Number(policy?.defaultTarget) > 0 ? Number(policy.defaultTarget) : null;
 
@@ -82,11 +53,11 @@ export default function FestivalTeamBoard({ students: propStudents, scopeKind, b
     if (!offer) return [];
     const inWindow = students.filter((s) => {
       const d = istDayKey(s.registeredAt || s.admissionDate || s.createdAt);
-      return d && d >= offer.start && d <= offer.end && s.hrName;
+      return d && d >= offer.start && d <= offer.end;
     });
     return hrs.map((hr) => {
-      const admissions = inWindow.filter((s) => matchesHrOwnerName(s.hrName, normHrName(hr.name), s.branch || s.leadBranch || s.location || '', hr.branch || '')).length;
-      const target = targetFor(targets, hr, policyTarget);
+      const admissions = inWindow.filter((s) => admissionOwnedBy(s, hr)).length;
+      const target = festivalTargetFor(offer, targets, hr, policyTarget);
       const p = target ? festivalPayout(offer, admissions, target) : null;
       return { name: hr.name, branch: offerBranchLabel(offer, hr.branch), admissions, target, p };
     }).sort((a, b) => (b.p?.total || 0) - (a.p?.total || 0) || b.admissions - a.admissions);

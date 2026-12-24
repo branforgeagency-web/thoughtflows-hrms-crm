@@ -264,7 +264,7 @@ export default function TrainerStudentDesk({ trainerId, trainerName }) {
                     </>
                   )}
                   <label className="block"><span className="font-semibold text-slate-700 block mb-1">Message to the student</span>
-                    <textarea rows={3} value={form.response} onChange={setF('response')} placeholder={form.status === 'Scheduled' ? 'e.g. Join the class Zoom link at this time' : ''} className={inputCls} />
+                    <textarea rows={3} value={form.response} onChange={setF('response')} placeholder={form.status === 'Scheduled' ? 'e.g. Join the live class at this time' : ''} className={inputCls} />
                   </label>
                 </div>
               </>

@@ -1,3 +1,4 @@
+import { ALL_COURSES } from '../../constants/courses';
 import React, { useState, useEffect } from 'react';
 import {
   Plus,
@@ -31,6 +32,7 @@ import {
 import OnlineTestBuilder, { AAPC_CHAPTERS } from '../OnlineTestBuilder';
 
 const COURSES = ['CPC', 'CIC', 'COC', 'CPB', 'CPMA', 'CRC', 'CCS', 'Anatomy & Terminology'];
+const COURSE_CHOICES = [...new Set([...COURSES, ...ALL_COURSES.map((c) => c.code)])]; // dropdowns: every course
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
 const parseBulkQuestions = (text, course, chapter) => {
@@ -287,7 +289,7 @@ export function WiseAppQuestionsSection({ initialReportedOnly = false, onChanged
             className="px-3 py-1.5 border border-slate-200 rounded text-xs bg-white"
           >
             <option value="">All Courses</option>
-            {COURSES.map((c) => (
+            {COURSE_CHOICES.map((c) => (
               <option key={c} value={c}>{c}</option>
             ))}
           </select>
@@ -317,7 +319,7 @@ export function WiseAppQuestionsSection({ initialReportedOnly = false, onChanged
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <select value={bulkCourse} onChange={(e) => setBulkCourse(e.target.value)} className="px-3 py-1.5 border border-slate-200 rounded text-xs">
-              {COURSES.map((c) => <option key={c} value={c}>{c}</option>)}
+              {COURSE_CHOICES.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
             <select value={bulkChapter} onChange={(e) => setBulkChapter(e.target.value)} className="px-3 py-1.5 border border-slate-200 rounded text-xs">
               {AAPC_CHAPTERS.map((ch) => <option key={ch} value={ch}>{ch}</option>)}
@@ -384,7 +386,7 @@ export function WiseAppQuestionsSection({ initialReportedOnly = false, onChanged
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
               <select value={form.course} onChange={(e) => setForm({ ...form, course: e.target.value })} className="px-2.5 py-1.5 border border-slate-200 rounded text-xs">
-                {COURSES.map((c) => <option key={c} value={c}>{c}</option>)}
+                {COURSE_CHOICES.map((c) => <option key={c} value={c}>{c}</option>)}
               </select>
               <select value={form.chapter} onChange={(e) => setForm({ ...form, chapter: e.target.value })} className="px-2.5 py-1.5 border border-slate-200 rounded text-xs sm:col-span-2">
                 {AAPC_CHAPTERS.map((ch) => <option key={ch} value={ch}>{ch}</option>)}
@@ -756,7 +758,7 @@ export function WiseAppTestsSection({ initialType = '', onChanged }) {
 
   const courseOptions = Array.from(
     new Set([
-      ...COURSES,
+      ...COURSE_CHOICES,
       ...baseTests.map((t) => (t.course || '').trim()).filter(Boolean)
     ])
   );

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Circle, Loader2, Square } from 'lucide-react';
 import { getClassRecordState, setClassRecording } from '../services/api';
 
@@ -11,16 +11,19 @@ export default function ClassRecordButton({ sessionId, dark = true, onMessage, g
   const [busy, setBusy] = useState(false);
   const [since, setSince] = useState(null);
   const [tick, setTick] = useState(0);
+  const wasRecording = useRef(false);
 
   const refresh = useCallback(async () => {
     if (!sessionId) return;
     try {
       const s = await getState(sessionId);
+      if (wasRecording.current && s.status === 'failed' && onMessage) onMessage(`⚠ Recording stopped: ${s.error || 'the recorder failed'}. Click Retry recording.`);
+      wasRecording.current = s.status === 'recording' || s.status === 'starting';
       setState(s);
       setSince(s.status === 'recording' || s.status === 'starting' ? (s.startedAt ? new Date(s.startedAt) : new Date()) : null);
     } catch (_) { /* keep last state */ }
   }, [sessionId]);
-  useEffect(() => { refresh(); const t = setInterval(refresh, 30000); return () => clearInterval(t); }, [refresh]);
+  useEffect(() => { refresh(); const t = setInterval(refresh, kind === 'meeting' && since ? 10000 : 30000); return () => clearInterval(t); }, [refresh, kind, since]);
   useEffect(() => { if (!since) return undefined; const t = setInterval(() => setTick((x) => x + 1), 1000); return () => clearInterval(t); }, [since]);
 
   const say = (m) => onMessage && onMessage(m);
@@ -30,6 +33,7 @@ export default function ClassRecordButton({ sessionId, dark = true, onMessage, g
     try {
       const r = await setRecording(sessionId, action);
       setState((s) => ({ ...s, status: r.status }));
+      wasRecording.current = action === 'start';
       if (action === 'start') { setSince(new Date()); say(kind === 'meeting' ? '● Recording started — everyone sees a REC sign' : '● Recording started — students see a REC sign in the classroom'); }
       else { setSince(null); say(kind === 'meeting' ? 'Recording stopped — Watch recording appears on this meeting in a few minutes' : 'Recording stopped — it will appear in Class Recordings in a few minutes'); }
     } catch (e) {
@@ -38,7 +42,10 @@ export default function ClassRecordButton({ sessionId, dark = true, onMessage, g
     } finally { setBusy(false); }
   };
 
-  if (!state.available || state.canControl === false) return null;
+  if (state.canControl === false) return null;
+  if (!state.available) {
+    return kind === 'meeting' ? <span className="px-3 py-1.5 rounded-xl text-[11px] font-semibold bg-slate-800 text-slate-400 border border-slate-700">Recording not set up on the server</span> : null;
+  }
   const st = state.status;
   const recording = st === 'recording' || st === 'starting';
   const secs = since ? Math.max(0, Math.floor((Date.now() - since.getTime()) / 1000)) + tick * 0 : 0;
@@ -58,7 +65,7 @@ export default function ClassRecordButton({ sessionId, dark = true, onMessage, g
     return <span className={`${base} cursor-default ${dark ? 'bg-slate-800 text-emerald-300 border border-slate-700' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'}`}>✓ Recorded</span>;
   }
   return (
-    <button type="button" disabled={busy} onClick={() => act('start')} title={`Record this ${kind} (not automatic)`}
+    <button type="button" disabled={busy} onClick={() => act('start')} title={st === 'failed' && state.error ? `Last try failed: ${state.error}` : `Record this ${kind} (not automatic)`}
       className={`${base} ${dark ? 'bg-slate-800 hover:bg-slate-700 text-rose-300 border border-slate-700' : 'bg-white hover:bg-rose-50 text-rose-700 border border-rose-200'}`}>
       {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Circle className="w-3.5 h-3.5 fill-rose-500 text-rose-500" />}
       <span>{st === 'failed' ? 'Retry recording' : 'Record'}</span>

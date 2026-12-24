@@ -181,6 +181,29 @@ export const DEFAULT_COURSE_FEE_RATES = [
     totalPayable: 11500
   },
   {
+    // Fee 0 = not set yet: Admin sets it in Course Fee Rates and the startup sync keeps that value
+    code: 'CPC Crash Course',
+    name: 'CPC Crash Course',
+    category: 'CPC Certification Programmes',
+    duration: '',
+    oldFee: 0,
+    newFeeNoDiscount: 0,
+    standardFee: 0,
+    originalFee: 0,
+    courseFee: 0,
+    trainingFee: 0,
+    registrationFee: 0,
+    studyMaterialFee: 0,
+    membershipFee: 0,
+    examFeeText: 'Exam fee to be updated',
+    examFee: 0,
+    gstPercent: 18,
+    maxDiscount: 0,
+    installments: 'Full / Installment options available',
+    currency: 'INR',
+    totalPayable: 0
+  },
+  {
     code: 'CPC+ED',
     name: 'CPC + ED (Emergency Department)',
     category: 'CPC Certification Programmes',

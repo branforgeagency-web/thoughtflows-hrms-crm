@@ -269,6 +269,9 @@ export default function MeetingsPanel({ roster: trainerRoster = [], myKey = '' }
             {m.status === 'ended' && ['ready', 'processing', 'recording'].includes(m.recordingStatus) && (
               <button onClick={() => watchRecording(m)} className="px-2.5 py-1.5 rounded-lg border border-rose-200 text-[11px] font-bold text-rose-700 hover:bg-rose-50 flex items-center gap-1"><Video className="w-3.5 h-3.5" />Watch recording</button>
             )}
+            {m.isHost && m.status === 'ended' && m.recordingStatus === 'failed' && (
+              <span title={m.recordingError || ''} className="px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-800">Recording failed</span>
+            )}
             {m.isHost && m.status === 'ended' && (
               <button onClick={() => setNotesFor(m)} className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-[11px] font-bold text-slate-600 hover:bg-slate-50 flex items-center gap-1"><StickyNote className="w-3.5 h-3.5" />{m.notes ? 'Edit notes' : 'Add notes'}</button>
             )}

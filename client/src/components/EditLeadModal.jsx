@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { X, Save, User, Phone, Mail, GraduationCap, MapPin, Calendar, Clock, BookOpen, AlertCircle, FileText, CheckCircle2, Trash2 } from 'lucide-react';
 import { updateLead, deleteLead } from '../services/api';
-import { COURSE_CATEGORIES } from '../constants/courses';
+import { COURSE_CATEGORIES, isListedCourse } from '../constants/courses';
 import { QUALIFICATION_GROUPS } from '../constants/qualifications';
 import { LEAD_SOURCE_GROUPS, ALL_CATEGORIES } from '../constants/leadSources';
 import { batchTimingText, CANONICAL_TIMING_OPTIONS } from '../constants/batchTimings';
@@ -333,6 +333,7 @@ function EditLeadModalContent({ isOpen, onClose, lead, onSuccess, onDelete }) {
                   onChange={(e) => setCourse(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 focus:bg-white rounded-xl px-3.5 py-2 text-xs text-slate-900 font-semibold outline-none focus:border-[#00897b] transition-all cursor-pointer"
                 >
+                  {course && !isListedCourse(course) && <option value={course}>{course}</option>}
                   {COURSE_CATEGORIES.map((cat) => (
                     <optgroup key={cat.category} label={cat.title}>
                       {cat.courses.map((c) => {

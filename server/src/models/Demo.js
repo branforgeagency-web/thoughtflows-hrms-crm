@@ -21,7 +21,7 @@ const demoSchema = new mongoose.Schema({
   },
   mode: {
     type: String,
-    default: 'Online (Zoom Live)'
+    default: 'Online (Live Classroom)'
   },
   preferredDate: {
     type: String,
@@ -179,19 +179,19 @@ const demoSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
-  // Which platform `link` points to. Defaults to 'zoom' (the auto-created meeting
-  // flow); set to 'google_meet' when a trainer pastes their own Google Meet link
+  // Which platform `link` points to. '' until join links are made, then 'livekit'
+  // (ThoughtFlows Live Classroom); set to 'google_meet' when a trainer pastes their own Google Meet link
   // for a group session instead — students join that external Meet directly,
   // while the trainer still runs the whole session (attendance, outcomes) here.
   meetingProvider: {
     type: String,
-    default: 'zoom'
+    default: ''
   },
+  // Only on demos from before the Live Classroom — not used any more
   zoomMeetingId: {
     type: String,
     default: ''
   },
-  // Zoom user that owns/hosts this demo's meeting (the trainer's own Zoom user)
   zoomHostEmail: {
     type: String,
     default: ''

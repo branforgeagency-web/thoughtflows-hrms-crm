@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import { demoModeLabel } from '../utils/demoMeeting';
 import FoundersHubView from './FoundersHubView';
 import {
   ArrowLeft,
@@ -1095,7 +1096,7 @@ function DemosPanel() {
                 <tr key={d._id} className="border-t border-slate-100">
                   <td className="py-2 font-semibold text-slate-900">{d.candidateName}</td>
                   <td className="py-2 text-slate-600">{d.course}</td>
-                  <td className="py-2 text-slate-500">{d.mode}</td>
+                  <td className="py-2 text-slate-500">{d.mode && demoModeLabel(d.mode)}</td>
                   <td className="py-2 text-slate-500">{d.preferredDate} · {d.timeSlot || d.time}</td>
                   <td className="py-2 text-slate-500">{d.trainer}</td>
                   <td className="py-2">

@@ -59,6 +59,7 @@ export default function MatchStudents({ notify }) {
   const [picked, setPicked] = useState(null);
   const [del, setDel] = useState(null);
   const run = useRef(0);
+  const acted = useRef(0); // actions done here; a slower background answer must not replace their totals
 
   useEffect(() => { const t = setTimeout(() => { setQ(text.trim()); setPage(1); }, 350); return () => clearTimeout(t); }, [text]);
   const loadList = useCallback(async () => {
@@ -69,12 +70,18 @@ export default function MatchStudents({ notify }) {
 
   // One action at a time; each answers with fresh totals
   const act = async (name, fn, done) => {
+    acted.current += 1;
     setBusy(name); setErr('');
     try { const r = await fn(); if (r.placed) setData(r); if (done) notify(done(r)); await loadList(); return true; } catch (e) { setErr(errText(e)); return false; } finally { setBusy(''); }
   };
   useEffect(() => {
     let live = true;
-    getTrackerMatch().then((r) => { if (live) setData(r); }).catch((e) => { if (live) setErr(errText(e)); });
+    getTrackerMatch().then((r) => {
+      if (!live) return;
+      setData(r);
+      // Shown at once from the last reading; the newest totals follow quietly
+      if (r.old) { const at = acted.current; getTrackerMatch({ fresh: 1 }).then((n) => { if (live && at === acted.current) setData(n); }).catch(() => {}); }
+    }).catch((e) => { if (live) setErr(errText(e)); });
     return () => { live = false; };
   }, []);
   useEffect(() => { loadList(); }, [loadList]);

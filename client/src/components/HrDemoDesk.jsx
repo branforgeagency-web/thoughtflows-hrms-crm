@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { DEMO_ONLINE_MODE, demoLinkOf, demoModeLabel } from '../utils/demoMeeting';
 import { localDateKey } from '../utils/dateUtils';
 import { 
   Plus, 
@@ -36,7 +37,7 @@ import { redirectToWhatsAppWeb } from '../utils/whatsapp';
  * Stages of a Demo in its complete lifecycle:
  * 1. Pending Trainer Assignment (Booked by HR, moved to Trainer Head / Manager)
  * 2. Trainer Assigned (Assigned by Trainer Leadership, awaiting link / confirmation)
- * 3. Confirmed & Meeting Ready (Zoom link created / active, ready to share with candidate)
+ * 3. Confirmed & Meeting Ready (join link created / active, ready to share with candidate)
  * 4. Demo Attended (Conducted by trainer, feedback & notes logged)
  * 5. Moved to Fee Talk / Enrolled (HR counseling for fee and admission closure)
  * Branch: Missed / No-Show (Reschedule needed)
@@ -44,7 +45,7 @@ import { redirectToWhatsAppWeb } from '../utils/whatsapp';
 export function getDemoStage(demo) {
   const status = String(demo?.status || '').toLowerCase();
   const hasTrainer = Boolean(demo?.trainer && demo.trainer !== 'Unassigned' && String(demo.trainer).trim() !== '');
-  const hasLink = Boolean(demo?.link || demo?.zoomMeetingId);
+  const hasLink = Boolean(demoLinkOf(demo));
 
   if (['missed', 'cancelled', 'no_show'].includes(status)) {
     return {
@@ -195,11 +196,11 @@ export default function HrDemoDesk({ demos: propDemos, onRefreshDemos, onBookDem
   };
 
   const handleShareWhatsApp = (demo) => {
-    const link = demo.link || demo.zoomJoinUrl || '';
+    const link = demoLinkOf(demo);
     const dateStr = demo.preferredDate || 'Upcoming date';
     const timeStr = demo.timeSlot || demo.time || 'Scheduled time';
     const trainerStr = demo.trainer && demo.trainer !== 'Unassigned' ? demo.trainer : 'Senior Faculty';
-    const msg = `Hello ${demo.candidateName},\n\nYour demo session for *${demo.course}* has been booked!\n\n📅 *Date:* ${dateStr}\n⏰ *Time:* ${timeStr}\n👨‍🏫 *Faculty:* ${trainerStr}\n📍 *Mode:* ${demo.mode || 'Online (Zoom Live)'}${link ? `\n🔗 *Join Link:* ${link}` : '\nℹ️ Your session link will be shared shortly.'}\n\nPlease join 5 minutes before the session starts. All the best!\n— ThoughtFlows Education Team`;
+    const msg = `Hello ${demo.candidateName},\n\nYour demo session for *${demo.course}* has been booked!\n\n📅 *Date:* ${dateStr}\n⏰ *Time:* ${timeStr}\n👨‍🏫 *Faculty:* ${trainerStr}\n📍 *Mode:* ${demoModeLabel(demo.mode)}${link ? `\n🔗 *Join Link:* ${link}` : '\nℹ️ Your session link will be shared shortly.'}\n\nPlease join 5 minutes before the session starts. All the best!\n— ThoughtFlows Education Team`;
     redirectToWhatsAppWeb(demo.phone, msg);
     showToast(`✓ Opened WhatsApp to send demo details to ${demo.candidateName}`);
   };
@@ -621,7 +622,7 @@ export default function HrDemoDesk({ demos: propDemos, onRefreshDemos, onBookDem
             {filteredDemos.map((demo) => {
               const stage = getDemoStage(demo);
               const hasTrainer = Boolean(demo.trainer && demo.trainer !== 'Unassigned');
-              const hasLink = Boolean(demo.link || demo.zoomMeetingId);
+              const hasLink = Boolean(demoLinkOf(demo));
 
               return (
                 <div
@@ -691,7 +692,7 @@ export default function HrDemoDesk({ demos: propDemos, onRefreshDemos, onBookDem
                       </div>
                       <div className="flex items-center gap-1.5">
                         <Video className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        <span className="truncate">{demo.mode || 'Online (Zoom Live)'}</span>
+                        <span className="truncate">{demoModeLabel(demo.mode)}</span>
                       </div>
                     </div>
 
@@ -773,7 +774,7 @@ export default function HrDemoDesk({ demos: propDemos, onRefreshDemos, onBookDem
                         <div className="flex items-center justify-between">
                           <div className="text-[10.5px] font-extrabold text-cyan-900 flex items-center gap-1">
                             <Video className="w-3.5 h-3.5 text-cyan-700" />
-                            <span>Live Zoom / Session Room Ready</span>
+                            <span>Live Classroom Ready</span>
                           </div>
                           <span className="text-[9.5px] font-bold px-1.5 py-0.2 rounded bg-cyan-200 text-cyan-900">
                             Active
@@ -784,12 +785,12 @@ export default function HrDemoDesk({ demos: propDemos, onRefreshDemos, onBookDem
                           <input
                             type="text"
                             readOnly
-                            value={demo.link || demo.zoomJoinUrl || ''}
+                            value={demoLinkOf(demo)}
                             className="bg-white border border-cyan-200 text-[10px] rounded-lg px-2 py-1 w-full text-slate-600 font-mono truncate"
                           />
                           <button
                             type="button"
-                            onClick={() => copyToClipboard(demo.link || demo.zoomJoinUrl, '✓ Zoom Link Copied!')}
+                            onClick={() => copyToClipboard(demoLinkOf(demo), '✓ Join link copied!')}
                             title="Copy link"
                             className="p-1.5 rounded-lg bg-white hover:bg-cyan-100 border border-cyan-300 text-cyan-800 transition-colors shrink-0 cursor-pointer"
                           >
@@ -807,7 +808,7 @@ export default function HrDemoDesk({ demos: propDemos, onRefreshDemos, onBookDem
                             <span>Share on WhatsApp</span>
                           </button>
                           <a
-                            href={demo.link || demo.zoomJoinUrl}
+                            href={demoLinkOf(demo)}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="py-1.5 px-2.5 rounded-lg bg-cyan-700 hover:bg-cyan-800 text-white font-bold text-[10px] flex items-center justify-center gap-1 transition-all shrink-0 cursor-pointer"
@@ -914,7 +915,7 @@ export default function HrDemoDesk({ demos: propDemos, onRefreshDemos, onBookDem
                 {filteredDemos.map((demo) => {
                   const stage = getDemoStage(demo);
                   const hasTrainer = Boolean(demo.trainer && demo.trainer !== 'Unassigned');
-                  const hasLink = Boolean(demo.link || demo.zoomMeetingId);
+                  const hasLink = Boolean(demoLinkOf(demo));
 
                   return (
                     <tr key={demo._id || demo.id} className="hover:bg-slate-50/80 transition-colors">
@@ -978,9 +979,9 @@ export default function HrDemoDesk({ demos: propDemos, onRefreshDemos, onBookDem
                             </button>
                             <button
                               type="button"
-                              onClick={() => copyToClipboard(demo.link || demo.zoomJoinUrl, '✓ Zoom link copied!')}
+                              onClick={() => copyToClipboard(demoLinkOf(demo), '✓ Join link copied!')}
                               className="p-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
-                              title="Copy Zoom link"
+                              title="Copy join link"
                             >
                               <Copy className="w-3.5 h-3.5" />
                             </button>
@@ -1053,7 +1054,7 @@ export default function HrDemoDesk({ demos: propDemos, onRefreshDemos, onBookDem
           studentName: '',
           mobile: '',
           course: 'CPC',
-          mode: 'Online (Zoom Live)',
+          mode: DEMO_ONLINE_MODE,
           timeSlot: '4:00–6:00 PM',
           language: 'Tamil',
           location: branchShort || 'Gandhipuram'

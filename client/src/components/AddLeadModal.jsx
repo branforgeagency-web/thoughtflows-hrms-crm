@@ -22,7 +22,7 @@ import {
   Trash2,
   CalendarPlus
 } from 'lucide-react';
-import { COURSE_CATEGORIES } from '../constants/courses';
+import { COURSE_CATEGORIES, courseValue } from '../constants/courses';
 import { QUALIFICATION_GROUPS } from '../constants/qualifications';
 import {
   TIER_A_SOURCES,
@@ -1188,13 +1188,11 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
                         onChange={(e) => setBulkDefaultCourse(e.target.value)}
                         className="w-full text-xs font-semibold p-2 border border-slate-200 rounded-xl bg-slate-50 text-slate-800 outline-none focus:border-teal-500"
                       >
-                        <option value="AMCT Beginner (Classroom)">AMCT Beginner (Classroom)</option>
-                        <option value="AMCT Advanced (Master Class)">AMCT Advanced (Master Class)</option>
-                        <option value="CPCT - Certificate in Professional Clinical Trials">CPCT - Clinical Trials</option>
-                        <option value="Clinical Research & Pharmacovigilance Combo">CR & Pharmacovigilance Combo</option>
-                        <option value="Regulatory Affairs & Medical Writing">Regulatory Affairs</option>
-                        <option value="Healthcare Data Analytics">Healthcare Data Analytics</option>
-                        <option value="Medical Coding Certified Specialist">Medical Coding</option>
+                        {COURSE_CATEGORIES.map((cat) => (
+                          <optgroup key={cat.category} label={cat.title}>
+                            {cat.courses.map((c) => <option key={c.code} value={courseValue(c)}>{courseValue(c)}</option>)}
+                          </optgroup>
+                        ))}
                       </select>
                     </div>
 

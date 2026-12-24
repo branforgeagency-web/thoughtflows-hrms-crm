@@ -5,12 +5,13 @@ import {
   ChevronUp,
   ChevronDown
 } from 'lucide-react';
-import { getStudents, getHrTargets, onDataUpdate } from '../services/api';
+import { getStudents, getHrTargets, getFestivalStandings, onDataUpdate } from '../services/api';
 import { useIncentivePolicy, progressiveIncentive } from '../utils/incentive';
 import HrMonthlyTasks from './HrMonthlyTasks';
 import FestivalChallengeCard from './FestivalChallengeCard';
 import FestivalTeamBoard from './FestivalTeamBoard';
 import ChristmasBingoBoard from './ChristmasBingoBoard';
+import { admissionOwnedBy, festivalTargetFor } from '../utils/festivalStandings';
 import { bingoOffersFor } from './FestivalHomeSection';
 import { activeFestivalOffer, istDayKey } from '../constants/festivalOffers';
 import { matchesHrOwnerName, normHrName as normName } from '../utils/hrNameMatch';
@@ -32,7 +33,7 @@ export default function HrMyTargets(props) {
           <ChristmasBingoBoard key={o.id} offer={o} currentUser={props.currentUser} scopeKind={props.scopeKind}
             branch={props.scopeKind === 'all' ? '' : (props.branch || props.currentUser?.branch || '')} />
         ))}
-        <FestivalTeamBoard students={props.students} scopeKind={props.scopeKind} branch={props.branch || props.currentUser?.branch || ''} />
+        <FestivalTeamBoard scopeKind={props.scopeKind} branch={props.branch || props.currentUser?.branch || ''} />
         <HrMonthlyTasks currentUser={props.currentUser} scopeKind={props.scopeKind} branch={props.branch} />
       </div>
     );
@@ -104,13 +105,25 @@ function HrMyTargetsCounsellor({ students: propStudents, currentUser, scopeKind 
 
   // Festival challenge (e.g. Pongal for Tamil Nadu branches) — admissions in its window
   const festivalOffer = activeFestivalOffer(myBranch);
-  const festivalAdmissions = festivalOffer ? mine.filter((s) => {
-    const d = istDayKey(s.registeredAt || s.admissionDate || s.createdAt);
-    return d && d >= festivalOffer.start && d <= festivalOffer.end;
-  }).length : 0;
+  const [festival, setFestival] = useState(null); // same standings as the Pongal board
+  useEffect(() => {
+    if (!festivalOffer) return undefined;
+    const load = () => getFestivalStandings({ start: festivalOffer.start, end: festivalOffer.end }).then(setFestival).catch(() => {});
+    load();
+    return onDataUpdate((e) => { if (e === 'students' || e === 'targets') load(); });
+  }, [festivalOffer]);
 
   const policyTarget = Number(policy?.defaultTarget) > 0 ? Number(policy.defaultTarget) : null;
   const target = headTarget || policyTarget;
+  const festivalHrs = Array.isArray(festival?.hrs) ? festival.hrs : [];
+  const festivalMe = festivalHrs.find((h) => normName(h.name) === myName)
+    || festivalHrs.find((h) => matchesHrOwnerName(h.name, myName, h.branch || '', myBranch))
+    || { name: currentUser?.name || '', branch: myBranch };
+  const festivalAdmissions = (Array.isArray(festival?.students) ? festival.students : []).filter((s) => {
+    const d = istDayKey(s.registeredAt || s.admissionDate || s.createdAt);
+    return festivalOffer && d && d >= festivalOffer.start && d <= festivalOffer.end && admissionOwnedBy(s, festivalMe);
+  }).length;
+  const festivalTarget = festivalOffer ? festivalTargetFor(festivalOffer, festival?.targets || [], festivalMe, policyTarget) : null;
   const bands = policy?.bands || [];
   const pastTarget = target ? Math.max(0, admissionsThisMonth - target) : 0;
   const earned = target ? progressiveIncentive(admissionsThisMonth, target, bands) : 0;
@@ -181,8 +194,8 @@ function HrMyTargetsCounsellor({ students: propStudents, currentUser, scopeKind 
         </div>
       </div>
 
-      {festivalOffer && (
-        <FestivalChallengeCard offer={festivalOffer} admissions={festivalAdmissions} target={target} />
+      {festivalOffer && festival && (
+        <FestivalChallengeCard offer={festivalOffer} admissions={festivalAdmissions} target={festivalTarget} />
       )}
       {bingoOffersFor(scopeKind, myBranch, currentUser).map((o) => (
         <ChristmasBingoBoard key={o.id} offer={o} currentUser={currentUser} scopeKind={scopeKind} branch={myBranch} />

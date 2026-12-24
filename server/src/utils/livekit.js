@@ -125,7 +125,9 @@ export async function setLivekitRoomState(room, state) {
 export async function applyLivekitRules(room, allow, isHost) {
   const r = await roomService('ListParticipants', { room });
   if (!r?.ok) return;
-  await Promise.all((r.data?.participants || []).map((p) => {
+  // Not the recorder: changing its permissions would show it in the meeting and hide the REC sign
+  const people = (r.data?.participants || []).filter((p) => !p.permission?.recorder && !/^EG_/.test(p.identity));
+  await Promise.all(people.map((p) => {
     const sources = isHost(p.identity) ? ['microphone', 'camera', 'screen_share', 'screen_share_audio'] : allowedSources(allow);
     return roomService('UpdateParticipant', {
       room, identity: p.identity,
@@ -173,7 +175,7 @@ export async function startRoomRecording(room, filepath) {
   }
   // The room must exist before a recorder can join it (the trainer may not have connected yet)
   await twirp('RoomService', 'CreateRoom', { name: room, empty_timeout: 600 }).catch(() => {});
-  const data = await twirp('Egress', 'StartRoomCompositeEgress', {
+  const data = await startEgress({
     room_name: room,
     layout: process.env.CLASS_RECORDING_LAYOUT || 'speaker',
     preset: process.env.CLASS_RECORDING_PRESET || 'H264_720P_30',
@@ -189,6 +191,28 @@ export async function startRoomRecording(room, filepath) {
     }]
   });
   return { egressId: data.egress_id || data.egressId || '', status: data.status || '' };
+}
+
+async function startEgress(body) {
+  try { return await twirp('Egress', 'StartRoomCompositeEgress', body); } catch (e) {
+    console.warn('LiveKit StartRoomCompositeEgress:', e.status || '', e.message);
+    // LiveKit answers 503 when no recorder takes the job
+    if (e.status === 503 || /no response from servers|not enough cpu|resource exhausted/i.test(e.message)) {
+      throw new Error('the recording server is busy with another recording, or it is not running. Try again in a few minutes.');
+    }
+    throw e;
+  }
+}
+
+// What the recorder says about one recording: { status, error }, or null when it does
+// not know it. status: STARTING | ACTIVE | ENDING | COMPLETE | FAILED | ABORTED | LIMIT_REACHED
+const EGRESS_STATUS = ['STARTING', 'ACTIVE', 'ENDING', 'COMPLETE', 'FAILED', 'ABORTED', 'LIMIT_REACHED'];
+export async function getRoomRecording(egressId) {
+  const data = await twirp('Egress', 'ListEgress', { egress_id: egressId });
+  const it = (data.items || [])[0];
+  if (!it) return null;
+  const status = typeof it.status === 'number' ? EGRESS_STATUS[it.status] : String(it.status || 'STARTING').replace(/^EGRESS_/, '');
+  return { status, error: it.error || '' };
 }
 
 export async function stopRoomRecording(egressId) {

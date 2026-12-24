@@ -127,6 +127,21 @@ export const COURSE_CATEGORIES = [
         desc: 'Accelerated CPC exam preparation and intensive mock marathons'
       },
       {
+        code: 'CPC Crash Course',
+        name: 'CPC Crash Course',
+        // Fee / duration to be set by Admin in Course Fee Rates (0 = not set yet)
+        oldFee: 0,
+        newFeeNoDiscount: 0,
+        standardFee: 0,
+        originalFee: 0,
+        courseFee: 0,
+        fee: 0,
+        duration: '',
+        examFeeText: 'Exam fee to be updated',
+        examFee: 0,
+        desc: 'CPC Crash Course'
+      },
+      {
         code: 'CPC+ED',
         name: 'CPC + ED (Emergency Department)',
         oldFee: 18000,
@@ -1492,6 +1507,9 @@ export const COURSE_CATEGORIES = [
   }
 ];
 
+// How a course is saved and shown in the forms
+export const courseValue = (c) => (c.code === c.name ? c.name : `${c.code} - ${c.name}`);
+
 // Flat list of every course
 export const ALL_COURSES = COURSE_CATEGORIES.flatMap(cat =>
   cat.courses.map(c => ({
@@ -1501,6 +1519,10 @@ export const ALL_COURSES = COURSE_CATEGORIES.flatMap(cat =>
     fullLabel: `${c.code} — ${c.name}`
   }))
 );
+
+// Is this saved course one of the choices of a form's course dropdown?
+const COURSE_VALUES = new Set(ALL_COURSES.map(courseValue));
+export const isListedCourse = (course) => COURSE_VALUES.has(course);
 
 // Trainer Courses for Demo booking and faculty allocation
 export const TRAINER_COURSES = ALL_COURSES.map(c => ({

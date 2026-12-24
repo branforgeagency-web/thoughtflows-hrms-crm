@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { demoLinkOf } from '../utils/demoMeeting';
 import HeadSidebarNav from './HeadSidebarNav';
 import { handedOverOnly } from '../utils/handover';
 import StudentLoginDetails from './StudentLoginDetails';
@@ -1563,7 +1564,11 @@ export default function TrainerHeadDashboard({
   // Managers and Team Leads (their roster record is created on first use).
   const batchTrainerOptions = useMemo(() => {
     const groupOfRole = (role = '') => (/head|chief|director/i.test(role) ? 'Head of Trainer' : /manager/i.test(role) ? 'Managers' : 'Team Leads');
-    const list = scopedTrainers.map((t) => ({ ...t, group: t.leaderAccount ? groupOfRole(t.role) : t.partTime ? 'Part Time Trainers' : 'Trainers' }));
+    // Part-time trainers take classes for any branch, so every one of them can be picked,
+    // also when their own branch is not one of this Manager's / Team Lead's branches.
+    const shown = new Set(scopedTrainers.map((t) => String(t.trainerId || t.id)));
+    const otherPartTime = currentUser?.franchise ? [] : trainers.filter((t) => t.partTime && !shown.has(String(t.trainerId || t.id)));
+    const list = [...scopedTrainers, ...otherPartTime].map((t) => ({ ...t, group: t.leaderAccount ? groupOfRole(t.role) : t.partTime ? 'Part Time Trainers' : 'Trainers' }));
     const add = (people, group, label) => (people || []).forEach((l) => {
       const id = String(l.id || l.leaderId || '');
       const email = String(l.email || '').trim().toLowerCase();
@@ -1581,7 +1586,7 @@ export default function TrainerHeadDashboard({
     add(trainerCredentials?.managers, 'Managers', 'Manager');
     add(trainerCredentials?.teamLeads, 'Team Leads', 'Team Lead');
     return list;
-  }, [scopedTrainers, trainerCredentials, currentUser]);
+  }, [scopedTrainers, trainers, trainerCredentials, currentUser]);
 
   // Leaders start only their OWN batches; other trainers' classes are watched
   // from Today's Classes (Wise-style) instead of being started by the leader.
@@ -1635,21 +1640,21 @@ export default function TrainerHeadDashboard({
   };
 
   const handleStartDemoMeeting = async (demo) => {
-    if (demo.link || demo.zoomJoinUrl || demo.meetingLink) {
-      window.open(demo.link || demo.zoomJoinUrl || demo.meetingLink, '_blank');
+    if (demoLinkOf(demo)) {
+      window.open(demoLinkOf(demo), '_blank');
       return;
     }
     try {
       const updated = await createDemoMeeting(demo._id || demo.id);
-      if (updated?.link || updated?.zoomJoinUrl) {
-        window.open(updated.link || updated.zoomJoinUrl, '_blank');
+      if (updated?.link) {
+        window.open(updated.link, '_blank');
       } else {
         flashToast('✓ Meeting room prepared');
       }
       loadDashboardData();
     } catch (err) {
       const enteredLink = window.prompt(
-        `Zoom meeting notice: ${err.message}\n\nEnter a Google Meet / Zoom link for this demo session (or click OK to open Google Meet):\n`,
+        `Could not open the live classroom: ${err?.response?.data?.error || err.message}\n\nEnter a Google Meet link for this demo session (or click OK to open Google Meet):\n`,
         'https://meet.google.com/new'
       );
       if (enteredLink !== null) {
@@ -5308,7 +5313,7 @@ export default function TrainerHeadDashboard({
                       <span>Live Candidate Demos &amp; Conduction Desk</span>
                     </h3>
                     <p className="text-xs text-slate-400">
-                      Assign faculty to candidate demos, take sessions directly, launch Zoom meeting rooms, and log candidate outcomes.
+                      Assign faculty to candidate demos, take sessions directly, open the live classroom, and log candidate outcomes.
                     </p>
                     {canMapTrainers && (
                       <button
@@ -5590,13 +5595,13 @@ export default function TrainerHeadDashboard({
                                   </>
                                 ) : (
                                   <>
-                                    {/* Start Demo Zoom Meeting Button */}
+                                    {/* Start Demo button */}
                                     {!isDemoClosed && (
                                     <button
                                       type="button"
                                       onClick={() => handleStartDemoMeeting(dm)}
                                       className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1 shadow-2xs transition-all cursor-pointer"
-                                      title="Launch demo call / Zoom room"
+                                      title="Open the live classroom"
                                     >
                                       <Video className="w-3 h-3" />
                                       <span>Start Demo</span>

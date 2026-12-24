@@ -125,7 +125,7 @@ import { putObjectBuffer } from '../utils/s3Storage.js';
 import { readPaymentProof } from '../utils/paymentProof.js';
 import { isS3Configured, copyRemoteRecordingToS3, putRecordingBuffer, streamS3Object, signedUrlForStoredFile, streamS3File, getObjectBuffer, deleteObjectIn, s3Bucket, presignPutUrl, headObject, checkObject, streamRecording, checkRecordingObject } from '../utils/s3Storage.js';
 import { listLivekitParticipants, verifyLivekitToken, muteLivekitTracks, removeLivekitParticipant, setLivekitRoomState, applyLivekitRules } from '../utils/livekit.js';
-import { livekitConfigured, livekitUrl, livekitToken, classRoomName, endLivekitRoom, LIVEKIT_NOT_CONFIGURED, classRecordingEnabled, startRoomRecording, stopRoomRecording } from '../utils/livekit.js';
+import { livekitConfigured, livekitUrl, livekitToken, classRoomName, endLivekitRoom, LIVEKIT_NOT_CONFIGURED, classRecordingEnabled, startRoomRecording, stopRoomRecording, getRoomRecording } from '../utils/livekit.js';
 import { randomInt as cryptoRandomInt } from 'crypto';
 import { NEW_YEAR_2027_OFFER, isOfferActive } from '../constants/feeOffers.js';
 
@@ -175,6 +175,11 @@ async function swrGet(rawKey, build, { freshMs = 60000, maxStaleMs = 30 * 60000,
   }
   return rebuild();
 }
+// Is there a saved result that swrGet would send while it makes a newer one?
+const swrIsOld = (rawKey, freshMs = 60000) => {
+  const e = swrCache.get(franchiseTag() + rawKey);
+  return Boolean(e && e.data !== undefined && (e.stale || Date.now() - e.at >= freshMs));
+};
 // One part of a page's totals. The last result is sent at once with old: true when a newer count
 // is being made; the page then asks again with ?fresh=1, which waits for that newer count.
 async function sendPart(req, res, key, build, opts = {}) {
@@ -2820,6 +2825,7 @@ router.post('/hr/targets/:id/log', async (req, res) => {
 router.get('/hr/festival-standings', async (req, res) => {
   try {
     if (!isStaffCaller(req)) return res.status(403).json({ error: 'Staff only' });
+    await ensureStaffNamesLoaded();
     const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
     const { start, end } = req.query;
     if (!isDay(start) || !isDay(end) || end < start) return res.status(400).json({ error: 'start and end (YYYY-MM-DD) are required' });
@@ -2836,39 +2842,67 @@ router.get('/hr/festival-standings', async (req, res) => {
       { registeredAt: { $in: [null, undefined] }, createdAt: { $gte: fromUtc, $lt: toUtc } }
     ];
     const paidIn = [
-      { 'receipts.date': { $gte: start, $lte: end } },
-      { 'receipts.at': { $gte: fromUtc, $lt: toUtc } }
+      // Receipt dates are saved as text or as dates, depending on where the fee was entered
+      { 'receipts.date': { $gte: start, $lt: toUtc.toISOString() } },
+      { 'receipts.date': { $gte: fromUtc, $lt: toUtc } },
+      { 'receipts.at': { $gte: fromUtc, $lt: toUtc } },
+      { 'receipts.at': { $gte: fromUtc.toISOString(), $lt: toUtc.toISOString() } }
     ];
     const studentFields = withFees
-      ? 'hrName branch leadBranch location registeredAt admissionDate createdAt source courseFee paidAmount feeStatus receipts.date receipts.at receipts.amount -_id'
-      : 'hrName branch leadBranch location registeredAt admissionDate createdAt -_id';
+      ? 'hrName counselor counselorName branch leadBranch location registeredAt admissionDate createdAt source courseFee paidAmount feeStatus receipts.date receipts.at receipts.amount -_id'
+      : 'hrName counselor counselorName branch leadBranch location registeredAt admissionDate createdAt -_id';
     const [users, team, studs, targets] = await Promise.all([
-      User.find({ $and: [HR_STAFF, ACTIVE_USER] }).select('name role branch').lean(),
+      User.find({ $and: [{ $or: [HR_STAFF, { role: SCOREBOARD_LEADER_RX }] }, ACTIVE_USER] }).select('name role branch department').lean(),
       TeamMember.find(deptCodeQuery('DEP-HR-001')).select('name role branchName').lean(),
       Student.find({ $or: withFees ? [...admittedIn, ...paidIn] : admittedIn }).select(studentFields).limit(20000).lean(),
-      HrTarget.find({ $or: [{ month }, ...(month === monthKeyIst() ? [{ month: { $in: ['', null] }, period: 'month' }] : [])] }).select('title assignedTo branch target -_id').lean()
+      HrTarget.find({ $or: [{ month }, ...(month === monthKeyIst() ? [{ month: { $in: ['', null] }, period: 'month' }] : [])] }).select('title metric month assignedTo branch target -_id').sort({ month: -1, createdAt: -1 }).lean()
     ]);
-    const seen = new Map();
-    users.filter((u) => u.name && notHead(u.role)).forEach((u) => seen.set(normName(u.name), { name: String(u.name).trim(), branch: u.branch || '' }));
-    team.filter((m) => m.name && notHead(m.role)).forEach((m) => {
+    // Everyone who admits students (same people as the HR Scoreboard). Branch Heads and
+    // Business Leads are not in the challenge, but must own their admissions so those
+    // are not given to an HR with a similar name.
+    const pool = new Map();
+    users.filter((u) => u.name && scoreboardRole(u.role) && normalizeDept(u.department, '') !== 'training')
+      .forEach((u) => pool.set(normName(u.name), { name: String(u.name).trim(), branch: u.branch || '', inChallenge: notHead(u.role) }));
+    team.filter((m) => m.name && scoreboardRole(m.role)).forEach((m) => {
       const k = normName(m.name);
-      if (!seen.has(k)) seen.set(k, { name: String(m.name).trim(), branch: m.branchName || '' });
-      else if (!seen.get(k).branch && m.branchName) seen.get(k).branch = m.branchName;
+      if (!pool.has(k)) pool.set(k, { name: String(m.name).trim(), branch: m.branchName || '', inChallenge: notHead(m.role) });
+      else if (!pool.get(k).branch && m.branchName) pool.get(k).branch = m.branchName;
     });
+    // One owner per admission, with the Scoreboard's name + branch rules (exact name first)
+    const people = [...pool.values()];
+    const ownerMemo = new Map();
+    const ownerOf = (s) => {
+      const recBranch = s.branch || s.leadBranch || s.location || '';
+      const key = `${s.hrName || ''}|${s.counselor || ''}|${s.counselorName || ''}|${recBranch}`;
+      if (!ownerMemo.has(key)) {
+        let owner = null;
+        for (const c of [s.hrName, s.counselor, s.counselorName]) {
+          if (!c) continue;
+          const hits = people.filter((h) => namesMatch(h.name, c, h.branch, recBranch));
+          owner = hits.find((h) => normStaffName(h.name) === normStaffName(c)) || hits[0] || null;
+          if (owner) break;
+        }
+        ownerMemo.set(key, owner);
+      }
+      return ownerMemo.get(key);
+    };
     // HR, HR TL and Branch Head get only their own branch's HRs and admissions;
     // Department Heads / Admin / leadership get every branch.
-    let hrList = [...seen.values()];
-    let studList = studs.filter((s) => s.hrName);
-    const ownBranch = isOrgWideViewer(req) ? '' : bClean(branchShort(String(req.user?.branch || '')));
-    if (ownBranch) {
-      const sameB = (b) => { const k = bClean(branchShort(b || '')); return Boolean(k && (k.includes(ownBranch) || ownBranch.includes(k))); };
-      hrList = hrList.filter((h) => sameB(h.branch));
-      studList = studList.filter((s) => hrList.some((h) => namesMatch(h.name, s.hrName, h.branch, s.branch || s.leadBranch || s.location || '')));
-    }
+    let hrList = people.filter((h) => h.inChallenge).map(({ name, branch }) => ({ name, branch }));
+    const ownBranch = isOrgWideViewer(req) ? '' : resolveStaffBranchKey(req.user?.branch || '');
+    if (ownBranch) hrList = hrList.filter((h) => resolveStaffBranchKey(h.branch) === ownBranch);
+    const listed = new Set(hrList.map((h) => h.name));
+    const studList = [];
+    studs.forEach((s) => {
+      const owner = ownerOf(s);
+      if (!owner || !listed.has(owner.name)) return;
+      const { counselor, counselorName, ...rest } = s;
+      studList.push({ ...rest, owner: owner.name });
+    });
     res.json({
       hrs: hrList,
       students: studList,
-      targets: targets.filter((t) => /admission|enrol/i.test(t.title || ''))
+      targets: targets.filter((t) => t.metric === 'admissions' || ((!t.metric || t.metric === 'custom') && /admission|enrol/i.test(t.title || '')))
     });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -11019,20 +11053,31 @@ const isAutoPartTimeRecord = (t) => t?.experienceLevel === 'part_time' && /^[0-9
 // Compares with every trainer, whoever asks: a shorter list would add people a second time
 const syncPartTimeTrainers = () => outsideFranchise(syncPartTimeTrainersNow);
 async function syncPartTimeTrainersNow() {
-  const users = await User.find({ role: PART_TIME_RX }).select('name email role branch status').lean();
-  const active = users.filter((u) => !/inactive|disabled|suspended|relieved/i.test(u.status || ''));
+  const everyone = (await User.find({ active: { $ne: false } }).select('name email role branch status').lean())
+    .filter((u) => !/inactive|disabled|suspended|relieved/i.test(u.status || ''));
+  const active = everyone.filter((u) => PART_TIME_RX.test(u.role || ''));
   if (!active.length) return new Set();
   const roster = await Trainer.find({}).select('trainerId email zoomEmail trainerName').lean();
   const byEmail = new Map();
-  roster.forEach((t) => [t.email, t.zoomEmail].forEach((e) => { const k = String(e || '').trim().toLowerCase(); if (k && !byEmail.has(k)) byEmail.set(k, t); }));
+  const byOldEmail = new Map(); // second email on old records — often shared, so tried last
+  const mailOf = (e) => String(e || '').trim().toLowerCase();
+  roster.forEach((t) => [[byEmail, mailOf(t.email)], [byOldEmail, mailOf(t.zoomEmail)]].forEach(([map, k]) => { if (k && !map.has(k)) map.set(k, t); }));
+  // Is this roster record another staff member's (same name, but their own login)?
+  const loginEmails = new Set(everyone.map((u) => mailOf(u.email)).filter(Boolean));
+  const loginIds = new Set(everyone.map((u) => String(u._id)));
+  const someoneElses = (t, u) => Boolean(t && ((mailOf(t.email) && mailOf(t.email) !== mailOf(u.email) && loginEmails.has(mailOf(t.email)))
+    || (String(t.trainerId) !== String(u._id) && loginIds.has(String(t.trainerId)))));
   const byId = new Map(roster.map((t) => [String(t.trainerId), t]));
   // Existing roster record with the same name (no email on it) is the same person — never make a second one
   const byName = new Map();
-  roster.filter((t) => String(t.trainerId) !== '' && !isAutoPartTimeRecord(t)).forEach((t) => { const k = normName(t.trainerName); if (k && !byName.has(k)) byName.set(k, t); });
+  roster.filter((t) => String(t.trainerId) !== '' && !isAutoPartTimeRecord(t)).forEach((t) => { const k = normName(t.trainerName); if (!k) return; if (!byName.has(k)) byName.set(k, []); byName.get(k).push(t); });
   const partTimeIds = new Set();
+  partTimeIds.separate = new Set(); // own record of a part-timer who only shares a name with another trainer
   for (const u of active) {
     const email = String(u.email || '').trim().toLowerCase();
-    let t = (email && byEmail.get(email)) || byName.get(normName(u.name)) || byId.get(String(u._id));
+    const sameName = byName.get(normName(u.name)) || [];
+    const old = email ? byOldEmail.get(email) : null;
+    let t = (email && byEmail.get(email)) || sameName.find((x) => !someoneElses(x, u)) || byId.get(String(u._id)) || (old && !someoneElses(old, u) ? old : null);
     if (!t) {
       try {
         t = await Trainer.create({
@@ -11043,6 +11088,7 @@ async function syncPartTimeTrainersNow() {
       } catch (_) { continue; }
     }
     partTimeIds.add(String(t.trainerId));
+    if (sameName.length && sameName.every((x) => someoneElses(x, u))) partTimeIds.separate.add(String(t.trainerId));
   }
   return partTimeIds;
 }
@@ -11054,7 +11100,7 @@ router.get('/trainer/settings', async (req, res) => {
       .map((t) => ((partTimeIds.has(String(t.trainerId)) || PART_TIME_RX.test(t.role || '') || t.experienceLevel === 'part_time') ? { ...t, partTime: true } : t));
     // Duplicate made by the part-time sync next to the person's real record → hide it from pickers
     const realNames = new Set(trainers.filter((t) => !isAutoPartTimeRecord(t)).map((t) => normName(t.trainerName)).filter(Boolean));
-    trainers = trainers.filter((t) => !(isAutoPartTimeRecord(t) && realNames.has(normName(t.trainerName))))
+    trainers = trainers.filter((t) => !(isAutoPartTimeRecord(t) && realNames.has(normName(t.trainerName)) && !partTimeIds.separate?.has(String(t.trainerId))))
       .map((t) => (partTimeIds.has(String(t.trainerId)) || /part.?time/i.test(t.role || '') ? { ...t, partTime: true } : t));
     if (isIndividualTrainerUser(req)) {
       trainers = trainers.filter((t) => t.trainerId === req.user.trainerId || (req.user.email && t.email === req.user.email));
@@ -11528,23 +11574,6 @@ async function createDemoRecord(rawData = {}, req = {}) {
       status: String(rawData.status || 'booked').toLowerCase()
     };
     if (!enrichedPayload.phone) { const err = new Error('Candidate phone number is required'); err.status = 400; throw err; }
-
-    // Group demo session: if another student already has an active meeting in this trainer's slot, share it!
-    if (explicitTrainerId && preferredDate && demoSlot) {
-      try {
-        const existingSession = await Demo.findOne({
-          trainerId: explicitTrainerId,
-          preferredDate,
-          timeSlot: demoSlot,
-          zoomMeetingId: { $exists: true, $ne: '' }
-        }).select('zoomMeetingId link zoomHostEmail');
-        if (existingSession?.zoomMeetingId) {
-          enrichedPayload.zoomMeetingId = existingSession.zoomMeetingId;
-          enrichedPayload.link = existingSession.link;
-          enrichedPayload.zoomHostEmail = existingSession.zoomHostEmail;
-        }
-      } catch (_) {}
-    }
 
     // Which trainers speak this language and are free at this date + slot.
     // Worked out here (never trusted from the client) and sent to Trainer Head &
@@ -19814,246 +19843,7 @@ router.post('/sops/:id/assign', async (req, res) => {
   }
 });
 
-// ---------------- Zoom (Meeting SDK signature + per-demo meetings) ----------------
-function signZoom(meetingNumber, role = 0) {
-  const { ZOOM_SDK_KEY, ZOOM_SDK_SECRET } = process.env;
-  if (!ZOOM_SDK_KEY || !ZOOM_SDK_SECRET) throw new Error('ZOOM_SDK_KEY / ZOOM_SDK_SECRET not set on server');
-  const iat = Math.floor(Date.now() / 1000) - 30;
-  const exp = iat + 60 * 60 * 2;
-  const cleanMn = String(meetingNumber || '').replace(/\D/g, '');
-  const mnVal = Number(cleanMn) || cleanMn;
-  const signature = jwt.sign(
-    { 
-      appKey: ZOOM_SDK_KEY, 
-      sdkKey: ZOOM_SDK_KEY, 
-      mn: mnVal, 
-      role: Number(role) || 0, 
-      iat, 
-      exp, 
-      tokenExp: exp 
-    },
-    ZOOM_SDK_SECRET,
-    { algorithm: 'HS256', header: { alg: 'HS256', typ: 'JWT' } }
-  );
-  return { signature, appKey: ZOOM_SDK_KEY, sdkKey: ZOOM_SDK_KEY };
-}
-
-// Server-to-Server OAuth token (needed to create meetings / fetch host ZAK) — cached ~55 min
-let zoomTokenCache = { token: '', exp: 0 };
-async function zoomApiToken() {
-  const { ZOOM_ACCOUNT_ID, ZOOM_S2S_CLIENT_ID, ZOOM_S2S_CLIENT_SECRET } = process.env;
-  if (!ZOOM_ACCOUNT_ID || !ZOOM_S2S_CLIENT_ID || !ZOOM_S2S_CLIENT_SECRET) {
-    const err = new Error('Zoom API not configured: set ZOOM_ACCOUNT_ID, ZOOM_S2S_CLIENT_ID, ZOOM_S2S_CLIENT_SECRET in server/.env');
-    err.status = 501;
-    throw err;
-  }
-  if (zoomTokenCache.token && Date.now() < zoomTokenCache.exp) return zoomTokenCache.token;
-  const basic = Buffer.from(`${ZOOM_S2S_CLIENT_ID}:${ZOOM_S2S_CLIENT_SECRET}`).toString('base64');
-  const r = await fetch(`https://zoom.us/oauth/token?grant_type=account_credentials&account_id=${ZOOM_ACCOUNT_ID}`, {
-    method: 'POST',
-    headers: { Authorization: `Basic ${basic}` }
-  });
-  const d = await r.json();
-  if (!r.ok) throw new Error(d.reason || d.message || 'Zoom auth failed');
-  zoomTokenCache = { token: d.access_token, exp: Date.now() + Math.max(60, (d.expires_in || 3600) - 300) * 1000 };
-  return d.access_token;
-}
-
-async function zoomApi(path, { method = 'GET', body } = {}) {
-  const token = await zoomApiToken();
-  const r = await fetch(`https://api.zoom.us/v2${path}`, {
-    method,
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: body ? JSON.stringify(body) : undefined
-  });
-  const data = r.status === 204 ? {} : await r.json().catch(() => ({}));
-  return { ok: r.ok, status: r.status, data };
-}
-
-const sharedZoomHost = () => String(process.env.ZOOM_HOST_EMAIL || '').trim().toLowerCase();
-
-// Each trainer hosts on their OWN Zoom user (Trainer.zoomEmail). Zoom lets one
-// user host only one live meeting at a time — a single shared host is what
-// causes "Already has other meetings in progress" when two demos overlap.
-async function trainerZoomHost(demo) {
-  let t = null;
-  if (demo.trainerId) t = await Trainer.findOne({ trainerId: demo.trainerId }).lean();
-  if (!t?.zoomEmail && demo.trainer) t = await Trainer.findOne({ trainerName: demo.trainer }).lean();
-  const host = String(t?.zoomEmail || sharedZoomHost() || 'me').trim().toLowerCase();
-  return host;
-}
-
-// Create a fresh Zoom meeting for the demo under the given host user
-async function createDemoZoomMeeting(demo, host) {
-  const hosts = [];
-  if (host) hosts.push(host);
-  const shared = sharedZoomHost();
-  if (shared && !hosts.includes(shared)) hosts.push(shared);
-  if (!hosts.includes('me')) hosts.push('me');
-
-  const body = {
-    topic: `Demo Class – ${demo.course} – ${demo.candidateName}`,
-    type: 2,
-    duration: 45,
-    timezone: 'Asia/Kolkata',
-    settings: {
-      join_before_host: true,
-      jbh_time: 0,
-      waiting_room: false,
-      meeting_authentication: false,
-      host_video: true,
-      participant_video: true
-    }
-  };
-  const start = demoStartTime(demo);
-  if (start) body.start_time = start;
-
-  let lastError = null;
-  for (const h of hosts) {
-    const r = await zoomApi(`/users/${encodeURIComponent(h)}/meetings`, { method: 'POST', body });
-    if (r.ok && r.data?.id) {
-      demo.link = r.data.join_url;
-      demo.zoomMeetingId = String(r.data.id);
-      demo.zoomHostEmail = h;
-      await demo.save();
-      return demo;
-    }
-    const msg = r.data?.message || `Zoom meeting creation failed for ${h}`;
-    lastError = new Error(msg);
-    if (r.data?.code === 1001 || msg.toLowerCase().includes('user does not exist')) {
-      console.warn(`[zoom-demo] Host '${h}' does not exist in Zoom Account, trying fallback candidate host...`);
-      continue;
-    }
-  }
-
-  const err = new Error(lastError?.message || `Zoom meeting creation failed for ${host}`);
-  err.status = 502;
-  throw err;
-}
-
-// Per-demo lock: concurrent join requests share one creation instead of each making a meeting
-const zoomCreateLocks = new Map();
-async function createOnce(demo, host) {
-  const key = String(demo._id);
-  if (!zoomCreateLocks.has(key)) {
-    zoomCreateLocks.set(key, (async () => {
-      const fresh = await Demo.findById(demo._id);
-      if (fresh?.zoomMeetingId && String(fresh.zoomHostEmail || '').toLowerCase() === host && fresh.zoomMeetingId !== demo.zoomMeetingId) return fresh;
-      return createDemoZoomMeeting(fresh || demo, host);
-    })().finally(() => setTimeout(() => zoomCreateLocks.delete(key), 5000)));
-  }
-  const d = await zoomCreateLocks.get(key);
-  Object.assign(demo, { link: d.link, zoomMeetingId: d.zoomMeetingId, zoomHostEmail: d.zoomHostEmail });
-  return demo;
-}
-
-// Meetings currently LIVE on this host → { ids, error }
-async function liveMeetings(host) {
-  try {
-    const r = await zoomApi(`/users/${encodeURIComponent(host)}/meetings?type=live&page_size=30`);
-    if (!r.ok) return { ids: [], error: `${r.status} ${r.data.message || 'live list failed'}` };
-    return { ids: (r.data.meetings || []).map(m => String(m.id)), error: '' };
-  } catch (e) { return { ids: [], error: e.message }; }
-}
-
-async function endZoomMeeting(meetingId) {
-  try { await zoomApi(`/meetings/${meetingId}/status`, { method: 'PUT', body: { action: 'end' } }); } catch (_) {}
-}
-
-// ---- Concurrent classes: never let one trainer's start end another's call ----
-// Zoom limits LIVE meetings per Zoom USER (1, or 2 on Business+ plans), not
-// per account. So every trainer needs their own licensed Zoom user
-// (Trainer.zoomEmail); trainers without one are given a free host from
-// ZOOM_HOST_POOL (comma-separated licensed users), then ZOOM_HOST_EMAIL.
-const zoomHostPool = () => String(process.env.ZOOM_HOST_POOL || '')
-  .split(/[\s,;]+/).map((h) => h.trim().toLowerCase()).filter(Boolean);
-const zoomMeetingsPerHost = () => Math.max(1, Number(process.env.ZOOM_MEETINGS_PER_HOST) || 1);
-
-// Allocation runs one at a time on this server, so two trainers pressing
-// "Start" together can't both be handed the same free host.
-let zoomAllocChain = Promise.resolve();
-function withZoomAllocLock(fn) {
-  const run = zoomAllocChain.then(fn, fn);
-  zoomAllocChain = run.catch(() => {});
-  return run;
-}
-
-const sameTrainer = (rec, me) => {
-  if (!rec) return false;
-  const id = String(rec.trainerId || '').trim();
-  if (id && me.trainerId) return id === me.trainerId;
-  const name = String(rec.trainerName || rec.trainer || '').trim().toLowerCase();
-  return Boolean(name && me.trainerName && name === me.trainerName);
-};
-
-// Who is using a Zoom user right now.
-//   others    — meeting ids of OTHER trainers' live classes / demos (never end these)
-//   mineStale — this trainer's own left-over meetings (safe to end)
-//   unknown   — live on Zoom but not created by this app (someone started it by hand)
-async function zoomHostUsage(host, me, { exceptSessionId } = {}) {
-  const others = new Set();
-  const mineStale = [];
-  const unknown = [];
-  // Classes already given this host but not started in Zoom yet still count
-  const assigned = await LiveClassSession.find({ isLive: true, zoomHostEmail: host, meetingSource: 'zoom_api' })
-    .select('trainerId trainerName zoomMeetingId isLive startedAt').lean();
-  for (const c of assigned) {
-    if (exceptSessionId && String(c._id) === String(exceptSessionId)) continue;
-    if (isSessionLive(c) && !sameTrainer(c, me)) others.add(String(c.zoomMeetingId));
-  }
-  const live = await liveMeetings(host);
-  if (live.ids.length) {
-    const [classes, demos] = await Promise.all([
-      LiveClassSession.find({ zoomMeetingId: { $in: live.ids } }).select('trainerId trainerName zoomMeetingId isLive startedAt').lean(),
-      Demo.find({ zoomMeetingId: { $in: live.ids } }).select('trainerId trainer zoomMeetingId').lean()
-    ]);
-    for (const id of live.ids) {
-      const c = classes.find((x) => String(x.zoomMeetingId) === id);
-      const ds = demos.filter((x) => String(x.zoomMeetingId) === id);
-      if (exceptSessionId && c && String(c._id) === String(exceptSessionId)) continue;
-      if (c && isSessionLive(c) && !sameTrainer(c, me)) others.add(id);
-      else if (ds.some((d) => !sameTrainer(d, me))) others.add(id);
-      else if (c || ds.length) { if (!others.has(id)) mineStale.push(id); }
-      else unknown.push(id);
-    }
-  }
-  return { others, mineStale, unknown, listError: live.error };
-}
-
-// Meeting ids that must never be force-ended: every class that is live now,
-// plus other trainers' demos. Used before cleaning up a trainer's Zoom user.
-async function protectedZoomIds(ids, me) {
-  if (!ids.length) return new Set();
-  const [classes, demos] = await Promise.all([
-    LiveClassSession.find({ zoomMeetingId: { $in: ids } }).select('trainerId trainerName zoomMeetingId isLive startedAt').lean(),
-    Demo.find({ zoomMeetingId: { $in: ids } }).select('trainerId trainer zoomMeetingId').lean()
-  ]);
-  const out = new Set();
-  classes.forEach((c) => { if (isSessionLive(c)) out.add(String(c.zoomMeetingId)); });
-  demos.forEach((d) => { if (!sameTrainer(d, me)) out.add(String(d.zoomMeetingId)); });
-  return out;
-}
-
-// Parse "Today 17:00" / "4:00 PM" + preferredDate into a Zoom start_time (IST). Returns undefined if unclear/past.
-function demoStartTime(demo) {
-  const m = String(demo.time || demo.timeSlot || '').match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
-  if (!m || !demo.preferredDate) return undefined;
-  let h = parseInt(m[1], 10);
-  const ap = (m[3] || '').toUpperCase();
-  if (ap === 'PM' && h < 12) h += 12;
-  if (ap === 'AM' && h === 12) h = 0;
-  const local = `${demo.preferredDate}T${String(h).padStart(2, '0')}:${m[2]}:00`;
-  const t = new Date(`${local}+05:30`);
-  return isNaN(t) || t < new Date() ? undefined : local;
-}
-
-router.post('/zoom-signature', (req, res) => {
-  const { meetingNumber, role = 0 } = req.body || {};
-  if (!meetingNumber) return res.status(400).json({ error: 'meetingNumber required' });
-  try { res.json(signZoom(meetingNumber, role)); } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-// Create or reuse a shared Zoom meeting for a group demo session (hosted by that demo's trainer)
+// ---------------- Demo meetings ----------------
 // Manual meeting link (e.g. a Google Meet link the trainer pastes in) for a
 // group demo session. One link covers everyone booked at the same trainer +
 // date + time slot — the same group-session sharing the Zoom flow below does —
@@ -20071,7 +19861,6 @@ router.put('/demos/:id/meeting-link', async (req, res) => {
 
     demo.link = link;
     demo.meetingProvider = 'google_meet';
-    // The old Zoom meeting (if any) no longer applies once a manual link takes over.
     demo.zoomMeetingId = '';
     demo.zoomHostEmail = '';
     await demo.save();
@@ -20208,69 +19997,21 @@ router.post('/public/demo/:code/join', async (req, res) => {
   }
 });
 
+// Prepare the demo's join links (ThoughtFlows Live Classroom, unless the trainer chose
+// Google Meet). The path keeps its old name so dashboards already open keep working.
 router.post('/demos/:id/zoom-meeting', async (req, res) => {
   try {
     const demo = await Demo.findById(req.params.id);
     if (!demo) return res.status(404).json({ error: 'Demo not found' });
-    // Demos now run in the ThoughtFlows Live Classroom (unless the trainer chose Google Meet)
-    if (livekitConfigured() && demo.meetingProvider !== 'google_meet') {
-      return res.json(await ensureDemoClassroom(demo, publicAppBase(req)));
-    }
-    if (demo.zoomMeetingId && demo.link) return res.json(demo);
-
-    if (!zoomApiConfigured() && !demo.link) {
-      demo.link = 'https://meet.google.com/new';
-      demo.meetingProvider = 'google_meet';
-      await demo.save();
-      return res.json(demo);
-    }
-
-    // Group session reuse: if another candidate in the same trainer's demo slot already has a Zoom meeting, share it!
-    if (demo.trainerId && demo.preferredDate && demo.timeSlot) {
-      const sibling = await Demo.findOne({
-        _id: { $ne: demo._id },
-        trainerId: demo.trainerId,
-        preferredDate: demo.preferredDate,
-        timeSlot: demo.timeSlot,
-        zoomMeetingId: { $exists: true, $ne: '' }
-      });
-      if (sibling && sibling.zoomMeetingId) {
-        demo.zoomMeetingId = sibling.zoomMeetingId;
-        demo.link = sibling.link;
-        demo.zoomHostEmail = sibling.zoomHostEmail;
-        await demo.save();
-        return res.json(demo);
-      }
-    }
-
-    await createOnce(demo, await trainerZoomHost(demo));
-
-    // Propagate the shared session Zoom link to all other candidates booked for this group session
-    if (demo.trainerId && demo.preferredDate && demo.timeSlot && demo.zoomMeetingId) {
-      await Demo.updateMany(
-        {
-          trainerId: demo.trainerId,
-          preferredDate: demo.preferredDate,
-          timeSlot: demo.timeSlot,
-          _id: { $ne: demo._id }
-        },
-        {
-          $set: {
-            zoomMeetingId: demo.zoomMeetingId,
-            link: demo.link,
-            zoomHostEmail: demo.zoomHostEmail
-          }
-        }
-      ).catch(() => {});
-    }
-
-    res.json(demo);
+    if (demo.meetingProvider === 'google_meet' && demo.link) return res.json(demo);
+    if (!livekitConfigured()) return res.status(503).json({ error: LIVEKIT_NOT_CONFIGURED });
+    res.json(await ensureDemoClassroom(demo, publicAppBase(req)));
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message });
   }
 });
 
-// End the demo's Zoom meeting so the trainer's Zoom user is free for the next one
+// End the demo: close its classroom for everyone (old path name, see above)
 router.post('/demos/:id/zoom-end', async (req, res) => {
   try {
     const demo = await Demo.findById(req.params.id);
@@ -20279,7 +20020,6 @@ router.post('/demos/:id/zoom-end', async (req, res) => {
       await endLivekitRoom(demo.demoRoom);
       await Demo.updateMany({ demoRoom: demo.demoRoom }, { $set: { classroomLiveAt: null } });
     }
-    if (demo.zoomMeetingId) await endZoomMeeting(demo.zoomMeetingId);
     res.json({ ok: true });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message });
@@ -20337,7 +20077,7 @@ router.get('/demos/mine', async (req, res) => {
       timeSlot: d.timeSlot,
       mode: d.mode,
       status: d.status,
-      hasMeeting: !!d.zoomMeetingId || (Boolean(d.demoRoom) && demoClassroomLive(d)),
+      hasMeeting: Boolean(d.demoRoom) && demoClassroomLive(d),
       joinLink: d.meetingProvider === 'livekit' ? d.link : '',
       createdAt: d.createdAt
     })));
@@ -20346,7 +20086,7 @@ router.get('/demos/mine', async (req, res) => {
   }
 });
 
-// Email the demo's Zoom join link to the student (Brevo transactional email API)
+// Email the demo's join link to the student (Brevo transactional email API)
 router.post('/demos/:id/send-link', async (req, res) => {
   try {
     let demo = await Demo.findById(req.params.id);
@@ -20386,95 +20126,6 @@ router.post('/demos/:id/send-link', async (req, res) => {
     res.json({ ok: true, sentTo: demo.email, messageId: d.messageId });
   } catch (e) {
     res.status(500).json({ error: e.message });
-  }
-});
-
-// Everything the embedded client needs to join. Trainer joins as HOST of their
-// own meeting (ZAK); stale live meetings on that trainer's Zoom user are ended
-// first so the SDK never hits "Already has other meetings in progress".
-router.get('/demos/:id/zoom-join', async (req, res) => {
-  try {
-    const demo = await Demo.findById(req.params.id);
-    if (!demo) return res.status(404).json({ error: 'Demo not found' });
-    const asStudent = req.query.as === 'student';
-    if (asStudent) {
-      const email = String(req.query.email || '').trim().toLowerCase();
-      if (!email || email !== String(demo.email || '').toLowerCase()) {
-        return res.status(403).json({ error: 'This demo is not booked for your account' });
-      }
-      if (!demo.zoomMeetingId) return res.status(409).json({ error: 'Your trainer has not started the demo yet' });
-      // The meeting a student is pointed at can go stale (trainer ended it,
-      // Zoom auto-closed it after the time limit, it was reassigned/rescheduled
-      // elsewhere) without anyone clearing demo.zoomMeetingId. Students never
-      // recreate meetings themselves, so catch that here with a friendly
-      // message instead of handing them a signature Zoom will reject with a
-      // raw "meeting number not found" (errorCode 3707).
-      try {
-        const m = await zoomApi(`/meetings/${demo.zoomMeetingId}`);
-        if (m.status === 404 || m.data?.code === 3001 || m.data?.code === 3000) {
-          return res.status(409).json({ error: "Your trainer's session isn't live right now — wait for them to (re)start it, then try joining again." });
-        }
-      } catch (_) { /* Zoom API hiccup — fall through and let the join attempt itself surface any real error */ }
-    }
-
-    let zak;
-    const debug = {};
-    const noHost = req.query.noHost === '1';
-    if (!asStudent) {
-      const reset = req.query.reset === '1';
-      const host = await trainerZoomHost(demo);
-      const dedicated = host !== sharedZoomHost();
-      Object.assign(debug, { host, dedicated });
-      const currentHost = String(demo.zoomHostEmail || sharedZoomHost()).toLowerCase();
-
-      const live = await liveMeetings(host);
-      debug.liveBefore = live.ids;
-      if (live.error) debug.liveError = live.error;
-
-      // Close other stuck meetings on the trainer's own Zoom user (never on the shared account)
-      const own = String(demo.zoomMeetingId || '');
-      const candidates = dedicated ? live.ids.filter(id => id !== own) : [];
-      // Never end a batch class that is live right now, or another trainer's demo
-      const keep = await protectedZoomIds(candidates, { trainerId: String(demo.trainerId || ''), trainerName: String(demo.trainer || '').toLowerCase() });
-      const toEnd = candidates.filter(id => !keep.has(id));
-      if (keep.size) debug.keptLive = [...keep];
-      if (toEnd.length) {
-        await Promise.all(toEnd.map(endZoomMeeting));
-        await new Promise(r => setTimeout(r, 2000));
-        debug.ended = toEnd;
-      }
-      // Exactly ONE meeting per demo. Only recreate when Zoom says the saved one is truly gone (404 / 3001).
-      let needNew = !demo.zoomMeetingId || currentHost !== host;
-      if (!needNew) {
-        const m = await zoomApi(`/meetings/${demo.zoomMeetingId}`);
-        if (m.status === 404 || m.data.code === 3001) { needNew = true; debug.staleMeeting = demo.zoomMeetingId; }
-        else if (!m.ok) debug.meetingCheckError = `${m.status} ${m.data.message || ''}`;
-      }
-      if (needNew) await createOnce(demo, host);
-      debug.meetingId = demo.zoomMeetingId;
-
-      const stillBusy = !dedicated && live.ids.some(id => id !== own);
-      // After the SDK itself reports "can't start via token" for this host's
-      // account/plan, the client asks us to skip the ZAK entirely and just
-      // sign a regular participant join — the meeting still works since
-      // join_before_host is on.
-      if (!stillBusy && !noHost) {
-        try {
-          const z = await zoomApi(`/users/${encodeURIComponent(host)}/token?type=zak`);
-          if (z.ok) zak = z.data.token; else debug.zakError = `${z.status} ${z.data.message || ''}`;
-        } catch (e) { debug.zakError = e.message; }
-      } else debug.joinedAsParticipant = true;
-      console.log('[zoom-join]', demo._id.toString(), JSON.stringify(debug));
-    }
-
-    const meetingNumber = demo.zoomMeetingId || (demo.link.match(/\/j\/(\d+)/) || [])[1];
-    if (!meetingNumber) return res.status(400).json({ error: 'No Zoom meeting for this demo yet' });
-    const password = (demo.link.match(/[?&]pwd=([^&]+)/) || [])[1] || '';
-
-    const { signature, sdkKey } = signZoom(meetingNumber, zak ? 1 : 0);
-    res.json({ signature, sdkKey, meetingNumber: String(meetingNumber), password: decodeURIComponent(password), zak, host: !!zak, hostEmail: demo.zoomHostEmail || '', debug });
-  } catch (e) {
-    res.status(e.status || 500).json({ error: e.message });
   }
 });
 
@@ -22176,13 +21827,11 @@ router.put('/student-portal/requests/:id', async (req, res) => {
 
 // ==========================================
 // LIVE CLASS — Class Session Room ⇄ Student Portal
-//   1. Trainer starts: a fresh Zoom meeting is created on the trainer's own
-//      Zoom user (Trainer.zoomEmail, else ZOOM_HOST_EMAIL). Falls back to the
-//      trainer's fixed Class Zoom Link when the Zoom API is not configured.
-//   2. Trainer joins as HOST (signature role 1 + ZAK) inside the dashboard.
+//   1. Trainer starts: a private ThoughtFlows Live Classroom (LiveKit) room is opened.
+//   2. Trainer joins as host inside the dashboard.
 //   3. Students of that batch join from their portal (role 0). Every join is
 //      logged so the trainer can mark attendance from it.
-//   4. Trainer ends: the Zoom meeting is closed for everyone, and the join
+//   4. Trainer ends: the room is closed for everyone, and the join
 //      log is returned for one-click attendance.
 // ==========================================
 const LATE_AFTER_MIN = 15;
@@ -22246,122 +21895,6 @@ const trainerSessionView = (sess) => sess && ({
   notes: sess.notes || [],
   attendanceSaved: sess.attendanceSaved
 });
-
-const zoomApiConfigured = () => Boolean(process.env.ZOOM_ACCOUNT_ID && process.env.ZOOM_S2S_CLIENT_ID && process.env.ZOOM_S2S_CLIENT_SECRET);
-
-async function classZoomHosts(trainer) {
-  const hosts = [];
-  const add = (h) => { h = String(h || '').trim().toLowerCase(); if (h && !hosts.includes(h)) hosts.push(h); };
-  add(trainer?.zoomEmail);
-  zoomHostPool().forEach(add);
-  add(sharedZoomHost());
-  add('me');
-  return hosts;
-}
-
-// Create the Zoom meeting for one class session. Picks the trainer's own Zoom
-// user, else a FREE host from the pool. A host that is running another
-// trainer's class or demo is skipped — it is never ended to make room.
-async function createClassZoomMeeting(sess, trainer) {
-  return withZoomAllocLock(() => allocateClassZoomMeeting(sess, trainer));
-}
-async function allocateClassZoomMeeting(sess, trainer) {
-  const hosts = await classZoomHosts(trainer);
-  const me = {
-    trainerId: String(sess.trainerId || trainer?.trainerId || '').trim(),
-    trainerName: String(sess.trainerName || trainer?.trainerName || '').trim().toLowerCase()
-  };
-  const ownHost = String(trainer?.zoomEmail || '').trim().toLowerCase();
-  const limit = zoomMeetingsPerHost();
-  let lastError = null;
-  const busy = [];
-
-  for (const host of hosts) {
-    try {
-      const usage = await zoomHostUsage(host, me, { exceptSessionId: sess._id });
-      // The trainer's own Zoom user is "dedicated" only if no other trainer was given the same email
-      const sharedWithOthers = ownHost && host === ownHost
-        ? await Trainer.exists({ zoomEmail: exactNameRx(host), trainerId: { $ne: me.trainerId } })
-        : false;
-      const dedicated = host === ownHost && !sharedWithOthers;
-      // On someone else's / a shared user, a meeting we didn't create may be a
-      // real class started by hand — treat it as busy, never end it.
-      const inUse = usage.others.size + (dedicated ? 0 : usage.unknown.length);
-      if (inUse >= limit || (!dedicated && usage.listError)) {
-        busy.push(host);
-        continue;
-      }
-      // Clear only this trainer's own left-overs (and, on their own dedicated
-      // user, stray meetings) so Zoom lets the new one start.
-      const toEnd = dedicated ? [...usage.mineStale, ...usage.unknown] : usage.mineStale;
-      if (toEnd.length && inUse + toEnd.length >= limit) {
-        await Promise.all(toEnd.map(endZoomMeeting));
-        await new Promise((r) => setTimeout(r, 1000));
-      }
-      const r = await zoomApi(`/users/${encodeURIComponent(host)}/meetings`, {
-        method: 'POST',
-        body: {
-          topic: `${sess.batch}${sess.topic ? ` – ${sess.topic}` : ''}`.slice(0, 190),
-          type: 1, // instant meeting
-          timezone: 'Asia/Kolkata',
-          settings: {
-            join_before_host: false, // students wait until the trainer is in
-            waiting_room: false,
-            meeting_authentication: false,
-            host_video: true,
-            participant_video: false,
-            mute_upon_entry: true
-          }
-        }
-      });
-      if (r.ok && r.data?.id) {
-        sess.zoomMeetingId = String(r.data.id);
-        sess.zoomHostEmail = host;
-        sess.zoomJoinUrl = r.data.join_url || '';
-        sess.zoomPassword = r.data.password || (r.data.join_url?.match(/[?&]pwd=([^&]+)/) || [])[1] || '';
-        sess.meetingSource = 'zoom_api';
-        // Saved inside the allocation lock so the next trainer sees this host as taken
-        await sess.save();
-        if (busy.length) console.warn(`[zoom-class] ${sess.batch}: skipped busy host(s) ${busy.join(', ')} → using ${host}`);
-        return;
-      }
-      const msg = r.data?.message || `Zoom HTTP ${r.status}`;
-      lastError = new Error(msg);
-      if (r.data?.code === 1001 || msg.toLowerCase().includes('user does not exist')) {
-        console.warn(`[zoom-class] Host '${host}' does not exist in Zoom Account, trying fallback host...`);
-        continue;
-      }
-      console.warn(`[zoom-class] Meeting creation failed for host '${host}':`, msg);
-    } catch (err) {
-      lastError = err;
-    }
-  }
-  if (busy.length && !lastError) {
-    lastError = new Error(`Every Zoom host is busy with another trainer's class (${busy.join(', ')}). Give ${sess.trainerName || 'this trainer'} their own licensed Zoom user (Trainer → Zoom email), or add more licensed users to ZOOM_HOST_POOL.`);
-    lastError.status = 409;
-  }
-
-  // If Zoom API fails for all candidate hosts, check if trainer has fixed classZoomLink
-  if (trainer?.classZoomLink) {
-    const m = trainer.classZoomLink.match(/\/j\/(\d+)/);
-    sess.zoomMeetingId = m ? m[1] : '';
-    sess.zoomPassword = decodeURIComponent((trainer.classZoomLink.match(/[?&]pwd=([^&]+)/) || [])[1] || '');
-    sess.zoomJoinUrl = trainer.classZoomLink;
-    sess.meetingSource = 'class_link';
-    return;
-  }
-
-  const primaryHost = String(trainer?.zoomEmail || sharedZoomHost() || '').trim().toLowerCase();
-  const errMsg = lastError?.message || `Zoom could not create the class meeting`;
-  if (errMsg.toLowerCase().includes('user does not exist')) {
-    const err = new Error(`Zoom user '${primaryHost}' does not exist in your company Zoom account. Add ${primaryHost} to your Zoom Account users in Zoom Admin Portal, or add a fixed Class Zoom Link on the trainer profile.`);
-    err.status = 400;
-    throw err;
-  }
-  const err = new Error(errMsg);
-  err.status = lastError?.status || 502;
-  throw err;
-}
 
 // ---- Class time window ------------------------------------------------------
 // A trainer can start a batch's class only until its scheduled slot ends
@@ -22586,7 +22119,6 @@ router.post('/trainer/live-class/start', async (req, res) => {
     // One live class per trainer: close anything else still open
     const stale = await LiveClassSession.find({ trainerId, isLive: true });
     for (const s of stale) {
-      if (s.meetingSource === 'zoom_api' && s.zoomMeetingId) await endZoomMeeting(s.zoomMeetingId);
       if (s.meetingSource === 'livekit') { await stopClassRecording(s); await endLivekitRoom(s.roomName); }
       s.isLive = false;
       s.endedAt = new Date();
@@ -22641,7 +22173,7 @@ router.get('/trainer/live-class/:id/join', async (req, res) => {
     if (!sess || !isSessionLive(sess)) return res.status(404).json({ error: 'This class is not live any more' });
     if (!trainerOwnsRecord(req, sess)) return res.status(403).json(NOT_YOUR_RECORD);
     if (sess.meetingSource !== 'livekit' || !sess.roomName) {
-      return res.status(409).json({ error: 'This class was started on Zoom. End it and click Start Class again to open it in the new classroom.' });
+      return res.status(409).json({ error: 'This class was started on the old setup. End it and click Start Class again to open it in the new classroom.' });
     }
     if (!livekitConfigured()) return res.status(503).json({ error: LIVEKIT_NOT_CONFIGURED });
     const token = livekitToken({
@@ -22751,7 +22283,6 @@ router.post('/trainer/live-class/end', async (req, res) => {
     }
     const endedAt = new Date();
     for (const s of list) {
-      if (s.meetingSource === 'zoom_api' && s.zoomMeetingId && s.isLive) await endZoomMeeting(s.zoomMeetingId);
       if (s.meetingSource === 'livekit' && s.isLive) { await stopClassRecording(s); await endLivekitRoom(s.roomName); }
       s.isLive = false;
       s.endedAt = s.endedAt || endedAt;
@@ -25846,7 +25377,7 @@ registerTrainingAlertRoutes(router, {
 registerTopicAllocationRoutes(router, {
   canPlanTopics: (req) => isStrictTrainingHead(req) || ['manager', 'tl'].includes(trainingLeaderRole(req)),
   myTrainerId, isTrainerLeader, batchMatchKey, pushNotification, notifyBatch,
-  livekitConfigured, LIVEKIT_NOT_CONFIGURED, classRoomName, endLivekitRoom, stopClassRecording, endZoomMeeting,
+  livekitConfigured, LIVEKIT_NOT_CONFIGURED, classRoomName, endLivekitRoom, stopClassRecording,
   isSessionLive, trainerSessionView
 });
 // Batch stages — Anatomy trainer → CPT trainer: plan, hand the batch over, undo
@@ -26033,7 +25564,7 @@ const cccpStudentTools = registerCccpStudentRoutes(router, { Student, PlacementR
 // CCCP Master Home: totals and the few rows on screen, in one reply (routes/cccpHome.js)
 registerCccpHomeRoute(router, { ...cccpStudentTools, todayStr, escapeRegex, isScopedBranchManager, branchShort, deptHeadNameSet, normName });
 // Match tracker rows to student records — must stay above the tracker's /:kind routes (routes/placementMatch.js)
-registerPlacementMatchRoutes(router, { Student, escapeRegex, clearCache: clearHrDashboardCache });
+registerPlacementMatchRoutes(router, { Student, escapeRegex, clearCache: clearHrDashboardCache, cached: swrGet, cacheIsOld: swrIsOld });
 registerPlacementTrackerRoutes(router, { Student, todayStr, escapeRegex, syncStageFromRecord });
 registerDailyTargetRoutes(router, {
   canAssignHrTargets, isScopedBranchManager, getBranchManagerBranch, branchHrNames,
@@ -26118,6 +25649,7 @@ const meetingView = (m, req, base = '') => {
   return {
     _id: m._id.toString(),
     recordingStatus: m.recording?.status || '',
+    recordingError: m.recording?.error || '',
     title: m.title,
     kind: m.kind,
     agenda: m.agenda || '',
@@ -26477,20 +26009,36 @@ async function stopMeetingRecording(m) {
   const st = m?.recording?.status;
   if (!['recording', 'starting'].includes(st)) return;
   await stopRoomRecording(m.recording.egressId);
-  await StaffMeeting.updateOne({ _id: m._id }, { $set: { 'recording.status': m.recording.key ? 'processing' : 'failed', 'recording.stoppedAt': new Date() } });
-  m.recording.status = m.recording.key ? 'processing' : 'failed';
+  const next = m.recording.egressId ? 'processing' : 'failed';
+  const error = next === 'failed' ? 'The recorder did not start.' : '';
+  await StaffMeeting.updateOne({ _id: m._id }, { $set: { 'recording.status': next, 'recording.error': error, 'recording.stoppedAt': new Date() } });
+  m.recording.status = next;
+  m.recording.error = error;
 }
+// Bring the saved status up to date with what the recorder is really doing, so a
+// recording that failed is shown as failed (with the reason) and can be started again.
+const RECORD_START_LIMIT_MS = 60 * 1000;
 async function refreshMeetingRecording(m) {
   const r = m.recording || {};
-  if (!r.key || !(r.status === 'processing' || (r.status === 'recording' && !meetingIsLive(m)))) return;
-  const head = await headObject(r.key);
+  if (!['starting', 'recording', 'processing'].includes(r.status)) return;
   const set = {};
-  if (head && head.size > 0) Object.assign(set, { 'recording.status': 'ready', 'recording.readyAt': new Date(), 'recording.sizeBytes': head.size });
-  else if (Date.now() - new Date(r.stoppedAt || m.endedAt || r.startedAt).getTime() > 6 * 36e5) Object.assign(set, { 'recording.status': 'failed', 'recording.error': 'Recording file not found' });
-  if (Object.keys(set).length) {
-    await StaffMeeting.updateOne({ _id: m._id }, { $set: set });
-    m.recording = { ...r, status: set['recording.status'], sizeBytes: set['recording.sizeBytes'] || r.sizeBytes };
+  const fail = (why) => { set['recording.status'] = 'failed'; set['recording.error'] = String(why).slice(0, 300); };
+  if (r.status === 'starting') {
+    if (Date.now() - new Date(r.startedAt || 0).getTime() > RECORD_START_LIMIT_MS) fail('The recorder did not start.');
+  } else {
+    const rec = r.egressId ? await getRoomRecording(r.egressId).catch(() => null) : null;
+    const finished = rec && ['ENDING', 'COMPLETE', 'LIMIT_REACHED'].includes(rec.status);
+    if (rec && ['FAILED', 'ABORTED'].includes(rec.status)) fail(rec.error || 'The recorder stopped before the video was saved.');
+    else if (r.status === 'processing' || finished || !meetingIsLive(m)) {
+      if (r.status === 'recording') { set['recording.status'] = 'processing'; set['recording.stoppedAt'] = new Date(); }
+      const head = r.key ? await headObject(r.key) : null;
+      if (head && head.size > 0) Object.assign(set, { 'recording.status': 'ready', 'recording.readyAt': new Date(), 'recording.sizeBytes': head.size });
+      else if (Date.now() - new Date(r.stoppedAt || m.endedAt || r.startedAt).getTime() > 6 * 36e5) fail('Recording file not found');
+    }
   }
+  if (!Object.keys(set).length) return;
+  await StaffMeeting.updateOne({ _id: m._id, 'recording.status': r.status, 'recording.startedAt': r.startedAt }, { $set: set });
+  m.recording = { ...r, ...Object.fromEntries(Object.entries(set).map(([k, v]) => [k.replace('recording.', ''), v])) };
 }
 router.get('/meetings/:id/record', async (req, res) => {
   try {
@@ -26513,13 +26061,16 @@ router.post('/meetings/:id/record', async (req, res) => {
     if (!meetingIsLive(m) || !m.roomName) return res.status(409).json({ error: 'Recording works only while the meeting is live.' });
     if (!classRecordingEnabled() || !isS3Configured()) return res.status(503).json({ error: 'Recording is not set up on the server.' });
     const action = String(req.body?.action || '').toLowerCase();
-    const st = m.recording?.status || '';
     if (action === 'start') {
+      // Ask the recorder first: a recording that died must not block a new one
+      const now = m.toObject();
+      await refreshMeetingRecording(now);
+      const st = now.recording?.status || '';
       if (['recording', 'starting'].includes(st)) return res.json({ status: st });
       if (['processing', 'ready'].includes(st)) return res.status(409).json({ error: 'This meeting already has a recording. Only one recording per meeting.' });
       const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(m.startedAt || new Date());
       const safe = (v) => String(v || 'meeting').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 60);
-      const key = `meeting-recordings/${day}_${safe(m.title)}_${m._id}.mp4`;
+      const key = `meeting-recordings/${day}_${safe(m.title)}_${m._id}_${Date.now().toString(36)}.mp4`; // a retry never reuses a file
       m.recording = { status: 'starting', startedAt: new Date(), startedBy: meetingNameOf(req), key, error: '' };
       await m.save();
       try {
@@ -26549,7 +26100,7 @@ router.get('/meetings/:id/recording-url', async (req, res) => {
     if (!isMeetingHost(req, m) && !isMeetingInvitee(req, m)) return res.status(403).json({ error: 'Not your meeting' });
     await refreshMeetingRecording(m);
     if (!m.recording?.key) return res.status(404).json({ error: 'This meeting was not recorded.' });
-    if (m.recording.status !== 'ready') return res.status(409).json({ error: m.recording.status === 'failed' ? 'The recording failed.' : 'The recording is still being saved — try again in a few minutes.' });
+    if (m.recording.status !== 'ready') return res.status(409).json({ error: m.recording.status === 'failed' ? `The recording failed. ${m.recording.error || ''}`.trim() : 'The recording is still being saved — try again in a few minutes.' });
     const url = signedUrlForStoredFile({ storageKey: m.recording.key, expiresIn: 3 * 3600, download: false, fileName: m.recording.key.split('/').pop() });
     if (!url) return res.status(503).json({ error: 'Storage is not configured on the server.' });
     res.json({ url, title: m.title });

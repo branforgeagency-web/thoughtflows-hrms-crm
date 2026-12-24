@@ -35,7 +35,7 @@ import { isAmplifyStorageConfigured, uploadRecordingFile } from '../services/amp
 const MAX_RECORDING_MB = 200;
 import { redirectToWhatsAppWeb } from '../utils/whatsapp';
 import { copyToClipboard } from '../utils/clipboard';
-import { COURSE_CATEGORIES } from '../constants/courses';
+import { COURSE_CATEGORIES, courseValue, isListedCourse } from '../constants/courses';
 import RecordingAudio from './RecordingAudio';
 
 // How the HR reached the candidate — picked on every submit (mandatory)
@@ -792,14 +792,12 @@ export default function LeadCallModal({ isOpen, onClose, leadData, onSave, curre
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none focus:border-[#0e6977] focus:bg-white"
                 >
                   <option value="">— Select Course —</option>
-                  <option value="CPC - Certified Professional Coder">CPC - Certified Professional Coder</option>
-                  <option value="AMCT - Advanced Medical Coding Training">AMCT - Advanced Medical Coding Training</option>
-                  <option value="CIC - Certified Inpatient Coder">CIC - Certified Inpatient Coder</option>
-                  <option value="CPB - Certified Professional Biller">CPB - Certified Professional Biller</option>
-                  <option value="CPMA - Certified Professional Medical Auditor">CPMA - Certified Professional Medical Auditor</option>
-                  <option value="CRC - Certified Risk Adjustment Coder">CRC - Certified Risk Adjustment Coder</option>
-                  <option value="CIRCC - Certified Interventional Radiology & Cardiovascular Coder">CIRCC - Certified Interventional Radiology & Cardiovascular Coder</option>
-                  <option value="IP-DRG - Inpatient Diagnosis Related Groups">IP-DRG - Inpatient Diagnosis Related Groups</option>
+                  {leadForm.course && !isListedCourse(leadForm.course) && <option value={leadForm.course}>{leadForm.course}</option>}
+                  {COURSE_CATEGORIES.map((cat) => (
+                    <optgroup key={cat.category} label={cat.title}>
+                      {cat.courses.map((c) => <option key={c.code} value={courseValue(c)}>{courseValue(c)}</option>)}
+                    </optgroup>
+                  ))}
                 </select>
               </div>
 

@@ -192,18 +192,27 @@ async function computeCredentialedIds(TrainerModel) {
   // oldest one — the same record the login attaches to when the trainer signs in
   // (Trainer.findOne in natural order) — so the person is listed only once.
   const byEmail = new Map();
+  const byOldEmail = new Map(); // second email saved on old records — often shared by several trainers
   const byId = new Map();
   const byName = new Map();
   trainers.forEach((t) => {
-    [normEmail(t.email), normEmail(t.zoomEmail)].filter(Boolean).forEach((e) => {
-      if (!byEmail.has(e)) byEmail.set(e, []);
-      byEmail.get(e).push(t);
-    });
+    const add = (map, e) => { if (e) { if (!map.has(e)) map.set(e, []); map.get(e).push(t); } };
+    add(byEmail, normEmail(t.email));
+    add(byOldEmail, normEmail(t.zoomEmail));
     const tid = String(t.trainerId || '');
     if (tid) { if (!byId.has(tid)) byId.set(tid, []); byId.get(tid).push(t); }
     const nm = normName(t.trainerName);
     if (nm) { if (!byName.has(nm)) byName.set(nm, []); byName.get(nm).push(t); }
   });
+  // A record that is certainly another login's (its email or id) is never taken by
+  // this login — otherwise one of the two people disappears from the lists.
+  const liveEmails = new Set(live.map((u) => normEmail(u.email)).filter(Boolean));
+  const liveIds = new Set(live.map((u) => String(u._id)));
+  const someoneElses = (t, u) => {
+    const e = normEmail(t.email);
+    const id = String(t.trainerId || '');
+    return Boolean((e && e !== normEmail(u.email) && liveEmails.has(e)) || (id !== String(u._id) && liveIds.has(id)));
+  };
   const keep = new Map();
   live.forEach((u) => {
     // Email / login-id matches are certain; the name is only a fallback when the
@@ -212,8 +221,12 @@ async function computeCredentialedIds(TrainerModel) {
     [...(byEmail.get(normEmail(u.email)) || []), ...(byId.get(String(u._id)) || [])]
       .forEach((t) => matches.set(String(t._id), t));
     if (!matches.size) {
+      (byOldEmail.get(normEmail(u.email)) || []).filter((t) => !someoneElses(t, u))
+        .forEach((t) => matches.set(String(t._id), t));
+    }
+    if (!matches.size) {
       (byName.get(normName(u.name)) || [])
-        .filter((t) => !normEmail(t.email) || normEmail(t.email) === normEmail(u.email))
+        .filter((t) => (!normEmail(t.email) || normEmail(t.email) === normEmail(u.email)) && !someoneElses(t, u))
         .forEach((t) => matches.set(String(t._id), t));
     }
     if (!matches.size) return;

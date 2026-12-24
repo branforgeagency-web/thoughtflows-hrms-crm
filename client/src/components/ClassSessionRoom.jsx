@@ -269,10 +269,9 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
 
   const inviteText = () => {
     const b = liveBatch || batch;
-    const link = live?.zoomJoinUrl || '';
     // Student Dashboard link (a trainer testing on localhost still shares the live site)
     const portal = /localhost|127\.0\.0\.1/.test(window.location.hostname) ? 'https://main.d16vhnu5amcbsu.amplifyapp.com' : window.location.origin;
-    return `🎓 *Thoughtflows Academy — Live Class*\n\n📚 *Batch:* ${b?.name || ''}\n${live?.topic ? `📖 *Topic:* ${live.topic}\n` : ''}👨‍🏫 *Trainer:* ${trainerName}\n${link ? `\n▶️ Join the meeting: ${link}\n` : ''}\n▶️ ${link ? 'Or join' : 'Join'} from your Student Dashboard:\n${portal}\n\nSign in, then tap *Dashboard → Join Class*.\n\n⚠️ Please join only this way. That is how your attendance is recorded.`;
+    return `🎓 *Thoughtflows Academy — Live Class*\n\n📚 *Batch:* ${b?.name || ''}\n${live?.topic ? `📖 *Topic:* ${live.topic}\n` : ''}👨‍🏫 *Trainer:* ${trainerName}\n\n▶️ Join from your Student Dashboard:\n${portal}\n\nSign in, then tap *Dashboard → Join Class*.\n\n⚠️ Please join only this way. That is how your attendance is recorded.`;
   };
 
   // ---------------------------------------------------------------------------
@@ -356,7 +355,7 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
           <div className="bg-white rounded-2xl p-6 border border-slate-200/90 shadow-sm">
             <h3 className="text-sm font-bold text-slate-900 pb-2">How this class runs</h3>
             <ol className="text-xs text-slate-600 space-y-1.5 list-decimal pl-4">
-              <li>Click <b>Start Class</b> — your private live classroom opens right here and you join as host. No Zoom account needed.</li>
+              <li>Click <b>Start Class</b> — your private live classroom opens right here and you join as host.</li>
               <li>Your {batch.students.length} students see <b>LIVE NOW → Join Class</b> on their portal (you can also WhatsApp them).</li>
               <li>Who joined and when is tracked on the right. Add notes — students see them after class.</li>
               <li>Click <b>End Class</b> — the classroom closes for everyone and attendance is pre-filled from the join list for you to confirm.</li>

@@ -326,8 +326,6 @@ const STUDENT_RULES = [
   ['POST', /^\/demos$/],
   ['GET', /^\/demos\/eligible-trainers$/],
   ['GET', /^\/demos\/mine$/, (req, u) => { req.query.email = u.email; }],
-  ['GET', /^\/demos\/[^/]+\/zoom-join$/, (req, u) => { req.query.as = 'student'; req.query.email = u.email; }],
-  ['POST', /^\/zoom-signature$/, (req) => { req.body = { ...(req.body || {}), role: 0 }; }],
   // Online tests and doubt follow-ups — the routes pin everything to the signed-in student
   ['GET', /^\/student-portal\/test-series$/],
   ['GET', /^\/student-portal\/tests\/[^/]+\/leaderboard$/],

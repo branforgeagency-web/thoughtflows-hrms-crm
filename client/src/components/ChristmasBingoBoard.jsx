@@ -7,6 +7,7 @@ import { getFestivalStandings, onDataUpdate } from '../services/api';
 import { useIncentivePolicy } from '../utils/incentive';
 import { matchesHrOwnerName, normHrName } from '../utils/hrNameMatch';
 import { istDayKey, offerCoversBranch, offerBranchLabel } from '../constants/festivalOffers';
+import { admissionOwnedBy, festivalTargetFor } from '../utils/festivalStandings';
 import { bingoMetrics, bingoResult } from '../utils/festivalBingo';
 import xmasLeft from '../assets/christmas/xmas-left.jpg';
 import xmasRight from '../assets/christmas/xmas-right.jpg';
@@ -34,17 +35,6 @@ const inr = (n) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
 const fmtDay = (k) => new Date(`${k}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 const fmtVal = (t, v) => (t.unit === 'inr' ? inr(v) : t.unit === 'pct' ? `${v}%` : `${v}`);
 const fmtGoal = (t) => (t.unit === 'inr' ? inr(t.goal) : t.unit === 'pct' ? `${t.goal}%` : `${t.goal}`);
-
-// Same target rule as the Pongal standings: own named admission target, else "All HR"
-// (same branch first), else Admin's default target.
-function targetFor(rows, hr, policyTarget) {
-  const own = rows.find((t) => matchesHrOwnerName(t.assignedTo, normHrName(hr.name), t.branch || '', hr.branch || ''));
-  const isAll = (t) => /^all\b/i.test(String(t.assignedTo || '').trim());
-  const all = rows.find((t) => isAll(t) && t.branch && hr.branch && String(t.branch).toLowerCase().includes(String(hr.branch).toLowerCase()))
-    || rows.find((t) => isAll(t) && !t.branch) || rows.find(isAll);
-  const pick = own || all;
-  return pick && Number(pick.target) > 0 ? Number(pick.target) : policyTarget;
-}
 
 // Kerala Christmas & New Year Bingo Reward Challenge — HR / HR TL get their own bingo
 // card plus the standings; Branch Head / Department Head get the team standings.
@@ -78,8 +68,8 @@ export default function ChristmasBingoBoard({ offer, currentUser, scopeKind, bra
     // Branch Head, HR and HR TL: their own branch only (Department Head sees every branch)
     if (scopeKind !== 'all') hrs = hrs.filter((h) => offerBranchLabel(offer, h.branch) === viewerLabel);
     return hrs.map((hr) => {
-      const mine = data.students.filter((s) => matchesHrOwnerName(s.hrName, normHrName(hr.name), s.branch || s.leadBranch || s.location || '', hr.branch || ''));
-      const target = targetFor(data.targets, hr, policyTarget);
+      const mine = data.students.filter((s) => admissionOwnedBy(s, hr));
+      const target = festivalTargetFor(offer, data.targets, hr, policyTarget);
       const m = bingoMetrics(offer, mine, target);
       return { name: hr.name, branch: offerBranchLabel(offer, hr.branch), m, res: bingoResult(offer, m) };
     }).sort((a, b) => b.res.doneCount - a.res.doneCount || b.m.admissions - a.m.admissions || b.m.totalFee - a.m.totalFee);

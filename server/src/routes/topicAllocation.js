@@ -76,7 +76,7 @@ export const topicPlanner = {};
 export function registerTopicAllocationRoutes(router, deps) {
   const {
     canPlanTopics, myTrainerId, isTrainerLeader, batchMatchKey, pushNotification, notifyBatch,
-    livekitConfigured, LIVEKIT_NOT_CONFIGURED, classRoomName, endLivekitRoom, stopClassRecording, endZoomMeeting,
+    livekitConfigured, LIVEKIT_NOT_CONFIGURED, classRoomName, endLivekitRoom, stopClassRecording,
     isSessionLive, trainerSessionView
   } = deps;
   const who = (req) => String(req.user?.name || req.user?.userName || req.user?.email || 'Leader');
@@ -366,7 +366,6 @@ export function registerTopicAllocationRoutes(router, deps) {
       // One live class per trainer: close anything else still open
       const stale = await LiveClassSession.find({ trainerId: p.trainerId, isLive: true });
       for (const s of stale) {
-        if (s.meetingSource === 'zoom_api' && s.zoomMeetingId && endZoomMeeting) await endZoomMeeting(s.zoomMeetingId);
         if (s.meetingSource === 'livekit') { await stopClassRecording(s); await endLivekitRoom(s.roomName); }
         s.isLive = false; s.endedAt = new Date(); await s.save();
       }

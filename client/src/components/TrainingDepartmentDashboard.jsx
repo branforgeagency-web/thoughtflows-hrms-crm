@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { demoModeLabel } from '../utils/demoMeeting';
 import { localDateKey } from '../utils/dateUtils';
 import LiveClassroom from './LiveClassroom';
 import { handedOverOnly } from '../utils/handover';
@@ -420,7 +421,7 @@ export default function TrainingDepartmentDashboard({
   useEffect(() => { getTrainer360Policy().then((p) => setWeakPass(p?.academic?.weakPassMark)).catch(() => {}); }, []);
   const [onlineTestFor, setOnlineTestFor] = useState(null); // test opened in the online-test builder
   useEffect(() => { setNavOpen(false); }, [activeNav]);
-  // Restored after a page refresh so the trainer is put straight back into the demo (a refresh always drops the Zoom connection)
+  // Restored after a page refresh so the trainer is put straight back into the demo (a refresh always drops the call)
   const [demoRoom, setDemoRoom] = useState(() => {
     try { return JSON.parse(sessionStorage.getItem('tf_demo_room') || 'null'); } catch (_) { return null; }
   });
@@ -439,7 +440,7 @@ export default function TrainingDepartmentDashboard({
   }, [demoRoom]);
 
   // A Google Meet demo runs in its own tab (Google blocks embedding it), so
-  // there's nothing to "minimize" in the Zoom sense — but switching sections
+  // there's nothing to minimize — but switching sections
   // here used to make the session disappear from view entirely, which read as
   // the meeting itself getting cancelled. This just keeps a small persistent
   // marker of "a Meet session is running" that survives navigating around the
@@ -1021,7 +1022,6 @@ export default function TrainingDepartmentDashboard({
           minStudents: 10,
           maxStudents: 15,
           modules: {},
-          zoomLink: trainerProfile?.classZoomLink || '',
           students: []
         };
       }
@@ -1049,7 +1049,7 @@ export default function TrainingDepartmentDashboard({
           id: keyOf(d.batchName || d.name), batchId: d.batchId || d._id || '', name: d.batchName || d.name,
           course: d.course || '', timing: d.scheduledTime || d.timing || '', mode: d.mode || '',
           minStudents: d.minStudents || 10, maxStudents: d.maxStudents || 15, modules: {},
-          zoomLink: trainerProfile?.classZoomLink || '', students: [], module: '', ownedBatch: true
+          students: [], module: '', ownedBatch: true
         });
       }
     });
@@ -1069,7 +1069,6 @@ export default function TrainingDepartmentDashboard({
           minStudents: 10,
           maxStudents: 15,
           modules: {},
-          zoomLink: trainerProfile?.classZoomLink || '',
           students: batchStudents,
           module: nextModule,
           guest: true,
@@ -1095,7 +1094,6 @@ export default function TrainingDepartmentDashboard({
           minStudents: 10,
           maxStudents: 15,
           modules: {},
-          zoomLink: trainerProfile?.classZoomLink || '',
           students: batchStudents,
           module: '',
           guest: true,
@@ -1104,7 +1102,7 @@ export default function TrainingDepartmentDashboard({
         };
       });
     return [...own, ...guest, ...covers];
-  }, [myStudents, students, guestAssignments, coverAssignments, myBatchDocs, trainerId, trainerName, trainerProfile?.classZoomLink]);
+  }, [myStudents, students, guestAssignments, coverAssignments, myBatchDocs, trainerId, trainerName]);
 
   useEffect(() => {
     if (!attendanceBatchId && batches[0]) setAttendanceBatchId(batches[0].id);
@@ -1252,10 +1250,9 @@ export default function TrainingDepartmentDashboard({
           preferredDate: date,
           timeSlot: slot,
           course: d.course,
-          mode: d.mode || 'Online (Zoom Live)',
+          mode: demoModeLabel(d.mode),
           language: d.language,
           location: d.location,
-          zoomMeetingId: d.zoomMeetingId,
           link: d.link,
           trainerId: d.trainerId,
           trainer: d.trainer,
@@ -1264,7 +1261,6 @@ export default function TrainingDepartmentDashboard({
       }
       const sess = map.get(key);
       sess.students.push(d);
-      if (!sess.zoomMeetingId && d.zoomMeetingId) sess.zoomMeetingId = d.zoomMeetingId;
       if (!sess.link && d.link) sess.link = d.link;
     }
     return Array.from(map.values()).sort((a, b) => {
@@ -1480,7 +1476,7 @@ export default function TrainingDepartmentDashboard({
         const sameSession = d.trainerId === updated.trainerId
           && d.preferredDate === updated.preferredDate
           && (d.timeSlot || d.time) === updated.timeSlot;
-        return sameSession ? { ...d, link: updated.link, meetingProvider: updated.meetingProvider, zoomMeetingId: '', zoomHostEmail: '' } : d;
+        return sameSession ? { ...d, link: updated.link, meetingProvider: updated.meetingProvider } : d;
       }));
       flashDemoToast('✓ Google Meet link saved — shared with every student in this session', 4000);
     } catch (e) {
@@ -1498,38 +1494,6 @@ export default function TrainingDepartmentDashboard({
     } catch (_) {
       flashDemoToast('Could not copy automatically — select and copy the link manually', 3500);
     }
-  };
-
-  // Zoom reported this trainer's host account already has another live
-  // meeting in progress (two overlapping group demos). Rather than forcing
-  // the trainer to end that session first, let them run THIS one on Google
-  // Meet instead — it just opens a new tab, no Zoom account concurrency
-  // limit applies, and the other meeting keeps running undisturbed.
-  const handleZoomBusyFallback = () => {
-    const current = demoRoom;
-    if (!current?._id) return;
-    const link = window.prompt(
-      "This trainer's Zoom account is already running another meeting.\n\nPaste a Google Meet link to run THIS session instead (opens in a new tab; attendance is still tracked here) — the other Zoom meeting won't be interrupted:"
-    );
-    const draft = (link || '').trim();
-    if (!draft) return;
-    (async () => {
-      try {
-        const updated = await setDemoMeetingLink(current._id, draft);
-        setDemos(prev => prev.map(d => {
-          const sameSession = d.trainerId === updated.trainerId
-            && d.preferredDate === updated.preferredDate
-            && (d.timeSlot || d.time) === updated.timeSlot;
-          return sameSession ? { ...d, link: updated.link, meetingProvider: updated.meetingProvider, zoomMeetingId: '', zoomHostEmail: '' } : d;
-        }));
-        setDemoRoom(null);
-        setDemoMin(false);
-        window.open(updated.link, '_blank', 'noopener,noreferrer');
-        flashDemoToast('✓ This session now runs on Google Meet — your other Zoom meeting keeps running', 5000);
-      } catch (e) {
-        flashDemoToast(e?.response?.data?.error || 'Could not save the Google Meet link', 5000);
-      }
-    })();
   };
 
   const handleAcknowledgeDemo = async (demoId) => {
@@ -1555,7 +1519,7 @@ export default function TrainingDepartmentDashboard({
     }
   };
 
-  // ---- Demo Zoom: create a unique meeting per booked demo, send link to student, join embedded ----
+  // ---- Demo classroom: create the join link per booked demo, send link to student, join embedded ----
   const handleCreateDemoMeeting = async (lead) => {
     if (!lead._id) { flashDemoToast('This demo is not saved in the database yet'); return null; }
     try {
@@ -1571,7 +1535,7 @@ export default function TrainingDepartmentDashboard({
   };
 
   // Each candidate has their own no-login link (/join/demo/<code>) into the
-  // ThoughtFlows Live Classroom. Old Zoom links are swapped for one on first use.
+  // ThoughtFlows Live Classroom. Older links are swapped for one on first use.
   const needsClassroomLink = (d) => !d.link || (d.meetingProvider !== 'livekit' && d.meetingProvider !== 'google_meet');
 
   const handleSendDemoLink = async (lead) => {
@@ -1700,7 +1664,7 @@ export default function TrainingDepartmentDashboard({
   };
 
   const handleJoinDemoSession = async (session) => {
-    const primary = session.students.find(s => s.zoomMeetingId) || session.students[0];
+    const primary = session.students.find(s => s.meetingProvider === 'livekit' && s.link) || session.students[0];
     if (!primary) return;
     await handleJoinDemo(primary, session.students);
   };
@@ -2331,7 +2295,7 @@ export default function TrainingDepartmentDashboard({
         <div className={`px-6 pb-6 ${activeNav === 'home' ? 'pt-2 sm:pt-3' : 'pt-6'} max-w-[1400px] w-full mx-auto flex flex-col gap-6 flex-1`}>
 
           {/* Class Session Room — kept mounted here regardless of which tab
-              is active, so the live Zoom connection survives the trainer
+              is active, so the live connection survives the trainer
               switching to Library or any other section instead of getting
               disconnected and failing to rejoin on the way back. Only
               visually hidden (off-screen), not unmounted, on other tabs. */}
@@ -3321,7 +3285,7 @@ export default function TrainingDepartmentDashboard({
                                   )}
                                 </div>
                                 <div className="text-xs text-slate-500 font-medium">
-                                  {session.mode || 'Online (Zoom Live)'}{session.language ? ` · Language: ${session.language}` : ''}{session.location ? ` · Branch: ${session.location}` : ''}
+                                  {demoModeLabel(session.mode)}{session.language ? ` · Language: ${session.language}` : ''}{session.location ? ` · Branch: ${session.location}` : ''}
                                 </div>
                               </div>
 

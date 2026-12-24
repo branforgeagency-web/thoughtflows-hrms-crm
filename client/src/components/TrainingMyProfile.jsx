@@ -26,8 +26,7 @@ export default function TrainingMyProfile({ trainer, currentUser = {}, profileEr
     ['Languages', (trainer?.languages || []).join(', ')],
     ['Demo trainer', trainer ? (trainer.demoTrainer ? 'Yes' : 'No') : ''],
     ['Receives demo bookings', trainer ? (trainer.active !== false ? 'Active' : 'Inactive') : ''],
-    ['Max sessions / day', trainer?.maxSessionsPerDay ? String(trainer.maxSessionsPerDay) : ''],
-    ['Class Zoom link', trainer?.classZoomLink ? 'Configured' : '']
+    ['Max sessions / day', trainer?.maxSessionsPerDay ? String(trainer.maxSessionsPerDay) : '']
   ];
 
   const Row = ([label, value]) => (

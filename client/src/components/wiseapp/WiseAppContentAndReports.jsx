@@ -187,9 +187,9 @@ export function WiseAppVideosSection({ mode = 'recorded', onChanged }) {
                   </div>
                   <div className="text-[11px] text-slate-500">{ls.trainerName} · {ls.batch}</div>
                 </div>
-                {(ls.zoomJoinUrl || ls.recordingUrl) && (
+                {ls.recordingUrl && (
                   <a
-                    href={ls.zoomJoinUrl || ls.recordingUrl}
+                    href={ls.recordingUrl}
                     target="_blank"
                     rel="noreferrer"
                     className="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold flex items-center gap-1"

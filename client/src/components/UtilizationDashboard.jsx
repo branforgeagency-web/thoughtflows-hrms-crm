@@ -1749,7 +1749,7 @@ export default function UtilizationDashboard({
                   type="text"
                   name="remarks"
                   defaultValue={editingSlotModal.slot.remarks || ''}
-                  placeholder="e.g. Student absent, LMS server maintenance, Zoom link issue..."
+                  placeholder="e.g. Student absent, LMS server maintenance, class link issue..."
                   className="w-full p-2.5 rounded-xl border border-slate-300 focus:border-teal-600 outline-none text-xs"
                 />
               </div>

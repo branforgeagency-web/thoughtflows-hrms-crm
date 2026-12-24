@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { getMyDemos, onDataUpdate, joinPublicDemo } from '../services/api';
-import ZoomMeeting from './ZoomMeeting';
+import { demoModeLabel } from '../utils/demoMeeting';
 import LiveClassroom from './LiveClassroom';
 
 const joinCodeOf = (link = '') => (String(link).match(/\/join\/demo\/([A-Za-z0-9]+)/) || [])[1] || '';
 
 // Demo-class notifications for the logged-in student + one-click join
-// (ThoughtFlows Live Classroom; older demos still on Zoom keep the Zoom view)
-export default function StudentDemoNotice({ email, name }) {
+// (ThoughtFlows Live Classroom)
+export default function StudentDemoNotice({ email }) {
   const [demos, setDemos] = useState([]);
   const [room, setRoom] = useState(null);
 
@@ -38,7 +38,7 @@ export default function StudentDemoNotice({ email, name }) {
             </div>
             <div className="text-sm font-extrabold text-slate-900 mt-1">{d.course}</div>
             <div className="text-xs text-slate-600 mt-0.5">
-              {d.time || d.timeSlot} · Trainer: <b>{d.trainer}</b> · {d.mode}
+              {d.time || d.timeSlot} · Trainer: <b>{d.trainer}</b> · {demoModeLabel(d.mode)}
             </div>
           </div>
           <button
@@ -71,22 +71,11 @@ export default function StudentDemoNotice({ email, name }) {
             </button>
           </div>
           <div className="flex-1 w-full h-full relative bg-[#030b0f] overflow-hidden flex flex-col">
-            {joinCodeOf(room.joinLink) ? (
-              <LiveClassroom
-                getJoinDetails={() => joinPublicDemo(joinCodeOf(room.joinLink))}
-                height="100%"
-                onLeft={() => setRoom(null)}
-              />
-            ) : (
-              <ZoomMeeting
-                demoId={room._id}
-                studentEmail={email}
-                userName={name || 'Student'}
-                isTrainerHost={false}
-                height="100%"
-                onLeft={() => setRoom(null)}
-              />
-            )}
+            <LiveClassroom
+              getJoinDetails={() => joinPublicDemo(joinCodeOf(room.joinLink))}
+              height="100%"
+              onLeft={() => setRoom(null)}
+            />
           </div>
         </div>
       )}

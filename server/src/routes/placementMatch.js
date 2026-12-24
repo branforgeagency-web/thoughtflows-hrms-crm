@@ -45,7 +45,7 @@ const nearPhone = (a, b) => {
 
 export function buildIndex(students) {
   const byPhone = new Map(), byEmail = new Map(), byName = new Map();
-  const put = (m, k, s) => { if (k) m.set(k, [...(m.get(k) || []), s]); };
+  const put = (m, k, s) => { if (!k) return; const l = m.get(k); if (l) l.push(s); else m.set(k, [s]); };
   for (const s of students) {
     if (!s.studentId) continue;
     s.keys = [...new Set(PHONES.map((f) => phoneKey(s[f])).filter(Boolean))];
@@ -76,11 +76,23 @@ export function matchPerson(index, row, email = '') {
   return { suggestions: [...found.values()].slice(0, 3) };
 }
 
-export function registerPlacementMatchRoutes(router, { Student, escapeRegex, clearCache }) {
+export function registerPlacementMatchRoutes(router, { Student, escapeRegex, clearCache, cached, cacheIsOld }) {
   const who = (req) => String(req.user?.name || req.user?.userName || req.user?.email || 'CCCP').trim();
   const bad = (message, status = 400) => Object.assign(new Error(message), { status });
   const wrap = (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { res.status(e.status || 500).json({ error: e.message }); } };
   const loadIndex = async () => buildIndex(await Student.find({}).select(LIGHT).lean());
+  // Reading every student takes seconds, so the index is kept in memory and shared by all the
+  // requests of this tab. A save anywhere marks it old: the old one is still used at once
+  // while a new one is made in the background.
+  const INDEX = 'match-students-index';
+  const sharedIndex = () => cached(INDEX, loadIndex);
+  // The newest records. Asked twice: a load already running when something was saved comes back old.
+  const newIndex = async () => { await cached(INDEX, loadIndex, { wait: true }); return cached(INDEX, loadIndex, { wait: true }); };
+  // Opening the Placement Tracker (any tab) gets the index ready before Match Students is clicked
+  router.get('/cccp/tracker/options', (req, _res, next) => {
+    if (!req.user?.franchise) sharedIndex().catch((e) => console.warn('[match-students]', e.message));
+    next();
+  });
   // The placed and certification sheets have no email; the interview schedule often does
   const emailBook = async () => new Map((await InterviewSchedule.find({ email: { $gt: '' }, phone: { $gt: '' } }).select('phone email').lean()).map((r) => [r.phone, r.email]));
   const NONE = { $in: ['', null] };
@@ -131,16 +143,23 @@ export function registerPlacementMatchRoutes(router, { Student, escapeRegex, cle
   }
 
   const tally = async (M) => {
-    const rows = await M.find({}).select('phone name studentId').lean();
-    const person = (r) => r.phone || String(r.name || '').toLowerCase();
-    return { entries: rows.length, people: new Set(rows.map(person)).size, linked: rows.filter((r) => r.studentId).length, students: new Set(rows.map((r) => r.studentId).filter(Boolean)).size };
+    // Counted inside MongoDB: these lists have thousands of rows
+    const [t] = await M.aggregate([
+      { $group: {
+        _id: null, entries: { $sum: 1 }, linked: { $sum: { $cond: [{ $gt: ['$studentId', ''] }, 1, 0] } },
+        people: { $addToSet: { $cond: [{ $gt: ['$phone', ''] }, '$phone', { $toLower: { $ifNull: ['$name', ''] } }] } },
+        students: { $addToSet: { $ifNull: ['$studentId', ''] } }
+      } },
+      { $project: { _id: 0, entries: 1, linked: 1, people: { $size: '$people' }, students: { $size: { $setDifference: ['$students', ['']] } } } }
+    ]);
+    return t || { entries: 0, people: 0, linked: 0, students: 0 };
   };
-  async function summary() {
-    const index = await loadIndex();
-    const [placed, certs, schedules, p, last] = await Promise.all([
-      tally(PlacedStudent), tally(CertificationCleared), tally(InterviewSchedule), plan(index, {}),
+  async function summary(getIndex = sharedIndex) {
+    const [index, placed, certs, schedules, last] = await Promise.all([
+      getIndex(), tally(PlacedStudent), tally(CertificationCleared), tally(InterviewSchedule),
       TrackerStudentSync.findOne({ undoneAt: null }).sort({ createdAt: -1 }).select('by count createdAt').lean()
     ]);
+    const p = await plan(index, {});
     return {
       placed, certs, schedules, changes: p.counts,
       records: { total: index.students.length, placed: index.students.filter((s) => s.statusGroup === 'placed').length, certified: index.students.filter((s) => isCertified(s.certified)).length },
@@ -148,10 +167,16 @@ export function registerPlacementMatchRoutes(router, { Student, escapeRegex, cle
     };
   }
 
-  router.get('/cccp/tracker/match', wrap(async (_req, res) => { res.json(await summary()); }));
+  // old: true → the student records are being read again; the page asks once more with ?fresh=1
+  router.get('/cccp/tracker/match', wrap(async (req, res) => {
+    const fresh = req.query.fresh === '1';
+    const old = !fresh && cacheIsOld(INDEX);
+    const data = await summary(fresh ? newIndex : sharedIndex);
+    res.json(old ? { ...data, old: true } : data);
+  }));
 
   router.post('/cccp/tracker/match/run', wrap(async (_req, res) => {
-    const [index, emails] = await Promise.all([loadIndex(), emailBook()]);
+    const [index, emails] = await Promise.all([newIndex(), emailBook()]);
     let linked = 0;
     for (const M of Object.values(KINDS)) {
       const rows = await M.find({ studentId: NONE }).select('name phone altPhone email branch').lean();
@@ -173,7 +198,7 @@ export function registerPlacementMatchRoutes(router, { Student, escapeRegex, cle
     const f = { studentId: NONE };
     const q = String(req.query.q || '').trim().slice(0, 80);
     if (q) { const rx = { $regex: escapeRegex(q), $options: 'i' }; f.$or = [{ name: rx }, { phone: rx }, { branch: rx }, { [kind === 'certs' ? 'certification' : 'company']: rx }]; }
-    const [rows, index, emails] = await Promise.all([KINDS[kind].find(f).sort({ year: -1, month: -1, date: -1, _id: 1 }).lean(), loadIndex(), emailBook()]);
+    const [rows, index, emails] = await Promise.all([KINDS[kind].find(f).sort({ year: -1, month: -1, date: -1, _id: 1 }).lean(), sharedIndex(), cached('match-students-emails', emailBook)]);
     // Rows with a likely student come first: they need only one click
     const all = rows.map((r) => ({ r, s: matchPerson(index, r, emails.get(r.phone)).suggestions || [] }));
     all.sort((a, b) => Boolean(b.s.length) - Boolean(a.s.length));
@@ -208,12 +233,12 @@ export function registerPlacementMatchRoutes(router, { Student, escapeRegex, cle
   router.post('/cccp/tracker/match/apply', wrap(async (req, res) => {
     const b = req.body || {};
     const { changes } = await plan(await loadIndex(), { placed: b.placed === true, offers: ['placed', 'offer'].includes(b.offers) ? b.offers : '', cleared: b.cleared === true, sheetCertified: b.sheetCertified === true });
-    if (!changes.length) return res.json({ updated: 0, ...await summary() });
+    if (!changes.length) return res.json({ updated: 0, ...await summary(newIndex) });
     // The old values are saved first, so an update that stops halfway can still be undone
     await TrackerStudentSync.create({ by: who(req), count: changes.length, items: changes });
     for (let i = 0; i < changes.length; i += 500) await Student.bulkWrite(changes.slice(i, i + 500).map((c) => ({ updateOne: { filter: { _id: c.student }, update: { $set: c.after } } })), { ordered: false });
     clearCache();
-    res.json({ updated: changes.length, ...await summary() });
+    res.json({ updated: changes.length, ...await summary(newIndex) });
   }));
 
   router.post('/cccp/tracker/match/undo', wrap(async (req, res) => {
@@ -226,6 +251,6 @@ export function registerPlacementMatchRoutes(router, { Student, escapeRegex, cle
     last.undoneAt = new Date(); last.undoneBy = who(req);
     await last.save();
     clearCache();
-    res.json({ undone, total: ops.length, ...await summary() });
+    res.json({ undone, total: ops.length, ...await summary(newIndex) });
   }));
 }

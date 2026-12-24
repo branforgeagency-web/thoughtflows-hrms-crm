@@ -214,7 +214,7 @@ function StudentProfileModalContent({ isOpen, onClose, student: propStudent, onU
     company: 'Omega Healthcare Solutions',
     role: `${student.course || 'AMCT'} - Medical Coder`,
     date: new Date().toISOString().split('T')[0],
-    mode: 'Virtual Video Drive (Zoom / Teams)',
+    mode: 'Virtual Video Drive',
     roundName: 'Round 1: Medical Coding Aptitude & Anatomy',
     roundStatus: 'Cleared ✓',
     score: '90 / 100',

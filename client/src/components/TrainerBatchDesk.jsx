@@ -19,7 +19,7 @@ import SessionRemarksForm, { emptyRemarks, hasRemarks, REMARK_COVERAGE_LABEL } f
 // Trainer's per-batch desk:
 //   • Syllabus tracker — tick modules as they are covered; students see the progress
 //   • Announcements — one message to every student of the batch
-//   • Class recordings — add the Zoom / Drive link after class so students can replay
+//   • Class recordings — add the Drive / video link after class so students can replay
 const errOf = (e, fb) => e?.response?.data?.error || e?.message || fb;
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
 const fmtDateTime = (d) => (d ? new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
@@ -472,7 +472,7 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
         <div className="flex items-center gap-2">
           <Video className="w-4 h-4 text-[#00897b]" />
           <h3 className="text-sm font-bold text-slate-900">Past classes — recordings &amp; remarks</h3>
-          <span className="text-[11px] text-slate-400">Add your remarks for each session and paste the Zoom / Drive link — students can replay it from Classes.</span>
+          <span className="text-[11px] text-slate-400">Add your remarks for each session and paste the Drive / video link — students can replay it from Classes.</span>
         </div>
         {sessions.length === 0 ? (
           <p className="text-xs text-slate-400 text-center py-4">No finished classes for this batch yet. Run one from the Class Session Room.</p>

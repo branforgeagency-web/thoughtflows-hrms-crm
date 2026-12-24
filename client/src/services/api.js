@@ -2050,7 +2050,7 @@ export const bulkTrackerSchedules = async (body) => trackerChanged((await api.po
 // The importer refreshes the screens once, after the last batch
 export const importTrackerRows = async (kind, rows) => (await api.post('/cccp/tracker/import', { kind, rows }, { timeout: 120000 })).data;
 // Match Students: link sheet rows to student records, then mark those records placed / certified
-export const getTrackerMatch = async () => (await api.get('/cccp/tracker/match', { skipCache: true })).data;
+export const getTrackerMatch = async (params) => (await api.get('/cccp/tracker/match', { params, skipCache: true })).data;
 export const getTrackerUnmatched = async (params) => (await api.get('/cccp/tracker/match/unmatched', { params, skipCache: true })).data;
 export const runTrackerMatch = async () => trackerChanged((await api.post('/cccp/tracker/match/run', {}, { timeout: 120000 })).data);
 export const linkTrackerRow = async (body) => trackerChanged((await api.post('/cccp/tracker/match/link', body)).data);
@@ -2498,7 +2498,7 @@ export const getLiveClasses = async (params) => {
   return res.data;
 };
 
-// Starts the class: server creates the Zoom meeting on the trainer's Zoom user
+// Starts the class: server opens the live classroom room
 export const getLiveClassWindow = async (batch) => {
   const res = await api.get('/trainer/live-class/window', { params: { batch } });
   return res.data;

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { DEMO_ONLINE_MODE, demoModeLabel } from '../utils/demoMeeting';
 import {
   Calendar,
   Clock,
@@ -92,7 +93,7 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
   const [mobile, setMobile] = useState(initialData?.mobile || initialData?.phone || '');
   const [email, setEmail] = useState(initialData?.email || '');
   const [course, setCourse] = useState(normalizeCourse(initialData?.course) || 'AMCT Beginner (Classroom)');
-  const [mode, setMode] = useState(initialData?.mode || 'Online (Zoom Live)');
+  const [mode, setMode] = useState(demoModeLabel(initialData?.mode));
   const [preferredDate, setPreferredDate] = useState(() => {
     const today = new Date();
     return today.toISOString().split('T')[0];
@@ -330,7 +331,7 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
                 onChange={(e) => setMode(e.target.value)}
                 className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 font-semibold outline-none focus:border-[#0e6977] transition-all"
               >
-                <option value="Online (Zoom Live)">Online (Zoom Live)</option>
+                <option value={DEMO_ONLINE_MODE}>{DEMO_ONLINE_MODE}</option>
                 <option value="Classroom">Classroom (at selected location)</option>
                 <option value="Campus Tour + Counseling">Campus Tour</option>
               </select>

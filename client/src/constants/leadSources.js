@@ -97,7 +97,9 @@ export const PRIMARY_CATEGORIES = [
   { id: 'c11', label: 'NRI / Overseas', icon: '🌐' },
   { id: 'c12', label: 'Career Switch', icon: '🔄' },
   { id: 'c13', label: 'Cold Call', icon: '📞' },
-  { id: 'c14', label: 'Fresh Graduate', icon: '🎯' }
+  { id: 'c14', label: 'Fresh Graduate', icon: '🎯' },
+  { id: 'c27', label: 'Marketing & Spam Calls', icon: '🚫' },
+  { id: 'c28', label: 'Over Qualified', icon: '📚' }
 ];
 
 export const EXTRA_CATEGORIES = [

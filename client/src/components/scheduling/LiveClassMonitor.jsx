@@ -142,7 +142,7 @@ export default function LiveClassMonitor({ trainerIds = null, scopeLabel = 'all 
                 )}
                 {e.state === 'live' && (e.canObserve
                   ? <button onClick={() => setObserving(e)} className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1 cursor-pointer"><Eye className="w-3.5 h-3.5" />Join as observer</button>
-                  : <span className="text-[11px] text-slate-400">Running on old Zoom setup</span>)}
+                  : <span className="text-[11px] text-slate-400">Can't be observed</span>)}
                 {(e.state === 'late' || (e.state === 'upcoming' && startsIn <= 5)) && (
                   <button disabled={reminded[e.id]} onClick={() => remind(e)} className="px-3 py-1.5 rounded-lg border border-rose-300 text-rose-700 bg-white hover:bg-rose-50 disabled:opacity-50 font-bold flex items-center gap-1 cursor-pointer"><BellRing className="w-3.5 h-3.5" />{reminded[e.id] ? 'Reminded' : 'Remind trainer'}</button>
                 )}
