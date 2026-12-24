@@ -100,6 +100,7 @@ import { BRANCH_MASTER, DEPARTMENT_MASTER, DEPT_CODE_BY_DASHBOARD } from '../con
 
 import TrainerHourlyWork from '../models/TrainerHourlyWork.js';
 import { DEFAULT_WORK_SLOTS } from '../constants/trainerHierarchy.js';
+import { planTask, updateTask, taskSlots, taskTime } from '../utils/workTasks.js';
 import wiseappRouter from './wiseapp.js';
 import { registerSchedulingRoutes, matchDemoTrainers } from './scheduling.js';
 import { registerStaffDeskRoutes } from './staffdesk.js';
@@ -15068,12 +15069,14 @@ router.get('/trainer/utilization', async (req, res) => {
       totalDelayed += log.delayedTasksCount || 0;
 
       (log.slots || []).forEach((slot) => {
+        const task = taskSlots(log.slots, slot.slotIndex);
+        if (task[0]?.slotIndex !== slot.slotIndex) return; // a longer task is listed once
         if (slot.status === 'Delayed' || (slot.status === 'Pending' && slot.remarks)) {
           delayedActivities.push({
             userId: log.userId,
             userName: log.userName,
             userRole: log.userRole,
-            timeSlot: slot.timeSlot,
+            timeSlot: taskTime(task),
             plannedTask: slot.plannedTask,
             actualWork: slot.actualWork,
             relatedEntity: slot.relatedEntity,
@@ -15231,6 +15234,7 @@ router.post('/trainer/utilization/plan', async (req, res) => {
       zone,
       date,
       slots,
+      task, // one task of 1–8 hours: { slotIndex, hours, plannedTask, relatedEntity, relatedEntityType, slotType }
       isLeave = false,
       leaveReason = ''
     } = req.body || {};
@@ -15300,6 +15304,7 @@ router.post('/trainer/utilization/plan', async (req, res) => {
         slotIndex: typeof s.slotIndex === 'number' ? s.slotIndex : idx,
         timeSlot: s.timeSlot || DEFAULT_WORK_SLOTS[idx]?.timeSlot || `Slot ${idx + 1}`,
         slotType: s.slotType || (idx === 4 ? 'break' : 'working'),
+        taskId: s.taskId || '',
         plannedTask: s.plannedTask || '',
         actualWork: s.actualWork || '',
         relatedEntity: s.relatedEntity || '',
@@ -15317,6 +15322,7 @@ router.post('/trainer/utilization/plan', async (req, res) => {
         plannedBy: caller.name || caller.id
       }));
     }
+    if (task) planTask(workDoc.slots, { ...task, by: caller.name || caller.id });
 
     workDoc.recalculateMetrics();
     await workDoc.save();
@@ -15327,8 +15333,8 @@ router.post('/trainer/utilization/plan', async (req, res) => {
       workLog: workDoc
     });
   } catch (err) {
-    console.error('Error in POST /trainer/utilization/plan:', err);
-    res.status(500).json({ success: false, error: err.message });
+    if (!err.status) console.error('Error in POST /trainer/utilization/plan:', err);
+    res.status(err.status || 500).json({ success: false, error: err.message });
   }
 });
 
@@ -15340,6 +15346,7 @@ router.put('/trainer/utilization/actual', async (req, res) => {
       userId,
       date,
       slotIndex,
+      hours, // task length; left out = the task as it is planned
       actualWork,
       status,
       remarks,
@@ -15413,41 +15420,23 @@ router.put('/trainer/utilization/actual', async (req, res) => {
       });
     }
 
-    const targetSlot = workDoc.slots.find((s) => s.slotIndex === slotIndex);
-    if (!targetSlot) {
-      return res.status(404).json({ success: false, error: `Slot with index ${slotIndex} not found.` });
-    }
-
-    if (actualWork !== undefined) targetSlot.actualWork = String(actualWork);
-    if (status !== undefined) targetSlot.status = status;
-    if (remarks !== undefined) targetSlot.remarks = String(remarks);
-    if (relatedEntity !== undefined) targetSlot.relatedEntity = String(relatedEntity);
-    if (relatedEntityType !== undefined) targetSlot.relatedEntityType = relatedEntityType;
-
-    targetSlot.updatedBy = caller.name || caller.id;
-
-    if (targetSlot.status === 'Completed') {
-      targetSlot.completedAt = new Date();
-      targetSlot.actualHours = targetSlot.plannedHours || 1;
-    } else if (targetSlot.status === 'In Progress') {
-      targetSlot.actualHours = (targetSlot.plannedHours || 1) * 0.5;
-    } else {
-      // Pending, Delayed, Break
-      targetSlot.actualHours = 0;
-    }
+    const done = updateTask(workDoc.slots, {
+      slotIndex, hours, status, actualWork, remarks, relatedEntity, relatedEntityType, by: caller.name || caller.id
+    });
+    const targetSlot = done[0];
 
     workDoc.recalculateMetrics();
     await workDoc.save();
 
     res.json({
       success: true,
-      message: `Slot ${slotIndex + 1} (${targetSlot.timeSlot}) updated to ${targetSlot.status}.`,
+      message: `${taskTime(done)} (${done.length} hr${done.length === 1 ? '' : 's'}) updated to ${targetSlot.status}.`,
       workLog: workDoc,
       updatedSlot: targetSlot
     });
   } catch (err) {
-    console.error('Error in PUT /trainer/utilization/actual:', err);
-    res.status(500).json({ success: false, error: err.message });
+    if (!err.status) console.error('Error in PUT /trainer/utilization/actual:', err);
+    res.status(err.status || 500).json({ success: false, error: err.message });
   }
 });
 
@@ -15483,22 +15472,12 @@ router.put('/trainer/utilization/bulk-actual', async (req, res) => {
       list.forEach((u) => {
         const slot = workDoc.slots.find((s) => s.slotIndex === u.slotIndex);
         if (!slot || slot.slotType === 'break') return;
-        if (u.status !== undefined) {
-          if (!VALID.includes(u.status)) return;
-          slot.status = u.status;
-        }
-        if (u.actualWork !== undefined) slot.actualWork = String(u.actualWork);
-        else if (slot.status === 'Completed' && !slot.actualWork) slot.actualWork = slot.plannedTask || '';
-        if (u.remarks !== undefined) slot.remarks = String(u.remarks);
-        slot.updatedBy = caller.name || caller.id;
-        if (slot.status === 'Completed') {
-          slot.completedAt = new Date();
-          slot.actualHours = slot.plannedHours || 1;
-        } else if (slot.status === 'In Progress') {
-          slot.actualHours = (slot.plannedHours || 1) * 0.5;
-        } else {
-          slot.actualHours = 0;
-        }
+        if (u.status !== undefined && !VALID.includes(u.status)) return;
+        const status = u.status ?? slot.status;
+        updateTask(workDoc.slots, {
+          slotIndex: u.slotIndex, status, remarks: u.remarks, by: caller.name || caller.id,
+          actualWork: u.actualWork ?? (slot.actualWork || (status === 'Completed' ? slot.plannedTask : ''))
+        });
         slotsUpdated += 1;
       });
       workDoc.recalculateMetrics();
@@ -15515,7 +15494,7 @@ router.put('/trainer/utilization/bulk-actual', async (req, res) => {
 
     res.json({
       success: true,
-      message: `Updated ${slotsUpdated} slot(s) for ${saved.length} team member(s) on ${date}.`
+      message: `Updated ${slotsUpdated} task(s) for ${saved.length} team member(s) on ${date}.`
         + (denied.length ? ` Skipped ${denied.length} member(s) outside your team.` : ''),
       count: saved.length,
       slotsUpdated,
@@ -15592,6 +15571,7 @@ router.post('/trainer/utilization/bulk-plan', async (req, res) => {
           slotIndex: typeof s.slotIndex === 'number' ? s.slotIndex : idx,
           timeSlot: s.timeSlot || DEFAULT_WORK_SLOTS[idx]?.timeSlot || `Slot ${idx + 1}`,
           slotType: s.slotType || (idx === 4 ? 'break' : 'working'),
+          taskId: s.taskId || '',
           plannedTask: s.plannedTask || '',
           actualWork: s.actualWork || '',
           relatedEntity: s.relatedEntity || '',

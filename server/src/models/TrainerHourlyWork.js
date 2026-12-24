@@ -13,6 +13,11 @@ const hourlySlotSchema = new mongoose.Schema(
       type: String,
       required: true // e.g. "09:00 AM - 10:00 AM"
     },
+    // Hours of one longer task (2, 4, 8 … hours) share this id — see utils/workTasks.js
+    taskId: {
+      type: String,
+      default: ''
+    },
     slotType: {
       type: String,
       enum: ['working', 'break', 'meeting', 'leave'],
@@ -206,6 +211,7 @@ trainerHourlyWorkSchema.methods.recalculateMetrics = function () {
   let pending = 0;
   let inProgress = 0;
   let delayed = 0;
+  const counted = new Set(); // a task of several hours counts as one task
 
   (this.slots || []).forEach((slot) => {
     if (slot.slotType === 'break' || slot.slotType === 'leave') {
@@ -216,22 +222,24 @@ trainerHourlyWorkSchema.methods.recalculateMetrics = function () {
 
     const slotPlanned = typeof slot.plannedHours === 'number' ? slot.plannedHours : 1;
     planned += slotPlanned;
+    const one = slot.taskId && counted.has(slot.taskId) ? 0 : 1;
+    if (slot.taskId) counted.add(slot.taskId);
 
     if (slot.status === 'Completed') {
       slot.actualHours = slotPlanned;
       actual += slotPlanned;
-      completed += 1;
+      completed += one;
     } else if (slot.status === 'In Progress') {
       slot.actualHours = slotPlanned * 0.5;
       actual += slotPlanned * 0.5;
-      inProgress += 1;
+      inProgress += one;
     } else if (slot.status === 'Delayed') {
       slot.actualHours = 0;
-      delayed += 1;
+      delayed += one;
     } else {
       // Pending
       slot.actualHours = 0;
-      pending += 1;
+      pending += one;
     }
   });
 

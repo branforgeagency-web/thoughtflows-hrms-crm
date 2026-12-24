@@ -43,6 +43,7 @@ import {
   onDataUpdate
 } from '../services/api';
 import { localDateKey } from '../utils/dateUtils';
+import { TASK_HOURS, hoursLabel, taskRows, taskTime, hoursFrom, replacedTasks, splitDay } from '../utils/workTasks';
 import { ALL_HIERARCHY_TRAINERS, TRAINER_HIERARCHY } from '../constants/trainerHierarchy';
 
 // Standard 8-Hour Workday Slots (+ 1 Lunch Break)
@@ -68,6 +69,35 @@ const PRESET_TASK_TEMPLATES = [
   { task: 'Curriculum & Question Bank Preparation', entityType: 'general' },
   { task: 'Faculty Squad Sync & Operational Review', entityType: 'trainer' }
 ];
+
+// How long the task is: 1, 2, 3, 4, 6 or 8 hours, as far as the day allows
+function TaskLength({ log, slot, hours, onChange, isPlanMode }) {
+  const slots = log.slots?.length ? log.slots : DEFAULT_SLOT_TEMPLATES;
+  const free = hoursFrom(slots, slot.slotIndex);
+  const covered = free.slice(0, hours);
+  const replaced = replacedTasks(slots, slot.slotIndex, hours);
+  const options = [...new Set([...TASK_HOURS, slot.hours || 1])].sort((a, b) => a - b);
+  const left = (slot.hours || 1) - hours;
+  return (
+    <div className="space-y-1.5">
+      <span className="block text-slate-800 font-bold">{isPlanMode ? 'Task length:' : 'Hours worked on this task:'}</span>
+      <div className="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Task length">
+        {options.map((h) => (
+          <button key={h} type="button" disabled={h > free.length} aria-pressed={h === hours} onClick={() => onChange(h)}
+            className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors ${h === hours ? 'bg-teal-700 text-white border-teal-700' : 'bg-white text-slate-700 border-slate-300 hover:bg-teal-50 cursor-pointer'} disabled:opacity-40 disabled:cursor-not-allowed`}>
+            {h === 8 ? 'Full day (8 hrs)' : hoursLabel(h)}
+          </button>
+        ))}
+      </div>
+      <p className="text-[11px] text-slate-500 font-medium">
+        {taskTime(covered)}{covered.length > 1 && slots.some((s) => s.slotType === 'break' && s.slotIndex > covered[0].slotIndex && s.slotIndex < covered[covered.length - 1].slotIndex) ? ' · break time is not counted' : ''}
+        {free.length < 8 ? ` · for a longer task, start from an earlier hour (${hoursLabel(free.length)} left from here)` : ''}
+      </p>
+      {left > 0 && <p className="text-[11px] text-amber-700 font-semibold">{isPlanMode ? `The other ${hoursLabel(left)} of this task become free.` : `The other ${hoursLabel(left)} of this task stay pending.`}</p>}
+      {replaced.length > 0 && <p className="text-[11px] text-amber-700 font-semibold">This replaces: {replaced.map((r) => `${r.plannedTask} (${r.timeSlot})`).join(', ')}</p>}
+    </div>
+  );
+}
 
 export default function UtilizationDashboard({
   roleType = 'trainer', // 'trainer' | 'tl' | 'manager' | 'head'
@@ -146,6 +176,9 @@ export default function UtilizationDashboard({
   // Modals
   const [editingSlotModal, setEditingSlotModal] = useState(null); // { log, slot, isPlanMode }
   const [bulkPlanModalOpen, setBulkPlanModalOpen] = useState(false);
+  const [bulkHours, setBulkHours] = useState(1); // length of each task in the bulk plan
+  const [bulkTask, setBulkTask] = useState('');
+  const openSlot = (log, slot, isPlanMode) => setEditingSlotModal({ log, slot, isPlanMode, hours: slot.hours || 1 });
   const [leaveModalUser, setLeaveModalUser] = useState(null); // log or user to mark leave
   // Team Hourly Update: unsaved status changes keyed `${userId}|${slotIndex}`
   const [teamDraft, setTeamDraft] = useState({});
@@ -249,7 +282,7 @@ export default function UtilizationDashboard({
       if (statusFilter !== 'all') {
         if (statusFilter === 'delayed' && !(log.delayedTasksCount > 0)) return false;
         if (statusFilter === 'pending' && !(log.pendingTasksCount > 0)) return false;
-        if (statusFilter === 'completed' && !(log.completedTasksCount >= 8)) return false;
+        if (statusFilter === 'completed' && !(log.completedTasksCount > 0 && !log.pendingTasksCount && !log.inProgressTasksCount && !log.delayedTasksCount)) return false;
         if (statusFilter === 'leave' && !log.isLeave) return false;
       }
       return true;
@@ -330,7 +363,7 @@ export default function UtilizationDashboard({
   };
 
   const getTaskStatusBadge = (log) => {
-    const total = (log.slots && log.slots.length ? log.slots : DEFAULT_SLOT_TEMPLATES).filter((s) => s.slotType !== 'break').length;
+    const total = taskRows(log.slots && log.slots.length ? log.slots : DEFAULT_SLOT_TEMPLATES).filter((s) => s.slotType !== 'break').length;
     const done = log.completedTasksCount || 0;
     if (log.isLeave) return { label: 'ON LEAVE', cls: 'bg-amber-50 text-amber-700 border-amber-200' };
     if (done >= total && total > 0) return { label: 'COMPLETED', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
@@ -360,6 +393,7 @@ export default function UtilizationDashboard({
         userId: payload.userId,
         date: selectedDate,
         slotIndex,
+        hours: payload.hours,
         actualWork: payload.actualWork,
         status: payload.status,
         remarks: payload.remarks,
@@ -371,7 +405,7 @@ export default function UtilizationDashboard({
       });
 
       if (res && res.success) {
-        setMessage({ type: 'success', text: `Slot ${slotIndex + 1} updated to ${payload.status}!` });
+        setMessage({ type: 'success', text: res.message || `Updated to ${payload.status}!` });
         setEditingSlotModal(null);
         await loadUtilizationData();
       } else {
@@ -414,7 +448,7 @@ export default function UtilizationDashboard({
         callerRole: roleType
       });
       if (res && res.success) {
-        setMessage({ type: 'success', text: `Your plan for ${selectedDate} is ready — set a task for each hour with “Plan”.` });
+        setMessage({ type: 'success', text: `Your plan for ${selectedDate} is ready — use “Plan” to set your tasks (1 to 8 hours each).` });
         await loadUtilizationData();
       } else {
         setMessage({ type: 'error', text: res?.error || 'Could not create your plan.' });
@@ -433,20 +467,6 @@ export default function UtilizationDashboard({
       const log = workLogs.find((l) => l.userId === payload.userId) || targetPlanningLog;
       if (!log) return;
 
-      const updatedSlots = (log.slots || DEFAULT_SLOT_TEMPLATES).map((s, idx) => {
-        if (idx === slotIndex) {
-          return {
-            ...s,
-            plannedTask: payload.plannedTask,
-            relatedEntity: payload.relatedEntity,
-            relatedEntityType: payload.relatedEntityType,
-            slotType: payload.slotType || (idx === 4 ? 'break' : 'working'),
-            plannedHours: payload.slotType === 'break' ? 0 : 1
-          };
-        }
-        return s;
-      });
-
       const res = await saveTrainerHourlyPlan({
         userId: log.userId,
         userName: log.userName,
@@ -458,7 +478,7 @@ export default function UtilizationDashboard({
         branchName: log.branchName,
         zone: log.zone,
         date: selectedDate,
-        slots: updatedSlots,
+        task: { slotIndex, hours: payload.hours, plannedTask: payload.plannedTask, relatedEntity: payload.relatedEntity, relatedEntityType: payload.relatedEntityType, slotType: payload.slotType || 'working' },
         callerId: effectiveUserId,
         callerName: effectiveUserName,
         callerRole: roleType
@@ -495,6 +515,7 @@ export default function UtilizationDashboard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [subordinateTrainers, roleType, effectiveUserId]
   );
+  const gridRows = (log) => taskRows(teamWorkingSlots.map((t) => (log.slots || []).find((s) => s.slotIndex === t.slotIndex) || t));
   const getMemberSlot = (log, slotIndex) => (log.slots || []).find((s) => s.slotIndex === slotIndex);
   const getCellStatus = (log, slotIndex) => {
     const key = `${log.userId}|${slotIndex}`;
@@ -512,11 +533,15 @@ export default function UtilizationDashboard({
     });
   };
   const setColumnStatus = (slotIndex, status) => {
-    teamUpdateMembers.filter((m) => !m.isLeave).forEach((m) => setCellStatus(m, slotIndex, status));
+    // A longer task is marked from its last hour, so it is not completed before its time is over
+    teamUpdateMembers.filter((m) => !m.isLeave).forEach((m) => {
+      const row = gridRows(m).find((r) => r.lastIndex === slotIndex);
+      if (row) setCellStatus(m, row.slotIndex, status);
+    });
   };
   const setRowStatus = (log, status) => {
     if (log.isLeave) return;
-    teamWorkingSlots.forEach((s) => setCellStatus(log, s.slotIndex, status));
+    gridRows(log).forEach((r) => setCellStatus(log, r.slotIndex, status));
   };
   const teamDraftCount = Object.keys(teamDraft).length;
 
@@ -939,12 +964,12 @@ export default function UtilizationDashboard({
                     <span>Hourly Work Execution Plan ({selectedDate})</span>
                   </h3>
                   <span className="text-[11px] text-slate-500">
-                    Use &ldquo;Plan&rdquo; to set your own task for an hour, &ldquo;Update&rdquo; to record the work done or why it was not completed
+                    Use &ldquo;Plan&rdquo; to set a task of 1 to 8 hours, &ldquo;Update&rdquo; to record the work done or why it was not completed
                   </span>
                 </div>
 
                 <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-2xl overflow-hidden">
-                  {(myWorkLog.slots || DEFAULT_SLOT_TEMPLATES).map((slot, idx) => {
+                  {taskRows(myWorkLog.slots?.length ? myWorkLog.slots : DEFAULT_SLOT_TEMPLATES).map((slot, idx) => {
                     const statusBadge = getStatusBadge(slot.status);
                     const StatusIcon = statusBadge.icon;
                     const isBreak = slot.slotType === 'break';
@@ -969,7 +994,7 @@ export default function UtilizationDashboard({
                               </span>
                             </div>
                             <span className="text-[11px] text-slate-400 font-medium">
-                              {isBreak ? '1 hr Non-working break' : '1 hr working slot'}
+                              {isBreak ? '1 hr Non-working break' : slot.hours > 1 ? `${slot.hours} hr task` : '1 hr working slot'}
                             </span>
                           </div>
                         </div>
@@ -1015,7 +1040,7 @@ export default function UtilizationDashboard({
                           {!myWorkLog.isLeave && (
                             <button
                               type="button"
-                              onClick={() => setEditingSlotModal({ log: myWorkLog, slot, isPlanMode: true })}
+                              onClick={() => openSlot(myWorkLog, slot, true)}
                               className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold transition-colors cursor-pointer flex items-center gap-1"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
@@ -1039,7 +1064,7 @@ export default function UtilizationDashboard({
                             {/* Edit / Detail Modal */}
                             <button
                               type="button"
-                              onClick={() => setEditingSlotModal({ log: myWorkLog, slot, isPlanMode: false })}
+                              onClick={() => openSlot(myWorkLog, slot, false)}
                               className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer flex items-center gap-1"
                             >
                               <RefreshCw className="w-3.5 h-3.5" />
@@ -1059,7 +1084,7 @@ export default function UtilizationDashboard({
               <Clock className="w-12 h-12 text-slate-300 mx-auto mb-3" />
               <h3 className="text-base font-bold text-slate-700">No work plan for {selectedDate} yet</h3>
               <p className="text-xs text-slate-500 mt-1">
-                Start your own 8-hour plan for this day, then use &ldquo;Plan&rdquo; on each hour to set the task.
+                Start your own 8-hour plan for this day, then use &ldquo;Plan&rdquo; to set your tasks. One task can be 1 to 8 hours.
               </p>
               <button
                 type="button"
@@ -1172,7 +1197,7 @@ export default function UtilizationDashboard({
 
               {/* Slots List for TL to Plan */}
               <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-2xl overflow-hidden">
-                {(targetPlanningLog.slots || DEFAULT_SLOT_TEMPLATES).map((slot, idx) => {
+                {taskRows(targetPlanningLog.slots?.length ? targetPlanningLog.slots : DEFAULT_SLOT_TEMPLATES).map((slot, idx) => {
                   const statusBadge = getStatusBadge(slot.status);
                   const StatusIcon = statusBadge.icon;
                   const isBreak = slot.slotType === 'break';
@@ -1190,6 +1215,7 @@ export default function UtilizationDashboard({
                         </div>
                         <div>
                           <span className="text-xs font-black text-slate-900 block">{slot.timeSlot}</span>
+                          {slot.hours > 1 && <span className="text-[11px] text-teal-700 font-bold block mb-0.5">{slot.hours} hr task</span>}
                           <span className={`text-[10px] font-extrabold uppercase px-2 py-0.2 rounded-md border ${statusBadge.bg}`}>
                             {statusBadge.label}
                           </span>
@@ -1239,7 +1265,7 @@ export default function UtilizationDashboard({
                           {!targetPlanningLog.isLeave && canUpdateFor(targetPlanningLog) && (
                             <button
                               type="button"
-                              onClick={() => setEditingSlotModal({ log: targetPlanningLog, slot, isPlanMode: false })}
+                              onClick={() => openSlot(targetPlanningLog, slot, false)}
                               className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold transition-colors cursor-pointer flex items-center gap-1"
                             >
                               <RefreshCw className="w-3.5 h-3.5" />
@@ -1248,7 +1274,7 @@ export default function UtilizationDashboard({
                           )}
                           <button
                             type="button"
-                            onClick={() => setEditingSlotModal({ log: targetPlanningLog, slot, isPlanMode: true })}
+                            onClick={() => openSlot(targetPlanningLog, slot, true)}
                             className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold transition-colors cursor-pointer flex items-center gap-1"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
@@ -1328,7 +1354,7 @@ export default function UtilizationDashboard({
                           type="button"
                           onClick={() => setColumnStatus(tc.slotIndex, 'Completed')}
                           className="mt-1 text-[9px] font-black px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 cursor-pointer normal-case"
-                          title={`Mark ${tc.timeSlot} completed for the whole team`}
+                          title={`Mark ${tc.timeSlot} completed for the whole team. Longer tasks are marked at their last hour.`}
                         >
                           All done
                         </button>
@@ -1355,12 +1381,13 @@ export default function UtilizationDashboard({
                         </td>
                       ) : (
                         <>
-                          {teamWorkingSlots.map((tc) => {
-                            const slot = getMemberSlot(m, tc.slotIndex);
+                          {gridRows(m).map((tc) => {
+                            const slot = tc;
                             const value = getCellStatus(m, tc.slotIndex);
                             const dirty = Boolean(teamDraft[`${m.userId}|${tc.slotIndex}`]);
                             return (
-                              <td key={tc.slotIndex} className="py-1.5 px-1 text-center">
+                              <td key={tc.slotIndex} colSpan={tc.hours} className="py-1.5 px-1 text-center">
+                                {tc.hours > 1 && <span className="block text-[9px] font-black text-teal-700 mb-0.5">{tc.hours} hr task</span>}
                                 <select
                                   value={value}
                                   onChange={(e) => setCellStatus(m, tc.slotIndex, e.target.value)}
@@ -1438,7 +1465,7 @@ export default function UtilizationDashboard({
                 <option value="all">All Statuses</option>
                 <option value="delayed">Has Delayed Tasks</option>
                 <option value="pending">Has Pending Tasks</option>
-                <option value="completed">100% Completed (8h)</option>
+                <option value="completed">100% Completed</option>
                 <option value="leave">On Leave</option>
               </select>
             </div>
@@ -1534,7 +1561,7 @@ export default function UtilizationDashboard({
                                   setSelectedTrainerForPlan(log.userId);
                                   setActiveSubTab('team_planner');
                                 } else {
-                                  setEditingSlotModal({ log, slot: log.slots?.[0] || DEFAULT_SLOT_TEMPLATES[0], isPlanMode: false });
+                                  openSlot(log, taskRows(log.slots?.length ? log.slots : DEFAULT_SLOT_TEMPLATES)[0], false);
                                 }
                               }}
                             >
@@ -1664,7 +1691,7 @@ export default function UtilizationDashboard({
       {/* ========================================================================= */}
       {editingSlotModal && !editingSlotModal.isPlanMode && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-fadeIn">
-          <div className="relative w-full max-w-lg bg-white rounded-3xl p-6 sm:p-7 shadow-2xl border border-slate-100 text-left space-y-4 animate-scaleUp">
+          <div className="relative w-full max-w-lg max-h-[92vh] overflow-y-auto bg-white rounded-3xl p-6 sm:p-7 shadow-2xl border border-slate-100 text-left space-y-4 animate-scaleUp">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <span className="text-[10px] font-black uppercase tracking-wider text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-md">
@@ -1689,6 +1716,7 @@ export default function UtilizationDashboard({
                 const form = e.target;
                 handleSaveActualSlot(editingSlotModal.slot.slotIndex, {
                   userId: editingSlotModal.log.userId,
+                  hours: editingSlotModal.hours,
                   actualWork: form.actualWork.value,
                   status: form.status.value,
                   remarks: form.remarks.value,
@@ -1707,6 +1735,8 @@ export default function UtilizationDashboard({
                   {editingSlotModal.slot.plannedTask || 'No specific task set by TL.'}
                 </p>
               </div>
+
+              <TaskLength log={editingSlotModal.log} slot={editingSlotModal.slot} hours={editingSlotModal.hours} onChange={(hours) => setEditingSlotModal((m) => ({ ...m, hours }))} />
 
               {/* Actual Work Completed */}
               <div className="space-y-1">
@@ -1733,8 +1763,8 @@ export default function UtilizationDashboard({
                   defaultValue={editingSlotModal.slot.status || 'Completed'}
                   className="w-full p-2.5 rounded-xl border border-slate-300 focus:border-teal-600 outline-none text-xs font-bold bg-white"
                 >
-                  <option value="Completed">Completed (1.0 hr actual work)</option>
-                  <option value="In Progress">In Progress (0.5 hr partial)</option>
+                  <option value="Completed">Completed ({hoursLabel(editingSlotModal.hours)} actual work)</option>
+                  <option value="In Progress">In Progress ({hoursLabel(editingSlotModal.hours / 2)} counted)</option>
                   <option value="Delayed">Delayed / Blocked (0.0 hr — requires remark)</option>
                   <option value="Pending">Pending (0.0 hr)</option>
                 </select>
@@ -1808,7 +1838,7 @@ export default function UtilizationDashboard({
       {/* ========================================================================= */}
       {editingSlotModal && editingSlotModal.isPlanMode && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-fadeIn">
-          <div className="relative w-full max-w-lg bg-white rounded-3xl p-6 sm:p-7 shadow-2xl border border-slate-100 text-left space-y-4 animate-scaleUp">
+          <div className="relative w-full max-w-lg max-h-[92vh] overflow-y-auto bg-white rounded-3xl p-6 sm:p-7 shadow-2xl border border-slate-100 text-left space-y-4 animate-scaleUp">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
@@ -1833,6 +1863,7 @@ export default function UtilizationDashboard({
                 const form = e.target;
                 handleSavePlanSlot(editingSlotModal.slot.slotIndex, {
                   userId: editingSlotModal.log.userId,
+                  hours: editingSlotModal.hours,
                   plannedTask: form.plannedTask.value,
                   relatedEntity: form.relatedEntity.value,
                   relatedEntityType: form.relatedEntityType.value,
@@ -1879,6 +1910,8 @@ export default function UtilizationDashboard({
                 />
               </div>
 
+              <TaskLength isPlanMode log={editingSlotModal.log} slot={editingSlotModal.slot} hours={editingSlotModal.hours} onChange={(hours) => setEditingSlotModal((m) => ({ ...m, hours }))} />
+
               {/* Slot Type */}
               <div className="space-y-1">
                 <label className="block text-slate-800 font-bold">Slot Type:</label>
@@ -1887,8 +1920,8 @@ export default function UtilizationDashboard({
                   defaultValue={editingSlotModal.slot.slotType || 'working'}
                   className="w-full p-2.5 rounded-xl border border-slate-300 outline-none text-xs bg-white font-bold"
                 >
-                  <option value="working">Working Slot (1 Planned Hour)</option>
-                  <option value="break">Lunch / Scheduled Break (0 Planned Hours)</option>
+                  <option value="working">Working Task (hours chosen above)</option>
+                  <option value="break">Lunch / Scheduled Break (1 hr, 0 Planned Hours)</option>
                   <option value="meeting">Team Sync / Pod Meeting</option>
                 </select>
               </div>
@@ -1934,7 +1967,7 @@ export default function UtilizationDashboard({
                   disabled={saving}
                   className="px-5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black shadow-sm transition-colors cursor-pointer"
                 >
-                  {saving ? 'Saving...' : 'Confirm Plan Slot'}
+                  {saving ? 'Saving...' : 'Save plan'}
                 </button>
               </div>
             </form>
@@ -1971,11 +2004,23 @@ export default function UtilizationDashboard({
             </p>
 
             <div className="space-y-3">
-              <span className="text-xs font-extrabold text-slate-800 block">Default 8-Hour Slots Structure:</span>
+              <span className="text-xs font-extrabold text-slate-800 block">Length of each task:</span>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {[1, 2, 4, 8].map((h) => (
+                  <button key={h} type="button" aria-pressed={bulkHours === h} onClick={() => setBulkHours(h)}
+                    className={`px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${bulkHours === h ? 'bg-emerald-700 text-white border-emerald-700' : 'bg-white text-slate-700 border-slate-300 hover:bg-emerald-50'}`}>
+                    {h === 8 ? 'Full day (8 hrs)' : hoursLabel(h)}
+                  </button>
+                ))}
+              </div>
+              <input type="text" value={bulkTask} onChange={(e) => setBulkTask(e.target.value)} aria-label="Task for everyone"
+                placeholder="Task for everyone (optional), e.g. Live batch class"
+                className="w-full p-2.5 rounded-xl border border-slate-300 focus:border-emerald-600 outline-none text-xs font-semibold" />
+              <p className="text-[11px] text-amber-700 font-semibold">This replaces any plan and progress already saved for these members on this date.</p>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {DEFAULT_SLOT_TEMPLATES.map((tmpl, idx) => (
-                  <div key={idx} className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-xs">
-                    <span className="text-[10px] font-black text-slate-400 block">{tmpl.label}</span>
+                {taskRows(splitDay(DEFAULT_SLOT_TEMPLATES, bulkHours)).map((tmpl) => (
+                  <div key={tmpl.slotIndex} className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-xs">
+                    <span className="text-[10px] font-black text-slate-400 block">{tmpl.slotType === 'break' ? tmpl.label : `Task ${tmpl.taskNo} · ${hoursLabel(tmpl.hours)}`}</span>
                     <span className="font-bold text-slate-800">{tmpl.timeSlot}</span>
                   </div>
                 ))}
@@ -2006,11 +2051,12 @@ export default function UtilizationDashboard({
                       managerName: tr.managerName,
                       branchName: tr.branchName,
                       zone: tr.zone,
-                      slots: DEFAULT_SLOT_TEMPLATES.map((tmpl, sIdx) => ({
+                      slots: splitDay(DEFAULT_SLOT_TEMPLATES, bulkHours).map((tmpl, sIdx) => ({
                         slotIndex: sIdx,
+                        taskId: tmpl.taskId,
                         timeSlot: tmpl.timeSlot,
                         slotType: tmpl.slotType,
-                        plannedTask: tmpl.slotType === 'break' ? 'Lunch & Personal Break' : `Conduct Batch / Mentoring Slot ${sIdx + 1}`,
+                        plannedTask: tmpl.slotType === 'break' ? 'Lunch & Personal Break' : bulkTask.trim() || `Conduct Batch / Mentoring Task ${tmpl.taskNo}`,
                         relatedEntity: tr.branchName || 'Academy Batch',
                         relatedEntityType: 'batch',
                         status: tmpl.slotType === 'break' ? 'Break' : 'Pending',
