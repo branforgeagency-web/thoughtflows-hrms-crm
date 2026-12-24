@@ -71,7 +71,7 @@ const DEFAULT_INDUCTION = [
 
 export function registerTrainer360Routes(router, deps) {
   const {
-    isTrainerLeader, canManageTrainingMaterials, pushNotification, notifyStudent,
+    isTrainerLeader, canManageTrainingMaterials, pushNotification, notifyStudent, canSeeBatchSyllabus,
     findStudentByAnyId, findPortalStudent, studentBatchOf, batchMatchKey, courseKeyForSyllabus,
     notifyTrainingLeaders, createEscalation
   } = deps;
@@ -253,7 +253,8 @@ export function registerTrainer360Routes(router, deps) {
     return { missed, otherTrainer: other, revision };
   }
 
-  async function mapForStudents(students, onlyBatch = '') {
+  // req given → batches whose syllabus is not allocated to this trainer are left out and named in `locked`
+  async function mapForStudents(students, onlyBatch = '', req = null) {
     const groups = new Map();
     for (const st of students) {
       const k = batchMatchKey(studentBatchOf(st));
@@ -262,8 +263,17 @@ export function registerTrainer360Routes(router, deps) {
       groups.get(k).push(st);
     }
     const keys = [...groups.keys()].slice(0, 15);
-    const batches = await Promise.all(keys.map((k) => buildBatchMap(k, groups.get(k))));
-    return { batches, summary: mapSummary(batches), truncated: groups.size > keys.length };
+    const locked = [];
+    const maps = await Promise.all(keys.map(async (k) => {
+      if (req) {
+        const { batchName, course } = groups.get(k)[0];
+        const syl = await BatchSyllabus.findOne({ batchKey: k }).select('course').lean();
+        if (!(await canSeeBatchSyllabus(req, batchName, syl, course))) { locked.push(batchName); return null; }
+      }
+      return buildBatchMap(k, groups.get(k));
+    }));
+    const batches = maps.filter(Boolean);
+    return { batches, summary: mapSummary(batches), truncated: groups.size > keys.length, locked };
   }
 
   router.get('/trainer360/syllabus-map/batches', async (req, res) => {
@@ -296,7 +306,7 @@ export function registerTrainer360Routes(router, deps) {
       } else {
         students = await studentsOfTrainer(targetTid(req));
       }
-      res.json(await mapForStudents(students, batch));
+      res.json(await mapForStudents(students, batch, req));
     } catch (e) { fail(res, e); }
   });
 

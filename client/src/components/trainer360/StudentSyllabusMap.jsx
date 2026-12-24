@@ -129,7 +129,8 @@ export default function StudentSyllabusMap({ isLeader = false }) {
         ]} />
         <div className="mt-4">
           {loading && !data && <Empty>Loading…</Empty>}
-          {data && !data.batches.length && <Empty>No students found{batch ? ` in ${batch}` : ''}.</Empty>}
+          {data?.locked?.length > 0 && <Empty>Syllabus not allocated to you yet: {data.locked.join(', ')}. Ask your Trainer Manager or the Head of Training.</Empty>}
+          {data && !data.batches.length && !data.locked?.length && <Empty>No students found{batch ? ` in ${batch}` : ''}.</Empty>}
 
           {tab === 'matrix' && data?.batches.map((b) => (
             <div key={b.batchKey} className="mb-6">

@@ -1549,6 +1549,14 @@ export const recordStudentPayment = async (id, data) => {
   return res.data;
 };
 
+// Several students at once → { done: [ids], skipped: [{ id, name, reason }], target }
+export const bulkHandoverStudents = async (data) => {
+  const res = await api.post('/students/bulk-handover', data, { timeout: 180000 });
+  notifyDataUpdate('students');
+  notifyDataUpdate('notifications');
+  return res.data;
+};
+
 export const handoverStudentToHead = async (id, data) => {
   const res = await api.post(`/students/${id}/handover-to-head`, data);
   notifyDataUpdate('students');
@@ -2890,6 +2898,10 @@ export const saveCourseSyllabus = async (data) => {
   notifyDataUpdate('syllabus');
   return res.data;
 };
+// Which trainers may see a course syllabus (Head of Training / Trainer Managers)
+export const getSyllabusAllocation = async (course) => (await api.get('/training/course-syllabus/allocation', { params: { course }, skipCache: true })).data;
+export const saveSyllabusAllocation = async (data) => { const r = await api.put('/training/course-syllabus/allocation', data); notifyDataUpdate('syllabus'); return r.data; };
+export const allocateCurrentSyllabi = async () => { const r = await api.post('/training/course-syllabus/allocate-current', {}, { timeout: 120000 }); notifyDataUpdate('syllabus'); return r.data; };
 // Publish the course syllabus draft → applied to every batch & student of the course
 export const publishCourseSyllabus = async (data) => {
   const res = await api.post('/training/course-syllabus/publish', data);

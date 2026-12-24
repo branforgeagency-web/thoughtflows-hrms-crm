@@ -36,6 +36,7 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
   const [modules, setModules] = useState([]);
   const [dirty, setDirty] = useState(false);
   const [hasCourseSyllabus, setHasCourseSyllabus] = useState(true);
+  const [notAllocated, setNotAllocated] = useState(false);
   const [savingSyl, setSavingSyl] = useState(false);
   const [sylMeta, setSylMeta] = useState(null); // { owner, viewer, contributions }
   const applySyllabus = (syl) => {
@@ -70,6 +71,7 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
       applySyllabus(syl);
       setDirty(false);
       setHasCourseSyllabus(syl?.hasCourseSyllabus !== false);
+      setNotAllocated(Boolean(syl?.notAllocated));
       setPosts(Array.isArray(ann) ? ann : []);
       setSessions(Array.isArray(hist) ? hist : []);
       setBatchDetail(detail);
@@ -98,6 +100,7 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
   // Must stay above the early return below (hooks run in the same order every render)
   const [remarkEdit, setRemarkEdit] = useState(null); // { sessionId, value }
   const [savingRemark, setSavingRemark] = useState(false);
+  const [markingIdx, setMarkingIdx] = useState(-1);
 
   if (!batch) {
     return (
@@ -126,7 +129,6 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
   };
 
   // One tap: mark a module done today (or undo) — saved at once, students of the batch follow
-  const [markingIdx, setMarkingIdx] = useState(-1);
   const markModule = async (i, done) => {
     const m = modules[i];
     if (!m || m.lockedForMe) return;
@@ -260,7 +262,9 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
           {modules.length === 0 ? (
             <p className="text-xs text-slate-500 py-3 flex items-start gap-1.5">
               <Lock className="w-3.5 h-3.5 mt-0.5 shrink-0 text-slate-400" />
-              {hasCourseSyllabus === false
+              {notAllocated
+                ? `The ${batch.course || 'course'} syllabus is not allocated to you yet. Ask your Trainer Manager or the Head of Training.`
+                : hasCourseSyllabus === false
                 ? `The Head of Trainer hasn't added a syllabus for "${batch.course || 'this course'}" yet — once they do, it will appear here to tick off as you teach it.`
                 : "No modules on this course's syllabus yet."}
             </p>

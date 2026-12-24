@@ -151,6 +151,7 @@ const STAFF_RULES = [
   ['POST', /^\/students\/login-details$/, ['training']], // copy several logins — own-student check is in the route
   ['PUT', /^\/students\/[^/]+$/, ['hr', 'cccp', 'training']],
   ['POST', /^\/students\/[^/]+\/handover(-to-head)?$/, ['hr']],
+  ['POST', /^\/students\/bulk-handover$/, ['hr']], // several at once — own-student check is in the route
   ['POST', /^\/students\/[^/]+\/allocate-trainer$/, ['training']],
   ['PUT', /^\/students\/[^/]+\/batch-progress$/, ['training']],
   ['*', /^\/batches(\/|$)/, ['training']],

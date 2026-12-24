@@ -79,7 +79,7 @@ import Batch from '../models/Batch.js';
 import CourseSyllabus from '../models/CourseSyllabus.js';
 import SyllabusMapMark from '../models/SyllabusMapMark.js';
 import { moduleMatcher } from '../utils/moduleMatch.js';
-import { publishedSyllabusFor, batchModules } from '../utils/courseSyllabusFor.js';
+import { courseSyllabusKeys, publishedSyllabusFor, batchModules } from '../utils/courseSyllabusFor.js';
 import BatchAnnouncement from '../models/BatchAnnouncement.js';
 import TestAttempt from '../models/TestAttempt.js';
 import TestSeries from '../models/TestSeries.js';
@@ -7313,6 +7313,8 @@ router.get('/students', async (req, res) => {
 // Must stay ABOVE /students/:id.
 const HANDOVER_SENT = ['Handed Over to Department Head of Training', 'Handed Over to Head of Trainer', 'Sent to Training'];
 const HANDOVER_TABS = { PENDING: ['Pending Handover', '', null], READY: ['Ready'], SENT: HANDOVER_SENT };
+const BULK_HANDOVER_MAX = 500;
+const HANDOVER_CHECKLIST = ['course', 'branch', 'batchMode', 'paymentStatus', 'studentId', 'language', 'education', 'careerGoal', 'trainerNote', 'documents'];
 const HANDOVER_FEES = 'courseFee paidAmount pendingBalance';
 const HANDOVER_FIELDS = 'studentId name phone course branch location leadBranch hrName batchDate registeredAt createdAt mode batchTiming batchId batchName headOfTrainer headOfTrainerId trainerId trainerName trainerNote handoverStatus checklist allocatedByHead attendancePct assessmentScore readinessScore trainerRecommendation syllabusCompleted remedialActions preferredLanguages';
 async function handoverCounts(match) {
@@ -7348,6 +7350,15 @@ router.get('/students/handover', async (req, res) => {
     if (q) {
       const rx = { $regex: escapeRegex(q), $options: 'i' };
       and.push({ $or: ['name', 'studentId', 'course', 'branch', 'trainerName', 'headOfTrainer', 'phone', 'hrName', 'batchName'].map((f) => ({ [f]: rx })) });
+    }
+    // ?select=1 → every student of this list still to be handed over ("Select all" for bulk handover)
+    if (req.query.select === '1') {
+      const open = { $and: [...and, { handoverStatus: { $nin: HANDOVER_SENT } }] };
+      const [students, total] = await Promise.all([
+        Student.find(open).select('studentId name checklist handoverStatus').sort({ createdAt: -1, _id: -1 }).limit(BULK_HANDOVER_MAX).lean(),
+        Student.countDocuments(open)
+      ]);
+      return res.json({ students, total, max: BULK_HANDOVER_MAX });
     }
     const find = and.length ? { $and: and } : {};
     const [students, counts, found] = await Promise.all([
@@ -7978,6 +7989,7 @@ async function admitStudentRecordNow(req, rawBody, opts = {}) {
     const bulk = Boolean(opts.bulk) && staff;
     const body = rawBody || {};
     let payload;
+    let keepBlankLocation = false;
     if (staff) {
       payload = stripFields({ ...body }, STUDENT_SYSTEM_FIELDS);
     } else {
@@ -7997,13 +8009,13 @@ async function admitStudentRecordNow(req, rawBody, opts = {}) {
     }
     // Online rows from the bulk sheet: branch = the HR's own branch, else Online
     if (bulk && !String(payload.branch || '').trim() && /online/i.test(String(payload.mode || ''))) {
-      const onlineHr = String(payload.hrName || '').trim();
-      const hrUser = onlineHr
-        ? await User.findOne({ name: exactNameRx(onlineHr), status: { $nin: ['Inactive', 'Relieved'] }, branch: { $nin: [null, ''] } }).select('branch').lean()
-        : null;
-      payload.branch = (hrUser?.branch ? branchShort(hrUser.branch) : '') || 'Online';
+      // Staff logins only (a student can have the same name as an HR). When several HRs share the
+      // name, the uploader's own branch decides; still unclear → Online, never a guessed branch.
+      const onlineHr = isScopedHr(req) ? req.user : await onlineSheetHr(payload.hrName, req.user?.branch);
+      payload.branch = branchShort(onlineHr?.branch) || 'Online';
       payload.leadBranch = payload.branch;
-      payload.location = payload.branch;
+      // The sheet's CANDIDATE LOCATION (the student's city) is kept; blank stays blank
+      keepBlankLocation = !String(payload.location || '').trim();
     }
     if (!String(payload.name || '').trim()) return __admitResult(400, { error: 'Student name is required.' });
     if (!String(payload.course || '').trim()) return __admitResult(400, { error: 'Course is required.' });
@@ -8129,7 +8141,7 @@ async function admitStudentRecordNow(req, rawBody, opts = {}) {
       if (!payload.enquiryMonth && lead.enquiryMonth) payload.enquiryMonth = lead.enquiryMonth;
     }
     if (!payload.branch && payload.location) payload.branch = payload.location;
-    if (!payload.location && payload.branch) payload.location = payload.branch;
+    if (!payload.location && payload.branch && !keepBlankLocation) payload.location = payload.branch;
 
     // No lead (direct walk-in / self-registration), or the lead itself never
     // got an enquiry date/month — fall back to the registration date so the
@@ -8470,6 +8482,14 @@ async function misStaffList() {
   return users.filter((u) => String(u.name || '').trim()).map((u) => ({ name: String(u.name).trim(), branch: u.branch || '', branchKey: resolveStaffBranchKey(u.branch) }))
     .filter((u) => { const k = `${compactName(u.name)}|${u.branchKey}`; if (seen.has(k)) return false; seen.add(k); return true; });
 }
+// The HR an online sheet row (no branch in the sheet) belongs to, or null when the name is not clear
+async function onlineSheetHr(name, uploaderBranch = '') {
+  const staff = await misStaffList();
+  const any = misPickHr(name, staff);
+  if (any.user) return any.user;
+  const key = resolveStaffBranchKey(uploaderBranch);
+  return (key && misPickHr(name, staff, key, String(uploaderBranch)).user) || null;
+}
 router.post('/students/mis-match', async (req, res) => {
   try {
     if (!canMatchMisSheet(req)) return res.status(403).json({ error: 'Only Admin or the HR Department Head can match a sheet with the portal.' });
@@ -8491,7 +8511,7 @@ router.post('/students/mis-match', async (req, res) => {
       try {
         const hr = misPickHr(row.hrName, staff, sheetBranchKey, String(req.body?.hrBranch || ''));
         const candidates = await Student.find(contactFilter(Student, { phones: [row.phone, row.whatsappNumber].filter(Boolean), email: row.email }))
-          .select('studentId name phone whatsappNumber email course hrName branch leadBranch location registeredAt createdAt batchTiming batchType courseFee paidAmount receipts').limit(20).lean();
+          .select('studentId name phone whatsappNumber email course hrName mode branch leadBranch location registeredAt createdAt batchTiming batchType courseFee paidAmount receipts').limit(20).lean();
         const m = misMatchRow(row, candidates);
         if (m.reason) out.notes.push(m.reason);
         if (hr.problem) out.notes.push(hr.problem);
@@ -8528,7 +8548,24 @@ router.post('/students/mis-match', async (req, res) => {
         if (row.branch && resolveStaffBranchKey(row.branch) !== resolveStaffBranchKey(st.branch)) {
           change('branch', 'Branch', st.branch, row.branch);
           // location doubles as the branch on older records; a real city stays as it is
-          if (!st.location || resolveStaffBranchKey(st.location) === resolveStaffBranchKey(st.branch)) set.location = row.branch;
+          if (!row.location && (!st.location || resolveStaffBranchKey(st.location) === resolveStaffBranchKey(st.branch))) set.location = row.branch;
+        }
+        // Student location: older uploads saved a branch name there instead of the city in the sheet.
+        // A different real city in the portal is only reported.
+        const locKey = resolveStaffBranchKey(st.location);
+        const branchAsLocation = Boolean(locKey) && [st.branch, st.leadBranch].some((b) => resolveStaffBranchKey(b) === locKey);
+        const sheetLocation = String(row.location || '').trim();
+        if (sheetLocation && bClean(sheetLocation) !== bClean(st.location)) {
+          if (!locKey || branchAsLocation) change('location', 'Student location', st.location, sheetLocation);
+          else out.notes.push(`Location differs: sheet ${sheetLocation}, portal ${st.location} (not changed)`);
+        }
+        // Online row without a branch, whose branch and location were both filled in by the upload:
+        // the branch must be the HR's own
+        const hrBranchShort = branchShort(hr.user?.branch);
+        if (!row.branch && row.mode === 'Online' && st.mode === 'Online' && branchAsLocation && hrBranchShort
+          && resolveStaffBranchKey(st.branch) === locKey && resolveStaffBranchKey(st.leadBranch) === locKey && resolveStaffBranchKey(hrBranchShort) !== locKey) {
+          change('branch', 'Branch', st.branch, hrBranchShort);
+          if (!set.leadBranch) change('leadBranch', 'HR branch', st.leadBranch, hrBranchShort);
         }
         const wantDay = /^\d{4}-\d{2}-\d{2}$/.test(String(row.batchDate || '')) ? row.batchDate : '';
         const haveDay = misDay(st.registeredAt || st.createdAt);
@@ -17069,6 +17106,85 @@ async function processHandoverToHead(req, res) {
 
 router.post('/students/:id/handover-to-head', processHandoverToHead);
 
+// Several students at once from the HR Handover Desk → { done: [ids], skipped: [{ id, name, reason }] }
+// Same rules as one handover: own students only, checklist complete. verifyChecklist: HR confirmed
+// that all 10 items are checked for the students whose checklist is not complete.
+router.post('/students/bulk-handover', async (req, res) => {
+  try {
+    if (!isStaffCaller(req)) return res.status(403).json({ error: 'Staff only' });
+    const { headOfTrainerId = '', trainerId = '' } = req.body || {};
+    const trainerNote = String(req.body?.trainerNote || '').trim().slice(0, 2000);
+    const verify = req.body?.verifyChecklist === true;
+    const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map((x) => String(x || '').trim()).filter((x) => /^[0-9a-f]{24}$/i.test(x)))];
+    if (!ids.length) return res.status(400).json({ error: 'Select at least one student.' });
+    if (ids.length > BULK_HANDOVER_MAX) return res.status(400).json({ error: `Select up to ${BULK_HANDOVER_MAX} students at a time.` });
+    await ensureStaffNamesLoaded();
+
+    const leaders = await trainingLeaders();
+    const leader = headOfTrainerId ? leaders.find((l) => l.id === String(headOfTrainerId)) : leaders[0];
+    if (!leader) return res.status(400).json({ error: 'The person you picked is no longer in the list. Refresh the page and choose again.' });
+    const trainer = trainerId ? await Trainer.findOne({ trainerId: String(trainerId) }).select('trainerId trainerName').lean() : null;
+    if (trainerId && !trainer) return res.status(404).json({ error: 'Trainer not found' });
+
+    const actor = req.user?.name || 'HR';
+    const target = trainer ? trainer.trainerName : `${leader.role} (${leader.name})`;
+    const byId = new Map((await Student.find({ _id: { $in: ids } })).map((s) => [String(s._id), s]));
+    const done = []; const skipped = [];
+    const handOver = async (id) => {
+      const st = byId.get(id);
+      const skip = (reason) => skipped.push({ id, name: st?.name || '', studentId: st?.studentId || '', reason });
+      if (!st) return skip('Student not found');
+      if (!ownsStudent(req, st)) return skip(NOT_YOURS.error);
+      if (HANDOVER_SENT.includes(st.handoverStatus)) return skip('Already handed over');
+      if (verify) HANDOVER_CHECKLIST.forEach((k) => st.set(`checklist.${k}`, true));
+      else if (trainerNote) st.set('checklist.trainerNote', true);
+      const missing = HANDOVER_CHECKLIST.filter((k) => st.checklist?.[k] !== true);
+      if (missing.length) return skip(`Checklist not complete (${missing.length} left)`);
+      st.headOfTrainer = leader.name;
+      st.headOfTrainerId = leader.id;
+      if (trainer) {
+        st.trainerId = trainer.trainerId;
+        st.trainerName = trainer.trainerName;
+        st.allocatedTrainerAt = new Date();
+      }
+      st.handoverStatus = trainer ? 'Sent to Training' : 'Handed Over to Head of Trainer';
+      if (!st.branch) st.branch = st.location || st.leadBranch || '';
+      if (trainerNote) st.trainerNote = trainerNote;
+      st.handedOverBy = actor;
+      st.handedOverAt = new Date();
+      try {
+        await st.save();
+        done.push(st);
+      } catch (e) {
+        skip(`Could not save: ${e.message}`.slice(0, 200));
+      }
+    };
+    for (let i = 0; i < ids.length; i += 10) await Promise.all(ids.slice(i, i + 10).map(handOver));
+
+    if (done.length) {
+      // Training gets one notice for the whole group; each student gets their own
+      const names = done.slice(0, 15).map((s) => `${s.name} (${s.studentId})`).join(', ');
+      const notice = {
+        audience: 'trainer', type: 'handover', createdBy: actor,
+        title: done.length === 1 ? `New student handed over: ${done[0].name}` : `${done.length} students handed over by ${actor}`,
+        message: `${actor} handed over to ${target}: ${names}${done.length > 15 ? ` and ${done.length - 15} more` : ''}.${trainerNote ? ` Note: ${trainerNote}` : ''}`
+      };
+      const tell = new Set([...leaders.filter((l) => l.kind === 'head').map((l) => l.name), leader.name]);
+      const rows = [...tell].map((recipientName) => ({ ...notice, recipientName }));
+      if (trainer) rows.push({ ...notice, recipientId: trainer.trainerId, recipientName: trainer.trainerName });
+      done.filter((s) => s.studentId).forEach((s) => rows.push({
+        audience: 'student', recipientId: s.studentId, studentId: s.studentId, type: 'handover', createdBy: actor,
+        title: 'Handover complete · Training Department',
+        message: `Your admission profile has been verified by HR and handed over to ${target}${s.branch ? ` at ${s.branch} branch` : ''}. Your batch will be allocated shortly.`
+      }));
+      await Notification.insertMany(rows, { ordered: false }).catch((e) => console.warn('bulk handover notices failed:', e.message));
+    }
+    res.json({ done: done.map((s) => String(s._id)), skipped, target });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // All student handovers route strictly to the Head of Trainer.
 // The Head of Trainer alone assigns students to trainers and batches.
 router.post('/students/:id/handover', async (req, res) => {
@@ -22815,6 +22931,9 @@ router.get('/training/course-syllabus', async (req, res) => {
   try {
     const course = tidyBatchName(req.query.course || '');
     if (!course) return res.status(400).json({ error: 'course is required' });
+    if (isLimitedTrainer(req) && !(await syllabusAllocatedTo(myTrainerId(req), course))) {
+      return res.json({ course, modules: [], status: 'none', hasUnpublishedChanges: false, canEdit: false, notAllocated: true });
+    }
     const doc = await CourseSyllabus.findOne({ courseKey: courseMatchKey(course) }).lean();
     if (!doc) return res.json({ course, modules: [], draftModules: [], status: 'none', hasUnpublishedChanges: false, canEdit: canEditCourseSyllabus(req) });
     res.json(courseSyllabusView(doc, canEditCourseSyllabus(req)));
@@ -22825,9 +22944,17 @@ router.get('/training/course-syllabus', async (req, res) => {
 
 router.get('/training/course-syllabus/all', async (req, res) => {
   try {
-    const docs = await CourseSyllabus.find().sort({ course: 1 }).lean();
-    const editor = canEditCourseSyllabus(req);
-    const out = docs.map((d) => courseSyllabusView(d, editor));
+    // A trainer gets only the syllabi allocated to them
+    const limited = isLimitedTrainer(req);
+    const me = limited ? myTrainerId(req) : '';
+    if (limited && !me) return res.json([]);
+    const docs = await CourseSyllabus.find(limited ? { 'allocatedTo.trainerId': me } : {}).sort({ course: 1 }).lean();
+    const editor = !limited && canEditCourseSyllabus(req);
+    const allocator = canAllocateSyllabus(req);
+    const out = docs.map((d) => ({
+      ...courseSyllabusView(d, editor),
+      ...(editor ? { canAllocate: allocator, allocatedTo: (d.allocatedTo || []).map((a) => ({ trainerId: a.trainerId, trainerName: a.trainerName })) } : {})
+    }));
     // Course Syllabus section: running batches per course, plus courses that have batches but no syllabus
     if (editor && req.query.overview) {
       const running = await runningBatchesByCourse();
@@ -22848,6 +22975,126 @@ router.get('/training/course-syllabus/all', async (req, res) => {
 //   POST /training/course-syllabus/publish  publish the draft: every batch of the course gets this
 //                                           syllabus (progress kept for modules with the same name),
 //                                           every student's progress % is recalculated, trainers notified
+// ---- Syllabus allocation: a trainer sees a course syllabus only after the Head of Training or a
+// Trainer Manager allocates it to them. Uses the signed login only (never the x-trainer-role header).
+const syllabusLeaderRole = (req) => ['head', 'manager', 'trainer_manager', 'tl'].includes(String(req.user?.trainerRole || '').toLowerCase());
+const isLimitedTrainer = (req) => isTrainerReq(req) && !isTrainerLeader(req) && !syllabusLeaderRole(req);
+const canAllocateSyllabus = (req) => {
+  const u = req.user;
+  if (!u || u.franchise || !['training', 'admin', 'leadership'].includes(u.department) || isScopedBranchManager(req) || isTrainerTLUser(req)) return false;
+  return isTrainerLeader(req) || syllabusLeaderRole(req);
+};
+// A course without a published syllabus has nothing to allocate, so it is never locked
+async function syllabusAllocatedTo(trainerId, course) {
+  const keys = courseSyllabusKeys(course);
+  if (!keys.length) return true;
+  const docs = await CourseSyllabus.find({ courseKey: { $in: keys }, 'modules.0': { $exists: true } }).select('allocatedTo.trainerId').lean();
+  return !docs.length || docs.some((d) => (d.allocatedTo || []).some((a) => a.trainerId === trainerId));
+}
+// A batch's syllabus: allocated course, or this trainer was given modules / cover / a combined class of it
+async function canSeeBatchSyllabus(req, batch, doc, course = '') {
+  if (!isLimitedTrainer(req)) return true;
+  const me = myTrainerId(req);
+  const b = doc?.course ? null : await Batch.findOne({ batchKey: batchMatchKey(batch) }).select('course').lean();
+  if (await syllabusAllocatedTo(me, doc?.course || b?.course || course)) return true;
+  return isGuestTrainerFor(req, batch, me);
+}
+const SYLLABUS_NOT_ALLOCATED = 'This syllabus is not allocated to you yet. Ask your Trainer Manager or the Head of Training.';
+// Who teaches each published course now: courseKey → Map(trainerId → { trainerName, batches })
+async function syllabusTeachers() {
+  const [docs, batches, studs] = await Promise.all([
+    CourseSyllabus.find({ 'modules.0': { $exists: true } }).select('courseKey').lean(),
+    Batch.find({ status: { $nin: ['Archived'] } }).select('batchName course trainerId trainerName stages').lean(),
+    Student.find({ batchName: { $nin: ['', null] }, trainerId: { $nin: ['', null] }, syllabusCompleted: { $ne: true } }).select('batchName course trainerId trainerName').lean()
+  ]);
+  const published = new Set(docs.map((d) => d.courseKey));
+  const keyOfCourse = new Map();
+  const map = new Map();
+  const add = (course, id, name, batch) => {
+    if (!id || !course) return;
+    if (!keyOfCourse.has(course)) keyOfCourse.set(course, courseSyllabusKeys(course).find((k) => published.has(k)) || '');
+    const key = keyOfCourse.get(course);
+    if (!key) return;
+    if (!map.has(key)) map.set(key, new Map());
+    const row = map.get(key).get(id) || { trainerName: name || '', batches: new Set() };
+    row.batches.add(batchMatchKey(batch));
+    map.get(key).set(id, row);
+  };
+  batches.forEach((b) => { add(b.course, b.trainerId, b.trainerName, b.batchName); (b.stages || []).forEach((x) => add(b.course, x.trainerId, x.trainerName, b.batchName)); });
+  studs.forEach((x) => add(x.course, x.trainerId, x.trainerName, x.batchName));
+  return map;
+}
+// Trainers a syllabus can be allocated to (Head / Managers / TLs see every syllabus already)
+async function syllabusTrainers() {
+  const [trainers, leaders] = await Promise.all([Trainer.find({ active: { $ne: false } }).select('trainerId trainerName branchName email').lean(), trainingLeaders()]);
+  return trainers.filter((t) => t.trainerId && !leaders.some((l) => l.id === t.trainerId || (l.email && l.email === String(t.email || '').trim().toLowerCase())));
+}
+async function allocateSyllabus(doc, trainers, by) {
+  const added = [];
+  for (const t of trainers) {
+    const r = await CourseSyllabus.updateOne(
+      { _id: doc._id, 'allocatedTo.trainerId': { $ne: t.trainerId } },
+      { $push: { allocatedTo: { trainerId: t.trainerId, trainerName: t.trainerName || '', at: new Date(), by } } }
+    );
+    if (!r.modifiedCount) continue;
+    added.push(t.trainerId);
+    await pushNotification({ audience: 'trainer', recipientId: t.trainerId, recipientName: t.trainerName || '', type: 'syllabus', title: `Syllabus allocated to you: ${doc.course}`.slice(0, 180), message: `${by} allocated the ${doc.course} syllabus (${(doc.modules || []).length} modules) to you. Open Syllabus on your dashboard to see it.`, createdBy: by });
+  }
+  return added;
+}
+const ALLOCATE_ONLY = 'Only the Head of Training or a Trainer Manager can allocate a syllabus.';
+router.get('/training/course-syllabus/allocation', async (req, res) => {
+  try {
+    if (!canAllocateSyllabus(req)) return res.status(403).json({ error: ALLOCATE_ONLY });
+    const doc = await CourseSyllabus.findOne({ courseKey: courseMatchKey(req.query.course || '') }).lean();
+    if (!doc?.modules?.length) return res.status(400).json({ error: 'Publish this syllabus first, then allocate it.' });
+    const [trainers, teachers] = await Promise.all([syllabusTrainers(), syllabusTeachers()]);
+    const teaching = teachers.get(doc.courseKey) || new Map();
+    const have = new Map((doc.allocatedTo || []).map((a) => [a.trainerId, a]));
+    const rows = trainers.map((t) => ({ trainerId: t.trainerId, trainerName: t.trainerName, branch: t.branchName || '', batches: teaching.get(t.trainerId)?.batches.size || 0, allocated: have.has(t.trainerId) }));
+    // Allocated earlier but no longer in the trainer list: still shown, so it can be removed
+    have.forEach((a, id) => { if (!rows.some((r) => r.trainerId === id)) rows.push({ trainerId: id, trainerName: a.trainerName, branch: '', batches: 0, allocated: true }); });
+    rows.sort((a, b) => b.batches - a.batches || String(a.trainerName).localeCompare(String(b.trainerName)));
+    res.json({ course: doc.course, trainers: rows });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+// { course, add: [trainerId], remove: [trainerId] }
+router.put('/training/course-syllabus/allocation', async (req, res) => {
+  try {
+    if (!canAllocateSyllabus(req)) return res.status(403).json({ error: ALLOCATE_ONLY });
+    const doc = await CourseSyllabus.findOne({ courseKey: courseMatchKey(req.body?.course || '') }).lean();
+    if (!doc?.modules?.length) return res.status(400).json({ error: 'Publish this syllabus first, then allocate it.' });
+    const ids = (v) => new Set((Array.isArray(v) ? v : []).map((x) => String(x || '').trim()).filter(Boolean));
+    const add = ids(req.body?.add); const remove = ids(req.body?.remove);
+    const added = await allocateSyllabus(doc, (await syllabusTrainers()).filter((t) => add.has(t.trainerId)), req.user?.name || 'Head of Training');
+    if (remove.size) await CourseSyllabus.updateOne({ _id: doc._id }, { $pull: { allocatedTo: { trainerId: { $in: [...remove] } } } });
+    res.json({ added: added.length, removed: remove.size });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+// Every published syllabus → the trainers teaching that course now (one click)
+router.post('/training/course-syllabus/allocate-current', async (req, res) => {
+  try {
+    if (!canAllocateSyllabus(req)) return res.status(403).json({ error: ALLOCATE_ONLY });
+    const [docs, trainers, teachers] = await Promise.all([CourseSyllabus.find({ 'modules.0': { $exists: true } }).lean(), syllabusTrainers(), syllabusTeachers()]);
+    const people = new Set();
+    let courses = 0;
+    for (const doc of docs) {
+      const teaching = teachers.get(doc.courseKey);
+      if (!teaching) continue;
+      const added = await allocateSyllabus(doc, trainers.filter((t) => teaching.has(t.trainerId)), req.user?.name || 'Head of Training');
+      if (added.length) courses += 1;
+      added.forEach((id) => people.add(id));
+    }
+    res.json({ courses, trainers: people.size });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 const canEditCourseSyllabus = (req) => Boolean(isTrainerManagerUser(req) || isTrainerHeadUser(req) || isTrainerTLUser(req) || /admin|director|founder/i.test(req.user?.role || ''));
 const cleanModuleList = (list) => {
   const seen = new Set();
@@ -22973,7 +23220,8 @@ router.post('/training/course-syllabus/publish', async (req, res) => {
         await st.save().catch(() => {});
         studentsUpdated += 1;
       }
-      if (b.trainerId && !notified.has(b.trainerId)) {
+      // Only trainers who can open it (allocated by the Head / a Manager)
+      if (b.trainerId && !notified.has(b.trainerId) && (saved.allocatedTo || []).some((a) => a.trainerId === b.trainerId)) {
         notified.add(b.trainerId);
         await pushNotification({ audience: 'trainer', recipientId: b.trainerId, recipientName: b.trainerName || '', type: 'syllabus', title: `Syllabus published: ${course}`, message: `${by} published ${names.length} modules for ${course}. Mark each module done in Student Syllabus Map → Syllabus & Announcements as you teach it.`, createdBy: by });
       }
@@ -23062,6 +23310,9 @@ router.get('/training/syllabus', async (req, res) => {
     if (!batch) return res.status(400).json({ error: 'batch is required' });
     const doc = await BatchSyllabus.findOne({ batchKey: batchMatchKey(batch) });
     const course = tidyBatchName(req.query.course || doc?.course || '');
+    if (!(await canSeeBatchSyllabus(req, batch, doc, course))) {
+      return res.json({ batch, course, modules: [], hasCourseSyllabus: true, notAllocated: true, owner: null, viewer: { trainerId: myTrainerId(req), canHandOver: false, isGuest: false }, contributions: [], assignmentLog: [] });
+    }
     res.json(await batchSyllabusView(req, batch, doc, course));
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -23241,6 +23492,7 @@ router.put('/training/syllabus', async (req, res) => {
       .slice(0, 200);
     const key = batchMatchKey(batch);
     const doc = (await BatchSyllabus.findOne({ batchKey: key })) || new BatchSyllabus({ batch, batchKey: key });
+    if (!(await canSeeBatchSyllabus(req, batch, doc, course))) return res.status(403).json({ error: SYLLABUS_NOT_ALLOCATED });
     const before = new Map((doc.modules || []).map((m) => [String(m.name || '').trim().toLowerCase(), m]));
     const by = req.user?.name || '';
     const me = isTrainerReq(req) ? myTrainerId(req) : '';
@@ -25516,7 +25768,7 @@ async function notifyTrainingLeaders(payload) {
   for (const recipientName of names) await pushNotification({ audience: 'trainer', recipientName, ...payload });
 }
 registerTrainer360Routes(router, {
-  isTrainerLeader, canManageTrainingMaterials, pushNotification, notifyStudent,
+  isTrainerLeader, canManageTrainingMaterials, pushNotification, notifyStudent, canSeeBatchSyllabus,
   findStudentByAnyId, findPortalStudent, studentBatchOf, batchMatchKey, courseKeyForSyllabus,
   notifyTrainingLeaders, createEscalation: (data) => Escalation.create(data)
 });

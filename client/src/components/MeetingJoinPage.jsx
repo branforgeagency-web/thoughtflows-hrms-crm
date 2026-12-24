@@ -1,13 +1,13 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshCw, Video, Clock, User, CheckCircle2, AlertCircle } from 'lucide-react';
 import LiveClassroom from './LiveClassroom';
+import { forgetMeeting, meetingToResume, rememberMeeting } from './meeting/resumeMeeting';
 import { getPublicMeeting, joinPublicMeeting } from '../services/api';
 
 // Public meeting page: /join/meet/<code> — anyone with the link (no login).
 // Enter your name and email ID (both required), wait for the host to start, then join.
 const ROOM_DELETED = 5; // LiveKit DisconnectReason: host ended the meeting
 const REMOVED = 4; // …the host removed this person
-const MEETING = {};
 const NAME_KEY = 'tf_meeting_guest_name';
 const EMAIL_KEY = 'tf_meeting_guest_email';
 const GUEST_KEY = 'tf_meeting_guest_id';
@@ -27,6 +27,10 @@ export default function MeetingJoinPage({ code }) {
   const [email, setEmail] = useState(readLS(EMAIL_KEY));
   const [inMeeting, setInMeeting] = useState(false);
   const [ended, setEnded] = useState(false);
+  // Page refreshed during the meeting → go straight back in, with the mic and camera as they were
+  const [resume, setResume] = useState(() => meetingToResume('guest', code));
+  const [resuming, setResuming] = useState(Boolean(resume));
+  const meeting = useMemo(() => ({ startWith: resume }), [resume]);
 
   const load = useCallback(async () => {
     try {
@@ -40,6 +44,12 @@ export default function MeetingJoinPage({ code }) {
   }, [code]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
+    if (!resuming || (!info && !error)) return;
+    if (info?.isLive && info.allowGuests && name.trim().length >= 2 && validEmail(email)) setInMeeting(true);
+    setResuming(false);
+  }, [resuming, info, error]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (inMeeting) rememberMeeting('guest', code); }, [inMeeting, code]);
+  useEffect(() => {
     if (inMeeting || ended || !info || info.isLive) return undefined;
     const t = setInterval(load, 8000);
     return () => clearInterval(t);
@@ -50,10 +60,12 @@ export default function MeetingJoinPage({ code }) {
       <div className="fixed inset-0 bg-[#030b0f]">
         <LiveClassroom
           getJoinDetails={() => joinPublicMeeting(code, { name: name.trim(), email: email.trim().toLowerCase(), guestId: guestId() })}
-          meeting={MEETING}
+          meeting={meeting}
           height="100%"
           onLeft={(reason) => {
             setInMeeting(false);
+            forgetMeeting();
+            setResume(null);
             if (reason === REMOVED) setError('The host removed you from this meeting.');
             if (reason === ROOM_DELETED) { setEnded(true); setInfo((i) => (i ? { ...i, isLive: false } : i)); }
           }}

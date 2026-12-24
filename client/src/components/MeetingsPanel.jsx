@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Video, Plus, Zap, Copy, Users, Clock, X, RefreshCw, Search, Link2, CalendarDays, StickyNote, Crown, LogOut, Minimize2, Maximize2 } from 'lucide-react';
 import LiveClassroom from './LiveClassroom';
 import ClassRecordButton from './ClassRecordButton';
+import { forgetMeeting, meetingToResume, rememberMeeting } from './meeting/resumeMeeting';
 import { getMeetingRecordState, setMeetingRecording, getMeetingRecordingUrl } from '../services/api';
 import { getMyMeetings, getMeetingColleagues, createMeeting, updateMeeting, startMeeting, joinMeeting, endMeeting, onDataUpdate, getMeeting, getMeetingPeople, setMeetingHost } from '../services/api';
 
@@ -52,6 +53,27 @@ export default function MeetingsPanel({ roster: trainerRoster = [], myKey = '' }
   const [hostPanel, setHostPanel] = useState(null); // null | 'manage' | 'leave'
   const [inRoom, setInRoom] = useState(false); // connected: the meeting's own toolbar has Leave
   const meetingId = inMeeting?._id;
+  // Page refreshed during a meeting → go straight back in, with the mic and camera as they were
+  const [resume] = useState(() => meetingToResume('staff'));
+  const [resuming, setResuming] = useState(Boolean(resume));
+  const resumeMedia = useRef(resume);
+  useEffect(() => {
+    if (!resume) return undefined;
+    let off = false;
+    getMeeting(resume.id)
+      .then((m) => {
+        if (off) return;
+        if (m.isLive) { setMinimized(Boolean(resume.minimized)); setInMeeting(m); } else flash('This meeting has ended.');
+      })
+      .catch(() => { if (!off) flash('⚠ Could not go back into the meeting. Open Meetings and click Join.', 8000); })
+      .finally(() => { if (!off) setResuming(false); });
+    return () => { off = true; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (meetingId) rememberMeeting('staff', meetingId, { minimized });
+    else if (!resuming) { forgetMeeting(); resumeMedia.current = null; }
+  }, [meetingId, minimized, resuming]);
+  useEffect(() => () => forgetMeeting(), []); // signed out or left the dashboard
   // While in the call, keep host status fresh (someone may make you host / co-host, or end it)
   useEffect(() => {
     if (!meetingId) return undefined;
@@ -207,7 +229,7 @@ export default function MeetingsPanel({ roster: trainerRoster = [], myKey = '' }
             key={inMeeting._id}
             getJoinDetails={() => joinMeeting(inMeeting._id)}
             isHost={Boolean(inMeeting.isHost)}
-            meeting={{ meeting: inMeeting, onLeave: leaveCall, onManageHosts: () => setHostPanel('manage'), onCopyLink: inMeeting.joinLink ? () => copyLink(inMeeting) : null, onConnected: setInRoom }}
+            meeting={{ meeting: inMeeting, startWith: resumeMedia.current, onLeave: leaveCall, onManageHosts: () => setHostPanel('manage'), onCopyLink: inMeeting.joinLink ? () => copyLink(inMeeting) : null, onConnected: setInRoom }}
             height="100%"
             onLeft={(reason) => { setInMeeting(null); setMinimized(false); setHostPanel(null); if (reason === 4) flash('The host removed you from this meeting.', 6000); load(); }}
           />
@@ -224,6 +246,10 @@ export default function MeetingsPanel({ roster: trainerRoster = [], myKey = '' }
         )}
       </div>
     </>
+  ) : resuming && !resume.minimized ? (
+    <div role="status" className="fixed inset-0 z-[95] bg-[#030b0f] flex flex-col items-center justify-center gap-3 text-sm font-semibold text-white">
+      <RefreshCw className="w-6 h-6 animate-spin text-teal-400" />Taking you back into the meeting…
+    </div>
   ) : null;
 
   // ------------------------------------------------------------- list

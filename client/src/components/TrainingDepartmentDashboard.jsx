@@ -227,7 +227,7 @@ const TRAINER_NAV_GROUPS = [
     { id: 'utilization', label: 'Work Plan & Utilization', icon: Clock, tabs: [['utilization', "Today's Plan"], ['plan_tomorrow', "Tomorrow's Plan"], ['trainer_eod', 'Daily EOD']] },
     { id: 'session_room', label: 'Class Session Room', icon: PlayCircle, tabs: [['session_room', "Today's Classes"], ['topic_classes', 'Topic Classes'], ['class_recordings', 'Class Recordings']] },
     { id: 'batches', label: 'Student Allocation & Batches', icon: LayoutGrid, tabs: [['batches', 'My Batches'], ['students', 'My Students'], ['allocation', 'Student Allocation', true], ['trainer_team', 'Trainer Team']] },
-    { id: 'batch_desk', label: 'Syllabus', icon: BookOpen, tabs: [['batch_desk', 'My Batch Syllabus'], ['course_syllabus', 'All Courses Syllabus']] },
+    { id: 'batch_desk', label: 'Syllabus', icon: BookOpen, tabs: [['batch_desk', 'My Batch Syllabus'], ['course_syllabus', 'My Course Syllabus']] },
     { id: 'syllabus_map', label: 'Student Syllabus Map', icon: Layers },
     { id: 'attendance', label: 'Attendance', icon: CheckSquare },
     { id: 'library', label: 'LMS – PPT & Materials', icon: BookOpen, tabs: [['library', 'Materials'], ['ppt_approval', 'Submit PPT for Approval']] },
@@ -2013,7 +2013,7 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'mock_interviews' && 'Mock Interviews'}
               {activeNav === 'class_recordings' && 'Class Recordings'}
               {activeNav === 'batch_desk' && 'My Batch Syllabus'}
-              {activeNav === 'course_syllabus' && 'All Courses Syllabus'}
+              {activeNav === 'course_syllabus' && 'My Course Syllabus'}
               {activeNav === 'attendance' && 'Attendance'}
               {activeNav === 'demos' && 'Demos'}
               {activeNav === 'doubts' && 'Student Doubt Box'}
@@ -2038,7 +2038,7 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'mock_interviews' && 'Send your students to another trainer for a mock interview · interview students other trainers send you'}
               {activeNav === 'class_recordings' && 'Classes you recorded with the Record button · watch only'}
               {activeNav === 'batch_desk' && 'Mark what you taught · batch announcements · class recordings'}
-              {activeNav === 'course_syllabus' && 'Syllabi published by the Head of Training · view only'}
+              {activeNav === 'course_syllabus' && 'Syllabi allocated to you by the Head of Training or your Trainer Manager · view only'}
               {activeNav === 'attendance' && `My login attendance & my students' daily attendance · ${trainerBranch}`}
               {activeNav === 'demos' && 'HR–allocated demos'}
               {activeNav === 'doubts' && 'SLA–tracked'}

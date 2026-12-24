@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, CheckCircle2, Download, Edit3, LayoutGrid, Plus, RefreshCw, Search, Send, Table2, Trash2, AlertCircle, Clock } from 'lucide-react';
-import { getAllCourseSyllabi, saveCourseSyllabus, publishCourseSyllabus } from '../services/api';
+import { getAllCourseSyllabi, saveCourseSyllabus, publishCourseSyllabus, allocateCurrentSyllabi } from '../services/api';
 import { COURSE_CATEGORIES } from '../constants/courses';
+import SyllabusAllocation from './syllabus/SyllabusAllocation';
 import SyllabusSections, { groupModules, moduleName } from './syllabus/SyllabusSections';
 
 /**
@@ -42,6 +43,7 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
   useEffect(() => { load(); }, [load]);
 
   const canEdit = !readOnly && (list || []).some((c) => c.canEdit);
+  const canAllocate = canEdit && (list || []).some((c) => c.canAllocate);
   const mine = useMemo(() => new Set(courseOptions.map(keyOf)), [courseOptions]);
 
   const rows = useMemo(() => {
@@ -52,11 +54,11 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
       return {
         key: c.courseKey || keyOf(c.course), course: c.course, published, draft, batches: c.batchCount || 0,
         status: published.length ? (same ? 'published' : 'changed') : draft.length ? 'draft' : 'none',
-        at: c.publishedAt, by: c.publishedBy
+        at: c.publishedAt, by: c.publishedBy, trainers: c.allocatedTo || []
       };
     }).filter((r) => canEdit || r.published.length);
     if (canEdit && picked && !out.some((r) => r.key === keyOf(picked))) {
-      out.push({ key: keyOf(picked), course: picked, published: [], draft: [], batches: 0, status: 'none' });
+      out.push({ key: keyOf(picked), course: picked, published: [], draft: [], batches: 0, status: 'none', trainers: [] });
     }
     // Courses with running batches first (for a trainer: the courses of their own batches)
     const first = (r) => (canEdit ? r.batches : mine.has(r.key) ? 1 : 0);
@@ -123,6 +125,17 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
     setBusy(false);
   };
 
+  const allocateCurrent = async () => {
+    if (!window.confirm('Allocate every published syllabus to the trainers who are teaching that course now? Trainers already allocated stay as they are.')) return;
+    setBusy(true);
+    try {
+      const r = await allocateCurrentSyllabi();
+      await load();
+      flash(r.trainers ? `${plural(r.courses, 'syllabus', 'syllabi')} allocated to ${plural(r.trainers, 'trainer')}.` : 'All trainers teaching now already have their syllabus.');
+    } catch (e) { flash(errOf(e, 'Could not allocate the syllabi'), true); }
+    setBusy(false);
+  };
+
   const download = () => {
     const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const lines = [['Course', 'Module No.', 'Module', 'Status', 'Last published', 'Published by']];
@@ -161,6 +174,7 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold cursor-pointer ${view === k ? 'bg-white text-teal-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}><Icon className="w-3.5 h-3.5" />{label}</button>
             ))}
           </div>
+          {canAllocate && <button type="button" disabled={busy} onClick={allocateCurrent} className="px-3 py-2 rounded-lg border border-teal-300 bg-teal-50 text-xs font-bold text-teal-800 hover:bg-teal-100 disabled:opacity-50 cursor-pointer">Allocate to current trainers</button>}
           <button type="button" onClick={load} title="Refresh" aria-label="Refresh" className="p-2 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 cursor-pointer"><RefreshCw className="w-4 h-4" /></button>
           <button type="button" onClick={download} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"><Download className="w-3.5 h-3.5" />Download sheet</button>
         </div>
@@ -170,19 +184,19 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
         <div className="bg-white border border-slate-200 rounded-2xl overflow-auto max-h-[560px]">
           <table className="w-full text-sm min-w-[680px]">
             <thead className="sticky top-0 bg-sky-50 text-left text-xs text-slate-600"><tr>
-              <th className="px-4 py-3 font-bold">Course</th><th className="px-4 py-3 font-bold">Status</th><th className="px-4 py-3 font-bold text-right">Modules</th>{canEdit && <th className="px-4 py-3 font-bold text-right">Running batches</th>}<th className="px-4 py-3 font-bold">Last published</th><th className="px-4 py-3" />
+              <th className="px-4 py-3 font-bold">Course</th><th className="px-4 py-3 font-bold">Status</th><th className="px-4 py-3 font-bold text-right">Modules</th>{canEdit && <th className="px-4 py-3 font-bold text-right">Running batches</th>}{canEdit && <th className="px-4 py-3 font-bold text-right">Trainers allocated</th>}<th className="px-4 py-3 font-bold">Last published</th><th className="px-4 py-3" />
             </tr></thead>
             <tbody>
               {shown.map((r) => (
                 <tr key={r.key} className="border-t border-slate-100">
                   <td className="px-4 py-3 font-bold">{r.course}</td>
                   <td className={`px-4 py-3 font-semibold ${STATUS[r.status].cls}`}><span className={`inline-block w-2 h-2 rounded-full mr-2 ${STATUS[r.status].dot}`} />{STATUS[r.status].label}</td>
-                  <td className="px-4 py-3 text-right tabular-nums">{r.draft.length}</td>{canEdit && <td className="px-4 py-3 text-right tabular-nums">{r.batches}</td>}
+                  <td className="px-4 py-3 text-right tabular-nums">{r.draft.length}</td>{canEdit && <td className="px-4 py-3 text-right tabular-nums">{r.batches}</td>}{canEdit && <td className="px-4 py-3 text-right tabular-nums">{r.trainers.length}</td>}
                   <td className="px-4 py-3 text-slate-600">{r.published.length ? [fmt(r.at), r.by].filter(Boolean).join(' by ') : 'Never'}</td>
                   <td className="px-4 py-3 text-right"><button type="button" onClick={() => open(r.course)} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-teal-800 hover:bg-teal-50 cursor-pointer">Open</button></td>
                 </tr>
               ))}
-              {!shown.length && <tr><td colSpan={6} className="px-4 py-10 text-center text-slate-600">No courses here.</td></tr>}
+              {!shown.length && <tr><td colSpan={7} className="px-4 py-10 text-center text-slate-600">No courses here.</td></tr>}
             </tbody>
           </table>
         </div>
@@ -206,7 +220,7 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
                   </button>
                 );
               })}
-              {!shown.length && <p className="px-3 py-6 text-sm text-slate-600 text-center">{needle ? `Nothing matches "${q}".` : canEdit ? 'No courses here.' : 'No syllabus has been published yet.'}</p>}
+              {!shown.length && <p className="px-3 py-6 text-sm text-slate-600 text-center">{needle ? `Nothing matches "${q}".` : canEdit ? 'No courses here.' : roleType === 'trainer' ? 'No syllabus is allocated to you yet. Ask your Trainer Manager or the Head of Training.' : 'No syllabus has been published yet.'}</p>}
             </div>
             {canEdit && (
               <div className="mt-2 pt-3 border-t border-slate-100">
@@ -241,11 +255,15 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
                     <div className="text-sm text-slate-700">
                       {sel.status === 'draft' && 'Trainers and students cannot see this syllabus.'}
                       {sel.status === 'changed' && `Trainers and students still see the old version. ${added.length} added, ${removed.length} removed${!added.length && !removed.length ? ' (order changed)' : ''}.`}
-                      {sel.status === 'published' && `Trainers and students see this syllabus${sel.at ? ` since ${fmt(sel.at)}` : ''}${sel.by ? `. Published by ${sel.by}` : ''}.`}
+                      {sel.status === 'published' && `Students and allocated trainers see this syllabus${sel.at ? ` since ${fmt(sel.at)}` : ''}${sel.by ? `. Published by ${sel.by}` : ''}.`}
                     </div>
                   </div>
                   {sel.status !== 'published' && <button type="button" onClick={() => setConfirming(true)} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-bold cursor-pointer"><Send className="w-4 h-4" />Publish syllabus</button>}
                 </div>
+              )}
+
+              {canEdit && !edit && sel.published.length > 0 && (
+                <SyllabusAllocation key={`alloc-${sel.key}`} course={sel.course} allocatedTo={sel.trainers} canAllocate={canAllocate} onSaved={load} flash={flash} />
               )}
 
               {matches.length > 0 && (
@@ -303,7 +321,7 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
             <h3 id="publish-title" className="text-lg font-extrabold">Publish {sel.course}?</h3>
             <ul className="mt-3 space-y-2 text-sm text-slate-700 list-disc pl-5">
               <li>{sel.batches ? `${plural(sel.batches, 'running batch gets', 'running batches get')} these ${sel.draft.length} modules.` : `No batch is running now. New batches will get these ${sel.draft.length} modules.`}</li>
-              <li>Students see it in My Syllabus, and trainers are notified.</li>
+              <li>Students see it in My Syllabus. Trainers see it only when it is allocated to them.</li>
               <li>Modules already marked done stay done if the name is the same.</li>
             </ul>
             {removed.length > 0 && <p className="mt-3 text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{plural(removed.length, 'module')} from the published version will be removed. Any "done" marks on {removed.length === 1 ? 'it' : 'them'} are lost.</p>}

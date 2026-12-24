@@ -24,7 +24,12 @@ const courseSyllabusSchema = new mongoose.Schema(
     publishedAt: { type: Date, default: null },
     publishedBy: { type: String, default: '' },
     publishedVersion: { type: Number, default: 0 },
-    updatedBy: { type: String, default: '' }
+    updatedBy: { type: String, default: '' },
+    // Trainers who may see this syllabus (set by the Head of Training / Trainer Managers)
+    allocatedTo: {
+      type: [{ _id: false, trainerId: String, trainerName: String, at: Date, by: String }],
+      default: []
+    }
   },
   { timestamps: true }
 );

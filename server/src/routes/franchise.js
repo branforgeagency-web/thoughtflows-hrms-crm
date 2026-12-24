@@ -129,7 +129,7 @@ export function registerFranchiseRoutes(router, d) {
       // One student or one lead named in the address must be this branch's
       const st = path.match(/^\/(?:students|codivia\/students|student-portal)\/([^/]+)(?:\/|$)/);
       const key = st ? decodeURIComponent(st[1]) : '';
-      const listPath = /^(check-duplicate|next-id|filter-options|stats|bulk|login-details|mis-extras|mis-match|progress|requests|submissions|community|dm|handover|summary)$/;
+      const listPath = /^(check-duplicate|next-id|filter-options|stats|bulk|bulk-handover|login-details|mis-extras|mis-match|progress|requests|submissions|community|dm|handover|summary)$/;
       if (key && !listPath.test(key) && !(people.studentCodes.includes(key) || people.studentIds.some((x) => String(x) === key))) {
         // Added in the last minute and not in the kept list yet
         const fresh = await Student.exists({ $and: [mongoose.isValidObjectId(key) ? { $or: [{ _id: key }, { studentId: key }] } : { studentId: key }, await d.branchStudentQuery(branch)] });

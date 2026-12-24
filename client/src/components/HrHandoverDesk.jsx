@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 
 import PaginationBar from './PaginationBar';
+import HrBulkHandover from './HrBulkHandover';
 import { getHandoverDesk, updateStudent, getHeadOfTrainers, getTrainerSettings, handoverStudentToHead, onDataUpdate } from '../services/api';
 
 const fmtMin = (m) => {
@@ -93,6 +94,8 @@ export default function HrHandoverDesk({ scope, onCounts, currentUser }) {
   const [assignError, setAssignError] = useState('');
   const [assignForm, setAssignForm] = useState({ selectedTarget: '', headOfTrainer: '', headOfTrainerId: '', trainerId: '', trainerName: '', trainerNote: '' });
 
+  const [picked, setPicked] = useState([]); // students ticked for bulk handover (kept across pages)
+
   useEffect(() => {
     getHeadOfTrainers()
       .then(res => { if (Array.isArray(res) && res.length > 0) setHeadsOfTrainer(res); })
@@ -126,6 +129,7 @@ export default function HrHandoverDesk({ scope, onCounts, currentUser }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scopeKey, activeTabFilter, query, page, limit]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { setPicked([]); }, [scopeKey]); // another desk: start again
   useEffect(() => {
     const t = setTimeout(() => { setQuery(searchQuery.trim()); if (searchQuery.trim() !== query) setPage(1); }, 350);
     return () => clearTimeout(t);
@@ -281,6 +285,9 @@ export default function HrHandoverDesk({ scope, onCounts, currentUser }) {
     return l ? `${l.name} (${l.role})` : (stu.headOfTrainer || 'Head of Trainer');
   };
 
+  const isPicked = (s) => picked.some((p) => isSameStudent(p, s));
+  const togglePick = (s) => setPicked((prev) => (prev.some((p) => isSameStudent(p, s)) ? prev.filter((p) => !isSameStudent(p, s)) : [...prev, s]));
+
   // Counts cover the whole desk, not just this page
   const num = (n) => (info ? Number(n || 0).toLocaleString('en-IN') : '…');
   const pendingCount = num(info?.counts?.pending);
@@ -435,6 +442,19 @@ export default function HrHandoverDesk({ scope, onCounts, currentUser }) {
           <button type="button" onClick={() => load()} className="px-3 py-1.5 rounded-lg bg-white border border-rose-200 font-bold">Try again</button>
         </div>
       )}
+      {activeTabFilter !== 'SENT' && (
+        <HrBulkHandover
+          pageStudents={students.filter((s) => !isHandedOver(s))}
+          // a ticked student on this page may have changed since it was ticked
+          picked={picked.map((p) => students.find((s) => isSameStudent(s, p)) || p).filter((s) => !isHandedOver(s))}
+          setPicked={setPicked}
+          isComplete={allGreen}
+          leaders={headsOfTrainer}
+          leaderGroups={LEADER_GROUPS}
+          trainers={trainers}
+          listParams={{ ...JSON.parse(scopeKey), tab: activeTabFilter, q: query }}
+        />
+      )}
       <div className={`space-y-4 transition-opacity ${loading && students.length ? 'opacity-60' : ''}`}>
         {students.length === 0 && (loading || loadError) ? (
           !loadError && <div className="bg-white rounded-2xl border border-slate-200/90 p-12 text-center text-xs text-slate-500">Loading students…</div>
@@ -459,6 +479,9 @@ export default function HrHandoverDesk({ scope, onCounts, currentUser }) {
               {/* Header Row */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2.5 flex-wrap">
+                  {!isSent && (
+                    <input type="checkbox" checked={isPicked(stu)} onChange={() => togglePick(stu)} aria-label={`Select ${stu.name} for bulk handover`} className="w-4 h-4 accent-teal-600 cursor-pointer" />
+                  )}
                   <h3 className="font-black text-sm sm:text-base text-slate-900 tracking-tight">
                     {stu.name}
                   </h3>

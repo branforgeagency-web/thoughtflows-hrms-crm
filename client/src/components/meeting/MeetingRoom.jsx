@@ -6,6 +6,7 @@ import { Check, ChevronLeft, ChevronRight, ChevronUp, Crown, EyeOff, Grid3x3, Lo
 import { moderateLiveParticipant, setMeetingHost, setMeetingRoom } from '../../services/api';
 import LivePresenterPanel from '../LivePresenterPanel';
 import VideoTile from './VideoTile';
+import { rememberMedia } from './resumeMeeting';
 import { ChatPanel, PeoplePanel } from './MeetingSidePanel';
 import { fitGrid, hasVideo, isStaff, nameOf, parseJson, sendData, useData, useMeetingChat, useSize } from './meetingUtils';
 
@@ -77,10 +78,13 @@ export default function MeetingRoom({ isHost, token, hand, tools = {}, startCame
     if (!connected || entered.current) return;
     entered.current = true;
     // The host comes in with mic and camera on. No camera on this computer? The meeting still opens.
-    if (!isHost) return;
-    localParticipant.setMicrophoneEnabled(true).catch(() => say('Your microphone could not be started. Check the browser\'s permission.'));
-    if (startCamera) localParticipant.setCameraEnabled(true).catch(() => say('Your camera could not be started. Check the browser\'s permission.'));
+    // Back after a page refresh: mic and camera as they were (a browser never restarts a screen share itself).
+    const back = tools.startWith;
+    if (back?.sharing) say('Refreshing stopped your screen share. Click Share to start it again.');
+    if (back ? back.mic && may('mic') : isHost) localParticipant.setMicrophoneEnabled(true).catch(() => say('Your microphone could not be started. Check the browser\'s permission.'));
+    if (back ? back.cam && may('video') : isHost && startCamera) localParticipant.setCameraEnabled(true).catch(() => say('Your camera could not be started. Check the browser\'s permission.'));
   }, [connected]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (connected) rememberMedia({ mic: micOn, cam: camOn, sharing }); }, [connected, micOn, camOn, sharing]);
   useEffect(() => {
     if (!room) return undefined;
     const joined = (p) => say(`${nameOf(p)} joined`);
