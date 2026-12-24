@@ -5,6 +5,7 @@ import {
   getStudentNotifyPrefs, saveStudentNotifyPrefs, getStudentConnected,
   getAdminStudentPolicies, saveAdminStudentPolicies, saveAdminStudentAgreement
 } from '../services/api';
+import { printPage } from './ScreenGuard';
 
 // Student Portal — the items that were missing from sections 25–27.
 //   StudentPolicies       (25) digital agreement (read + accept), course terms & dates, all policies, acceptance history
@@ -119,7 +120,7 @@ export function StudentPolicies({ showToast }) {
             <h3 className="text-base font-black text-slate-900">{copy.title} · {copy.version}</h3>
             <p className="text-[11px] text-slate-500 mb-3">Accepted by {copy.name} ({copy.studentId}) on {fmtWhen(copy.acceptedAt)}</p>
             <div className="whitespace-pre-wrap text-[12px] leading-relaxed text-slate-700">{copy.text}</div>
-            <div className="mt-4 flex justify-end gap-2"><Btn tone="white" onClick={() => window.print()}>Print</Btn><Btn onClick={() => setCopy(null)}>Close</Btn></div>
+            <div className="mt-4 flex justify-end gap-2"><Btn tone="white" onClick={printPage}>Print</Btn><Btn onClick={() => setCopy(null)}>Close</Btn></div>
           </div>
         </div>
       )}

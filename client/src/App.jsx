@@ -499,7 +499,8 @@ export default function App() {
         theme={theme}
       />
 
-      <ScreenGuard active={Boolean(currentUser && isDashboardOpen)} />
+      {/* HR, Trainer and Student dashboards only (not when Admin is viewing one) */}
+      <ScreenGuard active={Boolean(isDashboardOpen && !adminView && ['hr', 'training', 'student'].includes(selectedDashboard?.id || currentUser?.department))} />
 
       {/* Admin "View Dashboards" bar — always visible while Admin is viewing another dashboard */}
       {adminView && isDashboardOpen && (

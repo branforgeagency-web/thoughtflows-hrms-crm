@@ -214,7 +214,7 @@ export default function ClassroomProjectorMode({ trainerId, trainerName, batch, 
   const dateLabel = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' });
 
   return (
-    <div ref={rootRef} className="fixed inset-0 z-[200] bg-slate-100 flex flex-col text-slate-900" role="dialog" aria-label="Classroom projector view">
+    <div ref={rootRef} className="tf-capture-ok fixed inset-0 z-[200] bg-slate-100 flex flex-col text-slate-900" role="dialog" aria-label="Classroom projector view">
       {/* Header — readable from the back of the room */}
       <header className="bg-[#0f212d] text-white px-6 lg:px-10 py-4 flex flex-wrap items-center justify-between gap-4 shrink-0">
         <div className="min-w-0">

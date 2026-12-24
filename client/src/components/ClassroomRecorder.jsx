@@ -112,7 +112,7 @@ export default function ClassroomRecorder({ sessionId, onMessage }) {
 
   if (recording) {
     return (
-      <div className="flex items-center gap-2 flex-wrap">
+      <div className="tf-capture-ok flex items-center gap-2 flex-wrap">
         <button type="button" disabled={busy} onClick={stop} title="Stop recording" className={`${base} bg-rose-600 hover:bg-rose-500 text-white shadow-md`}>
           {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Square className="w-3 h-3 fill-current" />}
           <span className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />REC {clock}</span>
@@ -131,7 +131,7 @@ export default function ClassroomRecorder({ sessionId, onMessage }) {
   }
   return (
     <button type="button" disabled={busy} onClick={start} title="Record this class (screen + your voice)"
-      className={`${base} bg-slate-800 hover:bg-slate-700 text-rose-300 border border-slate-700`}>
+      className={`tf-capture-ok ${base} bg-slate-800 hover:bg-slate-700 text-rose-300 border border-slate-700`}>
       {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Circle className="w-3.5 h-3.5 fill-rose-500 text-rose-500" />}
       <span>{busy ? 'Starting…' : st === 'failed' ? 'Retry recording' : 'Record'}</span>
     </button>
