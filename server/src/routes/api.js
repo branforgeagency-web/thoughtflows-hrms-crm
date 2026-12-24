@@ -77,6 +77,8 @@ import StudentDirectMessage from '../models/StudentDirectMessage.js';
 import BatchSyllabus from '../models/BatchSyllabus.js';
 import Batch from '../models/Batch.js';
 import CourseSyllabus from '../models/CourseSyllabus.js';
+import SyllabusMapMark from '../models/SyllabusMapMark.js';
+import { moduleMatcher } from '../utils/moduleMatch.js';
 import BatchAnnouncement from '../models/BatchAnnouncement.js';
 import TestAttempt from '../models/TestAttempt.js';
 import TestSeries from '../models/TestSeries.js';
@@ -14312,11 +14314,8 @@ router.post('/trainer/attendance', async (req, res) => {
       const cleanTopic = String(topic).trim();
       const bKey = batchMatchKey(batch);
       let sylDoc = await BatchSyllabus.findOne({ batchKey: bKey });
-      const existingIndex = sylDoc ? (sylDoc.modules || []).findIndex(
-        (m) => m.name.toLowerCase() === cleanTopic.toLowerCase() ||
-               cleanTopic.toLowerCase().includes(m.name.toLowerCase()) ||
-               m.name.toLowerCase().includes(cleanTopic.toLowerCase())
-      ) : -1;
+      const topicModule = sylDoc ? moduleMatcher((sylDoc.modules || []).map((m) => m.name)).one(cleanTopic) : '';
+      const existingIndex = topicModule ? sylDoc.modules.findIndex((m) => m.name === topicModule) : -1;
       const by = trainerName || req.user?.name || 'Trainer';
       let matchedModuleName = cleanTopic;
       if (sylDoc && existingIndex >= 0) {
@@ -20763,6 +20762,9 @@ router.get('/student-portal/me', async (req, res) => {
     const smp = Array.isArray(st.studentModuleProgress) ? st.studentModuleProgress : [];
     const completedSet = new Set((st.completedModules || []).map((x) => String(x).trim().toLowerCase()));
     const hasIndividualTracking = smp.length > 0 || completedSet.size > 0;
+    // Corrections the trainer made for this student in the Student Syllabus Map win over everything else
+    const corrections = new Map((await SyllabusMapMark.find({ studentId: key }).select('module status').lean())
+      .map((m) => [String(m.module || '').trim().toLowerCase(), m.status]));
     const syllabus = syllabusDoc ? {
       modules: (syllabusDoc.modules || []).map((m) => {
         const norm = String(m.name || '').trim().toLowerCase();
@@ -20772,7 +20774,7 @@ router.get('/student-portal/me', async (req, res) => {
         return {
           name: m.name,
           batchDone,
-          done: hasIndividualTracking ? indDone : batchDone,
+          done: corrections.has(norm) ? corrections.get(norm) !== 'missed' : hasIndividualTracking ? indDone : batchDone,
           doneAt: ind?.doneAt || (indDone ? m.doneAt : null) || null,
           source: ind?.source || (completedSet.has(norm) ? 'manual' : '')
         };
@@ -22823,7 +22825,17 @@ router.get('/training/course-syllabus/all', async (req, res) => {
   try {
     const docs = await CourseSyllabus.find().sort({ course: 1 }).lean();
     const editor = canEditCourseSyllabus(req);
-    res.json(docs.map((d) => courseSyllabusView(d, editor)));
+    const out = docs.map((d) => courseSyllabusView(d, editor));
+    // Course Syllabus section: running batches per course, plus courses that have batches but no syllabus
+    if (editor && req.query.overview) {
+      const running = await runningBatchesByCourse();
+      out.forEach((c) => { c.batchCount = running.get(c.courseKey)?.batches.size || 0; });
+      const have = new Set(out.map((c) => c.courseKey));
+      running.forEach((r, courseKey) => {
+        if (!have.has(courseKey)) out.push({ course: r.course, courseKey, modules: [], draftModules: [], status: 'none', hasUnpublishedChanges: false, publishedAt: null, publishedBy: '', publishedVersion: 0, canEdit: true, batchCount: r.batches.size });
+      });
+    }
+    res.json(out);
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -22879,6 +22891,23 @@ router.put('/training/course-syllabus', async (req, res) => {
     res.status(400).json({ error: e.message });
   }
 });
+
+// courseKey → { course, batches } — counts the same batches a publish reaches (batchesOfCourse)
+async function runningBatchesByCourse() {
+  const [batches, studs] = await Promise.all([
+    Batch.find({ status: { $nin: ['Archived'] } }).select('batchName course').lean(),
+    Student.find({ batchName: { $nin: ['', null] } }).select('batchName course').lean()
+  ]);
+  const map = new Map();
+  [...batches, ...studs].forEach((x) => {
+    const key = courseMatchKey(x.course);
+    const bKey = batchMatchKey(x.batchName);
+    if (!key || !bKey) return;
+    if (!map.has(key)) map.set(key, { course: tidyBatchName(x.course), batches: new Set() });
+    map.get(key).batches.add(bKey);
+  });
+  return map;
+}
 
 // Every batch of a course (Batch records + batch names on that course's students)
 async function batchesOfCourse(course) {

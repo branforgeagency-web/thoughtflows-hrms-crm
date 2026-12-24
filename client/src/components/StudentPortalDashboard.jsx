@@ -50,7 +50,7 @@ import { StudentPolicies, NotificationSettings, ConnectedPortals } from './Stude
 import { Bell as NotifyBellIcon, ShieldCheck as PolicyIcon } from 'lucide-react';
 import { TodayHub, AttendanceHub, ProgressHub, ExamsHub, ExtraTrainers, LEARNING_CATEGORIES, matchLearningCategory } from './StudentHub';
 import { MyRevision } from './trainer360/RevisionRecoveryDesk';
-import { MyTopicMap } from './trainer360/StudentSyllabusMap';
+import MySyllabus from './syllabus/MySyllabus';
 import StudentOnlineTest from './StudentOnlineTest';
 import StudentDocuments from './StudentDocuments';
 import StudentTestSeries from './StudentTestSeries';
@@ -269,7 +269,7 @@ const TRAINER_CRITERIA = [
   { k: 'engagement', label: 'Kept the class engaging' }
 ];
 // Notification type → portal section
-const NOTIF_NAV = { social: 'network', dm: 'messages', request_course_enrollment: 'store', module: 'dashboard', announcement: 'dashboard', recording: 'classes', exam: 'certification', payment: 'payments', doubt: 'trainers', handover: 'trainers', assessment: 'lms', score: 'lms', material: 'lms', submission: 'lms', live: 'classes', attendance: 'classes', class_request: 'course-calendar', feedback_request: 'classes', mock_interview: 'mock-interviews', mock_interview_result: 'mock-interviews', ticket: 'help', syllabus: 'placement-prep', recommendation: 'placement-prep', referral: 'membership', request: 'dashboard', placement: 'certification', job: 'certification', connect: 'connect', convocation: 'convocation', offer: 'store', agreement: 'agreements' };
+const NOTIF_NAV = { social: 'network', dm: 'messages', request_course_enrollment: 'store', module: 'my-syllabus', announcement: 'dashboard', recording: 'classes', exam: 'certification', payment: 'payments', doubt: 'trainers', handover: 'trainers', assessment: 'lms', score: 'lms', material: 'lms', submission: 'lms', live: 'classes', attendance: 'classes', class_request: 'course-calendar', feedback_request: 'classes', mock_interview: 'mock-interviews', mock_interview_result: 'mock-interviews', ticket: 'help', syllabus: 'placement-prep', recommendation: 'placement-prep', referral: 'membership', request: 'dashboard', placement: 'certification', job: 'certification', connect: 'connect', convocation: 'convocation', offer: 'store', agreement: 'agreements' };
 
 // ============================================================================
 export default function StudentPortalDashboard({ onClose, currentUser, onLogout }) {
@@ -473,17 +473,13 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
   const displaySylModules = useMemo(() => {
     if (sylModules.length === 0) return [];
 
-    return sylModules.map((m, idx) => {
-      const isAnatomyMod = idx < 2 || /anatomy|physiology|terminology|foundations/i.test(m.name);
-      const isCompletedInRecord = Boolean(
-        st?.anatomyCompleted ||
-        (st?.completedModules || []).some((cm) => cm.toLowerCase().includes(m.name.toLowerCase()) || (isAnatomyMod && (cm.includes('1') || cm.includes('2'))))
-      );
-      return {
-        ...m,
-        done: Boolean(m.done || isCompletedInRecord || st?.syllabusCompleted)
-      };
-    });
+    // The server matches completed modules by exact name. Only a finished Anatomy stage
+    // (or the old "Module 1 / 2" records) ticks the anatomy modules together.
+    const anatomyDone = Boolean(st?.anatomyCompleted || (st?.completedModules || []).some((cm) => /^module\s*[12]$/i.test(String(cm).trim())));
+    return sylModules.map((m) => ({
+      ...m,
+      done: Boolean(m.done || st?.syllabusCompleted || (anatomyDone && /anatom|physiolog|terminolog/i.test(m.name)))
+    }));
   }, [sylModules, st?.syllabusCompleted, st?.anatomyCompleted, st?.completedModules]);
   const effectiveSylDone = sylModules.length > 0 ? displaySylModules.filter((m) => m.done).length : 0;
   const effectiveSylPct = st?.syllabusCompleted
@@ -778,6 +774,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
   const navItems = [
     { category: 'CORE & LEARNING', items: [
       { id: 'dashboard', label: 'My Dashboard', icon: Home },
+      { id: 'my-syllabus', label: 'My Syllabus', icon: CheckCircle2 },
       { id: 'lms', label: 'My Learning', icon: BookOpen, aliases: ['test-series', 'revision'] },
       { id: 'classes', label: 'All India Classes', icon: Calendar, aliases: ['schedule', 'course-calendar'] },
       { id: 'progress', label: 'Academic Performance', icon: TrendingUp }
@@ -810,7 +807,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
   const go = (id) => { setActiveNav(id); setNavOpen(false); };
   const SUB_VIEW_TITLES = {
     schedule: 'My Schedule', 'course-calendar': 'All India Course Calendar',
-    'test-series': 'Test Series', revision: 'My Topics & Revision',
+    'test-series': 'Test Series', revision: 'Revision Classes',
     messages: 'Personal Messages', network: 'TF Connect — Network', 'placement-prep': 'Placement Prep',
     'mock-interviews': 'Mock Interviews', admission: 'Admission Details',
     documents: 'My Documents'
@@ -1056,6 +1053,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                     <div className="h-full rounded-full bg-[#0d9488]" style={{ width: bar(d.effectiveSylPct) }} />
                   </div>
                   <div className="text-[11px] text-slate-600 truncate">Current: {currentMod}</div>
+                  <button type="button" onClick={() => go('my-syllabus')} className="self-start text-xs font-bold text-[#0d9488] hover:underline cursor-pointer">View my syllabus</button>
                 </div>
               </div>
             </div>
@@ -1242,14 +1240,18 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
     const codAcc = codSum.totalWorked ? (codSum.overallAvg || 0) : null;
     const rank = explore?.rankings;
     const subjectStatus = (subj) => {
-      const idx = displaySylModules.findIndex((m) => String(m.name || m).toLowerCase().includes(subj.toLowerCase().split(' ')[0]));
-      const mod = idx >= 0 ? displaySylModules[idx] : null;
-      const done = mod ? Boolean(mod.done) : false;
+      // All modules of the subject: its own section first ("CPT – …"), else any module naming it
+      const word = subj.toLowerCase().split(' ')[0];
+      const own = displaySylModules.filter((m) => String(m.name || '').toLowerCase().startsWith(word));
+      const mods = own.length ? own : displaySylModules.filter((m) => String(m.name || '').toLowerCase().includes(word));
+      const doneCount = mods.filter((m) => m.done).length;
+      const done = mods.length > 0 && doneCount === mods.length;
       const matchedTest = assessments.find((t) => String(t.topic || t.name || '').toLowerCase().includes(subj.toLowerCase().split(' ')[0]) && t.myScore !== null);
       if (done && matchedTest?.passed) return { label: 'Mastered', tone: 'green', pct: 100 };
       if (matchedTest) return { label: 'Practised', tone: 'indigo', pct: 75 };
       if (done) return { label: 'Attended', tone: 'green', pct: 60 };
-      if (mod) return { label: 'Delivered', tone: 'amber', pct: 35 };
+      if (doneCount > 0) return { label: `${doneCount} of ${mods.length} attended`, tone: 'amber', pct: Math.max(5, Math.round((doneCount / mods.length) * 60)) };
+      if (mods.some((m) => m.batchDone)) return { label: 'Delivered', tone: 'amber', pct: 35 };
       if (subj === 'Live Chart Coding' && (codSum.totalWorked || 0) > 0) return { label: 'Practised', tone: 'indigo', pct: 75 };
       if (subj === 'Interview Excellence' && d.openMock) return { label: 'Scheduled', tone: 'amber', pct: 25 };
       return { label: 'Scheduled', tone: 'slate', pct: 0 };
@@ -3502,11 +3504,11 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
               <TfConnect asStudent />
             </div>
           )}
+          {activeNav === 'my-syllabus' && <MySyllabus modules={displaySylModules} pct={d.effectiveSylPct} course={st.course} batch={d.batch} trainerName={trainer?.trainerName || st.trainerName} go={go} />}
           {activeNav === 'revision' && (
             <div className="space-y-5">
-              <SubTabs items={[['lms', 'Materials & Tests', 0], ['test-series', 'Test Series', 0], ['revision', 'Topics & Revision', 0]]} />
-              <PageHeader title="My Topics & Revision" sub="Which topics you covered or missed, your revision classes and recovery plan" />
-              <MyTopicMap />
+              <SubTabs items={[['lms', 'Materials & Tests', 0], ['test-series', 'Test Series', 0], ['revision', 'Revision Classes', 0]]} />
+              <PageHeader title="Revision Classes" sub="Your revision classes and recovery plan. To see topics you covered or missed, open My Syllabus." />
               <ProgressHub go={go} />
               <RevisionProgrammes showToast={showToast} />
               <MyRevision />
@@ -3527,13 +3529,13 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
           )}
           {activeNav === 'lms' && (
             <>
-              <SubTabs items={[['lms', 'Materials & Tests', 0], ['test-series', 'Test Series', 0], ['revision', 'Topics & Revision', 0]]} />
+              <SubTabs items={[['lms', 'Materials & Tests', 0], ['test-series', 'Test Series', 0], ['revision', 'Revision Classes', 0]]} />
               {renderLms()}
             </>
           )}
           {activeNav === 'test-series' && (
             <div className="space-y-5">
-              <SubTabs items={[['lms', 'Materials & Tests', 0], ['test-series', 'Test Series', 0], ['revision', 'Topics & Revision', 0]]} />
+              <SubTabs items={[['lms', 'Materials & Tests', 0], ['test-series', 'Test Series', 0], ['revision', 'Revision Classes', 0]]} />
               <PageHeader title="Test Series" sub="Your test packages — take the tests any time and retake to improve" />
               <StudentTestSeries onOpenTest={setTestId} refreshKey={testId ? 'open' : 'closed'} />
               <SharedQuestionBankSets />

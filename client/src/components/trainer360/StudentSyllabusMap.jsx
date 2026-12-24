@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { getSyllabusMapBatches, getSyllabusMap, markSyllabusMap, getMySyllabusMap } from '../../services/api';
+import { getSyllabusMapBatches, getSyllabusMap, markSyllabusMap } from '../../services/api';
 import { Card, Btn, Pill, Stat, Empty, Tabs, Reload, Modal, useFlash, errOf, fmtDate, inputCls } from './ui';
 
 // Student Syllabus Map — every student × every module of their batch syllabus.
@@ -215,33 +215,5 @@ function ListTable({ cols, rows }) {
         <tbody>{rows.map((r, i) => <tr key={i} className="border-t border-sky-50">{r.map((v, j) => <td key={j} className={`px-3 py-2 ${j === 0 ? 'font-bold text-slate-800' : 'text-slate-600'}`}>{v}</td>)}</tr>)}</tbody>
       </table>
     </div>
-  );
-}
-
-// Student Portal: the student's own topic map
-export function MyTopicMap() {
-  const [d, setD] = useState(null);
-  const [err, setErr] = useState('');
-  useEffect(() => { getMySyllabusMap().then(setD).catch((e) => setErr(errOf(e))); }, []);
-  if (err) return <Empty>{err}</Empty>;
-  if (!d) return <Empty>Loading…</Empty>;
-  if (!d.modules?.length) return <Empty>Your batch syllabus is not set up yet.</Empty>;
-  return (
-    <Card title="My topics" sub={`${d.batch} · ${d.pct}% covered`}>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        {d.modules.map((m) => {
-          const c = d.cells[m.name] || { status: 'not_started' };
-          return (
-            <div key={m.name} className="flex items-center gap-3 p-2 rounded-xl border border-sky-100">
-              <MapCell mod={m.name} c={c} />
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-slate-800 truncate">{m.name}</div>
-                <div className="text-[10.5px] text-slate-500">{CELL[c.status]?.label}{c.revision ? ' · revise this topic' : ''}{c.status === 'missed' ? ' · ask your trainer for a recovery class' : ''}</div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </Card>
   );
 }

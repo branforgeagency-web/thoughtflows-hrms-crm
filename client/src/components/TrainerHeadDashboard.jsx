@@ -229,7 +229,7 @@ export default function TrainerHeadDashboard({
   // Department Head and Trainer Manager both map trainers to Team Leads and
   // allocate handed-over students to trainers (a manager within their own scope)
   const canMapTrainers = isHeadRole || roleType === 'manager';
-  const [syllabusSubTab, setSyllabusSubTab] = useState(() => canManageSyllabus ? 'master' : 'progress');
+  const [syllabusSubTab, setSyllabusSubTab] = useState('progress'); // 'progress' | 'handover'
   const [navOpen, setNavOpen] = useState(false);
   // Weak-student pass mark from Trainer 360 → Policy configuration
   useEffect(() => { getTrainer360Policy().then((p) => setWeakPass(p?.academic?.weakPassMark)).catch(() => {}); }, []);
@@ -2083,7 +2083,8 @@ export default function TrainerHeadDashboard({
       { id: 'utilization', label: 'Work Plan & Utilization', icon: MenuUtilIcon, hint: "Today's plan · tomorrow's plan · EOD", tabs: [['utilization', "Today's Plan"], ['plan_tomorrow', "Tomorrow's Plan"], ['trainer_eod', 'Trainer EOD']] },
       { id: 'session_room', label: 'Class Session Room', icon: MenuLiveIcon, hint: "Today's classes · observe live · recordings · topic classes", tabs: [['session_room', 'Live Classes'], ['class_recordings', 'Class Recordings'], ['topic_allocation', 'Topic Allocation']] },
       { id: 'batches', label: 'Student Allocation & Batches', icon: MenuBatchIcon, alert: canMapTrainers ? pendingAllocationStudents.length : 0, count: scopedBatches.length, hint: 'Batches · students · handover', tabs: [['batches', 'Batches'], ['branches', 'Students by Branch'], ['allocation', 'Student Handover', !canMapTrainers]] },
-      { id: 'syllabus_map', label: 'Student Syllabus Map', icon: MenuSyllabusIcon, hint: 'Syllabus map · progress · course syllabus', tabs: [['syllabus_map', 'Syllabus Map'], ['syllabus', `Syllabus Progress · ${syllabusReport.completionRate}%`]] },
+      { id: 'syllabus_map', label: 'Student Syllabus Map', icon: MenuSyllabusIcon, hint: 'Each student × each module' },
+      { id: 'course_syllabus', label: 'Course Syllabus', icon: MenuLmsIcon, hint: 'Make and publish the syllabus of every course · batch progress', tabs: [['course_syllabus', canManageSyllabus ? 'Create & Publish' : 'Published Syllabi'], ['syllabus', `Batch Progress · ${syllabusReport.completionRate}%`]] },
       { id: 'trainer_attendance', label: 'Attendance', icon: MenuAttendanceIcon, hint: 'Trainer attendance · shifts & week-offs', tabs: [['trainer_attendance', 'Trainer Attendance'], ['shift_availability', 'Shifts & Week-offs']] },
       { id: 'lms_library', label: 'LMS – PPT & Materials', icon: MenuLmsIcon, alert: pendingPptCount, count: materials.length, hint: 'Materials · PPT approvals', tabs: [['lms_library', 'Materials'], ['ppt_approval', 'PPT Approvals']] },
       // The Question Bank is a tab inside Test Series; Team Leads have no Test Series, so they open it here
@@ -2144,6 +2145,7 @@ export default function TrainerHeadDashboard({
       case 'branches': return 'Branch-Wise Student Details';
       case 'batches': return 'Batch-Wise Details & Performance';
       case 'syllabus': return 'Syllabus Completion Report';
+      case 'course_syllabus': return 'Course Syllabus';
       case 'meetings': return 'Meetings';
       case 'team_meetings': return 'Team Meetings';
       case 'mock_interviews': return 'Cross-Trainer Mock Interviews';
@@ -4242,9 +4244,16 @@ export default function TrainerHeadDashboard({
           )}
 
           {/* ================= SECTION 4: SYLLABUS COMPLETION REPORT ================= */}
+          {activeTab === 'course_syllabus' && (
+            <CourseSyllabusBoard
+              roleType={roleType}
+              readOnly={!canManageSyllabus}
+              courseOptions={Array.from(new Set(scopedBatches.map((b) => b.course).filter(Boolean)))}
+            />
+          )}
           {activeTab === 'syllabus' && (
             <div className="space-y-6">
-              {/* Sub-tab Switcher: Batch Progress vs Master Course Syllabus */}
+              {/* Sub-tab Switcher: Batch Progress vs Module Handover */}
               <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
                 <button
                   type="button"
@@ -4255,18 +4264,7 @@ export default function TrainerHeadDashboard({
                       : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
                   }`}
                 >
-                  📊 Batch Completion Breakdown
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSyllabusSubTab('master')}
-                  className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                    syllabusSubTab === 'master'
-                      ? 'bg-teal-700 text-white shadow-sm'
-                      : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-                  }`}
-                >
-                  {canManageSyllabus ? '📖 Add / Manage Course Syllabus' : '📖 All Courses Master Syllabus (View)'}
+                  Batch Completion Breakdown
                 </button>
                 <button
                   type="button"
@@ -4277,19 +4275,12 @@ export default function TrainerHeadDashboard({
                       : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
                   }`}
                 >
-                  🔁 Module Handover & Trainer Records
+                  Module Handover & Trainer Records
                 </button>
               </div>
 
               {syllabusSubTab === 'handover' ? (
                 <ModuleHandoverBoard batches={scopedBatches} trainers={trainers} branches={branches} />
-              ) : syllabusSubTab === 'master' ? (
-                <CourseSyllabusBoard
-                  currentUser={currentUser}
-                  roleType={roleType}
-                  readOnly={!canManageSyllabus}
-                  courseOptions={Array.from(new Set(batches.map((b) => b.course).filter(Boolean)))}
-                />
               ) : (
                 <>
                   {/* Summary Cards */}

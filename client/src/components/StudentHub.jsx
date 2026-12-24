@@ -56,7 +56,7 @@ export function TodayHub({ go }) {
     ['classes', 'Classes', Calendar],
     ['lms', 'My Learning', BookOpen],
     ['test-series', 'Test Series', Trophy],
-    ['revision', 'Topics & Revision', Layers],
+    ['my-syllabus', 'My Syllabus', Layers],
     ['connect', 'TF Connect', MessageSquare],
     ['trainers', 'My Trainers', Users],
     ['payments', 'Fees', CreditCard],

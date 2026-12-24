@@ -75,6 +75,7 @@ import {
   ArrowLeft
 } from 'lucide-react';
 import TrainerBatchDesk from './TrainerBatchDesk';
+import CourseSyllabusBoard from './CourseSyllabusBoard';
 import OnlineTestBuilder from './OnlineTestBuilder';
 import TestSeriesManager from './TestSeriesManager';
 import '../styles/trainerTheme.css';
@@ -226,7 +227,8 @@ const TRAINER_NAV_GROUPS = [
     { id: 'utilization', label: 'Work Plan & Utilization', icon: Clock, tabs: [['utilization', "Today's Plan"], ['plan_tomorrow', "Tomorrow's Plan"], ['trainer_eod', 'Daily EOD']] },
     { id: 'session_room', label: 'Class Session Room', icon: PlayCircle, tabs: [['session_room', "Today's Classes"], ['topic_classes', 'Topic Classes'], ['class_recordings', 'Class Recordings']] },
     { id: 'batches', label: 'Student Allocation & Batches', icon: LayoutGrid, tabs: [['batches', 'My Batches'], ['students', 'My Students'], ['allocation', 'Student Allocation', true], ['trainer_team', 'Trainer Team']] },
-    { id: 'syllabus_map', label: 'Student Syllabus Map', icon: Layers, tabs: [['syllabus_map', 'Syllabus Map'], ['batch_desk', 'Syllabus & Announcements']] },
+    { id: 'batch_desk', label: 'Syllabus', icon: BookOpen, tabs: [['batch_desk', 'My Batch Syllabus'], ['course_syllabus', 'All Courses Syllabus']] },
+    { id: 'syllabus_map', label: 'Student Syllabus Map', icon: Layers },
     { id: 'attendance', label: 'Attendance', icon: CheckSquare },
     { id: 'library', label: 'LMS – PPT & Materials', icon: BookOpen, tabs: [['library', 'Materials'], ['ppt_approval', 'Submit PPT for Approval']] },
     { id: 'assessments', label: 'Assessments & Question Bank', icon: ListChecks, tabs: [['assessments', 'Assessments'], ['test_series', 'Test Series'], ['question_submit', 'Propose Questions']] },
@@ -2010,7 +2012,8 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'meetings' && 'Meetings'}
               {activeNav === 'mock_interviews' && 'Mock Interviews'}
               {activeNav === 'class_recordings' && 'Class Recordings'}
-              {activeNav === 'batch_desk' && 'Syllabus & Announcements'}
+              {activeNav === 'batch_desk' && 'My Batch Syllabus'}
+              {activeNav === 'course_syllabus' && 'All Courses Syllabus'}
               {activeNav === 'attendance' && 'Attendance'}
               {activeNav === 'demos' && 'Demos'}
               {activeNav === 'doubts' && 'Student Doubt Box'}
@@ -2034,7 +2037,8 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'meetings' && 'Personal, team and 1:1 meetings · share a link with anyone'}
               {activeNav === 'mock_interviews' && 'Send your students to another trainer for a mock interview · interview students other trainers send you'}
               {activeNav === 'class_recordings' && 'Classes you recorded with the Record button · watch only'}
-              {activeNav === 'batch_desk' && 'Syllabus tracker · batch announcements · class recordings'}
+              {activeNav === 'batch_desk' && 'Mark what you taught · batch announcements · class recordings'}
+              {activeNav === 'course_syllabus' && 'Syllabi published by the Head of Training · view only'}
               {activeNav === 'attendance' && `My login attendance & my students' daily attendance · ${trainerBranch}`}
               {activeNav === 'demos' && 'HR–allocated demos'}
               {activeNav === 'doubts' && 'SLA–tracked'}
@@ -4570,6 +4574,7 @@ export default function TrainingDepartmentDashboard({
           {activeNav === 'batch_desk' && (
             <TrainerBatchDesk batches={batches} trainers={trainerRoster} />
           )}
+          {activeNav === 'course_syllabus' && <CourseSyllabusBoard readOnly roleType="trainer" courseOptions={batches.map((b) => b.course).filter(Boolean)} />}
 
           {/* ================= TAB: STUDENT SUBMISSIONS & REQUESTS ================= */}
           {activeNav === 'student_desk' && (

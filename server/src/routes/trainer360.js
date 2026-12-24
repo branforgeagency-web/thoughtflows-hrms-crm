@@ -4,6 +4,7 @@ import Trainer from '../models/Trainer.js';
 import Batch from '../models/Batch.js';
 import BatchSyllabus from '../models/BatchSyllabus.js';
 import CourseSyllabus from '../models/CourseSyllabus.js';
+import { moduleMatcher } from '../utils/moduleMatch.js';
 import ClassAttendance from '../models/ClassAttendance.js';
 import LiveClassSession from '../models/LiveClassSession.js';
 import TrainerAssessment from '../models/TrainerAssessment.js';
@@ -39,12 +40,6 @@ const istYmd = (d = new Date()) => new Date(new Date(d).getTime() + IST * 60000)
 const dayRange = (ymd) => { const s = new Date(`${ymd}T00:00:00+05:30`); return [s, new Date(s.getTime() + 864e5)]; };
 const isYmd = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
 const norm = (s = '') => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
-const looseEq = (a, b) => {
-  const x = norm(a), y = norm(b);
-  if (!x || !y) return false;
-  if (x === y) return true;
-  return (x.length >= 5 && y.includes(x)) || (y.length >= 5 && x.includes(y));
-};
 const clean = (v, max = 300) => String(v ?? '').trim().slice(0, max);
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
 const fail = (res, e) => res.status(e.status || 500).json({ error: e.message });
@@ -161,11 +156,15 @@ export function registerTrainer360Routes(router, deps) {
     ]);
     const markOf = new Map(marks.map((m) => [`${m.studentId}|${norm(m.module)}`, m]));
 
+    const match = moduleMatcher(modules.map((m) => m.name));
+    const topicOf = new Map(attendance.map((a) => [a, match.one(a.topic)]));
+    const testModules = new Map(tests.map((t) => [t, new Set([...match.all(t.topic), ...match.all(t.name)])]));
+
     // Class dates per module: syllabus sessions + attendance days whose topic matches
     for (const m of modules) {
       const byDate = new Map(m.sessions.map((s) => [s.date, s]));
       for (const a of attendance) {
-        if (looseEq(a.topic, m.name) && !byDate.has(a.date)) {
+        if (topicOf.get(a) === m.name && !byDate.has(a.date)) {
           byDate.set(a.date, { date: a.date, trainerId: a.trainerId, trainerName: a.trainerName, branch: '', source: 'attendance' });
         }
       }
@@ -176,7 +175,7 @@ export function registerTrainer360Routes(router, deps) {
     const rows = students.map((st) => {
       const keys = [studentKey(st), String(st._id)];
       const recOf = (a) => { const r = a.records || {}; for (const k of keys) if (r[k]) return String(r[k]).toLowerCase(); return ''; };
-      const done = (st.completedModules || []);
+      const done = new Set((st.completedModules || []).map((d) => match.one(d)));
       const cells = {};
       const counts = { completed: 0, missed: 0, in_progress: 0, not_started: 0, revision: 0 };
       for (const m of modules) {
@@ -185,7 +184,7 @@ export function registerTrainer360Routes(router, deps) {
         if (mark && mark.status !== 'clear') {
           cell = { status: mark.status === 'revision' ? 'completed' : mark.status, manual: true, note: mark.note, by: mark.by };
           if (mark.status === 'revision') cell.revision = true;
-        } else if (done.some((d) => looseEq(d, m.name))) {
+        } else if (done.has(m.name)) {
           cell = { status: 'completed', source: 'record' };
         } else {
           let present = null, taken = false;
@@ -214,7 +213,7 @@ export function registerTrainer360Routes(router, deps) {
         }
         // Low test score on this topic → revision learner
         if (cell.status === 'completed' || cell.status === 'in_progress') {
-          const low = tests.find((t) => (looseEq(t.topic, m.name) || looseEq(t.name, m.name)) && t.totalMarks > 0 && keys.some((k) => {
+          const low = tests.find((t) => testModules.get(t).has(m.name) && t.totalMarks > 0 && keys.some((k) => {
             const v = t.scores?.[k];
             return typeof v === 'number' && (v / t.totalMarks) * 100 < REVISION_MARK;
           }));

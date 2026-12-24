@@ -1,0 +1,960 @@
+[
+  {
+    "_id": "6adc5f30623eea6e3e42bd7f",
+    "courseKey": "cpcfasttrack",
+    "__v": 0,
+    "course": "CPC Fast Track",
+    "createdAt": "2026-10-24T07:33:03.871Z",
+    "modules": [
+      {
+        "name": "dfdafsdf",
+        "_id": "6adc5f2f4abf081713134d15"
+      },
+      {
+        "name": "sdfdsfsdf",
+        "_id": "6adc5f2f4abf081713134d16"
+      },
+      {
+        "name": "12ewew4123123",
+        "_id": "6adc5f2f4abf081713134d17"
+      },
+      {
+        "name": "24rerqweqeqwe",
+        "_id": "6adc5f2f4abf081713134d18"
+      }
+    ],
+    "updatedAt": "2026-10-24T07:33:03.871Z",
+    "updatedBy": "Keerthi"
+  },
+  {
+    "_id": "6b1ff2ccecf94bc0b196fb7a",
+    "courseKey": "cppm",
+    "__v": 0,
+    "course": "CPPM",
+    "createdAt": "2026-12-14T13:44:44.416Z",
+    "modules": [
+      {
+        "name": "https://canva.link/6cfgzx13ubjcr4y",
+        "_id": "6b1ff2ccb3ea3e1fcc335506"
+      }
+    ],
+    "updatedAt": "2026-12-14T13:44:44.416Z",
+    "updatedBy": "Executive Founders Desk"
+  },
+  {
+    "_id": "6b23a88ea9883fef673ecf33",
+    "courseKey": "amctbeginnerclassroom",
+    "__v": 0,
+    "course": "AMCT Beginner (Classroom)",
+    "createdAt": "2026-12-17T09:17:02.518Z",
+    "draftModules": [
+      {
+        "name": "MEDICAL FOUNDATION (ANATOMY, PHYSIOLOGY, MEDICAL TERMINOLOGY)",
+        "_id": "6b23a88edeb16392dc853753"
+      },
+      {
+        "name": "ICD-10-CM FOUNDATIONS",
+        "_id": "6b23a88edeb16392dc853754"
+      },
+      {
+        "name": "CPT FOUNDATIONS",
+        "_id": "6b23a88edeb16392dc853755"
+      },
+      {
+        "name": "PRACTICE AND MOCK TESTS",
+        "_id": "6b23a88edeb16392dc853756"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-17T09:17:02.518Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b23a9c9a9883fef673ecf65",
+    "courseKey": "amctintermediateclassroom",
+    "__v": 0,
+    "course": "AMCT Intermediate (Classroom)",
+    "createdAt": "2026-12-17T09:22:17.225Z",
+    "draftModules": [
+      {
+        "name": "MEDICAL FOUNDATION (ANATOMY, PHYSIOLOGY, MEDICAL TERMINOLOGY)",
+        "_id": "6b23a9c9deb16392dc853b08"
+      },
+      {
+        "name": "ICD-10-CM DIAGNOSIS CODING",
+        "_id": "6b23a9c9deb16392dc853b09"
+      },
+      {
+        "name": "CPT PROCEDURAL CODING",
+        "_id": "6b23a9c9deb16392dc853b0a"
+      },
+      {
+        "name": "HCPCS LEVEL II CODING",
+        "_id": "6b23a9c9deb16392dc853b0b"
+      },
+      {
+        "name": "PRACTICE AND MOCK EXAMS",
+        "_id": "6b23a9c9deb16392dc853b0c"
+      },
+      {
+        "name": "INTERVIEW PREPARATION",
+        "_id": "6b23a9c9deb16392dc853b0d"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-17T09:22:17.225Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b23c550a9883fef673ed42e",
+    "courseKey": "edemergencydepartmentcoding",
+    "__v": 0,
+    "course": "ED – Emergency Department Coding",
+    "createdAt": "2026-12-17T11:19:44.631Z",
+    "draftModules": [
+      {
+        "name": "ED E/M CODING",
+        "_id": "6b23c5502c85e89e8e377e52"
+      },
+      {
+        "name": "ED PROCEDURES",
+        "_id": "6b23c5502c85e89e8e377e53"
+      },
+      {
+        "name": "ED SPECIFIC DIAGNOSIS",
+        "_id": "6b23c5502c85e89e8e377e54"
+      },
+      {
+        "name": "ED MODIFIERS+PRACTICE",
+        "_id": "6b23c5502c85e89e8e377e55"
+      },
+      {
+        "name": "INTERVIEW PREPARATION",
+        "_id": "6b23c5502c85e89e8e377e56"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-17T11:19:44.631Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b23caf1a9883fef673ed4c1",
+    "courseKey": "emevaluationandmanagement",
+    "__v": 0,
+    "course": "E/M – Evaluation and Management",
+    "createdAt": "2026-12-17T11:43:45.093Z",
+    "draftModules": [
+      {
+        "name": "2021/2023 MDM FRAMEWORK",
+        "_id": "6b23caf101bed468e2b8d68e"
+      },
+      {
+        "name": "E/M SETTINGS",
+        "_id": "6b23caf101bed468e2b8d68f"
+      },
+      {
+        "name": "SPECIAL E/M CODES",
+        "_id": "6b23caf101bed468e2b8d690"
+      },
+      {
+        "name": "E/M MODIFIERS+PRACTICE",
+        "_id": "6b23caf101bed468e2b8d691"
+      },
+      {
+        "name": "INTERVIEW PREPARATION",
+        "_id": "6b23caf101bed468e2b8d692"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-17T11:43:45.093Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b2628d5a9883fef673f6309",
+    "courseKey": "amctadvancedclassroom",
+    "__v": 0,
+    "course": "AMCT Advanced (Classroom)",
+    "createdAt": "2026-12-19T06:48:53.642Z",
+    "draftModules": [
+      {
+        "name": "MEDICAL FOUNDATION",
+        "_id": "6b2628d5bdc33c9f4b41e18d"
+      },
+      {
+        "name": "ICD-10-CM DIAGNOSIS CODING",
+        "_id": "6b2628d5bdc33c9f4b41e18e"
+      },
+      {
+        "name": "CPT PROCEDURAL CODING",
+        "_id": "6b2628d5bdc33c9f4b41e18f"
+      },
+      {
+        "name": "HCPCS LEVEL II+ SPECIALITY TRACK",
+        "_id": "6b2628d5bdc33c9f4b41e190"
+      },
+      {
+        "name": "PRACTIVE & MOCK EXAMS",
+        "_id": "6b2628d5bdc33c9f4b41e191"
+      },
+      {
+        "name": "INTERVIEW PREPARATION",
+        "_id": "6b2628d5bdc33c9f4b41e192"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-19T06:48:53.642Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b262941a9883fef673f632b",
+    "courseKey": "cpccertifiedprofessionalcoder",
+    "__v": 0,
+    "course": "CPC – Certified Professional Coder",
+    "createdAt": "2026-12-19T06:50:41.672Z",
+    "draftModules": [
+      {
+        "name": "ANATOMY+MEDICAL TERMINOLOGY",
+        "_id": "6b262941bdc33c9f4b41e3c3"
+      },
+      {
+        "name": "ICD-10-CM CODING",
+        "_id": "6b262941bdc33c9f4b41e3c4"
+      },
+      {
+        "name": "CPT PROCEDURAL CODING",
+        "_id": "6b262941bdc33c9f4b41e3c5"
+      },
+      {
+        "name": "HCPCS +COMPLIANCE+ PRACTICE MANAGEMENT",
+        "_id": "6b262941bdc33c9f4b41e3c6"
+      },
+      {
+        "name": "MOCK EXAMS+QUESTION BANK",
+        "_id": "6b262941bdc33c9f4b41e3c7"
+      },
+      {
+        "name": "INTERVIEW PREPARATION",
+        "_id": "6b262941bdc33c9f4b41e3c8"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-19T06:50:41.672Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b262a1da9883fef673f637d",
+    "courseKey": "ipdrginpatientdiagnosisrelatedgroups",
+    "__v": 0,
+    "course": "IP-DRG (Inpatient Diagnosis Related Groups)",
+    "createdAt": "2026-12-19T06:54:21.951Z",
+    "draftModules": [
+      {
+        "name": "ICD-10-PCS CODING",
+        "_id": "6b262a1dbdc33c9f4b41e7b5"
+      },
+      {
+        "name": "MS-DRG & GROUPER LOGIC",
+        "_id": "6b262a1dbdc33c9f4b41e7b6"
+      },
+      {
+        "name": "POA & INPATIENT ICD-10-CM",
+        "_id": "6b262a1dbdc33c9f4b41e7b7"
+      },
+      {
+        "name": "HOSPITAL WORKFLOWS+ CDI",
+        "_id": "6b262a1dbdc33c9f4b41e7b8"
+      },
+      {
+        "name": "IP-DRG PRACTICE +MOCKS",
+        "_id": "6b262a1dbdc33c9f4b41e7b9"
+      },
+      {
+        "name": "INTERVIEW PREAPARATION",
+        "_id": "6b262a1dbdc33c9f4b41e7ba"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-19T06:54:21.951Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b262aa8a9883fef673f63c1",
+    "courseKey": "surgeryspecialtycoding",
+    "__v": 0,
+    "course": "Surgery Specialty Coding",
+    "createdAt": "2026-12-19T06:56:40.154Z",
+    "draftModules": [
+      {
+        "name": "INTEGUMENTARY + MUSCULOSKELETAL",
+        "_id": "6b262aa8bdc33c9f4b41e946"
+      },
+      {
+        "name": "RESPIRATORY + CARDIOVASCULAR",
+        "_id": "6b262aa8bdc33c9f4b41e947"
+      },
+      {
+        "name": "DIGESTIVE + URINARY + GENITAL",
+        "_id": "6b262aa8bdc33c9f4b41e948"
+      },
+      {
+        "name": "GLOBAL PERIODS + MODIFIERS",
+        "_id": "6b262aa8bdc33c9f4b41e949"
+      },
+      {
+        "name": "SURGERY PRACTICE + MOCKS",
+        "_id": "6b262aa8bdc33c9f4b41e94a"
+      },
+      {
+        "name": "INTERVIEW PREPARATION",
+        "_id": "6b262aa8bdc33c9f4b41e94b"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-19T06:56:40.154Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b2906ada9883fef673fc0f2",
+    "courseKey": "ccscertifiedcodingspecialistahima",
+    "__v": 0,
+    "course": "CCS – Certified Coding Specialist (AHIMA)",
+    "createdAt": "2026-12-21T10:59:57.846Z",
+    "draftModules": [
+      {
+        "name": "ICD-10-CM (HOSPITAL FOCUS)",
+        "_id": "6b2906ada2459f02588fcd0a"
+      },
+      {
+        "name": "ICD-10-PCS",
+        "_id": "6b2906ada2459f02588fcd0b"
+      },
+      {
+        "name": "CPT (OUTPATIENT HOSPITAL)",
+        "_id": "6b2906ada2459f02588fcd0c"
+      },
+      {
+        "name": "MS-DRG & APC",
+        "_id": "6b2906ada2459f02588fcd0d"
+      },
+      {
+        "name": "CCS PRACTICE & MOCK EXAMS",
+        "_id": "6b2906ada2459f02588fcd0e"
+      },
+      {
+        "name": "INTERVIEW PREPARATION",
+        "_id": "6b2906ada2459f02588fcd0f"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-21T10:59:57.846Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b2908e7a9883fef673fc13b",
+    "courseKey": "circccertifiedinterventionalradiologycardiovascularcoder",
+    "__v": 0,
+    "course": "CIRCC – Certified Interventional Radiology & Cardiovascular Coder",
+    "createdAt": "2026-12-21T11:09:27.030Z",
+    "draftModules": [
+      {
+        "name": "CORE KNOWLEDGE AREAS(ANATOMY,MEDICAL TERMINOLOGY,ICD-10-CM CODING,CPT,HCPCS,MODIFIERS,SUPERVISION AND INTERPRETATION RULES,PAYER SPECIFIC COMPLIANCE)",
+        "_id": "6b2908e7a2459f0258901dbb"
+      },
+      {
+        "name": "VASCULAR AND ENDOVASCULAR INTERVENTIONS",
+        "_id": "6b2908e7a2459f0258901dbc"
+      },
+      {
+        "name": "NONVASCULAR INTERVENTIONAL RADIOLOGY",
+        "_id": "6b2908e7a2459f0258901dbd"
+      },
+      {
+        "name": "CARDIOVASCULAR DIAGNOSTICS AND INTERVENTIONS",
+        "_id": "6b2908e7a2459f0258901dbe"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-21T11:09:27.030Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b290b12a9883fef673fc179",
+    "courseKey": "cpbcertifiedprofessionalbiller",
+    "__v": 0,
+    "course": "CPB – Certified Professional Biller",
+    "createdAt": "2026-12-21T11:18:42.619Z",
+    "draftModules": [
+      {
+        "name": "TYPES OF INSURANCE",
+        "_id": "6b290b12a2459f0258906e9d"
+      },
+      {
+        "name": "BILLING REGULATIONS",
+        "_id": "6b290b12a2459f0258906e9e"
+      },
+      {
+        "name": "HIPAA AND COMPLIANCE",
+        "_id": "6b290b12a2459f0258906e9f"
+      },
+      {
+        "name": "REIMBURSEMENT AND COLLECTIONS",
+        "_id": "6b290b12a2459f0258906ea0"
+      },
+      {
+        "name": "CLAIMS AND BILLING",
+        "_id": "6b290b12a2459f0258906ea1"
+      },
+      {
+        "name": "CODING",
+        "_id": "6b290b12a2459f0258906ea2"
+      },
+      {
+        "name": "CASE ANALYSIS",
+        "_id": "6b290b12a2459f0258906ea3"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-21T11:18:42.619Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b291102a9883fef673fc23e",
+    "courseKey": "cemccertifiedevaluationmanagementcoder",
+    "__v": 0,
+    "course": "CEMC – Certified Evaluation & Management Coder",
+    "createdAt": "2026-12-21T11:44:02.295Z",
+    "draftModules": [
+      {
+        "name": "FOUNDATIONS : MEDICAL TERMINOLOGY, ANATOMY AND PATHOPHYSIOLOGY FOR E/M",
+        "_id": "6b291102a8340e2d936dcee3"
+      },
+      {
+        "name": "CODE SETS : CPT, ICD-10-CM, HCPCS",
+        "_id": "6b291102a8340e2d936dcee4"
+      },
+      {
+        "name": "2021+OFFICE AND OUTPATIENT E/M GUIDELINES",
+        "_id": "6b291102a8340e2d936dcee5"
+      },
+      {
+        "name": "MEDICAL DECISION MAKING(MDM)",
+        "_id": "6b291102a8340e2d936dcee6"
+      },
+      {
+        "name": "TIME BASED CODING AND PROLONGED SERVICES",
+        "_id": "6b291102a8340e2d936dcee7"
+      },
+      {
+        "name": "HOSPITAL INPATIENT,OBSERVATION AND DISCHARGE SERVICES",
+        "_id": "6b291102a8340e2d936dcee8"
+      },
+      {
+        "name": "CONSULTATIONS,EMERGENCY DEPARTMENT AND CRITICAL CARE",
+        "_id": "6b291102a8340e2d936dcee9"
+      },
+      {
+        "name": "PREVENTIVE MEDICINE,NURSING FACILITY AND HOME SERVICES",
+        "_id": "6b291102a8340e2d936dceea"
+      },
+      {
+        "name": "MODIFIERS,NCCI EDITS AND PAYER RULES",
+        "_id": "6b291102a8340e2d936dceeb"
+      },
+      {
+        "name": "COMPLIANCE AND AUDITING: UNDERCODING,OVERCODING AND DOCUMENTATION",
+        "_id": "6b291102a8340e2d936dceec"
+      },
+      {
+        "name": "CHART PRACTICE,MOCK EXAMS AND EXAM STRATEGY",
+        "_id": "6b291102a8340e2d936dceed"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-21T11:44:02.295Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b2a1739a9883fef673fe0ce",
+    "courseKey": "cicforfreshers",
+    "__v": 0,
+    "course": "CIC for Freshers",
+    "createdAt": "2026-12-22T06:22:49.973Z",
+    "draftModules": [
+      {
+        "name": "INTRO TO IP-7 CHARACTERS AND 17 SECTIONS",
+        "_id": "6b2a1739c165ac7b8d0ec4ff"
+      },
+      {
+        "name": "HOW TO CODE PRINCIPAL DIAGNOSIS-UHDDS",
+        "_id": "6b2a1739c165ac7b8d0ec500"
+      },
+      {
+        "name": "HOW TO CODE PROCEDURES-UHDDS",
+        "_id": "6b2a1739c165ac7b8d0ec501"
+      },
+      {
+        "name": "POA INDICATORS",
+        "_id": "6b2a1739c165ac7b8d0ec502"
+      },
+      {
+        "name": "CC AND MCC CONDITIONS",
+        "_id": "6b2a1739c165ac7b8d0ec503"
+      },
+      {
+        "name": "TYPES OF DRG AND COMMON DRG IN IP PROJECT",
+        "_id": "6b2a1739c165ac7b8d0ec504"
+      },
+      {
+        "name": "DRG AND ITS IMPACT ON PAYMENT CLINICAL INDICATORS",
+        "_id": "6b2a1739c165ac7b8d0ec505"
+      },
+      {
+        "name": "H & P, PN NOTES",
+        "_id": "6b2a1739c165ac7b8d0ec506"
+      },
+      {
+        "name": "DOCUMENTATION AND CODING STANDARDS",
+        "_id": "6b2a1739c165ac7b8d0ec507"
+      },
+      {
+        "name": "PARTS OF IP RECORD, HOW TO READ A DOC",
+        "_id": "6b2a1739c165ac7b8d0ec508"
+      },
+      {
+        "name": "TYPES OF IP FACILITIES",
+        "_id": "6b2a1739c165ac7b8d0ec509"
+      },
+      {
+        "name": "PHARMACOLOGY",
+        "_id": "6b2a1739c165ac7b8d0ec50a"
+      },
+      {
+        "name": "AHA CODING CLINIC QUARTERLY UPDATES",
+        "_id": "6b2a1739c165ac7b8d0ec50b"
+      },
+      {
+        "name": "TYPES OF PHYSICIAN QUERIES",
+        "_id": "6b2a1739c165ac7b8d0ec50c"
+      },
+      {
+        "name": "ICD-10-CM DIAGNOSIS CODING",
+        "_id": "6b2a1739c165ac7b8d0ec50d"
+      },
+      {
+        "name": "CASE STUDIES - ED,E/M,IP",
+        "_id": "6b2a1739c165ac7b8d0ec50e"
+      },
+      {
+        "name": "REGULATORY COMPLIANCES",
+        "_id": "6b2a1739c165ac7b8d0ec50f"
+      },
+      {
+        "name": "OPPS",
+        "_id": "6b2a1739c165ac7b8d0ec510"
+      },
+      {
+        "name": "IPPS",
+        "_id": "6b2a1739c165ac7b8d0ec511"
+      },
+      {
+        "name": "ANATOMY",
+        "_id": "6b2a1739c165ac7b8d0ec512"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-22T06:22:49.973Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b2a19a1a9883fef673fe140",
+    "courseKey": "cdiclinicaldocumentationintegrity",
+    "__v": 0,
+    "course": "CDI – Clinical Documentation Integrity",
+    "createdAt": "2026-12-22T06:33:05.815Z",
+    "draftModules": [
+      {
+        "name": "CLINICAL FOUNDATION- TERMINOLGY, ANATOMY AND PHYSIOLOGY, PATHOLOGY, PHARMACOLOGY",
+        "_id": "6b2a19a1c165ac7b8d0f09af"
+      },
+      {
+        "name": "CODING FOR CDI-ICD -10-CM/PCS,PRINCIPAL VS SECONDARY DIAGNOSIS,SEQUENCING",
+        "_id": "6b2a19a1c165ac7b8d0f09b0"
+      },
+      {
+        "name": "DRG SYSTEMS- MS-DRG, APR-DRG, CC/MCC CAPTURE, SOI/ROM, CASE MIX INDEX",
+        "_id": "6b2a19a1c165ac7b8d0f09b1"
+      },
+      {
+        "name": "RECORD REVIEW- CONCURRENT AND RETROSPECTIVE REVIEW, CLINICAL INDICATORS",
+        "_id": "6b2a19a1c165ac7b8d0f09b2"
+      },
+      {
+        "name": "PHYSICIAN QUERIES- COMPLIANT QUERY WRTITING, AHIMA/ACDIS GUIDELINES",
+        "_id": "6b2a19a1c165ac7b8d0f09b3"
+      },
+      {
+        "name": "QUALITY AND RISK- PSIs, HACs, MORTALITY DATA, HCC BASICS",
+        "_id": "6b2a19a1c165ac7b8d0f09b4"
+      },
+      {
+        "name": "CDI METRICS- QUERY, RESPONSE AND AGREEMENT RATES,FINANCIAL IMPACT",
+        "_id": "6b2a19a1c165ac7b8d0f09b5"
+      },
+      {
+        "name": "AI IN CDI- CDI SOFTWARE, AI-FALGGED OPPORTUNITIES, VALIDATING AI SUGGESTIONS",
+        "_id": "6b2a19a1c165ac7b8d0f09b6"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-22T06:33:05.815Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b2a1a69a9883fef673fe16a",
+    "courseKey": "canpccertifiedanesthesiapainmanagementcoder",
+    "__v": 0,
+    "course": "CANPC – Certified Anesthesia & Pain Management Coder",
+    "createdAt": "2026-12-22T06:36:25.169Z",
+    "draftModules": [
+      {
+        "name": "CPT CROSSWALK CODING",
+        "_id": "6b2a1a69c165ac7b8d0f1c3d"
+      },
+      {
+        "name": "ANESTHESIA TIME & TOTAL UNITS",
+        "_id": "6b2a1a69c165ac7b8d0f1c3e"
+      },
+      {
+        "name": "MODIFIER USE",
+        "_id": "6b2a1a69c165ac7b8d0f1c3f"
+      },
+      {
+        "name": "ICD-10-CM PROFICIENCY",
+        "_id": "6b2a1a69c165ac7b8d0f1c40"
+      },
+      {
+        "name": "MEDICARE RULES AND COMPLIANCE",
+        "_id": "6b2a1a69c165ac7b8d0f1c41"
+      },
+      {
+        "name": "EVALUATION & MANAGEMENT(E/M)SERVICES",
+        "_id": "6b2a1a69c165ac7b8d0f1c42"
+      },
+      {
+        "name": "CODING ACCURACY & RISK REDUCTION",
+        "_id": "6b2a1a69c165ac7b8d0f1c43"
+      },
+      {
+        "name": "CLINICAL & TECHNICAL UNDERSTANDING",
+        "_id": "6b2a1a69c165ac7b8d0f1c44"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-22T06:36:25.169Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b2a1ce8a9883fef673fe1d0",
+    "courseKey": "rcmsrevenuecyclemanagementspecialist",
+    "__v": 0,
+    "course": "RCMS – Revenue Cycle Management Specialist",
+    "createdAt": "2026-12-22T06:47:04.489Z",
+    "draftModules": [
+      {
+        "name": "HEALTHCARE AND US INSURANCE BASICS: MEDICARE, MEDICAID, COMMERCIAL PAYERS",
+        "_id": "6b2a1ce8c165ac7b8d0f5ba4"
+      },
+      {
+        "name": "PATIENT ACCESS: SCHEDULING, REGISTRATION, ELIGIBILITY AND BENEFITS VERIFICATION",
+        "_id": "6b2a1ce8c165ac7b8d0f5ba5"
+      },
+      {
+        "name": "PRIOR AUTHORIZATION AND PATIENT FINANCIAL RESPONSIBILITY",
+        "_id": "6b2a1ce8c165ac7b8d0f5ba6"
+      },
+      {
+        "name": "CLINICAL DOCUMENTATION IMPROVEMENT(CDI) AND ITS IMPACT ON PAYMENT",
+        "_id": "6b2a1ce8c165ac7b8d0f5ba7"
+      },
+      {
+        "name": "MEDICAL CODING OVERVIEW: CPT, ICD-10-CM, ICD-10-PCS, HCPCS LEVEL II",
+        "_id": "6b2a1ce8c165ac7b8d0f5ba8"
+      },
+      {
+        "name": "CHARGE CAPTURE, BILLING, CLAIM FORMS (CMS-1500, UB-04)",
+        "_id": "6b2a1ce8c165ac7b8d0f5ba9"
+      },
+      {
+        "name": "PAYMENT POSTING, EOB, AND ERA READING",
+        "_id": "6b2a1ce8c165ac7b8d0f5baa"
+      },
+      {
+        "name": "A/R FOLLOW-UP, DENIAL MANAGEMENT AND APPEALS",
+        "_id": "6b2a1ce8c165ac7b8d0f5bab"
+      },
+      {
+        "name": "OPERATIONS: KPIs, REPORTING AND A/R ANALYSIS",
+        "_id": "6b2a1ce8c165ac7b8d0f5bac"
+      },
+      {
+        "name": "PROCESS IMPROVEMENT AND REVENUE INTEGRITY",
+        "_id": "6b2a1ce8c165ac7b8d0f5bad"
+      },
+      {
+        "name": "COMPLIANCE: HIPAA, FRAUD AND ABUSE, PAYER REGULATIONS",
+        "_id": "6b2a1ce8c165ac7b8d0f5bae"
+      },
+      {
+        "name": "CASE STUDIES, MOCK EXAMS AND EXAM STRATEGY",
+        "_id": "6b2a1ce8c165ac7b8d0f5baf"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-22T06:47:04.489Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b2a1e45a9883fef673fe206",
+    "courseKey": "cpcai",
+    "__v": 0,
+    "course": "CPC AI",
+    "createdAt": "2026-12-22T06:52:53.888Z",
+    "draftModules": [
+      {
+        "name": "FOUNDATIONS- MEDICAL TERMINOLGY, HUMAN ANATOMY AND PHSYIOLOGY, US HEALTHCARE AND INSURANCE BASICS",
+        "_id": "6b2a1e45c165ac7b8d0f82c2"
+      },
+      {
+        "name": "ICD-10-CM DIAGNOSIS CODING",
+        "_id": "6b2a1e45c165ac7b8d0f82c3"
+      },
+      {
+        "name": "CPT CODING",
+        "_id": "6b2a1e45c165ac7b8d0f82c4"
+      },
+      {
+        "name": "HCPCS LEVEL II & MODIFIERS",
+        "_id": "6b2a1e45c165ac7b8d0f82c5"
+      },
+      {
+        "name": "COMPLIANCE AND REGULATIONS",
+        "_id": "6b2a1e45c165ac7b8d0f82c6"
+      },
+      {
+        "name": "AI IN MEDICAL CODING-HOW COMPUTER ASSISTED CODING WORKS, REVIEWING AI -SUGGESTED CODES, SPOTTING AI ERRORS, USING AI TOOLS FOR CODE LOOK UP, AND GUIDLEINE RESEA",
+        "_id": "6b2a1e45c165ac7b8d0f82c7"
+      },
+      {
+        "name": "CPC EXAM MASTERY",
+        "_id": "6b2a1e45c165ac7b8d0f82c8"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-22T06:52:53.888Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b2a22f5a9883fef673fe2a7",
+    "courseKey": "ccpksa",
+    "__v": 0,
+    "course": "CCP KSA",
+    "createdAt": "2026-12-22T07:12:53.883Z",
+    "draftModules": [
+      {
+        "name": "THE SAUDI HEALTHCARE BUSINESS ENVIRONMENT",
+        "_id": "6b2a22f5c165ac7b8d100157"
+      },
+      {
+        "name": "MEDICAL TERMINOLGY, ANATOMY & PATHOPHYSIOLOGY",
+        "_id": "6b2a22f5c165ac7b8d100158"
+      },
+      {
+        "name": "PHARMACOLOGY FOR CODERS",
+        "_id": "6b2a22f5c165ac7b8d100159"
+      },
+      {
+        "name": "DOCUMENTATION  & CODING STANDARDS",
+        "_id": "6b2a22f5c165ac7b8d10015a"
+      },
+      {
+        "name": "ICD-10-AM DIAGNOSIS CODING",
+        "_id": "6b2a22f5c165ac7b8d10015b"
+      },
+      {
+        "name": "PROCEDURAL CODING",
+        "_id": "6b2a22f5c165ac7b8d10015c"
+      },
+      {
+        "name": "EMS, AMBULANCE, MORTUARY & SAUDI SERVICE CODES",
+        "_id": "6b2a22f5c165ac7b8d10015d"
+      },
+      {
+        "name": "AR-DRG, GMDN & GTIN",
+        "_id": "6b2a22f5c165ac7b8d10015e"
+      },
+      {
+        "name": "COMPLIANCE AND CODER ETHICS",
+        "_id": "6b2a22f5c165ac7b8d10015f"
+      },
+      {
+        "name": "INPATIENT AND OUTPATIENT CASE STUDIES",
+        "_id": "6b2a22f5c165ac7b8d100160"
+      },
+      {
+        "name": "EXAM PREPARATION AND MOCK LABS",
+        "_id": "6b2a22f5c165ac7b8d100161"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-22T07:12:53.883Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b2a23a9a9883fef673fe2cb",
+    "courseKey": "ccsifcandidatehasexperienceinipdrg",
+    "__v": 0,
+    "course": "CCS (If candidate has experience in IPDRG)",
+    "createdAt": "2026-12-22T07:15:53.183Z",
+    "draftModules": [
+      {
+        "name": "ICD-10-CM (HOSPITAL FOCUS)",
+        "_id": "6b2a23a9c165ac7b8d101057"
+      },
+      {
+        "name": "ICD-10-PCS",
+        "_id": "6b2a23a9c165ac7b8d101058"
+      },
+      {
+        "name": "CPT (OUTPATIENT HOSPITAL)",
+        "_id": "6b2a23a9c165ac7b8d101059"
+      },
+      {
+        "name": "MS-DRG & APC",
+        "_id": "6b2a23a9c165ac7b8d10105a"
+      },
+      {
+        "name": "CCS PRACTICE & MOCK EXAMS",
+        "_id": "6b2a23a9c165ac7b8d10105b"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-22T07:15:53.183Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b2a2476a9883fef673fe2e2",
+    "courseKey": "ccsexperiencedinotherfield",
+    "__v": 0,
+    "course": "CCS – Experienced in Other Field",
+    "createdAt": "2026-12-22T07:19:18.802Z",
+    "draftModules": [
+      {
+        "name": "ICD-10-CM (HOSPITAL FOCUS)",
+        "_id": "6b2a2476c165ac7b8d1021cc"
+      },
+      {
+        "name": "ICD-10-PCS",
+        "_id": "6b2a2476c165ac7b8d1021cd"
+      },
+      {
+        "name": "CPT(OUTPATIENT HOSPITAL)",
+        "_id": "6b2a2476c165ac7b8d1021ce"
+      },
+      {
+        "name": "MS-DRG & APC",
+        "_id": "6b2a2476c165ac7b8d1021cf"
+      },
+      {
+        "name": "CCS PRACTICE AND MOCK EXAMS",
+        "_id": "6b2a2476c165ac7b8d1021d0"
+      },
+      {
+        "name": "INTERVIEW PREPARATION",
+        "_id": "6b2a2476c165ac7b8d1021d1"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-22T07:19:18.802Z",
+    "updatedBy": "Vaishna S S"
+  }
+]

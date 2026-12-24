@@ -2881,8 +2881,8 @@ export const getCourseSyllabus = async (course) => {
   const res = await api.get('/training/course-syllabus', { params: { course } });
   return res.data;
 };
-export const getAllCourseSyllabi = async () => {
-  const res = await api.get('/training/course-syllabus/all');
+export const getAllCourseSyllabi = async (params = {}) => {
+  const res = await api.get('/training/course-syllabus/all', { params });
   return res.data;
 };
 export const saveCourseSyllabus = async (data) => {

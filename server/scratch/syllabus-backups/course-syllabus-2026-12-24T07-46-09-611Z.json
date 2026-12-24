@@ -1,0 +1,3333 @@
+[
+  {
+    "_id": "6adc5f30623eea6e3e42bd7f",
+    "courseKey": "cpcfasttrack",
+    "__v": 0,
+    "course": "CPC Fast Track",
+    "createdAt": "2026-10-24T07:33:03.871Z",
+    "modules": [
+      {
+        "name": "dfdafsdf",
+        "_id": "6adc5f2f4abf081713134d15"
+      },
+      {
+        "name": "sdfdsfsdf",
+        "_id": "6adc5f2f4abf081713134d16"
+      },
+      {
+        "name": "12ewew4123123",
+        "_id": "6adc5f2f4abf081713134d17"
+      },
+      {
+        "name": "24rerqweqeqwe",
+        "_id": "6adc5f2f4abf081713134d18"
+      }
+    ],
+    "updatedAt": "2026-10-24T07:33:03.871Z",
+    "updatedBy": "Keerthi"
+  },
+  {
+    "_id": "6b1ff2ccecf94bc0b196fb7a",
+    "courseKey": "cppm",
+    "__v": 0,
+    "course": "CPPM",
+    "createdAt": "2026-12-14T13:44:44.416Z",
+    "modules": [
+      {
+        "name": "https://canva.link/6cfgzx13ubjcr4y",
+        "_id": "6b1ff2ccb3ea3e1fcc335506"
+      }
+    ],
+    "updatedAt": "2026-12-14T13:44:44.416Z",
+    "updatedBy": "Executive Founders Desk"
+  },
+  {
+    "_id": "6b23a88ea9883fef673ecf33",
+    "courseKey": "amctbeginnerclassroom",
+    "__v": 0,
+    "course": "AMCT Beginner (Classroom)",
+    "createdAt": "2026-12-17T09:17:02.518Z",
+    "draftModules": [
+      {
+        "name": "MEDICAL FOUNDATION (ANATOMY, PHYSIOLOGY, MEDICAL TERMINOLOGY)",
+        "_id": "6b23a88edeb16392dc853753"
+      },
+      {
+        "name": "ICD-10-CM FOUNDATIONS",
+        "_id": "6b23a88edeb16392dc853754"
+      },
+      {
+        "name": "CPT FOUNDATIONS",
+        "_id": "6b23a88edeb16392dc853755"
+      },
+      {
+        "name": "PRACTICE AND MOCK TESTS",
+        "_id": "6b23a88edeb16392dc853756"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-17T09:17:02.518Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b23a9c9a9883fef673ecf65",
+    "courseKey": "amctintermediateclassroom",
+    "__v": 0,
+    "course": "AMCT Intermediate (Classroom)",
+    "createdAt": "2026-12-17T09:22:17.225Z",
+    "draftModules": [
+      {
+        "name": "MEDICAL FOUNDATION (ANATOMY, PHYSIOLOGY, MEDICAL TERMINOLOGY)",
+        "_id": "6b2cc915868f21a49a273600"
+      },
+      {
+        "name": "ICD-10-CM DIAGNOSIS CODING",
+        "_id": "6b2cc915868f21a49a273601"
+      },
+      {
+        "name": "CPT PROCEDURAL CODING",
+        "_id": "6b2cc915868f21a49a273602"
+      },
+      {
+        "name": "HCPCS LEVEL II CODING",
+        "_id": "6b2cc915868f21a49a273603"
+      },
+      {
+        "name": "PRACTICE AND MOCK EXAMS",
+        "_id": "6b2cc915868f21a49a273604"
+      },
+      {
+        "name": "INTERVIEW PREPARATION",
+        "_id": "6b2cc915868f21a49a273605"
+      }
+    ],
+    "modules": [
+      {
+        "name": "MEDICAL FOUNDATION (ANATOMY, PHYSIOLOGY, MEDICAL TERMINOLOGY)",
+        "_id": "6b2cc915868f21a49a273606"
+      },
+      {
+        "name": "ICD-10-CM DIAGNOSIS CODING",
+        "_id": "6b2cc915868f21a49a273607"
+      },
+      {
+        "name": "CPT PROCEDURAL CODING",
+        "_id": "6b2cc915868f21a49a273608"
+      },
+      {
+        "name": "HCPCS LEVEL II CODING",
+        "_id": "6b2cc915868f21a49a273609"
+      },
+      {
+        "name": "PRACTICE AND MOCK EXAMS",
+        "_id": "6b2cc915868f21a49a27360a"
+      },
+      {
+        "name": "INTERVIEW PREPARATION",
+        "_id": "6b2cc915868f21a49a27360b"
+      }
+    ],
+    "publishedAt": "2026-12-24T07:26:13.562Z",
+    "publishedBy": "Keerthika S",
+    "publishedVersion": 1,
+    "status": "published",
+    "updatedAt": "2026-12-24T07:26:13.562Z",
+    "updatedBy": "Keerthika S"
+  },
+  {
+    "_id": "6b23c550a9883fef673ed42e",
+    "courseKey": "edemergencydepartmentcoding",
+    "__v": 0,
+    "course": "ED – Emergency Department Coding",
+    "createdAt": "2026-12-17T11:19:44.631Z",
+    "draftModules": [
+      {
+        "name": "ED E/M CODING",
+        "_id": "6b23c5502c85e89e8e377e52"
+      },
+      {
+        "name": "ED PROCEDURES",
+        "_id": "6b23c5502c85e89e8e377e53"
+      },
+      {
+        "name": "ED SPECIFIC DIAGNOSIS",
+        "_id": "6b23c5502c85e89e8e377e54"
+      },
+      {
+        "name": "ED MODIFIERS+PRACTICE",
+        "_id": "6b23c5502c85e89e8e377e55"
+      },
+      {
+        "name": "INTERVIEW PREPARATION",
+        "_id": "6b23c5502c85e89e8e377e56"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-17T11:19:44.631Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b23caf1a9883fef673ed4c1",
+    "courseKey": "emevaluationandmanagement",
+    "__v": 0,
+    "course": "E/M – Evaluation and Management",
+    "createdAt": "2026-12-17T11:43:45.093Z",
+    "draftModules": [
+      {
+        "name": "2021/2023 MDM FRAMEWORK",
+        "_id": "6b23caf101bed468e2b8d68e"
+      },
+      {
+        "name": "E/M SETTINGS",
+        "_id": "6b23caf101bed468e2b8d68f"
+      },
+      {
+        "name": "SPECIAL E/M CODES",
+        "_id": "6b23caf101bed468e2b8d690"
+      },
+      {
+        "name": "E/M MODIFIERS+PRACTICE",
+        "_id": "6b23caf101bed468e2b8d691"
+      },
+      {
+        "name": "INTERVIEW PREPARATION",
+        "_id": "6b23caf101bed468e2b8d692"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-17T11:43:45.093Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b2628d5a9883fef673f6309",
+    "courseKey": "amctadvancedclassroom",
+    "__v": 0,
+    "course": "AMCT Advanced (Classroom)",
+    "createdAt": "2026-12-19T06:48:53.642Z",
+    "draftModules": [
+      {
+        "name": "MEDICAL FOUNDATION",
+        "_id": "6b2628d5bdc33c9f4b41e18d"
+      },
+      {
+        "name": "ICD-10-CM DIAGNOSIS CODING",
+        "_id": "6b2628d5bdc33c9f4b41e18e"
+      },
+      {
+        "name": "CPT PROCEDURAL CODING",
+        "_id": "6b2628d5bdc33c9f4b41e18f"
+      },
+      {
+        "name": "HCPCS LEVEL II+ SPECIALITY TRACK",
+        "_id": "6b2628d5bdc33c9f4b41e190"
+      },
+      {
+        "name": "PRACTIVE & MOCK EXAMS",
+        "_id": "6b2628d5bdc33c9f4b41e191"
+      },
+      {
+        "name": "INTERVIEW PREPARATION",
+        "_id": "6b2628d5bdc33c9f4b41e192"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-19T06:48:53.642Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b262941a9883fef673f632b",
+    "courseKey": "cpccertifiedprofessionalcoder",
+    "__v": 0,
+    "course": "CPC – Certified Professional Coder",
+    "createdAt": "2026-12-19T06:50:41.672Z",
+    "draftModules": [
+      {
+        "name": "Launchpad – Your Coding Journey Begins (TF Student Dashboard, AAPC Login)"
+      },
+      {
+        "name": "Launchpad – Medical Terminology Part 1"
+      },
+      {
+        "name": "Launchpad – Medical Terminology Part 2"
+      },
+      {
+        "name": "Launchpad – CPT Introduction to Procedure Coding"
+      },
+      {
+        "name": "Launchpad – ICD-10-CM Introduction to Diagnosis Coding"
+      },
+      {
+        "name": "Launchpad – HCPCS Level II, Medical Billing Basics & Talentera Portal"
+      },
+      {
+        "name": "Launchpad – Healthcare Departments, Medical Charts & Codivia Tool"
+      },
+      {
+        "name": "Anatomy – Digestive System Part 1"
+      },
+      {
+        "name": "Anatomy – Digestive System Part 2"
+      },
+      {
+        "name": "Anatomy – Respiratory System Part 1"
+      },
+      {
+        "name": "Anatomy – Respiratory System Part 2"
+      },
+      {
+        "name": "Anatomy – Cardiovascular System Part 1"
+      },
+      {
+        "name": "Anatomy – Cardiovascular System Part 2"
+      },
+      {
+        "name": "Anatomy – Musculoskeletal System Part 1"
+      },
+      {
+        "name": "Anatomy – Musculoskeletal System Part 2"
+      },
+      {
+        "name": "Anatomy – Nervous System Part 1"
+      },
+      {
+        "name": "Anatomy – Nervous System Part 2"
+      },
+      {
+        "name": "Anatomy – Urinary System"
+      },
+      {
+        "name": "Anatomy – Female Reproductive System"
+      },
+      {
+        "name": "Anatomy – Male Reproductive System"
+      },
+      {
+        "name": "Anatomy – Eye"
+      },
+      {
+        "name": "Anatomy – ENT"
+      },
+      {
+        "name": "Anatomy – Blood & Lymphatic System"
+      },
+      {
+        "name": "Anatomy – Endocrine System"
+      },
+      {
+        "name": "Anatomy – Integumentary System Part 1"
+      },
+      {
+        "name": "Anatomy – Integumentary System Part 2"
+      },
+      {
+        "name": "CPT – Intro & Modifiers"
+      },
+      {
+        "name": "CPT – Integumentary System (10,000 series) Part 1"
+      },
+      {
+        "name": "CPT – Integumentary System (10,000 series) Part 2"
+      },
+      {
+        "name": "CPT – Musculoskeletal System Part 1"
+      },
+      {
+        "name": "CPT – Musculoskeletal System Part 2"
+      },
+      {
+        "name": "CPT – Respiratory System"
+      },
+      {
+        "name": "CPT – Cardiovascular System Part 1"
+      },
+      {
+        "name": "CPT – Cardiovascular System Part 2"
+      },
+      {
+        "name": "CPT – Digestive System Part 1"
+      },
+      {
+        "name": "CPT – Digestive System Part 2"
+      },
+      {
+        "name": "CPT – Urinary System"
+      },
+      {
+        "name": "CPT – Reproductive System"
+      },
+      {
+        "name": "CPT – Endocrine & Nervous System Part 1"
+      },
+      {
+        "name": "CPT – Nervous System Part 2"
+      },
+      {
+        "name": "CPT – Eye & Ear"
+      },
+      {
+        "name": "CPT – Anesthesia"
+      },
+      {
+        "name": "CPT – E/M Part 1"
+      },
+      {
+        "name": "CPT – E/M Part 2"
+      },
+      {
+        "name": "CPT – Radiology Part 1"
+      },
+      {
+        "name": "CPT – Pathology Part 1"
+      },
+      {
+        "name": "CPT – Pathology Part 2"
+      },
+      {
+        "name": "CPT – Medicine Part 1"
+      },
+      {
+        "name": "CPT – Medicine Part 2"
+      },
+      {
+        "name": "CPT – Category II & Category III Coding Guidelines"
+      },
+      {
+        "name": "ICD – Conventions"
+      },
+      {
+        "name": "ICD – Chapter 1"
+      },
+      {
+        "name": "ICD – Chapter 2"
+      },
+      {
+        "name": "ICD – Chapters 3 & 4"
+      },
+      {
+        "name": "ICD – Chapters 5, 6, 7 & 8"
+      },
+      {
+        "name": "ICD – Chapter 9"
+      },
+      {
+        "name": "ICD – Chapters 10 & 11"
+      },
+      {
+        "name": "ICD – Chapters 12, 13 & 14"
+      },
+      {
+        "name": "ICD – Chapters 15 & 16"
+      },
+      {
+        "name": "ICD – Chapters 17 & 18"
+      },
+      {
+        "name": "ICD – Chapter 19"
+      },
+      {
+        "name": "ICD – Chapters 20, 21 & 22"
+      },
+      {
+        "name": "ICD – Case Studies"
+      },
+      {
+        "name": "HCPCS"
+      },
+      {
+        "name": "Medical Billing"
+      },
+      {
+        "name": "Case Studies – E/M Chart Coding"
+      },
+      {
+        "name": "Case Studies – ED Chart Coding"
+      },
+      {
+        "name": "Case Studies – Surgery Chart Coding"
+      },
+      {
+        "name": "Case Studies – Auditing"
+      },
+      {
+        "name": "Case Studies – Codivia & Talentera Portals"
+      },
+      {
+        "name": "Career Development – Communication"
+      },
+      {
+        "name": "Career Development – Self Introduction"
+      },
+      {
+        "name": "Career Development – Corporate Ethics"
+      },
+      {
+        "name": "Career Development – Resume"
+      },
+      {
+        "name": "Career Development – Group Discussions (LinkedIn Profile)"
+      },
+      {
+        "name": "CPC Revision"
+      },
+      {
+        "name": "Interview Excellence"
+      },
+      {
+        "name": "Practice Exam A & B"
+      },
+      {
+        "name": "Practice Exam C & D"
+      },
+      {
+        "name": "Practice Exam E & F"
+      },
+      {
+        "name": "Mock Exam 1"
+      },
+      {
+        "name": "Mock Exam 2"
+      },
+      {
+        "name": "Mock Exam 3"
+      },
+      {
+        "name": "Mock Exam 4"
+      },
+      {
+        "name": "Mock Exam 5"
+      },
+      {
+        "name": "Mock Exam 6"
+      },
+      {
+        "name": "Mock Exam 7"
+      },
+      {
+        "name": "Mock Exam 8"
+      },
+      {
+        "name": "Mock Exam 9"
+      },
+      {
+        "name": "Mock Exam 10"
+      },
+      {
+        "name": "Final AAPC Exam"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-24T07:19:32.275Z",
+    "updatedBy": "Syllabus import"
+  },
+  {
+    "_id": "6b262a1da9883fef673f637d",
+    "courseKey": "ipdrginpatientdiagnosisrelatedgroups",
+    "__v": 0,
+    "course": "IP-DRG (Inpatient Diagnosis Related Groups)",
+    "createdAt": "2026-12-19T06:54:21.951Z",
+    "draftModules": [
+      {
+        "name": "Launchpad – Your Inpatient Coding Journey Begins"
+      },
+      {
+        "name": "Launchpad – PCS Intro: Know your PCS Coding Books"
+      },
+      {
+        "name": "Launchpad – ICD-10-CM Intro"
+      },
+      {
+        "name": "Launchpad – IP Chart Coding and DRG Overview"
+      },
+      {
+        "name": "Launchpad – Medical Billing Basics and Talentera Portal"
+      },
+      {
+        "name": "ICD-10-CM – Conventions and General Guidelines"
+      },
+      {
+        "name": "ICD-10-CM – Inpatient Diagnosis Rules, POA and Coding Clinic"
+      },
+      {
+        "name": "ICD-10-CM – Infections and Sepsis (Chapter 1)"
+      },
+      {
+        "name": "ICD-10-CM – Neoplasms (Chapter 2)"
+      },
+      {
+        "name": "ICD-10-CM – Blood, Endocrine and Diabetes (Chapters 3 and 4)"
+      },
+      {
+        "name": "ICD-10-CM – Mental Health, Nervous System, Eye and Ear (Chapters 5 to 8)"
+      },
+      {
+        "name": "ICD-10-CM – Heart and Circulation (Chapter 9)"
+      },
+      {
+        "name": "ICD-10-CM – Lungs and Breathing (Chapter 10)"
+      },
+      {
+        "name": "ICD-10-CM – Digestive and Kidney-Urinary (Chapters 11 and 14)"
+      },
+      {
+        "name": "ICD-10-CM – Skin, Bones and Joints (Chapters 12 and 13)"
+      },
+      {
+        "name": "ICD-10-CM – Pregnancy and Delivery (Chapter 15)"
+      },
+      {
+        "name": "ICD-10-CM – Newborn and Congenital Conditions (Chapters 16 and 17)"
+      },
+      {
+        "name": "ICD-10-CM – Injuries, Burns, Poisoning and Adverse Effects (Chapter 19)"
+      },
+      {
+        "name": "ICD-10-CM – Complications of Care (Chapter 19)"
+      },
+      {
+        "name": "ICD-10-CM – Symptoms, Z Codes and External Causes (Chapters 18, 20, 21, 22)"
+      },
+      {
+        "name": "ICD-10-CM – Pharmacology for Inpatient Coders"
+      },
+      {
+        "name": "ICD-10-CM – Inpatient Diagnosis Case Studies"
+      },
+      {
+        "name": "ICD-10-PCS – PCS Intro: The Book and the Seven Characters"
+      },
+      {
+        "name": "ICD-10-PCS – The 31 Root Operations"
+      },
+      {
+        "name": "ICD-10-PCS – PCS Conventions, Approaches, Devices and Qualifiers"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Skin and Breast"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Digestive System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Musculoskeletal System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Respiratory System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Cardiovascular System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Nervous System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Genitourinary System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: EENT System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Endocrine, Vessels, Lymphatic and remaining systems"
+      },
+      {
+        "name": "ICD-10-PCS – Section 1: Obstetrics"
+      },
+      {
+        "name": "ICD-10-PCS – Sections 2 to 6: Placement to Extracorporeal Therapies"
+      },
+      {
+        "name": "ICD-10-PCS – Sections 7 to 9: Osteopathic, Other Procedures, Chiropractic"
+      },
+      {
+        "name": "ICD-10-PCS – Sections B to D: Imaging, Nuclear Medicine, Radiation Therapy"
+      },
+      {
+        "name": "ICD-10-PCS – Sections F to X: Rehabilitation, Mental Health, Substance Abuse, New Technology"
+      },
+      {
+        "name": "ICD-10-PCS – PCS Appendices"
+      },
+      {
+        "name": "ICD-10-PCS – PCS Operative Report Practice 1"
+      },
+      {
+        "name": "ICD-10-PCS – PCS Operative Report Practice 2"
+      },
+      {
+        "name": "Reimbursement – How Hospitals Get Paid: IPPS and MS-DRG Basics"
+      },
+      {
+        "name": "Reimbursement – CC, MCC and the DRG Hierarchy"
+      },
+      {
+        "name": "Reimbursement – DRG Payment Adjustments: Length of Stay, Transfers and Outliers"
+      },
+      {
+        "name": "Reimbursement – Inpatient Billing Rules: Two-Midnight Rule, 72-Hour Rule and UB-04"
+      },
+      {
+        "name": "Reimbursement – APR-DRG: Severity of Illness and Risk of Mortality"
+      },
+      {
+        "name": "Reimbursement – MS-DRG Grouper Practice"
+      },
+      {
+        "name": "Reimbursement – DRG Validation: Checking the DRG Step by Step"
+      },
+      {
+        "name": "Reimbursement – DRG Validation Workshop on Live Charts"
+      },
+      {
+        "name": "Compliance – HAC, POA Payment Rules and Patient Safety Indicators"
+      },
+      {
+        "name": "Coding Technology – Encoder, Grouper and Computer-Assisted Coding"
+      },
+      {
+        "name": "Documentation – Reading the Inpatient Record"
+      },
+      {
+        "name": "Documentation – Provider Queries: Rules and Formats"
+      },
+      {
+        "name": "Documentation – Query Writing Workshop"
+      },
+      {
+        "name": "IP Scenario – Cardiology: MI, Heart Failure and Cardiac Cath"
+      },
+      {
+        "name": "IP Scenario – Cardiovascular Surgery: CABG, Valve and Pacemaker"
+      },
+      {
+        "name": "IP Scenario – Respiratory: Respiratory Failure, COPD and Ventilation"
+      },
+      {
+        "name": "IP Scenario – Infectious Disease: Sepsis and Pneumonia"
+      },
+      {
+        "name": "IP Scenario – Endocrine and Renal: Diabetes, DKA, AKI and Dialysis"
+      },
+      {
+        "name": "IP Scenario – Gastroenterology: GI Bleed, Cirrhosis and Bowel Resection"
+      },
+      {
+        "name": "IP Scenario – Oncology: Primary, Metastatic and Chemotherapy Admissions"
+      },
+      {
+        "name": "IP Scenario – Orthopedics and Trauma: Joint Replacement, Spinal Fusion and Fractures"
+      },
+      {
+        "name": "IP Scenario – Obstetrics: High-Risk Pregnancy and Cesarean"
+      },
+      {
+        "name": "IP Scenario – Neurology and Neurosurgery: Stroke and Craniotomy"
+      },
+      {
+        "name": "Live Chart Coding 1: Medical Admissions on Codivia"
+      },
+      {
+        "name": "Live Chart Coding 2: Surgical Admissions on Codivia"
+      },
+      {
+        "name": "Live Chart Coding 3: Mixed Charts with DRG and Queries"
+      },
+      {
+        "name": "Career Development – Communication"
+      },
+      {
+        "name": "Career Development – Self Introduction"
+      },
+      {
+        "name": "Career Development – Corporate Ethics"
+      },
+      {
+        "name": "Career Development – Resume"
+      },
+      {
+        "name": "Career Development – Group Discussions (LinkedIn Profile)"
+      },
+      {
+        "name": "IP-DRG Revision"
+      },
+      {
+        "name": "Interview Preparation"
+      },
+      {
+        "name": "Final Assessment: Chart Coding and DRG Validation"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-24T07:19:32.275Z",
+    "updatedBy": "Syllabus import"
+  },
+  {
+    "_id": "6b262aa8a9883fef673f63c1",
+    "courseKey": "surgeryspecialtycoding",
+    "__v": 0,
+    "course": "Surgery Specialty Coding",
+    "createdAt": "2026-12-19T06:56:40.154Z",
+    "draftModules": [
+      {
+        "name": "INTEGUMENTARY + MUSCULOSKELETAL",
+        "_id": "6b262aa8bdc33c9f4b41e946"
+      },
+      {
+        "name": "RESPIRATORY + CARDIOVASCULAR",
+        "_id": "6b262aa8bdc33c9f4b41e947"
+      },
+      {
+        "name": "DIGESTIVE + URINARY + GENITAL",
+        "_id": "6b262aa8bdc33c9f4b41e948"
+      },
+      {
+        "name": "GLOBAL PERIODS + MODIFIERS",
+        "_id": "6b262aa8bdc33c9f4b41e949"
+      },
+      {
+        "name": "SURGERY PRACTICE + MOCKS",
+        "_id": "6b262aa8bdc33c9f4b41e94a"
+      },
+      {
+        "name": "INTERVIEW PREPARATION",
+        "_id": "6b262aa8bdc33c9f4b41e94b"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-19T06:56:40.154Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b2906ada9883fef673fc0f2",
+    "courseKey": "ccscertifiedcodingspecialistahima",
+    "__v": 0,
+    "course": "CCS – Certified Coding Specialist (AHIMA)",
+    "createdAt": "2026-12-21T10:59:57.846Z",
+    "draftModules": [
+      {
+        "name": "Launchpad – Your Inpatient Coding Journey Begins"
+      },
+      {
+        "name": "Launchpad – PCS Intro: Know your PCS Coding Books"
+      },
+      {
+        "name": "Launchpad – ICD-10-CM Intro"
+      },
+      {
+        "name": "Launchpad – IP Chart Coding and DRG Overview"
+      },
+      {
+        "name": "Launchpad – Medical Terminology Part 1"
+      },
+      {
+        "name": "Launchpad – Medical Terminology Part 2"
+      },
+      {
+        "name": "Launchpad – Medical Billing Basics and Talentera Portal"
+      },
+      {
+        "name": "Launchpad – CPT Intro"
+      },
+      {
+        "name": "Anatomy – Digestive System Part 1"
+      },
+      {
+        "name": "Anatomy – Digestive System Part 2"
+      },
+      {
+        "name": "Anatomy – Respiratory System Part 1"
+      },
+      {
+        "name": "Anatomy – Respiratory System Part 2"
+      },
+      {
+        "name": "Anatomy – Cardiovascular System Part 1"
+      },
+      {
+        "name": "Anatomy – Cardiovascular System Part 2"
+      },
+      {
+        "name": "Anatomy – Musculoskeletal System Part 1"
+      },
+      {
+        "name": "Anatomy – Musculoskeletal System Part 2"
+      },
+      {
+        "name": "Anatomy – Nervous System Part 1"
+      },
+      {
+        "name": "Anatomy – Nervous System Part 2"
+      },
+      {
+        "name": "Anatomy – Urinary System"
+      },
+      {
+        "name": "Anatomy – Female Reproductive System"
+      },
+      {
+        "name": "Anatomy – Male Reproductive System"
+      },
+      {
+        "name": "Anatomy – Eye"
+      },
+      {
+        "name": "Anatomy – ENT"
+      },
+      {
+        "name": "Anatomy – Blood & Lymphatic System"
+      },
+      {
+        "name": "Anatomy – Endocrine System"
+      },
+      {
+        "name": "Anatomy – Integumentary System Part 1"
+      },
+      {
+        "name": "Anatomy – Integumentary System Part 2"
+      },
+      {
+        "name": "ICD-10-CM – Conventions and General Guidelines"
+      },
+      {
+        "name": "ICD-10-CM – Inpatient Diagnosis Rules, POA and Coding Clinic"
+      },
+      {
+        "name": "ICD-10-CM – Infections and Sepsis (Chapter 1)"
+      },
+      {
+        "name": "ICD-10-CM – Neoplasms (Chapter 2)"
+      },
+      {
+        "name": "ICD-10-CM – Blood, Endocrine and Diabetes (Chapters 3 and 4)"
+      },
+      {
+        "name": "ICD-10-CM – Mental Health, Nervous System, Eye and Ear (Chapters 5 to 8)"
+      },
+      {
+        "name": "ICD-10-CM – Heart and Circulation (Chapter 9)"
+      },
+      {
+        "name": "ICD-10-CM – Lungs and Breathing (Chapter 10)"
+      },
+      {
+        "name": "ICD-10-CM – Digestive and Kidney-Urinary (Chapters 11 and 14)"
+      },
+      {
+        "name": "ICD-10-CM – Skin, Bones and Joints (Chapters 12 and 13)"
+      },
+      {
+        "name": "ICD-10-CM – Pregnancy and Delivery (Chapter 15)"
+      },
+      {
+        "name": "ICD-10-CM – Newborn and Congenital Conditions (Chapters 16 and 17)"
+      },
+      {
+        "name": "ICD-10-CM – Injuries, Burns, Poisoning and Adverse Effects (Chapter 19)"
+      },
+      {
+        "name": "ICD-10-CM – Complications of Care (Chapter 19)"
+      },
+      {
+        "name": "ICD-10-CM – Symptoms, Z Codes and External Causes (Chapters 18, 20, 21, 22)"
+      },
+      {
+        "name": "ICD-10-CM – Pharmacology for Inpatient Coders"
+      },
+      {
+        "name": "ICD-10-CM – Inpatient Diagnosis Case Studies"
+      },
+      {
+        "name": "ICD-10-PCS – PCS Intro: The Book and the Seven Characters"
+      },
+      {
+        "name": "ICD-10-PCS – The 31 Root Operations"
+      },
+      {
+        "name": "ICD-10-PCS – PCS Conventions, Approaches, Devices and Qualifiers"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Skin and Breast"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Digestive System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Musculoskeletal System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Respiratory System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Cardiovascular System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Nervous System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Genitourinary System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: EENT System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Endocrine, Vessels, Lymphatic and remaining systems"
+      },
+      {
+        "name": "ICD-10-PCS – Section 1: Obstetrics"
+      },
+      {
+        "name": "ICD-10-PCS – Sections 2 to 6: Placement to Extracorporeal Therapies"
+      },
+      {
+        "name": "ICD-10-PCS – Sections 7 to 9: Osteopathic, Other Procedures, Chiropractic"
+      },
+      {
+        "name": "ICD-10-PCS – Sections B to D: Imaging, Nuclear Medicine, Radiation Therapy"
+      },
+      {
+        "name": "ICD-10-PCS – Sections F to X: Rehabilitation, Mental Health, Substance Abuse, New Technology"
+      },
+      {
+        "name": "ICD-10-PCS – PCS Appendices"
+      },
+      {
+        "name": "ICD-10-PCS – PCS Operative Report Practice 1"
+      },
+      {
+        "name": "ICD-10-PCS – PCS Operative Report Practice 2"
+      },
+      {
+        "name": "Reimbursement – How Hospitals Get Paid: IPPS and MS-DRG Basics"
+      },
+      {
+        "name": "Reimbursement – CC, MCC and the DRG Hierarchy"
+      },
+      {
+        "name": "Reimbursement – DRG Payment Adjustments: Length of Stay, Transfers and Outliers"
+      },
+      {
+        "name": "Reimbursement – Inpatient Billing Rules: Two-Midnight Rule, 72-Hour Rule and UB-04"
+      },
+      {
+        "name": "Reimbursement – APR-DRG: Severity of Illness and Risk of Mortality"
+      },
+      {
+        "name": "Reimbursement – MS-DRG Grouper Practice"
+      },
+      {
+        "name": "Reimbursement – DRG Validation: Checking the DRG Step by Step"
+      },
+      {
+        "name": "Reimbursement – DRG Validation Workshop on Live Charts"
+      },
+      {
+        "name": "Reimbursement – Outpatient Payment: OPPS and APC Basics"
+      },
+      {
+        "name": "Reimbursement – APC Packaging, Status Indicators and DRG versus APC"
+      },
+      {
+        "name": "Reimbursement – Other Inpatient Settings: Rehab, Long-Term, Psychiatric and Skilled Nursing"
+      },
+      {
+        "name": "Compliance – HIPAA: Privacy, Security and Breach Rules"
+      },
+      {
+        "name": "Compliance – Ethical Coding, UHDDS and Coding Policies"
+      },
+      {
+        "name": "Compliance – HAC, POA Payment Rules and Patient Safety Indicators"
+      },
+      {
+        "name": "Compliance – Payer Rules and Audits: LCD and NCD, ABN, RAC, MAC and Appeals"
+      },
+      {
+        "name": "Coding Technology – EHR and the Digital Health Record"
+      },
+      {
+        "name": "Coding Technology – Encoder, Grouper and Computer-Assisted Coding"
+      },
+      {
+        "name": "Documentation – Reading the Inpatient Record"
+      },
+      {
+        "name": "Documentation – Health Record Standards: Joint Commission, Timely Documentation and Corrections"
+      },
+      {
+        "name": "Documentation – Provider Queries: Rules and Formats"
+      },
+      {
+        "name": "Documentation – Query Writing Workshop"
+      },
+      {
+        "name": "IP Scenario – Cardiology: MI, Heart Failure and Cardiac Cath"
+      },
+      {
+        "name": "IP Scenario – Cardiovascular Surgery: CABG, Valve and Pacemaker"
+      },
+      {
+        "name": "IP Scenario – Respiratory: Respiratory Failure, COPD and Ventilation"
+      },
+      {
+        "name": "IP Scenario – Infectious Disease: Sepsis and Pneumonia"
+      },
+      {
+        "name": "IP Scenario – Endocrine and Renal: Diabetes, DKA, AKI and Dialysis"
+      },
+      {
+        "name": "IP Scenario – Gastroenterology: GI Bleed, Cirrhosis and Bowel Resection"
+      },
+      {
+        "name": "IP Scenario – Oncology: Primary, Metastatic and Chemotherapy Admissions"
+      },
+      {
+        "name": "IP Scenario – Orthopedics and Trauma: Joint Replacement, Spinal Fusion and Fractures"
+      },
+      {
+        "name": "IP Scenario – Obstetrics: High-Risk Pregnancy and Cesarean"
+      },
+      {
+        "name": "IP Scenario – Neurology and Neurosurgery: Stroke and Craniotomy"
+      },
+      {
+        "name": "Live Chart Coding 1: Medical Admissions on Codivia"
+      },
+      {
+        "name": "Live Chart Coding 2: Surgical Admissions on Codivia"
+      },
+      {
+        "name": "Live Chart Coding 3: Mixed Charts with DRG and Queries"
+      },
+      {
+        "name": "CPT – Intro & Modifiers"
+      },
+      {
+        "name": "CPT – Integumentary System (10,000 series) Part 1"
+      },
+      {
+        "name": "CPT – Integumentary System (10,000 series) Part 2"
+      },
+      {
+        "name": "CPT – Musculoskeletal System Part 1"
+      },
+      {
+        "name": "CPT – Musculoskeletal System Part 2"
+      },
+      {
+        "name": "CPT – Respiratory System"
+      },
+      {
+        "name": "CPT – Cardiovascular System Part 1"
+      },
+      {
+        "name": "CPT – Cardiovascular System Part 2"
+      },
+      {
+        "name": "CPT – Digestive System Part 1"
+      },
+      {
+        "name": "CPT – Digestive System Part 2"
+      },
+      {
+        "name": "CPT – Urinary System"
+      },
+      {
+        "name": "CPT – Reproductive System"
+      },
+      {
+        "name": "CPT – Endocrine & Nervous System Part 1"
+      },
+      {
+        "name": "CPT – Nervous System Part 2"
+      },
+      {
+        "name": "CPT – Eye & Ear"
+      },
+      {
+        "name": "CPT – Anesthesia"
+      },
+      {
+        "name": "CPT – E/M Part 1"
+      },
+      {
+        "name": "CPT – E/M Part 2"
+      },
+      {
+        "name": "CPT – Radiology Part 1"
+      },
+      {
+        "name": "CPT – Pathology Part 1"
+      },
+      {
+        "name": "CPT – Pathology Part 2"
+      },
+      {
+        "name": "CPT – Medicine Part 1"
+      },
+      {
+        "name": "CPT – Medicine Part 2"
+      },
+      {
+        "name": "CPT – Category II & Category III Coding Guidelines"
+      },
+      {
+        "name": "OP Scenario – Outpatient Surgery"
+      },
+      {
+        "name": "OP Scenario – Endoscopy and Pain Management"
+      },
+      {
+        "name": "OP Scenario – Interventional Radiology and Cardiology"
+      },
+      {
+        "name": "OP Scenario – Emergency Department"
+      },
+      {
+        "name": "OP Scenario – Observation and Infusion"
+      },
+      {
+        "name": "Exam Strategy: Tips, Tricks and Time Plan"
+      },
+      {
+        "name": "Career Development – Communication"
+      },
+      {
+        "name": "Career Development – Self Introduction"
+      },
+      {
+        "name": "Career Development – Corporate Ethics"
+      },
+      {
+        "name": "Career Development – Resume"
+      },
+      {
+        "name": "Career Development – Group Discussions (LinkedIn Profile)"
+      },
+      {
+        "name": "CCS Revision"
+      },
+      {
+        "name": "Interview Excellence"
+      },
+      {
+        "name": "Practice Exam A & B"
+      },
+      {
+        "name": "Practice Exam C & D"
+      },
+      {
+        "name": "Practice Exam E & F"
+      },
+      {
+        "name": "Mock Exam 1"
+      },
+      {
+        "name": "Mock Exam 2"
+      },
+      {
+        "name": "Mock Exam 3"
+      },
+      {
+        "name": "Mock Exam 4"
+      },
+      {
+        "name": "Mock Exam 5"
+      },
+      {
+        "name": "Mock Exam 6"
+      },
+      {
+        "name": "Mock Exam 7"
+      },
+      {
+        "name": "Mock Exam 8"
+      },
+      {
+        "name": "Mock Exam 9"
+      },
+      {
+        "name": "Mock Exam 10"
+      },
+      {
+        "name": "Final AHIMA CCS Exam"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-24T07:19:32.275Z",
+    "updatedBy": "Syllabus import"
+  },
+  {
+    "_id": "6b2908e7a9883fef673fc13b",
+    "courseKey": "circccertifiedinterventionalradiologycardiovascularcoder",
+    "__v": 0,
+    "course": "CIRCC – Certified Interventional Radiology & Cardiovascular Coder",
+    "createdAt": "2026-12-21T11:09:27.030Z",
+    "draftModules": [
+      {
+        "name": "CORE KNOWLEDGE AREAS(ANATOMY,MEDICAL TERMINOLOGY,ICD-10-CM CODING,CPT,HCPCS,MODIFIERS,SUPERVISION AND INTERPRETATION RULES,PAYER SPECIFIC COMPLIANCE)",
+        "_id": "6b2908e7a2459f0258901dbb"
+      },
+      {
+        "name": "VASCULAR AND ENDOVASCULAR INTERVENTIONS",
+        "_id": "6b2908e7a2459f0258901dbc"
+      },
+      {
+        "name": "NONVASCULAR INTERVENTIONAL RADIOLOGY",
+        "_id": "6b2908e7a2459f0258901dbd"
+      },
+      {
+        "name": "CARDIOVASCULAR DIAGNOSTICS AND INTERVENTIONS",
+        "_id": "6b2908e7a2459f0258901dbe"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-21T11:09:27.030Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b290b12a9883fef673fc179",
+    "courseKey": "cpbcertifiedprofessionalbiller",
+    "__v": 0,
+    "course": "CPB – Certified Professional Biller",
+    "createdAt": "2026-12-21T11:18:42.619Z",
+    "draftModules": [
+      {
+        "name": "Introduction to US Healthcare & Medical Billing"
+      },
+      {
+        "name": "Revenue Cycle Management"
+      },
+      {
+        "name": "HIPAA, Healthcare Laws & Billing Compliance"
+      },
+      {
+        "name": "Health Insurance Fundamentals"
+      },
+      {
+        "name": "Types of Health Insurance Plans"
+      },
+      {
+        "name": "Government Insurance Carriers"
+      },
+      {
+        "name": "Commercial Insurance & Other Payers"
+      },
+      {
+        "name": "Patient Registration & Demographic Entry"
+      },
+      {
+        "name": "Eligibility & Benefits Verification"
+      },
+      {
+        "name": "Prior Authorization & Referrals"
+      },
+      {
+        "name": "Medical Terminology & Coding Fundamentals"
+      },
+      {
+        "name": "ICD-10-CM Concepts"
+      },
+      {
+        "name": "CPT, HCPCS & Modifiers"
+      },
+      {
+        "name": "Medical Necessity & Billing Regulations"
+      },
+      {
+        "name": "Medical Claim Forms"
+      },
+      {
+        "name": "Charge Entry & Claim Submission"
+      },
+      {
+        "name": "Payment Posting & Reimbursement"
+      },
+      {
+        "name": "Accounts Receivable & AR Calling"
+      },
+      {
+        "name": "Denial Management & Appeals"
+      },
+      {
+        "name": "Patient Collections, Reporting & RCM Performance"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-24T07:19:32.275Z",
+    "updatedBy": "Syllabus import"
+  },
+  {
+    "_id": "6b291102a9883fef673fc23e",
+    "courseKey": "cemccertifiedevaluationmanagementcoder",
+    "__v": 0,
+    "course": "CEMC – Certified Evaluation & Management Coder",
+    "createdAt": "2026-12-21T11:44:02.295Z",
+    "draftModules": [
+      {
+        "name": "FOUNDATIONS : MEDICAL TERMINOLOGY, ANATOMY AND PATHOPHYSIOLOGY FOR E/M",
+        "_id": "6b291102a8340e2d936dcee3"
+      },
+      {
+        "name": "CODE SETS : CPT, ICD-10-CM, HCPCS",
+        "_id": "6b291102a8340e2d936dcee4"
+      },
+      {
+        "name": "2021+OFFICE AND OUTPATIENT E/M GUIDELINES",
+        "_id": "6b291102a8340e2d936dcee5"
+      },
+      {
+        "name": "MEDICAL DECISION MAKING(MDM)",
+        "_id": "6b291102a8340e2d936dcee6"
+      },
+      {
+        "name": "TIME BASED CODING AND PROLONGED SERVICES",
+        "_id": "6b291102a8340e2d936dcee7"
+      },
+      {
+        "name": "HOSPITAL INPATIENT,OBSERVATION AND DISCHARGE SERVICES",
+        "_id": "6b291102a8340e2d936dcee8"
+      },
+      {
+        "name": "CONSULTATIONS,EMERGENCY DEPARTMENT AND CRITICAL CARE",
+        "_id": "6b291102a8340e2d936dcee9"
+      },
+      {
+        "name": "PREVENTIVE MEDICINE,NURSING FACILITY AND HOME SERVICES",
+        "_id": "6b291102a8340e2d936dceea"
+      },
+      {
+        "name": "MODIFIERS,NCCI EDITS AND PAYER RULES",
+        "_id": "6b291102a8340e2d936dceeb"
+      },
+      {
+        "name": "COMPLIANCE AND AUDITING: UNDERCODING,OVERCODING AND DOCUMENTATION",
+        "_id": "6b291102a8340e2d936dceec"
+      },
+      {
+        "name": "CHART PRACTICE,MOCK EXAMS AND EXAM STRATEGY",
+        "_id": "6b291102a8340e2d936dceed"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-21T11:44:02.295Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b2a1739a9883fef673fe0ce",
+    "courseKey": "cicforfreshers",
+    "__v": 0,
+    "course": "CIC for Freshers",
+    "createdAt": "2026-12-22T06:22:49.973Z",
+    "draftModules": [
+      {
+        "name": "INTRO TO IP-7 CHARACTERS AND 17 SECTIONS",
+        "_id": "6b2a1739c165ac7b8d0ec4ff"
+      },
+      {
+        "name": "HOW TO CODE PRINCIPAL DIAGNOSIS-UHDDS",
+        "_id": "6b2a1739c165ac7b8d0ec500"
+      },
+      {
+        "name": "HOW TO CODE PROCEDURES-UHDDS",
+        "_id": "6b2a1739c165ac7b8d0ec501"
+      },
+      {
+        "name": "POA INDICATORS",
+        "_id": "6b2a1739c165ac7b8d0ec502"
+      },
+      {
+        "name": "CC AND MCC CONDITIONS",
+        "_id": "6b2a1739c165ac7b8d0ec503"
+      },
+      {
+        "name": "TYPES OF DRG AND COMMON DRG IN IP PROJECT",
+        "_id": "6b2a1739c165ac7b8d0ec504"
+      },
+      {
+        "name": "DRG AND ITS IMPACT ON PAYMENT CLINICAL INDICATORS",
+        "_id": "6b2a1739c165ac7b8d0ec505"
+      },
+      {
+        "name": "H & P, PN NOTES",
+        "_id": "6b2a1739c165ac7b8d0ec506"
+      },
+      {
+        "name": "DOCUMENTATION AND CODING STANDARDS",
+        "_id": "6b2a1739c165ac7b8d0ec507"
+      },
+      {
+        "name": "PARTS OF IP RECORD, HOW TO READ A DOC",
+        "_id": "6b2a1739c165ac7b8d0ec508"
+      },
+      {
+        "name": "TYPES OF IP FACILITIES",
+        "_id": "6b2a1739c165ac7b8d0ec509"
+      },
+      {
+        "name": "PHARMACOLOGY",
+        "_id": "6b2a1739c165ac7b8d0ec50a"
+      },
+      {
+        "name": "AHA CODING CLINIC QUARTERLY UPDATES",
+        "_id": "6b2a1739c165ac7b8d0ec50b"
+      },
+      {
+        "name": "TYPES OF PHYSICIAN QUERIES",
+        "_id": "6b2a1739c165ac7b8d0ec50c"
+      },
+      {
+        "name": "ICD-10-CM DIAGNOSIS CODING",
+        "_id": "6b2a1739c165ac7b8d0ec50d"
+      },
+      {
+        "name": "CASE STUDIES - ED,E/M,IP",
+        "_id": "6b2a1739c165ac7b8d0ec50e"
+      },
+      {
+        "name": "REGULATORY COMPLIANCES",
+        "_id": "6b2a1739c165ac7b8d0ec50f"
+      },
+      {
+        "name": "OPPS",
+        "_id": "6b2a1739c165ac7b8d0ec510"
+      },
+      {
+        "name": "IPPS",
+        "_id": "6b2a1739c165ac7b8d0ec511"
+      },
+      {
+        "name": "ANATOMY",
+        "_id": "6b2a1739c165ac7b8d0ec512"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-22T06:22:49.973Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b2a19a1a9883fef673fe140",
+    "courseKey": "cdiclinicaldocumentationintegrity",
+    "__v": 0,
+    "course": "CDI – Clinical Documentation Integrity",
+    "createdAt": "2026-12-22T06:33:05.815Z",
+    "draftModules": [
+      {
+        "name": "CLINICAL FOUNDATION- TERMINOLGY, ANATOMY AND PHYSIOLOGY, PATHOLOGY, PHARMACOLOGY",
+        "_id": "6b2a19a1c165ac7b8d0f09af"
+      },
+      {
+        "name": "CODING FOR CDI-ICD -10-CM/PCS,PRINCIPAL VS SECONDARY DIAGNOSIS,SEQUENCING",
+        "_id": "6b2a19a1c165ac7b8d0f09b0"
+      },
+      {
+        "name": "DRG SYSTEMS- MS-DRG, APR-DRG, CC/MCC CAPTURE, SOI/ROM, CASE MIX INDEX",
+        "_id": "6b2a19a1c165ac7b8d0f09b1"
+      },
+      {
+        "name": "RECORD REVIEW- CONCURRENT AND RETROSPECTIVE REVIEW, CLINICAL INDICATORS",
+        "_id": "6b2a19a1c165ac7b8d0f09b2"
+      },
+      {
+        "name": "PHYSICIAN QUERIES- COMPLIANT QUERY WRTITING, AHIMA/ACDIS GUIDELINES",
+        "_id": "6b2a19a1c165ac7b8d0f09b3"
+      },
+      {
+        "name": "QUALITY AND RISK- PSIs, HACs, MORTALITY DATA, HCC BASICS",
+        "_id": "6b2a19a1c165ac7b8d0f09b4"
+      },
+      {
+        "name": "CDI METRICS- QUERY, RESPONSE AND AGREEMENT RATES,FINANCIAL IMPACT",
+        "_id": "6b2a19a1c165ac7b8d0f09b5"
+      },
+      {
+        "name": "AI IN CDI- CDI SOFTWARE, AI-FALGGED OPPORTUNITIES, VALIDATING AI SUGGESTIONS",
+        "_id": "6b2a19a1c165ac7b8d0f09b6"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-22T06:33:05.815Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b2a1a69a9883fef673fe16a",
+    "courseKey": "canpccertifiedanesthesiapainmanagementcoder",
+    "__v": 0,
+    "course": "CANPC – Certified Anesthesia & Pain Management Coder",
+    "createdAt": "2026-12-22T06:36:25.169Z",
+    "draftModules": [
+      {
+        "name": "CPT CROSSWALK CODING",
+        "_id": "6b2a1a69c165ac7b8d0f1c3d"
+      },
+      {
+        "name": "ANESTHESIA TIME & TOTAL UNITS",
+        "_id": "6b2a1a69c165ac7b8d0f1c3e"
+      },
+      {
+        "name": "MODIFIER USE",
+        "_id": "6b2a1a69c165ac7b8d0f1c3f"
+      },
+      {
+        "name": "ICD-10-CM PROFICIENCY",
+        "_id": "6b2a1a69c165ac7b8d0f1c40"
+      },
+      {
+        "name": "MEDICARE RULES AND COMPLIANCE",
+        "_id": "6b2a1a69c165ac7b8d0f1c41"
+      },
+      {
+        "name": "EVALUATION & MANAGEMENT(E/M)SERVICES",
+        "_id": "6b2a1a69c165ac7b8d0f1c42"
+      },
+      {
+        "name": "CODING ACCURACY & RISK REDUCTION",
+        "_id": "6b2a1a69c165ac7b8d0f1c43"
+      },
+      {
+        "name": "CLINICAL & TECHNICAL UNDERSTANDING",
+        "_id": "6b2a1a69c165ac7b8d0f1c44"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-22T06:36:25.169Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b2a1ce8a9883fef673fe1d0",
+    "courseKey": "rcmsrevenuecyclemanagementspecialist",
+    "__v": 0,
+    "course": "RCMS – Revenue Cycle Management Specialist",
+    "createdAt": "2026-12-22T06:47:04.489Z",
+    "draftModules": [
+      {
+        "name": "HEALTHCARE AND US INSURANCE BASICS: MEDICARE, MEDICAID, COMMERCIAL PAYERS",
+        "_id": "6b2a1ce8c165ac7b8d0f5ba4"
+      },
+      {
+        "name": "PATIENT ACCESS: SCHEDULING, REGISTRATION, ELIGIBILITY AND BENEFITS VERIFICATION",
+        "_id": "6b2a1ce8c165ac7b8d0f5ba5"
+      },
+      {
+        "name": "PRIOR AUTHORIZATION AND PATIENT FINANCIAL RESPONSIBILITY",
+        "_id": "6b2a1ce8c165ac7b8d0f5ba6"
+      },
+      {
+        "name": "CLINICAL DOCUMENTATION IMPROVEMENT(CDI) AND ITS IMPACT ON PAYMENT",
+        "_id": "6b2a1ce8c165ac7b8d0f5ba7"
+      },
+      {
+        "name": "MEDICAL CODING OVERVIEW: CPT, ICD-10-CM, ICD-10-PCS, HCPCS LEVEL II",
+        "_id": "6b2a1ce8c165ac7b8d0f5ba8"
+      },
+      {
+        "name": "CHARGE CAPTURE, BILLING, CLAIM FORMS (CMS-1500, UB-04)",
+        "_id": "6b2a1ce8c165ac7b8d0f5ba9"
+      },
+      {
+        "name": "PAYMENT POSTING, EOB, AND ERA READING",
+        "_id": "6b2a1ce8c165ac7b8d0f5baa"
+      },
+      {
+        "name": "A/R FOLLOW-UP, DENIAL MANAGEMENT AND APPEALS",
+        "_id": "6b2a1ce8c165ac7b8d0f5bab"
+      },
+      {
+        "name": "OPERATIONS: KPIs, REPORTING AND A/R ANALYSIS",
+        "_id": "6b2a1ce8c165ac7b8d0f5bac"
+      },
+      {
+        "name": "PROCESS IMPROVEMENT AND REVENUE INTEGRITY",
+        "_id": "6b2a1ce8c165ac7b8d0f5bad"
+      },
+      {
+        "name": "COMPLIANCE: HIPAA, FRAUD AND ABUSE, PAYER REGULATIONS",
+        "_id": "6b2a1ce8c165ac7b8d0f5bae"
+      },
+      {
+        "name": "CASE STUDIES, MOCK EXAMS AND EXAM STRATEGY",
+        "_id": "6b2a1ce8c165ac7b8d0f5baf"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-22T06:47:04.489Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b2a1e45a9883fef673fe206",
+    "courseKey": "cpcai",
+    "__v": 0,
+    "course": "CPC AI",
+    "createdAt": "2026-12-22T06:52:53.888Z",
+    "draftModules": [
+      {
+        "name": "FOUNDATIONS- MEDICAL TERMINOLGY, HUMAN ANATOMY AND PHSYIOLOGY, US HEALTHCARE AND INSURANCE BASICS",
+        "_id": "6b2a1e45c165ac7b8d0f82c2"
+      },
+      {
+        "name": "ICD-10-CM DIAGNOSIS CODING",
+        "_id": "6b2a1e45c165ac7b8d0f82c3"
+      },
+      {
+        "name": "CPT CODING",
+        "_id": "6b2a1e45c165ac7b8d0f82c4"
+      },
+      {
+        "name": "HCPCS LEVEL II & MODIFIERS",
+        "_id": "6b2a1e45c165ac7b8d0f82c5"
+      },
+      {
+        "name": "COMPLIANCE AND REGULATIONS",
+        "_id": "6b2a1e45c165ac7b8d0f82c6"
+      },
+      {
+        "name": "AI IN MEDICAL CODING-HOW COMPUTER ASSISTED CODING WORKS, REVIEWING AI -SUGGESTED CODES, SPOTTING AI ERRORS, USING AI TOOLS FOR CODE LOOK UP, AND GUIDLEINE RESEA",
+        "_id": "6b2a1e45c165ac7b8d0f82c7"
+      },
+      {
+        "name": "CPC EXAM MASTERY",
+        "_id": "6b2a1e45c165ac7b8d0f82c8"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-22T06:52:53.888Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b2a22f5a9883fef673fe2a7",
+    "courseKey": "ccpksa",
+    "__v": 0,
+    "course": "CCP KSA",
+    "createdAt": "2026-12-22T07:12:53.883Z",
+    "draftModules": [
+      {
+        "name": "THE SAUDI HEALTHCARE BUSINESS ENVIRONMENT",
+        "_id": "6b2a22f5c165ac7b8d100157"
+      },
+      {
+        "name": "MEDICAL TERMINOLGY, ANATOMY & PATHOPHYSIOLOGY",
+        "_id": "6b2a22f5c165ac7b8d100158"
+      },
+      {
+        "name": "PHARMACOLOGY FOR CODERS",
+        "_id": "6b2a22f5c165ac7b8d100159"
+      },
+      {
+        "name": "DOCUMENTATION  & CODING STANDARDS",
+        "_id": "6b2a22f5c165ac7b8d10015a"
+      },
+      {
+        "name": "ICD-10-AM DIAGNOSIS CODING",
+        "_id": "6b2a22f5c165ac7b8d10015b"
+      },
+      {
+        "name": "PROCEDURAL CODING",
+        "_id": "6b2a22f5c165ac7b8d10015c"
+      },
+      {
+        "name": "EMS, AMBULANCE, MORTUARY & SAUDI SERVICE CODES",
+        "_id": "6b2a22f5c165ac7b8d10015d"
+      },
+      {
+        "name": "AR-DRG, GMDN & GTIN",
+        "_id": "6b2a22f5c165ac7b8d10015e"
+      },
+      {
+        "name": "COMPLIANCE AND CODER ETHICS",
+        "_id": "6b2a22f5c165ac7b8d10015f"
+      },
+      {
+        "name": "INPATIENT AND OUTPATIENT CASE STUDIES",
+        "_id": "6b2a22f5c165ac7b8d100160"
+      },
+      {
+        "name": "EXAM PREPARATION AND MOCK LABS",
+        "_id": "6b2a22f5c165ac7b8d100161"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-22T07:12:53.883Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b2a23a9a9883fef673fe2cb",
+    "courseKey": "ccsifcandidatehasexperienceinipdrg",
+    "__v": 0,
+    "course": "CCS (If candidate has experience in IPDRG)",
+    "createdAt": "2026-12-22T07:15:53.183Z",
+    "draftModules": [
+      {
+        "name": "ICD-10-CM (HOSPITAL FOCUS)",
+        "_id": "6b2a23a9c165ac7b8d101057"
+      },
+      {
+        "name": "ICD-10-PCS",
+        "_id": "6b2a23a9c165ac7b8d101058"
+      },
+      {
+        "name": "CPT (OUTPATIENT HOSPITAL)",
+        "_id": "6b2a23a9c165ac7b8d101059"
+      },
+      {
+        "name": "MS-DRG & APC",
+        "_id": "6b2a23a9c165ac7b8d10105a"
+      },
+      {
+        "name": "CCS PRACTICE & MOCK EXAMS",
+        "_id": "6b2a23a9c165ac7b8d10105b"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-22T07:15:53.183Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b2a2476a9883fef673fe2e2",
+    "courseKey": "ccsexperiencedinotherfield",
+    "__v": 0,
+    "course": "CCS – Experienced in Other Field",
+    "createdAt": "2026-12-22T07:19:18.802Z",
+    "draftModules": [
+      {
+        "name": "ICD-10-CM (HOSPITAL FOCUS)",
+        "_id": "6b2a2476c165ac7b8d1021cc"
+      },
+      {
+        "name": "ICD-10-PCS",
+        "_id": "6b2a2476c165ac7b8d1021cd"
+      },
+      {
+        "name": "CPT(OUTPATIENT HOSPITAL)",
+        "_id": "6b2a2476c165ac7b8d1021ce"
+      },
+      {
+        "name": "MS-DRG & APC",
+        "_id": "6b2a2476c165ac7b8d1021cf"
+      },
+      {
+        "name": "CCS PRACTICE AND MOCK EXAMS",
+        "_id": "6b2a2476c165ac7b8d1021d0"
+      },
+      {
+        "name": "INTERVIEW PREPARATION",
+        "_id": "6b2a2476c165ac7b8d1021d1"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-22T07:19:18.802Z",
+    "updatedBy": "Vaishna S S"
+  },
+  {
+    "_id": "6b2cc785a9883fef674079b2",
+    "courseKey": "cpc",
+    "course": "CPC",
+    "createdAt": "2026-12-24T07:19:32.275Z",
+    "draftModules": [
+      {
+        "name": "Launchpad – Your Coding Journey Begins (TF Student Dashboard, AAPC Login)"
+      },
+      {
+        "name": "Launchpad – Medical Terminology Part 1"
+      },
+      {
+        "name": "Launchpad – Medical Terminology Part 2"
+      },
+      {
+        "name": "Launchpad – CPT Introduction to Procedure Coding"
+      },
+      {
+        "name": "Launchpad – ICD-10-CM Introduction to Diagnosis Coding"
+      },
+      {
+        "name": "Launchpad – HCPCS Level II, Medical Billing Basics & Talentera Portal"
+      },
+      {
+        "name": "Launchpad – Healthcare Departments, Medical Charts & Codivia Tool"
+      },
+      {
+        "name": "Anatomy – Digestive System Part 1"
+      },
+      {
+        "name": "Anatomy – Digestive System Part 2"
+      },
+      {
+        "name": "Anatomy – Respiratory System Part 1"
+      },
+      {
+        "name": "Anatomy – Respiratory System Part 2"
+      },
+      {
+        "name": "Anatomy – Cardiovascular System Part 1"
+      },
+      {
+        "name": "Anatomy – Cardiovascular System Part 2"
+      },
+      {
+        "name": "Anatomy – Musculoskeletal System Part 1"
+      },
+      {
+        "name": "Anatomy – Musculoskeletal System Part 2"
+      },
+      {
+        "name": "Anatomy – Nervous System Part 1"
+      },
+      {
+        "name": "Anatomy – Nervous System Part 2"
+      },
+      {
+        "name": "Anatomy – Urinary System"
+      },
+      {
+        "name": "Anatomy – Female Reproductive System"
+      },
+      {
+        "name": "Anatomy – Male Reproductive System"
+      },
+      {
+        "name": "Anatomy – Eye"
+      },
+      {
+        "name": "Anatomy – ENT"
+      },
+      {
+        "name": "Anatomy – Blood & Lymphatic System"
+      },
+      {
+        "name": "Anatomy – Endocrine System"
+      },
+      {
+        "name": "Anatomy – Integumentary System Part 1"
+      },
+      {
+        "name": "Anatomy – Integumentary System Part 2"
+      },
+      {
+        "name": "CPT – Intro & Modifiers"
+      },
+      {
+        "name": "CPT – Integumentary System (10,000 series) Part 1"
+      },
+      {
+        "name": "CPT – Integumentary System (10,000 series) Part 2"
+      },
+      {
+        "name": "CPT – Musculoskeletal System Part 1"
+      },
+      {
+        "name": "CPT – Musculoskeletal System Part 2"
+      },
+      {
+        "name": "CPT – Respiratory System"
+      },
+      {
+        "name": "CPT – Cardiovascular System Part 1"
+      },
+      {
+        "name": "CPT – Cardiovascular System Part 2"
+      },
+      {
+        "name": "CPT – Digestive System Part 1"
+      },
+      {
+        "name": "CPT – Digestive System Part 2"
+      },
+      {
+        "name": "CPT – Urinary System"
+      },
+      {
+        "name": "CPT – Reproductive System"
+      },
+      {
+        "name": "CPT – Endocrine & Nervous System Part 1"
+      },
+      {
+        "name": "CPT – Nervous System Part 2"
+      },
+      {
+        "name": "CPT – Eye & Ear"
+      },
+      {
+        "name": "CPT – Anesthesia"
+      },
+      {
+        "name": "CPT – E/M Part 1"
+      },
+      {
+        "name": "CPT – E/M Part 2"
+      },
+      {
+        "name": "CPT – Radiology Part 1"
+      },
+      {
+        "name": "CPT – Pathology Part 1"
+      },
+      {
+        "name": "CPT – Pathology Part 2"
+      },
+      {
+        "name": "CPT – Medicine Part 1"
+      },
+      {
+        "name": "CPT – Medicine Part 2"
+      },
+      {
+        "name": "CPT – Category II & Category III Coding Guidelines"
+      },
+      {
+        "name": "ICD – Conventions"
+      },
+      {
+        "name": "ICD – Chapter 1"
+      },
+      {
+        "name": "ICD – Chapter 2"
+      },
+      {
+        "name": "ICD – Chapters 3 & 4"
+      },
+      {
+        "name": "ICD – Chapters 5, 6, 7 & 8"
+      },
+      {
+        "name": "ICD – Chapter 9"
+      },
+      {
+        "name": "ICD – Chapters 10 & 11"
+      },
+      {
+        "name": "ICD – Chapters 12, 13 & 14"
+      },
+      {
+        "name": "ICD – Chapters 15 & 16"
+      },
+      {
+        "name": "ICD – Chapters 17 & 18"
+      },
+      {
+        "name": "ICD – Chapter 19"
+      },
+      {
+        "name": "ICD – Chapters 20, 21 & 22"
+      },
+      {
+        "name": "ICD – Case Studies"
+      },
+      {
+        "name": "HCPCS"
+      },
+      {
+        "name": "Medical Billing"
+      },
+      {
+        "name": "Case Studies – E/M Chart Coding"
+      },
+      {
+        "name": "Case Studies – ED Chart Coding"
+      },
+      {
+        "name": "Case Studies – Surgery Chart Coding"
+      },
+      {
+        "name": "Case Studies – Auditing"
+      },
+      {
+        "name": "Case Studies – Codivia & Talentera Portals"
+      },
+      {
+        "name": "Career Development – Communication"
+      },
+      {
+        "name": "Career Development – Self Introduction"
+      },
+      {
+        "name": "Career Development – Corporate Ethics"
+      },
+      {
+        "name": "Career Development – Resume"
+      },
+      {
+        "name": "Career Development – Group Discussions (LinkedIn Profile)"
+      },
+      {
+        "name": "CPC Revision"
+      },
+      {
+        "name": "Interview Excellence"
+      },
+      {
+        "name": "Practice Exam A & B"
+      },
+      {
+        "name": "Practice Exam C & D"
+      },
+      {
+        "name": "Practice Exam E & F"
+      },
+      {
+        "name": "Mock Exam 1"
+      },
+      {
+        "name": "Mock Exam 2"
+      },
+      {
+        "name": "Mock Exam 3"
+      },
+      {
+        "name": "Mock Exam 4"
+      },
+      {
+        "name": "Mock Exam 5"
+      },
+      {
+        "name": "Mock Exam 6"
+      },
+      {
+        "name": "Mock Exam 7"
+      },
+      {
+        "name": "Mock Exam 8"
+      },
+      {
+        "name": "Mock Exam 9"
+      },
+      {
+        "name": "Mock Exam 10"
+      },
+      {
+        "name": "Final AAPC Exam"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-24T07:19:32.275Z",
+    "updatedBy": "Syllabus import"
+  },
+  {
+    "_id": "6b2cc785a9883fef674079b3",
+    "courseKey": "ccs",
+    "course": "CCS",
+    "createdAt": "2026-12-24T07:19:32.275Z",
+    "draftModules": [
+      {
+        "name": "Launchpad – Your Inpatient Coding Journey Begins"
+      },
+      {
+        "name": "Launchpad – PCS Intro: Know your PCS Coding Books"
+      },
+      {
+        "name": "Launchpad – ICD-10-CM Intro"
+      },
+      {
+        "name": "Launchpad – IP Chart Coding and DRG Overview"
+      },
+      {
+        "name": "Launchpad – Medical Terminology Part 1"
+      },
+      {
+        "name": "Launchpad – Medical Terminology Part 2"
+      },
+      {
+        "name": "Launchpad – Medical Billing Basics and Talentera Portal"
+      },
+      {
+        "name": "Launchpad – CPT Intro"
+      },
+      {
+        "name": "Anatomy – Digestive System Part 1"
+      },
+      {
+        "name": "Anatomy – Digestive System Part 2"
+      },
+      {
+        "name": "Anatomy – Respiratory System Part 1"
+      },
+      {
+        "name": "Anatomy – Respiratory System Part 2"
+      },
+      {
+        "name": "Anatomy – Cardiovascular System Part 1"
+      },
+      {
+        "name": "Anatomy – Cardiovascular System Part 2"
+      },
+      {
+        "name": "Anatomy – Musculoskeletal System Part 1"
+      },
+      {
+        "name": "Anatomy – Musculoskeletal System Part 2"
+      },
+      {
+        "name": "Anatomy – Nervous System Part 1"
+      },
+      {
+        "name": "Anatomy – Nervous System Part 2"
+      },
+      {
+        "name": "Anatomy – Urinary System"
+      },
+      {
+        "name": "Anatomy – Female Reproductive System"
+      },
+      {
+        "name": "Anatomy – Male Reproductive System"
+      },
+      {
+        "name": "Anatomy – Eye"
+      },
+      {
+        "name": "Anatomy – ENT"
+      },
+      {
+        "name": "Anatomy – Blood & Lymphatic System"
+      },
+      {
+        "name": "Anatomy – Endocrine System"
+      },
+      {
+        "name": "Anatomy – Integumentary System Part 1"
+      },
+      {
+        "name": "Anatomy – Integumentary System Part 2"
+      },
+      {
+        "name": "ICD-10-CM – Conventions and General Guidelines"
+      },
+      {
+        "name": "ICD-10-CM – Inpatient Diagnosis Rules, POA and Coding Clinic"
+      },
+      {
+        "name": "ICD-10-CM – Infections and Sepsis (Chapter 1)"
+      },
+      {
+        "name": "ICD-10-CM – Neoplasms (Chapter 2)"
+      },
+      {
+        "name": "ICD-10-CM – Blood, Endocrine and Diabetes (Chapters 3 and 4)"
+      },
+      {
+        "name": "ICD-10-CM – Mental Health, Nervous System, Eye and Ear (Chapters 5 to 8)"
+      },
+      {
+        "name": "ICD-10-CM – Heart and Circulation (Chapter 9)"
+      },
+      {
+        "name": "ICD-10-CM – Lungs and Breathing (Chapter 10)"
+      },
+      {
+        "name": "ICD-10-CM – Digestive and Kidney-Urinary (Chapters 11 and 14)"
+      },
+      {
+        "name": "ICD-10-CM – Skin, Bones and Joints (Chapters 12 and 13)"
+      },
+      {
+        "name": "ICD-10-CM – Pregnancy and Delivery (Chapter 15)"
+      },
+      {
+        "name": "ICD-10-CM – Newborn and Congenital Conditions (Chapters 16 and 17)"
+      },
+      {
+        "name": "ICD-10-CM – Injuries, Burns, Poisoning and Adverse Effects (Chapter 19)"
+      },
+      {
+        "name": "ICD-10-CM – Complications of Care (Chapter 19)"
+      },
+      {
+        "name": "ICD-10-CM – Symptoms, Z Codes and External Causes (Chapters 18, 20, 21, 22)"
+      },
+      {
+        "name": "ICD-10-CM – Pharmacology for Inpatient Coders"
+      },
+      {
+        "name": "ICD-10-CM – Inpatient Diagnosis Case Studies"
+      },
+      {
+        "name": "ICD-10-PCS – PCS Intro: The Book and the Seven Characters"
+      },
+      {
+        "name": "ICD-10-PCS – The 31 Root Operations"
+      },
+      {
+        "name": "ICD-10-PCS – PCS Conventions, Approaches, Devices and Qualifiers"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Skin and Breast"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Digestive System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Musculoskeletal System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Respiratory System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Cardiovascular System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Nervous System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Genitourinary System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: EENT System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Endocrine, Vessels, Lymphatic and remaining systems"
+      },
+      {
+        "name": "ICD-10-PCS – Section 1: Obstetrics"
+      },
+      {
+        "name": "ICD-10-PCS – Sections 2 to 6: Placement to Extracorporeal Therapies"
+      },
+      {
+        "name": "ICD-10-PCS – Sections 7 to 9: Osteopathic, Other Procedures, Chiropractic"
+      },
+      {
+        "name": "ICD-10-PCS – Sections B to D: Imaging, Nuclear Medicine, Radiation Therapy"
+      },
+      {
+        "name": "ICD-10-PCS – Sections F to X: Rehabilitation, Mental Health, Substance Abuse, New Technology"
+      },
+      {
+        "name": "ICD-10-PCS – PCS Appendices"
+      },
+      {
+        "name": "ICD-10-PCS – PCS Operative Report Practice 1"
+      },
+      {
+        "name": "ICD-10-PCS – PCS Operative Report Practice 2"
+      },
+      {
+        "name": "Reimbursement – How Hospitals Get Paid: IPPS and MS-DRG Basics"
+      },
+      {
+        "name": "Reimbursement – CC, MCC and the DRG Hierarchy"
+      },
+      {
+        "name": "Reimbursement – DRG Payment Adjustments: Length of Stay, Transfers and Outliers"
+      },
+      {
+        "name": "Reimbursement – Inpatient Billing Rules: Two-Midnight Rule, 72-Hour Rule and UB-04"
+      },
+      {
+        "name": "Reimbursement – APR-DRG: Severity of Illness and Risk of Mortality"
+      },
+      {
+        "name": "Reimbursement – MS-DRG Grouper Practice"
+      },
+      {
+        "name": "Reimbursement – DRG Validation: Checking the DRG Step by Step"
+      },
+      {
+        "name": "Reimbursement – DRG Validation Workshop on Live Charts"
+      },
+      {
+        "name": "Reimbursement – Outpatient Payment: OPPS and APC Basics"
+      },
+      {
+        "name": "Reimbursement – APC Packaging, Status Indicators and DRG versus APC"
+      },
+      {
+        "name": "Reimbursement – Other Inpatient Settings: Rehab, Long-Term, Psychiatric and Skilled Nursing"
+      },
+      {
+        "name": "Compliance – HIPAA: Privacy, Security and Breach Rules"
+      },
+      {
+        "name": "Compliance – Ethical Coding, UHDDS and Coding Policies"
+      },
+      {
+        "name": "Compliance – HAC, POA Payment Rules and Patient Safety Indicators"
+      },
+      {
+        "name": "Compliance – Payer Rules and Audits: LCD and NCD, ABN, RAC, MAC and Appeals"
+      },
+      {
+        "name": "Coding Technology – EHR and the Digital Health Record"
+      },
+      {
+        "name": "Coding Technology – Encoder, Grouper and Computer-Assisted Coding"
+      },
+      {
+        "name": "Documentation – Reading the Inpatient Record"
+      },
+      {
+        "name": "Documentation – Health Record Standards: Joint Commission, Timely Documentation and Corrections"
+      },
+      {
+        "name": "Documentation – Provider Queries: Rules and Formats"
+      },
+      {
+        "name": "Documentation – Query Writing Workshop"
+      },
+      {
+        "name": "IP Scenario – Cardiology: MI, Heart Failure and Cardiac Cath"
+      },
+      {
+        "name": "IP Scenario – Cardiovascular Surgery: CABG, Valve and Pacemaker"
+      },
+      {
+        "name": "IP Scenario – Respiratory: Respiratory Failure, COPD and Ventilation"
+      },
+      {
+        "name": "IP Scenario – Infectious Disease: Sepsis and Pneumonia"
+      },
+      {
+        "name": "IP Scenario – Endocrine and Renal: Diabetes, DKA, AKI and Dialysis"
+      },
+      {
+        "name": "IP Scenario – Gastroenterology: GI Bleed, Cirrhosis and Bowel Resection"
+      },
+      {
+        "name": "IP Scenario – Oncology: Primary, Metastatic and Chemotherapy Admissions"
+      },
+      {
+        "name": "IP Scenario – Orthopedics and Trauma: Joint Replacement, Spinal Fusion and Fractures"
+      },
+      {
+        "name": "IP Scenario – Obstetrics: High-Risk Pregnancy and Cesarean"
+      },
+      {
+        "name": "IP Scenario – Neurology and Neurosurgery: Stroke and Craniotomy"
+      },
+      {
+        "name": "Live Chart Coding 1: Medical Admissions on Codivia"
+      },
+      {
+        "name": "Live Chart Coding 2: Surgical Admissions on Codivia"
+      },
+      {
+        "name": "Live Chart Coding 3: Mixed Charts with DRG and Queries"
+      },
+      {
+        "name": "CPT – Intro & Modifiers"
+      },
+      {
+        "name": "CPT – Integumentary System (10,000 series) Part 1"
+      },
+      {
+        "name": "CPT – Integumentary System (10,000 series) Part 2"
+      },
+      {
+        "name": "CPT – Musculoskeletal System Part 1"
+      },
+      {
+        "name": "CPT – Musculoskeletal System Part 2"
+      },
+      {
+        "name": "CPT – Respiratory System"
+      },
+      {
+        "name": "CPT – Cardiovascular System Part 1"
+      },
+      {
+        "name": "CPT – Cardiovascular System Part 2"
+      },
+      {
+        "name": "CPT – Digestive System Part 1"
+      },
+      {
+        "name": "CPT – Digestive System Part 2"
+      },
+      {
+        "name": "CPT – Urinary System"
+      },
+      {
+        "name": "CPT – Reproductive System"
+      },
+      {
+        "name": "CPT – Endocrine & Nervous System Part 1"
+      },
+      {
+        "name": "CPT – Nervous System Part 2"
+      },
+      {
+        "name": "CPT – Eye & Ear"
+      },
+      {
+        "name": "CPT – Anesthesia"
+      },
+      {
+        "name": "CPT – E/M Part 1"
+      },
+      {
+        "name": "CPT – E/M Part 2"
+      },
+      {
+        "name": "CPT – Radiology Part 1"
+      },
+      {
+        "name": "CPT – Pathology Part 1"
+      },
+      {
+        "name": "CPT – Pathology Part 2"
+      },
+      {
+        "name": "CPT – Medicine Part 1"
+      },
+      {
+        "name": "CPT – Medicine Part 2"
+      },
+      {
+        "name": "CPT – Category II & Category III Coding Guidelines"
+      },
+      {
+        "name": "OP Scenario – Outpatient Surgery"
+      },
+      {
+        "name": "OP Scenario – Endoscopy and Pain Management"
+      },
+      {
+        "name": "OP Scenario – Interventional Radiology and Cardiology"
+      },
+      {
+        "name": "OP Scenario – Emergency Department"
+      },
+      {
+        "name": "OP Scenario – Observation and Infusion"
+      },
+      {
+        "name": "Exam Strategy: Tips, Tricks and Time Plan"
+      },
+      {
+        "name": "Career Development – Communication"
+      },
+      {
+        "name": "Career Development – Self Introduction"
+      },
+      {
+        "name": "Career Development – Corporate Ethics"
+      },
+      {
+        "name": "Career Development – Resume"
+      },
+      {
+        "name": "Career Development – Group Discussions (LinkedIn Profile)"
+      },
+      {
+        "name": "CCS Revision"
+      },
+      {
+        "name": "Interview Excellence"
+      },
+      {
+        "name": "Practice Exam A & B"
+      },
+      {
+        "name": "Practice Exam C & D"
+      },
+      {
+        "name": "Practice Exam E & F"
+      },
+      {
+        "name": "Mock Exam 1"
+      },
+      {
+        "name": "Mock Exam 2"
+      },
+      {
+        "name": "Mock Exam 3"
+      },
+      {
+        "name": "Mock Exam 4"
+      },
+      {
+        "name": "Mock Exam 5"
+      },
+      {
+        "name": "Mock Exam 6"
+      },
+      {
+        "name": "Mock Exam 7"
+      },
+      {
+        "name": "Mock Exam 8"
+      },
+      {
+        "name": "Mock Exam 9"
+      },
+      {
+        "name": "Mock Exam 10"
+      },
+      {
+        "name": "Final AHIMA CCS Exam"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-24T07:19:32.275Z",
+    "updatedBy": "Syllabus import"
+  },
+  {
+    "_id": "6b2cc786a9883fef674079b4",
+    "courseKey": "cic",
+    "course": "CIC",
+    "createdAt": "2026-12-24T07:19:32.275Z",
+    "draftModules": [
+      {
+        "name": "Launchpad – Your Inpatient Coding Journey Begins"
+      },
+      {
+        "name": "Launchpad – PCS Intro: Know your PCS Coding Books"
+      },
+      {
+        "name": "Launchpad – ICD-10-CM Intro"
+      },
+      {
+        "name": "Launchpad – IP Chart Coding and DRG Overview"
+      },
+      {
+        "name": "Launchpad – Medical Terminology Part 1"
+      },
+      {
+        "name": "Launchpad – Medical Terminology Part 2"
+      },
+      {
+        "name": "Launchpad – Medical Billing Basics and Talentera Portal"
+      },
+      {
+        "name": "Anatomy – Digestive System Part 1"
+      },
+      {
+        "name": "Anatomy – Digestive System Part 2"
+      },
+      {
+        "name": "Anatomy – Respiratory System Part 1"
+      },
+      {
+        "name": "Anatomy – Respiratory System Part 2"
+      },
+      {
+        "name": "Anatomy – Cardiovascular System Part 1"
+      },
+      {
+        "name": "Anatomy – Cardiovascular System Part 2"
+      },
+      {
+        "name": "Anatomy – Musculoskeletal System Part 1"
+      },
+      {
+        "name": "Anatomy – Musculoskeletal System Part 2"
+      },
+      {
+        "name": "Anatomy – Nervous System Part 1"
+      },
+      {
+        "name": "Anatomy – Nervous System Part 2"
+      },
+      {
+        "name": "Anatomy – Urinary System"
+      },
+      {
+        "name": "Anatomy – Female Reproductive System"
+      },
+      {
+        "name": "Anatomy – Male Reproductive System"
+      },
+      {
+        "name": "Anatomy – Eye"
+      },
+      {
+        "name": "Anatomy – ENT"
+      },
+      {
+        "name": "Anatomy – Blood & Lymphatic System"
+      },
+      {
+        "name": "Anatomy – Endocrine System"
+      },
+      {
+        "name": "Anatomy – Integumentary System Part 1"
+      },
+      {
+        "name": "Anatomy – Integumentary System Part 2"
+      },
+      {
+        "name": "ICD-10-CM – Conventions and General Guidelines"
+      },
+      {
+        "name": "ICD-10-CM – Inpatient Diagnosis Rules, POA and Coding Clinic"
+      },
+      {
+        "name": "ICD-10-CM – Infections and Sepsis (Chapter 1)"
+      },
+      {
+        "name": "ICD-10-CM – Neoplasms (Chapter 2)"
+      },
+      {
+        "name": "ICD-10-CM – Blood, Endocrine and Diabetes (Chapters 3 and 4)"
+      },
+      {
+        "name": "ICD-10-CM – Mental Health, Nervous System, Eye and Ear (Chapters 5 to 8)"
+      },
+      {
+        "name": "ICD-10-CM – Heart and Circulation (Chapter 9)"
+      },
+      {
+        "name": "ICD-10-CM – Lungs and Breathing (Chapter 10)"
+      },
+      {
+        "name": "ICD-10-CM – Digestive and Kidney-Urinary (Chapters 11 and 14)"
+      },
+      {
+        "name": "ICD-10-CM – Skin, Bones and Joints (Chapters 12 and 13)"
+      },
+      {
+        "name": "ICD-10-CM – Pregnancy and Delivery (Chapter 15)"
+      },
+      {
+        "name": "ICD-10-CM – Newborn and Congenital Conditions (Chapters 16 and 17)"
+      },
+      {
+        "name": "ICD-10-CM – Injuries, Burns, Poisoning and Adverse Effects (Chapter 19)"
+      },
+      {
+        "name": "ICD-10-CM – Complications of Care (Chapter 19)"
+      },
+      {
+        "name": "ICD-10-CM – Symptoms, Z Codes and External Causes (Chapters 18, 20, 21, 22)"
+      },
+      {
+        "name": "ICD-10-CM – Pharmacology for Inpatient Coders"
+      },
+      {
+        "name": "ICD-10-CM – Inpatient Diagnosis Case Studies"
+      },
+      {
+        "name": "ICD-10-PCS – PCS Intro: The Book and the Seven Characters"
+      },
+      {
+        "name": "ICD-10-PCS – The 31 Root Operations"
+      },
+      {
+        "name": "ICD-10-PCS – PCS Conventions, Approaches, Devices and Qualifiers"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Skin and Breast"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Digestive System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Musculoskeletal System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Respiratory System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Cardiovascular System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Nervous System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Genitourinary System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: EENT System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Endocrine, Vessels, Lymphatic and remaining systems"
+      },
+      {
+        "name": "ICD-10-PCS – Section 1: Obstetrics"
+      },
+      {
+        "name": "ICD-10-PCS – Sections 2 to 6: Placement to Extracorporeal Therapies"
+      },
+      {
+        "name": "ICD-10-PCS – Sections 7 to 9: Osteopathic, Other Procedures, Chiropractic"
+      },
+      {
+        "name": "ICD-10-PCS – Sections B to D: Imaging, Nuclear Medicine, Radiation Therapy"
+      },
+      {
+        "name": "ICD-10-PCS – Sections F to X: Rehabilitation, Mental Health, Substance Abuse, New Technology"
+      },
+      {
+        "name": "ICD-10-PCS – PCS Appendices"
+      },
+      {
+        "name": "ICD-10-PCS – PCS Operative Report Practice 1"
+      },
+      {
+        "name": "ICD-10-PCS – PCS Operative Report Practice 2"
+      },
+      {
+        "name": "Reimbursement – How Hospitals Get Paid: IPPS and MS-DRG Basics"
+      },
+      {
+        "name": "Reimbursement – CC, MCC and the DRG Hierarchy"
+      },
+      {
+        "name": "Reimbursement – DRG Payment Adjustments: Length of Stay, Transfers and Outliers"
+      },
+      {
+        "name": "Reimbursement – Inpatient Billing Rules: Two-Midnight Rule, 72-Hour Rule and UB-04"
+      },
+      {
+        "name": "Reimbursement – APR-DRG: Severity of Illness and Risk of Mortality"
+      },
+      {
+        "name": "Reimbursement – MS-DRG Grouper Practice"
+      },
+      {
+        "name": "Reimbursement – DRG Validation: Checking the DRG Step by Step"
+      },
+      {
+        "name": "Reimbursement – DRG Validation Workshop on Live Charts"
+      },
+      {
+        "name": "Reimbursement – Outpatient Payment: OPPS and APC Basics"
+      },
+      {
+        "name": "Reimbursement – APC Packaging, Status Indicators and DRG versus APC"
+      },
+      {
+        "name": "Reimbursement – Other Inpatient Settings: Rehab, Long-Term, Psychiatric and Skilled Nursing"
+      },
+      {
+        "name": "Compliance – HIPAA: Privacy, Security and Breach Rules"
+      },
+      {
+        "name": "Compliance – Ethical Coding, UHDDS and Coding Policies"
+      },
+      {
+        "name": "Compliance – HAC, POA Payment Rules and Patient Safety Indicators"
+      },
+      {
+        "name": "Compliance – Payer Rules and Audits: LCD and NCD, ABN, RAC, MAC and Appeals"
+      },
+      {
+        "name": "Coding Technology – EHR and the Digital Health Record"
+      },
+      {
+        "name": "Coding Technology – Encoder, Grouper and Computer-Assisted Coding"
+      },
+      {
+        "name": "Documentation – Reading the Inpatient Record"
+      },
+      {
+        "name": "Documentation – Health Record Standards: Joint Commission, Timely Documentation and Corrections"
+      },
+      {
+        "name": "Documentation – Provider Queries: Rules and Formats"
+      },
+      {
+        "name": "Documentation – Query Writing Workshop"
+      },
+      {
+        "name": "IP Scenario – Cardiology: MI, Heart Failure and Cardiac Cath"
+      },
+      {
+        "name": "IP Scenario – Cardiovascular Surgery: CABG, Valve and Pacemaker"
+      },
+      {
+        "name": "IP Scenario – Respiratory: Respiratory Failure, COPD and Ventilation"
+      },
+      {
+        "name": "IP Scenario – Infectious Disease: Sepsis and Pneumonia"
+      },
+      {
+        "name": "IP Scenario – Endocrine and Renal: Diabetes, DKA, AKI and Dialysis"
+      },
+      {
+        "name": "IP Scenario – Gastroenterology: GI Bleed, Cirrhosis and Bowel Resection"
+      },
+      {
+        "name": "IP Scenario – Oncology: Primary, Metastatic and Chemotherapy Admissions"
+      },
+      {
+        "name": "IP Scenario – Orthopedics and Trauma: Joint Replacement, Spinal Fusion and Fractures"
+      },
+      {
+        "name": "IP Scenario – Obstetrics: High-Risk Pregnancy and Cesarean"
+      },
+      {
+        "name": "IP Scenario – Neurology and Neurosurgery: Stroke and Craniotomy"
+      },
+      {
+        "name": "Live Chart Coding 1: Medical Admissions on Codivia"
+      },
+      {
+        "name": "Live Chart Coding 2: Surgical Admissions on Codivia"
+      },
+      {
+        "name": "Live Chart Coding 3: Mixed Charts with DRG and Queries"
+      },
+      {
+        "name": "Exam Strategy: Tips, Tricks and Time Plan"
+      },
+      {
+        "name": "Career Development – Communication"
+      },
+      {
+        "name": "Career Development – Self Introduction"
+      },
+      {
+        "name": "Career Development – Corporate Ethics"
+      },
+      {
+        "name": "Career Development – Resume"
+      },
+      {
+        "name": "Career Development – Group Discussions (LinkedIn Profile)"
+      },
+      {
+        "name": "CIC Revision"
+      },
+      {
+        "name": "Interview Excellence"
+      },
+      {
+        "name": "Practice Exam A & B"
+      },
+      {
+        "name": "Practice Exam C & D"
+      },
+      {
+        "name": "Practice Exam E & F"
+      },
+      {
+        "name": "Mock Exam 1"
+      },
+      {
+        "name": "Mock Exam 2"
+      },
+      {
+        "name": "Mock Exam 3"
+      },
+      {
+        "name": "Mock Exam 4"
+      },
+      {
+        "name": "Mock Exam 5"
+      },
+      {
+        "name": "Mock Exam 6"
+      },
+      {
+        "name": "Mock Exam 7"
+      },
+      {
+        "name": "Mock Exam 8"
+      },
+      {
+        "name": "Mock Exam 9"
+      },
+      {
+        "name": "Mock Exam 10"
+      },
+      {
+        "name": "Final AAPC CIC Exam"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-24T07:19:32.275Z",
+    "updatedBy": "Syllabus import"
+  },
+  {
+    "_id": "6b2cc786a9883fef674079b5",
+    "courseKey": "ipdrg",
+    "course": "IPDRG",
+    "createdAt": "2026-12-24T07:19:32.275Z",
+    "draftModules": [
+      {
+        "name": "Launchpad – Your Inpatient Coding Journey Begins"
+      },
+      {
+        "name": "Launchpad – PCS Intro: Know your PCS Coding Books"
+      },
+      {
+        "name": "Launchpad – ICD-10-CM Intro"
+      },
+      {
+        "name": "Launchpad – IP Chart Coding and DRG Overview"
+      },
+      {
+        "name": "Launchpad – Medical Billing Basics and Talentera Portal"
+      },
+      {
+        "name": "ICD-10-CM – Conventions and General Guidelines"
+      },
+      {
+        "name": "ICD-10-CM – Inpatient Diagnosis Rules, POA and Coding Clinic"
+      },
+      {
+        "name": "ICD-10-CM – Infections and Sepsis (Chapter 1)"
+      },
+      {
+        "name": "ICD-10-CM – Neoplasms (Chapter 2)"
+      },
+      {
+        "name": "ICD-10-CM – Blood, Endocrine and Diabetes (Chapters 3 and 4)"
+      },
+      {
+        "name": "ICD-10-CM – Mental Health, Nervous System, Eye and Ear (Chapters 5 to 8)"
+      },
+      {
+        "name": "ICD-10-CM – Heart and Circulation (Chapter 9)"
+      },
+      {
+        "name": "ICD-10-CM – Lungs and Breathing (Chapter 10)"
+      },
+      {
+        "name": "ICD-10-CM – Digestive and Kidney-Urinary (Chapters 11 and 14)"
+      },
+      {
+        "name": "ICD-10-CM – Skin, Bones and Joints (Chapters 12 and 13)"
+      },
+      {
+        "name": "ICD-10-CM – Pregnancy and Delivery (Chapter 15)"
+      },
+      {
+        "name": "ICD-10-CM – Newborn and Congenital Conditions (Chapters 16 and 17)"
+      },
+      {
+        "name": "ICD-10-CM – Injuries, Burns, Poisoning and Adverse Effects (Chapter 19)"
+      },
+      {
+        "name": "ICD-10-CM – Complications of Care (Chapter 19)"
+      },
+      {
+        "name": "ICD-10-CM – Symptoms, Z Codes and External Causes (Chapters 18, 20, 21, 22)"
+      },
+      {
+        "name": "ICD-10-CM – Pharmacology for Inpatient Coders"
+      },
+      {
+        "name": "ICD-10-CM – Inpatient Diagnosis Case Studies"
+      },
+      {
+        "name": "ICD-10-PCS – PCS Intro: The Book and the Seven Characters"
+      },
+      {
+        "name": "ICD-10-PCS – The 31 Root Operations"
+      },
+      {
+        "name": "ICD-10-PCS – PCS Conventions, Approaches, Devices and Qualifiers"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Skin and Breast"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Digestive System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Musculoskeletal System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Respiratory System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Cardiovascular System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Nervous System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Genitourinary System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: EENT System"
+      },
+      {
+        "name": "ICD-10-PCS – Medical and Surgical: Endocrine, Vessels, Lymphatic and remaining systems"
+      },
+      {
+        "name": "ICD-10-PCS – Section 1: Obstetrics"
+      },
+      {
+        "name": "ICD-10-PCS – Sections 2 to 6: Placement to Extracorporeal Therapies"
+      },
+      {
+        "name": "ICD-10-PCS – Sections 7 to 9: Osteopathic, Other Procedures, Chiropractic"
+      },
+      {
+        "name": "ICD-10-PCS – Sections B to D: Imaging, Nuclear Medicine, Radiation Therapy"
+      },
+      {
+        "name": "ICD-10-PCS – Sections F to X: Rehabilitation, Mental Health, Substance Abuse, New Technology"
+      },
+      {
+        "name": "ICD-10-PCS – PCS Appendices"
+      },
+      {
+        "name": "ICD-10-PCS – PCS Operative Report Practice 1"
+      },
+      {
+        "name": "ICD-10-PCS – PCS Operative Report Practice 2"
+      },
+      {
+        "name": "Reimbursement – How Hospitals Get Paid: IPPS and MS-DRG Basics"
+      },
+      {
+        "name": "Reimbursement – CC, MCC and the DRG Hierarchy"
+      },
+      {
+        "name": "Reimbursement – DRG Payment Adjustments: Length of Stay, Transfers and Outliers"
+      },
+      {
+        "name": "Reimbursement – Inpatient Billing Rules: Two-Midnight Rule, 72-Hour Rule and UB-04"
+      },
+      {
+        "name": "Reimbursement – APR-DRG: Severity of Illness and Risk of Mortality"
+      },
+      {
+        "name": "Reimbursement – MS-DRG Grouper Practice"
+      },
+      {
+        "name": "Reimbursement – DRG Validation: Checking the DRG Step by Step"
+      },
+      {
+        "name": "Reimbursement – DRG Validation Workshop on Live Charts"
+      },
+      {
+        "name": "Compliance – HAC, POA Payment Rules and Patient Safety Indicators"
+      },
+      {
+        "name": "Coding Technology – Encoder, Grouper and Computer-Assisted Coding"
+      },
+      {
+        "name": "Documentation – Reading the Inpatient Record"
+      },
+      {
+        "name": "Documentation – Provider Queries: Rules and Formats"
+      },
+      {
+        "name": "Documentation – Query Writing Workshop"
+      },
+      {
+        "name": "IP Scenario – Cardiology: MI, Heart Failure and Cardiac Cath"
+      },
+      {
+        "name": "IP Scenario – Cardiovascular Surgery: CABG, Valve and Pacemaker"
+      },
+      {
+        "name": "IP Scenario – Respiratory: Respiratory Failure, COPD and Ventilation"
+      },
+      {
+        "name": "IP Scenario – Infectious Disease: Sepsis and Pneumonia"
+      },
+      {
+        "name": "IP Scenario – Endocrine and Renal: Diabetes, DKA, AKI and Dialysis"
+      },
+      {
+        "name": "IP Scenario – Gastroenterology: GI Bleed, Cirrhosis and Bowel Resection"
+      },
+      {
+        "name": "IP Scenario – Oncology: Primary, Metastatic and Chemotherapy Admissions"
+      },
+      {
+        "name": "IP Scenario – Orthopedics and Trauma: Joint Replacement, Spinal Fusion and Fractures"
+      },
+      {
+        "name": "IP Scenario – Obstetrics: High-Risk Pregnancy and Cesarean"
+      },
+      {
+        "name": "IP Scenario – Neurology and Neurosurgery: Stroke and Craniotomy"
+      },
+      {
+        "name": "Live Chart Coding 1: Medical Admissions on Codivia"
+      },
+      {
+        "name": "Live Chart Coding 2: Surgical Admissions on Codivia"
+      },
+      {
+        "name": "Live Chart Coding 3: Mixed Charts with DRG and Queries"
+      },
+      {
+        "name": "Career Development – Communication"
+      },
+      {
+        "name": "Career Development – Self Introduction"
+      },
+      {
+        "name": "Career Development – Corporate Ethics"
+      },
+      {
+        "name": "Career Development – Resume"
+      },
+      {
+        "name": "Career Development – Group Discussions (LinkedIn Profile)"
+      },
+      {
+        "name": "IP-DRG Revision"
+      },
+      {
+        "name": "Interview Preparation"
+      },
+      {
+        "name": "Final Assessment: Chart Coding and DRG Validation"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-24T07:19:32.275Z",
+    "updatedBy": "Syllabus import"
+  },
+  {
+    "_id": "6b2cc786a9883fef674079b6",
+    "courseKey": "cpb",
+    "course": "CPB",
+    "createdAt": "2026-12-24T07:19:32.275Z",
+    "draftModules": [
+      {
+        "name": "Introduction to US Healthcare & Medical Billing"
+      },
+      {
+        "name": "Revenue Cycle Management"
+      },
+      {
+        "name": "HIPAA, Healthcare Laws & Billing Compliance"
+      },
+      {
+        "name": "Health Insurance Fundamentals"
+      },
+      {
+        "name": "Types of Health Insurance Plans"
+      },
+      {
+        "name": "Government Insurance Carriers"
+      },
+      {
+        "name": "Commercial Insurance & Other Payers"
+      },
+      {
+        "name": "Patient Registration & Demographic Entry"
+      },
+      {
+        "name": "Eligibility & Benefits Verification"
+      },
+      {
+        "name": "Prior Authorization & Referrals"
+      },
+      {
+        "name": "Medical Terminology & Coding Fundamentals"
+      },
+      {
+        "name": "ICD-10-CM Concepts"
+      },
+      {
+        "name": "CPT, HCPCS & Modifiers"
+      },
+      {
+        "name": "Medical Necessity & Billing Regulations"
+      },
+      {
+        "name": "Medical Claim Forms"
+      },
+      {
+        "name": "Charge Entry & Claim Submission"
+      },
+      {
+        "name": "Payment Posting & Reimbursement"
+      },
+      {
+        "name": "Accounts Receivable & AR Calling"
+      },
+      {
+        "name": "Denial Management & Appeals"
+      },
+      {
+        "name": "Patient Collections, Reporting & RCM Performance"
+      }
+    ],
+    "modules": [],
+    "publishedAt": null,
+    "publishedBy": "",
+    "publishedVersion": 0,
+    "status": "draft",
+    "updatedAt": "2026-12-24T07:19:32.275Z",
+    "updatedBy": "Syllabus import"
+  }
+]

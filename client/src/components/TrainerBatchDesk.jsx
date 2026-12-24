@@ -12,7 +12,7 @@ import {
   saveLiveClassRecording,
   saveLiveClassRemarks
 } from '../services/api';
-import CourseSyllabusBoard from './CourseSyllabusBoard';
+import SyllabusSections, { groupModules } from './syllabus/SyllabusSections';
 import { BatchStagePanel, MyStageBatches } from './BatchStages';
 import SessionRemarksForm, { emptyRemarks, hasRemarks, REMARK_COVERAGE_LABEL } from './SessionRemarksForm';
 
@@ -27,7 +27,6 @@ const inputCls = 'w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-x
 const card = 'bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-sm';
 
 export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
-  const [deskView, setDeskView] = useState('batch'); // 'batch' | 'master_syllabus'
   const [batchId, setBatchId] = useState('');
   const batch = batches.find((b) => b.id === batchId) || batches[0] || null;
   const [toast, setToast] = useState('');
@@ -57,6 +56,7 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
   // ---- individual student progress & attendance inside batch ----
   const [batchDetail, setBatchDetail] = useState(null);
   const [togglingCell, setTogglingCell] = useState('');
+  const [openStudent, setOpenStudent] = useState(''); // whose topics are open in the table
 
   const load = useCallback(async () => {
     if (!batch) return;
@@ -110,6 +110,8 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
 
   const doneCount = modules.filter((m) => m.done).length;
   const pct = modules.length ? Math.round((doneCount / modules.length) * 100) : 0;
+  const sections = groupModules(modules.map((m) => m.name));
+  const nextIdx = modules.findIndex((m) => !m.done && !m.lockedForMe);
 
   // Trainers may only tick/untick existing modules — the module list itself (adding,
   // renaming, removing, reordering) is managed solely by the Head of Trainer, per course.
@@ -217,36 +219,6 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
     <div className="space-y-5 max-w-[1280px]">
       {toast && <div className="p-3 rounded-xl bg-slate-900 text-white text-xs font-semibold">{toast}</div>}
 
-      {/* View Switcher: My Batch vs All Courses Master Syllabus */}
-      <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
-        <button
-          type="button"
-          onClick={() => setDeskView('batch')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-            deskView === 'batch'
-              ? 'bg-teal-700 text-white shadow-sm'
-              : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-          }`}
-        >
-          🎯 My Batch Syllabus & Announcements
-        </button>
-        <button
-          type="button"
-          onClick={() => setDeskView('master_syllabus')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-            deskView === 'master_syllabus'
-              ? 'bg-teal-700 text-white shadow-sm'
-              : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-          }`}
-        >
-          📖 All Courses Master Syllabus (View)
-        </button>
-      </div>
-
-      {deskView === 'master_syllabus' ? (
-        <CourseSyllabusBoard readOnly={true} roleType="trainer" />
-      ) : (
-        <>
           <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-base font-bold text-slate-900 truncate">{batch.name}</h2>
@@ -293,35 +265,42 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
                 : "No modules on this course's syllabus yet."}
             </p>
           ) : (
-            <div className="divide-y divide-slate-100 border border-slate-100 rounded-xl">
-              {modules.map((m, i) => (
-                <div key={m._id || `mod-${i}`} className={`flex items-center gap-3 px-3 py-2.5 text-xs ${m.lockedForMe ? 'bg-slate-50/70' : ''}`}>
-                  {m.lockedForMe
-                    ? <Lock className="w-4 h-4 text-slate-300 shrink-0" title="Assigned to another trainer" />
-                    : <span className={`w-5 h-5 rounded-full shrink-0 grid place-items-center text-[10px] font-black ${m.done ? 'bg-[#00897b] text-white' : 'border-2 border-slate-300 text-transparent'}`}>✓</span>}
-                  <div className="flex-1 min-w-0">
-                    <div className={`font-semibold truncate ${m.done ? 'text-slate-400 line-through' : m.lockedForMe ? 'text-slate-500' : 'text-slate-800'}`}>{i + 1}. {m.name}</div>
-                    {m.done && m.doneAt && (
-                      <div className="text-[10px] text-slate-400">
-                        Covered {fmtDate(m.doneAt)}{m.doneBy ? ` · ${m.doneBy}` : ''}{m.doneBranch ? ` · 📍 ${m.doneBranch}` : ''}{m.sessionCount ? ` · ${m.sessionCount} session${m.sessionCount > 1 ? 's' : ''}` : ''}
-                      </div>
-                    )}
-                    {m.assignedTrainerId && !m.done && (
-                      <div className="text-[10px] text-amber-700 font-semibold">
-                        🔁 {m.assignedTrainerId === sylMeta?.viewer?.trainerId ? 'Assigned to you' : `Assigned to ${m.assignedTrainerName}`}{m.assignedBranch ? ` · 📍 ${m.assignedBranch}` : ''}
-                      </div>
-                    )}
-                  </div>
-                  {!m.lockedForMe && (m.done ? (
-                    <button type="button" disabled={markingIdx === i} onClick={() => markModule(i, false)}
-                      className="text-[10.5px] font-bold text-slate-400 hover:text-rose-600 px-2 py-1 rounded-lg cursor-pointer disabled:opacity-50">{markingIdx === i ? '…' : 'Undo'}</button>
-                  ) : (
-                    <button type="button" disabled={markingIdx === i} onClick={() => markModule(i, true)}
-                      className="shrink-0 px-3 py-1.5 rounded-lg bg-[#009688] hover:bg-[#00897b] text-white text-[11px] font-bold cursor-pointer disabled:opacity-50">{markingIdx === i ? 'Saving…' : 'Done today'}</button>
-                  ))}
+            <>
+              {nextIdx >= 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-teal-50 border border-teal-200 px-4 py-3">
+                  <div className="min-w-0"><div className="text-xs font-semibold text-teal-800">Next to teach</div><div className="text-sm font-bold text-slate-900">{modules[nextIdx].name}</div></div>
+                  <button type="button" disabled={markingIdx >= 0} onClick={() => markModule(nextIdx, true)} className="shrink-0 px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50">{markingIdx === nextIdx ? 'Saving…' : 'Done today'}</button>
                 </div>
-              ))}
-            </div>
+              )}
+              <SyllabusSections
+                key={batch.id}
+                groups={sections}
+                openFirst={sections.find((g) => g.items.some((x) => x.index === nextIdx))?.section}
+                isDone={(x) => modules[x.index]?.done}
+                doneWord="done"
+                renderItem={(x) => {
+                  const m = modules[x.index];
+                  const i = x.index;
+                  return (
+                    <div className="flex items-center gap-3 py-2.5 text-sm">
+                      {m.lockedForMe
+                        ? <Lock className="w-5 h-5 p-0.5 text-slate-400 shrink-0" aria-label="Assigned to another trainer" />
+                        : <span className={`w-5 h-5 rounded-full shrink-0 grid place-items-center text-[11px] font-black ${m.done ? 'bg-teal-600 text-white' : 'border-2 border-slate-300 text-transparent'}`}>✓</span>}
+                      <div className="flex-1 min-w-0">
+                        <div className={`font-semibold leading-snug ${m.done || m.lockedForMe ? 'text-slate-600' : 'text-slate-900'}`}>{i + 1}. {x.title}</div>
+                        {m.done && m.doneAt && <div className="text-xs text-emerald-700 mt-0.5">Taught {fmtDate(m.doneAt)}{m.doneBy ? ` by ${m.doneBy}` : ''}{m.doneBranch ? ` (${m.doneBranch})` : ''}{m.sessionCount ? `, ${m.sessionCount} session${m.sessionCount > 1 ? 's' : ''}` : ''}</div>}
+                        {m.assignedTrainerId && !m.done && <div className="text-xs text-amber-800 mt-0.5">{m.assignedTrainerId === sylMeta?.viewer?.trainerId ? 'Assigned to you' : `Assigned to ${m.assignedTrainerName}`}{m.assignedBranch ? ` (${m.assignedBranch})` : ''}</div>}
+                      </div>
+                      {!m.lockedForMe && (m.done ? (
+                        <button type="button" disabled={markingIdx >= 0} onClick={() => markModule(i, false)} className="shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:text-rose-700 hover:bg-rose-50 cursor-pointer disabled:opacity-50">{markingIdx === i ? '…' : 'Undo'}</button>
+                      ) : (
+                        <button type="button" disabled={markingIdx >= 0} onClick={() => markModule(i, true)} className="shrink-0 px-3 py-1.5 rounded-lg border border-teal-300 bg-white hover:bg-teal-50 text-teal-800 text-xs font-bold cursor-pointer disabled:opacity-50">{markingIdx === i ? 'Saving…' : 'Done today'}</button>
+                      ))}
+                    </div>
+                  );
+                }}
+              />
+            </>
           )}
           <p className="text-[10px] text-slate-400 flex items-center gap-1"><Lock className="w-3 h-3 inline" /> The syllabus is published by the Head of Training / Trainer Manager. Tap <b>Done today</b> after teaching a module — your name and today's date are saved, and every student of the batch is marked (except anyone marked absent for that topic today).</p>
           {(sylMeta?.contributions || []).length > 1 && (
@@ -396,7 +375,7 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
                   <th className="py-2.5 px-3 font-bold">Attendance</th>
                   <th className="py-2.5 px-3 font-bold">Ind. Progress</th>
                   <th className="py-2.5 px-3 font-bold">Current Module</th>
-                  {modules.length > 0 && <th className="py-2.5 px-3 font-bold">Individual Module Checkoff</th>}
+                  {modules.length > 0 && <th className="py-2.5 px-3 font-bold">Topics</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -406,7 +385,8 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
                   const attPct = typeof st.attendancePct === 'number' ? st.attendancePct : null;
                   const progPct = typeof st.syllabusProgressPct === 'number' ? st.syllabusProgressPct : 0;
                   return (
-                    <tr key={sid || idx} className="hover:bg-slate-50/70">
+                    <React.Fragment key={sid || idx}>
+                    <tr className="hover:bg-slate-50/70">
                       <td className="py-2.5 px-3">
                         <div className="font-bold text-slate-900">{st.name}</div>
                         <div className="text-[10px] font-mono text-slate-400">{sid}</div>
@@ -434,31 +414,37 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
                       <td className="py-2.5 px-3 text-slate-600">{st.syllabusModule || '—'}</td>
                       {modules.length > 0 && (
                         <td className="py-2.5 px-3">
-                          <div className="flex flex-wrap gap-1 max-w-md">
-                            {modules.map((m, mi) => {
-                              const done = Boolean(modMap.get(String(m.name || '').toLowerCase()));
-                              const busy = togglingCell === `${sid}:${m.name}`;
-                              return (
-                                <button
-                                  key={`${sid}-${m.name}-${mi}`}
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() => handleToggleStudentModule(st, m.name, done)}
-                                  title={`${m.name}: click to mark ${done ? 'incomplete' : 'complete'} for ${st.name}`}
-                                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-all cursor-pointer disabled:opacity-50 ${
-                                    done
-                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                                      : 'bg-white text-slate-500 border-slate-200 hover:border-teal-300'
-                                  }`}
-                                >
-                                  {done ? '✓' : '○'} {m.name}
-                                </button>
-                              );
-                            })}
-                          </div>
+                          <button type="button" aria-expanded={openStudent === sid} onClick={() => setOpenStudent(openStudent === sid ? '' : sid)}
+                            className="px-3 py-1.5 rounded-lg border border-teal-300 bg-white hover:bg-teal-50 text-teal-800 text-xs font-bold cursor-pointer whitespace-nowrap">
+                            {openStudent === sid ? 'Close' : 'Mark topics'}
+                          </button>
                         </td>
                       )}
                     </tr>
+                    {openStudent === sid && modules.length > 0 && (
+                      <tr>
+                        <td colSpan={5} className="p-3 sm:p-4 bg-slate-50">
+                          <p className="text-xs text-slate-600 mb-2">Click a topic to mark it covered or not covered for <b>{st.name}</b> only.</p>
+                          <SyllabusSections
+                            groups={sections}
+                            columns
+                            isDone={(x) => Boolean(modMap.get(x.name.toLowerCase()))}
+                            openFirst={sections.find((g) => g.items.some((x) => !modMap.get(x.name.toLowerCase())))?.section}
+                            renderItem={(x) => {
+                              const done = Boolean(modMap.get(x.name.toLowerCase()));
+                              return (
+                                <button type="button" aria-pressed={done} disabled={togglingCell === `${sid}:${x.name}`} onClick={() => handleToggleStudentModule(st, x.name, done)}
+                                  className="w-full flex items-center gap-3 px-2 py-2 rounded-lg text-left text-sm hover:bg-slate-50 cursor-pointer disabled:opacity-50">
+                                  <span className={`w-5 h-5 rounded shrink-0 grid place-items-center text-[11px] font-black ${done ? 'bg-teal-600 text-white' : 'border-2 border-slate-300 bg-white text-transparent'}`}>✓</span>
+                                  <span className="text-slate-800">{x.title}</span>
+                                </button>
+                              );
+                            }}
+                          />
+                        </td>
+                      </tr>
+                    )}
+                    </React.Fragment>
                   );
                 })}
               </tbody>
@@ -530,8 +516,6 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
           </div>
         )}
       </div>
-    </>
-  )}
-</div>
+    </div>
   );
 }
