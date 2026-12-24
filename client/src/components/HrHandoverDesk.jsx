@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -15,7 +15,8 @@ import {
   Building2
 } from 'lucide-react';
 
-import { getStudents, updateStudent, getHeadOfTrainers, getTrainerSettings, handoverStudentToHead, onDataUpdate } from '../services/api';
+import PaginationBar from './PaginationBar';
+import { getHandoverDesk, updateStudent, getHeadOfTrainers, getTrainerSettings, handoverStudentToHead, onDataUpdate } from '../services/api';
 
 const fmtMin = (m) => {
   const n = Number(m);
@@ -58,102 +59,44 @@ const fmtTrainerTiming = (t) => {
   return 'Flexible / Full Day';
 };
 
-export const DEFAULT_HEADS_OF_TRAINER = [
-  {
-    id: 'HOT_MANOJ',
-    name: 'Manoj',
-    role: 'Department Head of Training · Tamil Nadu',
-    zone: 'Tamil Nadu',
-    branch: 'Tamil Nadu (Coimbatore, Salem, Trichy, Theni)',
-    branches: ['Tamil Nadu', 'Coimbatore', 'Saravanampatti', 'Gandhipuram', 'Hopes', 'Salem', 'Trichy', 'Theni', 'Madurai', 'Erode', 'Tiruppur']
-  },
-  {
-    id: 'HOT_KEERTHIKA',
-    name: 'Keerthika',
-    role: 'Department Head of Training · Online',
-    zone: 'Online',
-    branch: 'Online / Virtual Batches',
-    branches: ['Online', 'Virtual', 'All Branches', 'Remote']
-  },
-  {
-    id: 'HOT_VAISHNA',
-    name: 'Vaishna',
-    role: 'Department Head of Training · Kerala',
-    zone: 'Kerala',
-    branch: 'Kerala (Kochi, Trivandrum)',
-    branches: ['Kerala', 'Kochi', 'Trivandrum', 'Calicut', 'Kollam']
-  },
-  {
-    id: 'HOT_PAVITHRA',
-    name: 'Pavithra',
-    role: 'Department Head of Training · Telangana & Andhra',
-    zone: 'Telangana & Andhra',
-    branch: 'Telangana & Andhra (Hyderabad, Ameerpet, Dilsukhnagar, Tirupati, Vizag)',
-    branches: ['Telangana', 'Andhra', 'Telangana & Andhra', 'Hyderabad', 'Ameerpet', 'Dilsukhnagar', 'Tirupati', 'Vizag', 'Vijayawada']
-  }
-];
+// Used only until the real list (from the logins) has loaded
+const DEFAULT_LEADERS = [{ id: 'HOT_MANOJ', name: 'Manoj', kind: 'head', role: 'Head of Trainer', branch: '' }];
+const LEADER_GROUPS = [['head', 'Head of Trainer'], ['manager', 'Trainer Managers'], ['tl', 'Team Leads']];
 
-export const matchHeadOfTrainerForStudent = (stu, heads = DEFAULT_HEADS_OF_TRAINER) => {
-  const list = heads && heads.length > 0 ? heads : DEFAULT_HEADS_OF_TRAINER;
-
-  // 1. If student already has an assigned head that exists in list
-  if (stu?.headOfTrainer) {
-    const existing = list.find(h => h.name.toLowerCase() === stu.headOfTrainer.toLowerCase());
-    if (existing) return existing;
-  }
-
-  const mode = String(stu?.batchMode || stu?.mode || '').toLowerCase();
-  const loc = `${stu?.branch || ''} ${stu?.location || ''} ${stu?.leadBranch || ''} ${stu?.state || ''} ${stu?.zone || ''}`.toLowerCase();
-
-  // Mode check for Online / Virtual
-  if (mode.includes('online') || mode.includes('virtual') || loc.includes('online') || loc.includes('virtual')) {
-    const onlineHead = list.find(h => /keerthika/i.test(h.name) || /online|virtual/i.test(h.zone || h.branch || ''));
-    if (onlineHead) return onlineHead;
-  }
-
-  // Kerala check
-  if (/kerala|kochi|cochin|trivandrum|thiruvananthapuram|calicut|kozhikode|kollam/i.test(loc)) {
-    const keralaHead = list.find(h => /vaishna/i.test(h.name) || /kerala/i.test(h.zone || h.branch || ''));
-    if (keralaHead) return keralaHead;
-  }
-
-  // Telangana & Andhra check
-  if (/telangana|andhra|hyderabad|ameerpet|dilsukhnagar|tirupati|vizag|visakhapatnam|vijayawada/i.test(loc)) {
-    const telanganaHead = list.find(h => /pavithra/i.test(h.name) || /telangana|andhra/i.test(h.zone || h.branch || ''));
-    if (telanganaHead) return telanganaHead;
-  }
-
-  // Tamil Nadu check
-  if (/tamil|coimbatore|saravanampatti|gandhipuram|hopes|salem|trichy|theni|madurai|erode|tiruppur/i.test(loc)) {
-    const tnHead = list.find(h => /manoj/i.test(h.name) || /tamil/i.test(h.zone || h.branch || ''));
-    if (tnHead) return tnHead;
-  }
-
-  // Fallback to Manoj or first
-  return list.find(h => /manoj/i.test(h.name)) || list[0];
+// The leader a student was handed to ("Manoj" saved earlier = Manoj S now)
+const leaderOf = (stu, leaders) => {
+  const id = String(stu?.headOfTrainerId || '');
+  const nm = String(stu?.headOfTrainer || '').trim().toLowerCase();
+  if (!id && !nm) return null;
+  const same = leaders.filter((l) => l.name.toLowerCase().split(/\s+/)[0] === nm.split(/\s+/)[0]);
+  return leaders.find((l) => id && l.id === id) || leaders.find((l) => l.name.toLowerCase() === nm) || (nm && same.length === 1 ? same[0] : null);
 };
 
-export default function HrHandoverDesk({ students: propStudents, onRefreshStudents, currentUser, loadingAll = false }) {
+export default function HrHandoverDesk({ scope, onCounts, currentUser }) {
   const [toastMsg, setToastMsg] = useState(null);
   const [activeTabFilter, setActiveTabFilter] = useState('ALL'); // ALL, PENDING, READY, SENT
   const [searchQuery, setSearchQuery] = useState('');
-  const [visibleCount, setVisibleCount] = useState(30); // cards drawn at a time (the list can hold every student)
+  const [query, setQuery] = useState(''); // searchQuery, once typing has paused
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(25);
+  const [info, setInfo] = useState(null); // { counts, total, totalPages } of the whole desk
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const latest = useRef(0);
   const [editingStudent, setEditingStudent] = useState(null);
-  const [students, setStudents] = useState(propStudents || []);
-  const [headsOfTrainer, setHeadsOfTrainer] = useState(DEFAULT_HEADS_OF_TRAINER);
+  const [students, setStudents] = useState([]); // the page being looked at
+  const [headsOfTrainer, setHeadsOfTrainer] = useState(DEFAULT_LEADERS);
   const [trainers, setTrainers] = useState([]);
   const [assigning, setAssigning] = useState(null); // student being handed over to Trainer / Head of Trainer
+  const [changing, setChanging] = useState(false); // …or already allocated, and the trainer is being changed
+  const [assignSaving, setAssignSaving] = useState(false);
+  const [assignError, setAssignError] = useState('');
   const [assignForm, setAssignForm] = useState({ selectedTarget: '', headOfTrainer: '', headOfTrainerId: '', trainerId: '', trainerName: '', trainerNote: '' });
 
   useEffect(() => {
     getHeadOfTrainers()
-      .then(res => {
-        const list = Array.isArray(res) && res.length > 0 ? res : DEFAULT_HEADS_OF_TRAINER;
-        setHeadsOfTrainer(list);
-      })
-      .catch(() => {
-        setHeadsOfTrainer(DEFAULT_HEADS_OF_TRAINER);
-      });
+      .then(res => { if (Array.isArray(res) && res.length > 0) setHeadsOfTrainer(res); })
+      .catch(() => {});
     getTrainerSettings()
       .then(res => {
         const list = Array.isArray(res) ? res.filter(t => t && t.active !== false && t.trainerName) : [];
@@ -162,32 +105,44 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
       .catch(() => {});
   }, []);
 
-  useEffect(() => {
-    if (propStudents !== undefined) {
-      setStudents(propStudents);
-    } else {
-      const params = currentUser?.name ? { hrName: currentUser.name } : undefined;
-      getStudents(params).then(res => {
-        if (Array.isArray(res)) setStudents(res);
-      }).catch(err => console.error('Error fetching students for handover:', err));
+  // The server sends this page of cards and the counts of every student on the desk
+  const scopeKey = JSON.stringify(scope || {});
+  const load = useCallback(async (quiet = false) => {
+    const mine = ++latest.current;
+    if (!quiet) setLoading(true);
+    try {
+      const r = await getHandoverDesk({ ...JSON.parse(scopeKey), tab: activeTabFilter, q: query, page, limit });
+      if (mine !== latest.current) return;
+      setStudents(r.students || []);
+      setInfo({ counts: r.counts, total: r.total, totalPages: r.totalPages, canChangeTrainer: r.canChangeTrainer });
+      setLoadError('');
+      if (page > r.totalPages) setPage(r.totalPages);
+      onCounts?.(r.counts);
+    } catch (err) {
+      if (mine === latest.current && !quiet) setLoadError(err?.response?.data?.error || 'Could not load the students. Check your internet and try again.');
+    } finally {
+      if (mine === latest.current) setLoading(false);
     }
-  }, [propStudents, currentUser?.name]);
-
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopeKey, activeTabFilter, query, page, limit]);
+  useEffect(() => { load(); }, [load]);
   useEffect(() => {
+    const t = setTimeout(() => { setQuery(searchQuery.trim()); if (searchQuery.trim() !== query) setPage(1); }, 350);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchQuery]);
+  const pickTab = (tab) => { setActiveTabFilter(tab); setPage(1); };
+
+  // Something was saved (a checklist here, or anywhere else): bring this page up to date
+  useEffect(() => {
+    let timer = null;
     const unsub = onDataUpdate((entity) => {
-      if (entity === 'students') {
-        if (onRefreshStudents) {
-          onRefreshStudents();
-        } else {
-          const params = currentUser?.name ? { hrName: currentUser.name } : undefined;
-          getStudents(params).then(res => {
-            if (Array.isArray(res)) setStudents(res);
-          }).catch(() => {});
-        }
-      }
+      if (entity !== 'students') return;
+      clearTimeout(timer);
+      timer = setTimeout(() => load(true), 400);
     });
-    return () => unsub();
-  }, [onRefreshStudents, currentUser?.name]);
+    return () => { clearTimeout(timer); unsub(); };
+  }, [load]);
 
   const showToast = (msg) => {
     setToastMsg(msg);
@@ -218,41 +173,47 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
     return Boolean(ka) && ka === kb;
   };
 
-  const openHandover = (stu) => {
+  const openHandover = (stu, change = false) => {
+    setChanging(change);
+    setAssignError('');
     const studentBranch = stu.branch || stu.location || stu.leadBranch || '';
-    const defaultHead = matchHeadOfTrainerForStudent(stu, headsOfTrainer);
-    const headName = stu.headOfTrainer || defaultHead?.name || 'Manoj';
+    // Handed to the Head of Trainer unless HR picks someone else
+    const leader = leaderOf(stu, headsOfTrainer) || headsOfTrainer[0];
 
     setAssignForm({
-      selectedTarget: stu.trainerId ? `trainer:${stu.trainerId}` : `head:${headName}`,
-      headOfTrainer: headName,
-      headOfTrainerId: stu.headOfTrainerId || defaultHead?.id || '',
-      headOfTrainerBranch: defaultHead?.branch || studentBranch || 'Tamil Nadu',
-      trainerId: stu.trainerId || '',
-      trainerName: stu.trainerName || '',
+      selectedTarget: change ? '' : stu.trainerId ? `trainer:${stu.trainerId}` : `head:${leader.id}`,
+      headOfTrainer: leader.name,
+      headOfTrainerId: leader.id,
+      trainerId: change ? '' : stu.trainerId || '',
+      trainerName: change ? '' : stu.trainerName || '',
       branch: studentBranch,
-      trainerNote: stu.trainerNote || ''
+      trainerNote: change ? '' : stu.trainerNote || ''
     });
     setAssigning(stu);
   };
 
   const handleSendToHead = async () => {
-    if (!assigning) return;
+    if (!assigning || assignSaving) return;
+    if (!assignForm.selectedTarget) { setAssignError('Choose who the student should go to.'); return; }
+    setAssignSaving(true);
+    setAssignError('');
     try {
       const studentBranch = assigning.branch || assigning.location || assigning.leadBranch || assignForm.branch || '';
       const updated = await handoverStudentToHead(studentKey(assigning), {
         ...assignForm,
+        changeTrainer: changing,
         branch: studentBranch,
         handedOverBy: currentUser?.name || currentUser?.userName || 'HR'
       });
       setStudents(prev => prev.map(s => (isSameStudent(s, assigning) ? { ...s, ...updated } : s)));
-      if (onRefreshStudents) onRefreshStudents();
-      const targetLabel = assignForm.trainerName || assignForm.headOfTrainer || 'Department Head of Training';
-      showToast(`✓ ${assigning.name} handed over to ${targetLabel} (${assignForm.headOfTrainerBranch || studentBranch || 'Branch'})`);
+      const targetLabel = assignForm.trainerName || assignForm.headOfTrainer || 'Head of Trainer';
+      showToast(`✓ ${assigning.name} ${changing ? 'moved' : 'handed over'} to ${targetLabel}${studentBranch ? ` (${studentBranch})` : ''}`);
       setAssigning(null);
       setEditingStudent(null);
     } catch (err) {
-      showToast(err?.response?.data?.error || 'Error handing over student');
+      setAssignError(err?.response?.data?.error || 'Could not save. Check your internet and try again.');
+    } finally {
+      setAssignSaving(false);
     }
   };
 
@@ -280,7 +241,6 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
         checklist: updatedChecklist,
         handoverStatus: newStatus
       });
-      if (onRefreshStudents) onRefreshStudents();
     } catch (err) {
       console.error('Failed to persist checklist:', err);
     }
@@ -307,47 +267,25 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
         checklist: verifiedChecklist,
         handoverStatus: 'Ready'
       });
-      if (onRefreshStudents) onRefreshStudents();
       showToast('✓ All 10 checklist items verified');
     } catch (err) {
       console.error('Failed to persist checklist:', err);
     }
   };
 
-  // Normalize status accessor
   const isHandedOver = (s) => s.handoverStatus === 'Handed Over to Department Head of Training' || s.handoverStatus === 'Handed Over to Head of Trainer' || s.handoverStatus === 'Sent to Training';
-  const getStudentStatus = (s) => s.handoverStatus || 'Pending Handover';
   const allGreen = (s) => CHECKLIST_KEYS.every(k => Boolean((s?.checklist || {})[k.key] === true));
 
-  // Metrics calculation
-  const pendingCount = students.filter(s => getStudentStatus(s) === 'Pending Handover').length;
-  const readyCount = students.filter(s => getStudentStatus(s) === 'Ready').length;
-  const sentCount = students.filter(s => isHandedOver(s)).length;
+  const handedTo = (stu) => {
+    const l = leaderOf(stu, headsOfTrainer);
+    return l ? `${l.name} (${l.role})` : (stu.headOfTrainer || 'Head of Trainer');
+  };
 
-  // Filter students based on activeTabFilter and searchQuery
-  const filteredStudents = useMemo(() => {
-    return students.filter(s => {
-      const status = getStudentStatus(s);
-      if (activeTabFilter === 'PENDING' && status !== 'Pending Handover') return false;
-      if (activeTabFilter === 'READY' && status !== 'Ready') return false;
-      if (activeTabFilter === 'SENT' && !isHandedOver(s)) return false;
-
-      if (!searchQuery.trim()) return true;
-      const q = searchQuery.toLowerCase().trim();
-      return (
-        (s.name || '').toLowerCase().includes(q) ||
-        (s.studentId || s.id || '').toLowerCase().includes(q) ||
-        (s.course || '').toLowerCase().includes(q) ||
-        (s.branch || '').toLowerCase().includes(q) ||
-        (s.trainerName || '').toLowerCase().includes(q) ||
-        (s.headOfTrainer || '').toLowerCase().includes(q) ||
-        String(s.phone || '').includes(q) ||
-        (s.hrName || '').toLowerCase().includes(q) ||
-        (s.batchName || '').toLowerCase().includes(q)
-      );
-    });
-  }, [students, activeTabFilter, searchQuery]);
-  useEffect(() => { setVisibleCount(30); }, [activeTabFilter, searchQuery]);
+  // Counts cover the whole desk, not just this page
+  const num = (n) => (info ? Number(n || 0).toLocaleString('en-IN') : '…');
+  const pendingCount = num(info?.counts?.pending);
+  const readyCount = num(info?.counts?.ready);
+  const sentCount = num(info?.counts?.sent);
 
   return (
     <div className="w-full space-y-5 pb-16">
@@ -365,7 +303,7 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
           Student <span className="text-[#00897b]">Handover Desk</span>
         </h1>
         <p className="text-xs sm:text-[13px] text-slate-500 font-medium mt-1 font-mono">
-          Complete the student checklist to hand over admitted students to the Department Head of Training. The Department Head of Training will assign respective trainers and batches.
+          Complete the student checklist to hand over admitted students to the Head of Trainer, who will assign the trainer and batch.
         </p>
       </div>
 
@@ -374,7 +312,7 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
         {/* Card 1: Pending Handover */}
         <button
           type="button"
-          onClick={() => setActiveTabFilter(prev => prev === 'PENDING' ? 'ALL' : 'PENDING')}
+          onClick={() => pickTab(activeTabFilter === 'PENDING' ? 'ALL' : 'PENDING')}
           className={`bg-white rounded-2xl p-5 border shadow-xs border-l-4 border-l-amber-500 flex flex-col justify-between text-left transition-all cursor-pointer hover:shadow-md ${
             activeTabFilter === 'PENDING' ? 'ring-2 ring-amber-400 border-amber-300' : 'border-slate-200/90'
           }`}
@@ -393,7 +331,7 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
         {/* Card 2: Ready to Handover */}
         <button
           type="button"
-          onClick={() => setActiveTabFilter(prev => prev === 'READY' ? 'ALL' : 'READY')}
+          onClick={() => pickTab(activeTabFilter === 'READY' ? 'ALL' : 'READY')}
           className={`bg-white rounded-2xl p-5 border shadow-xs border-l-4 border-l-teal-500 flex flex-col justify-between text-left transition-all cursor-pointer hover:shadow-md ${
             activeTabFilter === 'READY' ? 'ring-2 ring-teal-500 border-teal-300' : 'border-slate-200/90'
           }`}
@@ -412,7 +350,7 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
         {/* Card 3: Handed Over */}
         <button
           type="button"
-          onClick={() => setActiveTabFilter(prev => prev === 'SENT' ? 'ALL' : 'SENT')}
+          onClick={() => pickTab(activeTabFilter === 'SENT' ? 'ALL' : 'SENT')}
           className={`bg-white rounded-2xl p-5 border shadow-xs border-l-4 border-l-emerald-500 flex flex-col justify-between text-left transition-all cursor-pointer hover:shadow-md ${
             activeTabFilter === 'SENT' ? 'ring-2 ring-emerald-500 border-emerald-300' : 'border-slate-200/90'
           }`}
@@ -434,7 +372,7 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
         {/* Filter Pills */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
           {[
-            { id: 'ALL', label: 'All Students', count: students.length },
+            { id: 'ALL', label: 'All Students', count: num(info?.counts?.all) },
             { id: 'PENDING', label: 'Pending Checklist', count: pendingCount },
             { id: 'READY', label: 'Ready for Handover', count: readyCount },
             { id: 'SENT', label: 'Handed Over', count: sentCount }
@@ -444,7 +382,7 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveTabFilter(tab.id)}
+                onClick={() => pickTab(tab.id)}
                 className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
                   isActive
                     ? 'bg-[#00897b] text-white shadow-xs'
@@ -487,13 +425,20 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
       {/* Student Handover Cards List */}
       <div className="flex items-center justify-between text-xs text-slate-500 px-1">
         <span>
-          Showing <b className="text-slate-800">{Math.min(visibleCount, filteredStudents.length)}</b> of <b className="text-slate-800">{filteredStudents.length}</b> students
-          {filteredStudents.length !== students.length ? ` (${students.length} in total)` : ''}
+          {info && <>Showing <b className="text-slate-800">{students.length ? `${(page - 1) * limit + 1}–${(page - 1) * limit + students.length}` : 0}</b> of <b className="text-slate-800">{num(info.total)}</b> students</>}
         </span>
-        {loadingAll && <span className="font-semibold text-teal-700">Loading every student…</span>}
+        {loading && <span className="font-semibold text-teal-700">Loading…</span>}
       </div>
-      <div className="space-y-4">
-        {filteredStudents.length === 0 ? (
+      {loadError && (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700">
+          <span>{loadError}</span>
+          <button type="button" onClick={() => load()} className="px-3 py-1.5 rounded-lg bg-white border border-rose-200 font-bold">Try again</button>
+        </div>
+      )}
+      <div className={`space-y-4 transition-opacity ${loading && students.length ? 'opacity-60' : ''}`}>
+        {students.length === 0 && (loading || loadError) ? (
+          !loadError && <div className="bg-white rounded-2xl border border-slate-200/90 p-12 text-center text-xs text-slate-500">Loading students…</div>
+        ) : students.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-200/90 p-12 text-center text-slate-400 space-y-2">
             <div className="text-3xl">📋</div>
             <div className="font-bold text-sm text-slate-700">No students found matching this criteria</div>
@@ -502,7 +447,7 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
             </p>
           </div>
         ) : (
-          filteredStudents.slice(0, visibleCount).map((stu) => {
+          students.map((stu) => {
           const isAllGreen = allGreen(stu);
           const isSent = isHandedOver(stu);
 
@@ -538,7 +483,7 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
                     {stu.trainerName
                       ? `Allocated: ${stu.trainerName}`
                       : isSent
-                        ? 'Handed Over to Head of Trainer'
+                        ? 'Handed Over'
                         : isAllGreen
                           ? 'Ready for Handover'
                           : 'Pending Handover'}
@@ -551,7 +496,7 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
                 {stu.phone && <span>📞 <b className="text-slate-800">{stu.phone}</b></span>}
                 {(stu.branch || stu.location) && <span>Branch: <b className="text-slate-800">{stu.branch || stu.location}</b></span>}
                 {stu.hrName && <span>HR: <b className="text-slate-800">{stu.hrName}</b></span>}
-                {(stu.admissionDate || stu.batchDate) && <span>Joined: <b className="text-slate-800">{String(stu.admissionDate || stu.batchDate).slice(0, 10)}</b></span>}
+                {(stu.batchDate || stu.registeredAt) && <span>Joined: <b className="text-slate-800">{String(stu.batchDate || stu.registeredAt).slice(0, 10)}</b></span>}
                 {(stu.mode || stu.batchTiming) && <span>{[stu.mode, stu.batchTiming].filter(Boolean).join(' · ')}</span>}
                 {stu.batchName && <span>Batch: <b className="text-slate-800">{stu.batchName}</b></span>}
                 {Number(stu.courseFee) > 0 && (
@@ -559,7 +504,7 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
                     {Number(stu.pendingBalance) > 0 && <b className="text-amber-700"> · ₹{Number(stu.pendingBalance).toLocaleString('en-IN')} due</b>}
                   </span>
                 )}
-                {stu.headOfTrainer && <span>Handed to: <b className="text-slate-800">{stu.headOfTrainer}</b></span>}
+                {stu.headOfTrainer && <span>Handed to: <b className="text-slate-800">{handedTo(stu)}</b></span>}
               </div>
 
               {/* Checklist Badges Row (10 items) */}
@@ -600,19 +545,25 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
                             <span>With {stu.trainerName}{stu.batchName ? ` · ${stu.batchName}` : ''}</span>
                           </div>
                           <span className="text-[11px] font-semibold text-slate-500 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200">
-                            Assigned by Head of Trainer{stu.allocatedByHead ? ` (${stu.allocatedByHead})` : ''}
+                            Assigned by {stu.allocatedByHead || 'Head of Trainer'}
                           </span>
                         </>
                       ) : (
                         <>
                           <div className="inline-flex items-center gap-1.5 text-xs font-bold text-purple-700 bg-purple-50 px-4 py-2 rounded-xl border border-purple-200">
                             <Clock className="w-4 h-4 text-purple-600" />
-                            <span>Handed Over to Department Head of Training{stu.headOfTrainer ? ` (${stu.headOfTrainer})` : ''}</span>
+                            <span>Handed over to {handedTo(stu)}</span>
                           </div>
                           <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 px-3 py-1.5 rounded-xl border border-amber-200/70">
-                            Awaiting trainer allocation by Department Head of Training
+                            Awaiting trainer allocation
                           </span>
                         </>
+                      )}
+                      {(info?.canChangeTrainer || !(stu.batchId || stu.batchName)) && (
+                        <button type="button" onClick={() => openHandover(stu, true)}
+                          className="text-xs font-bold text-[#005a54] bg-white hover:bg-teal-50 px-4 py-2 rounded-xl border border-teal-300 transition-all cursor-pointer">
+                          {stu.trainerName ? 'Change trainer' : 'Change handover'}
+                        </button>
                       )}
                     </div>
                     {/* Live training progress written by the trainer */}
@@ -630,7 +581,7 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
                     onClick={() => openHandover(stu)}
                     className="bg-[#00897b] hover:bg-[#00796b] text-white font-bold text-xs px-4 py-2 rounded-xl shadow-xs transition-all active:scale-[0.98] flex items-center gap-1.5"
                   >
-                    <span>Handover to Department Head of Training →</span>
+                    <span>Handover to Head of Trainer →</span>
                   </button>
                 ) : (
                   <button
@@ -644,15 +595,8 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
             </div>
           );
         }))}
-        {filteredStudents.length > visibleCount && (
-          <div className="flex items-center justify-center gap-2 pt-1">
-            <button type="button" onClick={() => setVisibleCount((n) => n + 30)} className="px-4 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-700">
-              Show 30 more ({filteredStudents.length - visibleCount} left)
-            </button>
-            <button type="button" onClick={() => setVisibleCount(filteredStudents.length)} className="px-4 py-2 rounded-xl bg-[#005a54] hover:bg-[#00473f] text-white text-xs font-bold">
-              Show all {filteredStudents.length}
-            </button>
-          </div>
+        {info && info.total > 0 && (
+          <PaginationBar page={page} totalPages={info.totalPages} totalCount={info.total} limit={limit} onPageChange={setPage} onLimitChange={(n) => { setLimit(n); setPage(1); }} itemLabel="students" />
         )}
       </div>
 
@@ -742,7 +686,7 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
           <div className="bg-white rounded-3xl p-6 max-w-md w-full shadow-2xl border border-slate-200 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
-                <h3 className="font-extrabold text-slate-900 text-base">Handover to Department Head of Training</h3>
+                <h3 className="font-extrabold text-slate-900 text-base">{changing ? (assigning.trainerName ? 'Change trainer' : 'Change handover') : 'Handover to Training'}</h3>
                 <p className="text-xs text-slate-400 font-mono mt-0.5">{assigning.name} · {assigning.studentId} · {assigning.course}</p>
               </div>
               <button onClick={() => setAssigning(null)} className="w-7 h-7 rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200 flex items-center justify-center text-xs font-bold">✕</button>
@@ -751,52 +695,59 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
             <div className="bg-teal-50/70 border border-teal-200/80 rounded-2xl p-3 text-xs text-teal-900 leading-relaxed">
               <div className="font-bold flex items-center gap-1.5 mb-1 text-teal-800">
                 <CheckCircle2 className="w-4 h-4 text-teal-600" />
-                Handover Protocol · {assigning.branch || assigning.location || 'Branch'} Head of Trainer
+                <span>{changing && assigning.trainerName && <>Now with {assigning.trainerName}. </>}{!assignForm.selectedTarget ? 'Choose who the student should go to.' : <>Student goes to {assignForm.trainerId ? `trainer ${assignForm.trainerName}` : `${assignForm.headOfTrainer} (${headsOfTrainer.find((h) => h.id === assignForm.headOfTrainerId)?.role || 'Head of Trainer'})`}</>}</span>
               </div>
-              The student will be transferred to the Head of Trainer for <strong>{assigning.branch || assigning.location || 'this branch'}</strong>. The Head of Trainer will review the profile and allocate the student to designated faculty trainers and batches.
+              {assignForm.trainerId ? 'The student is given to this trainer directly.' : 'They will review the profile and allocate the student to a trainer and batch.'} The Head of Trainer sees every handed-over student, whoever is picked here.
+              {changing && (assigning.batchName || assigning.trainerName) && <div className="mt-1.5 font-semibold text-amber-800">{assigning.batchName ? `The student is taken out of the batch "${assigning.batchName}" and must be added to a batch of the new trainer.` : 'The student is taken away from the present trainer.'} Attendance, tests and syllabus progress are kept.</div>}
             </div>
 
             <div className="space-y-3.5 text-xs">
               <div>
                 <label className="font-bold text-slate-700 block mb-1">
-                  Trainer / Head of Trainer ({assigning.branch || assigning.location || 'Branch'}) <span className="text-rose-500">*</span>
+                  Hand over to <span className="text-rose-500">*</span>
                 </label>
                 <select
-                  value={assignForm.selectedTarget || `head:${assignForm.headOfTrainer}`}
+                  value={assignForm.selectedTarget}
                   onChange={(e) => {
                     const val = e.target.value;
                     if (val.startsWith('trainer:')) {
                       const tid = val.slice('trainer:'.length);
                       const tr = trainers.find(t => t.trainerId === tid);
-                      const defaultHead = matchHeadOfTrainerForStudent(assigning, headsOfTrainer);
                       setAssignForm(prev => ({
                         ...prev,
                         selectedTarget: val,
                         trainerId: tr?.trainerId || tid,
                         trainerName: tr?.trainerName || '',
-                        headOfTrainer: prev.headOfTrainer || defaultHead?.name || 'Manoj',
-                        headOfTrainerId: prev.headOfTrainerId || defaultHead?.id || '',
-                        headOfTrainerBranch: tr?.branchName || defaultHead?.branch || ''
+                        headOfTrainer: headsOfTrainer[0].name,
+                        headOfTrainerId: headsOfTrainer[0].id
                       }));
                     } else {
-                      const hName = val.replace(/^head:/, '');
-                      const selected = headsOfTrainer.find(h => h.name === hName);
+                      const selected = headsOfTrainer.find(h => `head:${h.id}` === val) || headsOfTrainer[0];
                       setAssignForm(prev => ({
                         ...prev,
                         selectedTarget: val,
                         trainerId: '',
                         trainerName: '',
-                        headOfTrainer: hName,
-                        headOfTrainerId: selected?.id || '',
-                        headOfTrainerBranch: selected?.branch || ''
+                        headOfTrainer: selected.name,
+                        headOfTrainerId: selected.id
                       }));
                     }
                   }}
                   className="w-full p-2.5 rounded-xl border border-slate-200 bg-white font-medium"
                 >
+                  {changing && <option value="">— Choose —</option>}
+                  {LEADER_GROUPS.map(([kind, title]) => {
+                    const people = headsOfTrainer.filter((h) => h.kind === kind);
+                    return people.length > 0 && (
+                      <optgroup key={kind} label={title}>
+                        {people.map((h) => <option key={h.id} value={`head:${h.id}`}>{h.name} · {h.role}{kind !== 'head' && h.branch ? ` · ${h.branch}` : ''}</option>)}
+                      </optgroup>
+                    );
+                  })}
                   {trainers.length > 0 && (() => {
                     const sBranch = assigning.branch || assigning.location || assigning.leadBranch || assignForm.branch || '';
-                    const ranked = trainers
+                    const isLeader = (t) => t.trainerId !== assigning.trainerId && headsOfTrainer.some((h) => h.id === t.trainerId || (h.email && h.email === String(t.email || '').toLowerCase()));
+                    const ranked = trainers.filter((t) => !isLeader(t) && !(changing && t.trainerId === assigning.trainerId))
                       .map((t) => ({ t, m: trainerMatch(t, assigning, sBranch) }))
                       .sort((a, b) => b.m.score - a.m.score);
                     const best = ranked.filter((r) => r.m.score > 0);
@@ -819,17 +770,6 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
                       </>
                     );
                   })()}
-                  <optgroup label="Department Heads of Training">
-                    {headsOfTrainer.map(h => {
-                      const matched = matchHeadOfTrainerForStudent(assigning, headsOfTrainer);
-                      const isMatch = matched?.name === h.name;
-                      return (
-                        <option key={h.id || h.name} value={`head:${h.name}`}>
-                          {isMatch ? '★ [Zone Match] ' : ''}{h.name} · {h.role || 'Head of Trainer'}{h.branch ? ` (${h.branch})` : ''}
-                        </option>
-                      );
-                    })}
-                  </optgroup>
                 </select>
                 {assignForm.trainerId && (() => {
                   const sel = trainers.find(t => t.trainerId === assignForm.trainerId);
@@ -878,12 +818,14 @@ export default function HrHandoverDesk({ students: propStudents, onRefreshStuden
               </div>
             </div>
 
+            {assignError && <p role="alert" className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">{assignError}</p>}
+
             <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
               <button onClick={() => setAssigning(null)} className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs">
                 Cancel
               </button>
-              <button onClick={handleSendToHead} className="px-5 py-2 rounded-xl bg-[#00897b] hover:bg-[#00796b] text-white font-bold text-xs shadow-sm">
-                Confirm Handover to Head of Trainer →
+              <button onClick={handleSendToHead} disabled={assignSaving || !assignForm.selectedTarget} className="px-5 py-2 rounded-xl bg-[#00897b] hover:bg-[#00796b] disabled:opacity-50 text-white font-bold text-xs shadow-sm">
+                {assignSaving ? 'Saving…' : changing ? 'Confirm change →' : 'Confirm Handover →'}
               </button>
             </div>
           </div>

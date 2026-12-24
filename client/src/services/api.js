@@ -753,6 +753,9 @@ export const getStudents = async (params) => {
   return res.data;
 };
 
+// Handover Desk: one page of students + counts of the whole desk
+export const getHandoverDesk = async (params) => (await api.get('/students/handover', { params, skipCache: true })).data;
+
 // Registration Form PDF stored in AWS S3 → { url (short-lived download link), fileName, generatedAt }
 export const getRegistrationFormLink = async (id) => (await api.get(`/students/${encodeURIComponent(id)}/registration-form`, { skipCache: true })).data;
 
@@ -1561,7 +1564,7 @@ export const allocateTrainerToStudent = async (id, data) => {
 };
 
 export const getHeadOfTrainers = async () => {
-  const res = await api.get('/trainer/heads');
+  const res = await api.get('/trainer/heads', { skipCache: true });
   return res.data;
 };
 

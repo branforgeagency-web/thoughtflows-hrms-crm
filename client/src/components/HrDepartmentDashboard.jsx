@@ -1117,44 +1117,17 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [students, viewAll, serverScoped, teamNames, myName, branchName]);
 
-  // Handover desk: EVERY student of this desk's scope (own HR / branch / team / all),
-  // not just the 50 on the current Admitted Students page. Loaded page by page (500 each).
-  const [handoverAll, setHandoverAll] = useState(null);
-  const [handoverLoading, setHandoverLoading] = useState(false);
-  const loadHandoverStudents = useCallback(async () => {
-    setHandoverLoading(true);
-    try {
-      const counselorFilter = currentUser?.name?.trim();
-      const shouldFilterOnServer = counselorFilter && !scopeKind && (!isElevatedUser || scopeMode === 'mine');
-      const deskBranch = viewScope?.branch || (scopeKind === 'branch' ? currentUser?.branch : '') || '';
-      const params = { ...(shouldFilterOnServer ? { hrName: counselorFilter } : {}), ...(scopeKind === 'branch' && deskBranch ? { branch: deskBranch } : {}) };
-      const all = [];
-      for (let page = 1; page <= 40; page++) {
-        const res = await getStudents({ ...params, page, limit: 500 });
-        const list = Array.isArray(res) ? res : (Array.isArray(res?.students) ? res.students : []);
-        all.push(...list);
-        const pages = res?.totalPages || 1;
-        if (Array.isArray(res) || page >= pages || !list.length) break;
-      }
-      setHandoverAll(all);
-    } catch (e) {
-      console.error('Handover students load failed:', e);
-    } finally {
-      setHandoverLoading(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentUser?.name, currentUser?.branch, scopeKind, isElevatedUser, scopeMode, viewScope?.branch]);
-  useEffect(() => { if (activeTab === 'Handover') loadHandoverStudents(); }, [activeTab, loadHandoverStudents]);
-  const handoverStudents = useMemo(() => {
-    const src = handoverAll || students;
-    if (viewAll || serverScoped) return src;
-    if (!myName && !teamNames) return src;
-    return src.filter(s => {
-      const rb = s.branch || s.leadBranch || s.location || '';
-      return ownerMatch(s.hrName, rb) || ownerMatch(s.counselor, rb) || ownerMatch(s.counselorName, rb) || ownerMatch(s.allocatedTo, rb);
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [handoverAll, students, viewAll, serverScoped, teamNames, myName, branchName]);
+  // Handover desk: whose students it shows (own HR / branch / team / all). It loads its own page.
+  const handoverScope = useMemo(() => {
+    const own = currentUser?.name?.trim();
+    const deskBranch = viewScope?.branch || (scopeKind === 'branch' ? currentUser?.branch : '') || '';
+    return {
+      ...(own && !scopeKind && (!isElevatedUser || scopeMode === 'mine') ? { hrName: own } : {}),
+      ...(scopeKind === 'branch' && deskBranch ? { branch: deskBranch } : {}),
+      ...(teamNames && !serverScoped ? { team: teamNames.join(',') } : {})
+    };
+  }, [currentUser?.name, currentUser?.branch, scopeKind, isElevatedUser, scopeMode, viewScope?.branch, teamNames, serverScoped]);
+  const [handoverPending, setHandoverPending] = useState(null); // the desk's own count, once it has loaded
 
   // Desk scoping for a lead list (+ admitted students that have no lead yet)
   const scopeLeadList = (srcLeads, withSynthetic = true) => {
@@ -1655,11 +1628,10 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
     const pipelineCount = trueLeadsCount.toString();
     const followUpCount = scopedLeads.filter(l => l.stage !== 'admitted' && l.stage !== 'closed').length.toString();
     const admittedCount = trueStudentsCount.toString();
-    // Students not yet handed over — from the full Handover list once it is loaded, else the
-    // server's count for this desk (the dashboard itself only holds one page of 50 students)
+    // Students not yet handed over — counted by the server for this whole desk
     const notHandedOver = (s) => !['Sent to Training', 'Handed Over to Head of Trainer', 'Handed Over to Department Head of Training'].includes(s.handoverStatus);
-    const handoverCount = String(handoverAll
-      ? handoverStudents.filter(notHandedOver).length
+    const handoverCount = String(handoverPending !== null
+      ? handoverPending
       : (typeof studentsStats?.handoverPending === 'number' ? studentsStats.handoverPending : scopedStudents.filter(notHandedOver).length));
 
     return [
@@ -1691,7 +1663,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
       { name: 'IJP / Increments', badge: null, icon: Briefcase, iconBg: 'bg-indigo-700', color: 'indigo' },
       { name: 'Grievance', badge: null, icon: MessageSquareWarning, iconBg: 'bg-rose-600', color: 'pink' },
     ];
-  }, [scopedLeads, scopedStudents, scopedDemos, studentInboxCount, pendingFeesStats.count, recordingsBadgeCount, scopeKind, handoverAll, handoverStudents, studentsStats]);
+  }, [scopedLeads, scopedStudents, scopedDemos, studentInboxCount, pendingFeesStats.count, recordingsBadgeCount, scopeKind, handoverPending, studentsStats]);
 
   // Today's Priority Queue: overdue follow-ups first, then today's, then
   // fee-due admitted students, then fee-stage leads, then brand-new leads.
@@ -2574,11 +2546,10 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
           <HrStudentRequestsDesk currentUser={currentUser} onCountChange={setStudentInboxCount} />
         ) : activeTab === 'Handover' ? (
           <div className="space-y-6">
-            <HrHandoverDesk 
-              students={handoverStudents} 
-              loadingAll={handoverLoading && !handoverAll}
-              onRefreshStudents={() => { loadAllData(); loadHandoverStudents(); }} 
-              currentUser={currentUser} 
+            <HrHandoverDesk
+              scope={handoverScope}
+              onCounts={(c) => setHandoverPending(c.all - c.sent)}
+              currentUser={currentUser}
             />
             <TrainerQualityBoard title="Faculty roster & quality overview" />
           </div>

@@ -3342,11 +3342,11 @@ const TRAINING_ZONES_CONFIG = [
 
 const studentBelongsToRegion = (st, z) => {
   if (!st || !z) return false;
-  if (st.headOfTrainer && z.head && st.headOfTrainer.toLowerCase().includes(z.head.toLowerCase())) {
-    return true;
-  }
   const text = `${st.branch || ''} ${st.location || ''} ${st.leadBranch || ''} ${st.state || ''} ${st.mode || ''} ${st.batchMode || ''}`;
-  return z.matcher ? z.matcher(text) : false;
+  // The student's own place decides. Who they were handed to counts only when no place is known:
+  // the Head of Trainer receives students of every region.
+  if (TRAINING_ZONES_CONFIG.some((zz) => zz.matcher?.(text))) return Boolean(z.matcher?.(text));
+  return Boolean(st.headOfTrainer && z.head && st.headOfTrainer.toLowerCase().includes(z.head.toLowerCase()));
 };
 
 function HeadOfTrainingDashboard({ department, onBack, currentUser, onChanged, onSwitchDepartment }) {
