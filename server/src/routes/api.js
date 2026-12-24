@@ -79,6 +79,7 @@ import Batch from '../models/Batch.js';
 import CourseSyllabus from '../models/CourseSyllabus.js';
 import SyllabusMapMark from '../models/SyllabusMapMark.js';
 import { moduleMatcher } from '../utils/moduleMatch.js';
+import { publishedSyllabusFor, batchModules } from '../utils/courseSyllabusFor.js';
 import BatchAnnouncement from '../models/BatchAnnouncement.js';
 import TestAttempt from '../models/TestAttempt.js';
 import TestSeries from '../models/TestSeries.js';
@@ -14159,8 +14160,7 @@ async function ensureBatchSyllabusDoc(batchName, course, trainerId = '', trainer
   const bKey = batchMatchKey(cleanBatch);
   let doc = await BatchSyllabus.findOne({ batchKey: bKey });
   if (doc) return doc;
-  const courseDoc = course ? await CourseSyllabus.findOne({ courseKey: courseKeyForSyllabus(course) }) : null;
-  const masterModules = (courseDoc?.modules || []).map((m) => ({
+  const masterModules = (await publishedSyllabusFor(course)).modules.map((m) => ({
     name: m.name,
     done: false,
     doneAt: null,
@@ -20765,8 +20765,10 @@ router.get('/student-portal/me', async (req, res) => {
     // Corrections the trainer made for this student in the Student Syllabus Map win over everything else
     const corrections = new Map((await SyllabusMapMark.find({ studentId: key }).select('module status').lean())
       .map((m) => [String(m.module || '').trim().toLowerCase(), m.status]));
-    const syllabus = syllabusDoc ? {
-      modules: (syllabusDoc.modules || []).map((m) => {
+    // The published course syllabus shows even before the student has a batch or the batch has a tracker
+    const sylModules = await batchModules(syllabusDoc, batchDoc?.course || syllabusDoc?.course || st.course);
+    const syllabus = sylModules.length ? {
+      modules: sylModules.map((m) => {
         const norm = String(m.name || '').trim().toLowerCase();
         const ind = smp.find((x) => String(x.moduleName || '').trim().toLowerCase() === norm);
         const batchDone = Boolean(m.done);
@@ -20779,7 +20781,7 @@ router.get('/student-portal/me', async (req, res) => {
           source: ind?.source || (completedSet.has(norm) ? 'manual' : '')
         };
       }),
-      updatedAt: syllabusDoc.updatedAt
+      updatedAt: syllabusDoc?.updatedAt || null
     } : null;
     const recordings = recordingSessions.map((sess) => ({ id: sess._id.toString(), topic: sess.topic || '', trainerName: sess.trainerName || '', date: sess.startedAt, url: sess.recordingUrl }));
 
@@ -22995,8 +22997,8 @@ async function batchOwnerOf(batch, doc) {
 
 // Per-module view: master list names + this batch's progress, handover and completion records
 async function batchSyllabusView(req, batch, doc, course) {
-  const courseDoc = course ? await CourseSyllabus.findOne({ courseKey: courseMatchKey(course) }) : null;
-  const masterModules = courseDoc?.modules || [];
+  const published = await publishedSyllabusFor(course);
+  const masterModules = published.exact || !(doc?.modules || []).length ? published.modules : [];
   const byName = new Map((doc?.modules || []).map((m) => [String(m.name || '').trim().toLowerCase(), m]));
   const me = isTrainerReq(req) ? myTrainerId(req) : '';
   const leader = canHandOverModules(req);

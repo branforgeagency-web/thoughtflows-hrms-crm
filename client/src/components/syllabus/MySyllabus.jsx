@@ -48,8 +48,8 @@ export default function MySyllabus({ modules = [], pct = 0, course = '', batch =
     return (
       <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center max-w-2xl">
         <BookOpen className="w-8 h-8 text-teal-600 mx-auto" />
-        <h3 className="text-base font-bold text-slate-900 mt-3">{batch ? 'Your syllabus is not published yet' : 'You are not in a batch yet'}</h3>
-        <p className="text-sm text-slate-600 mt-1">{batch ? 'It will appear here as soon as the training team publishes it for your course.' : 'Your syllabus will appear here once a trainer and batch are allocated to you.'}</p>
+        <h3 className="text-base font-bold text-slate-900 mt-3">Your syllabus is not published yet</h3>
+        <p className="text-sm text-slate-600 mt-1">{course ? `It will appear here as soon as the training team publishes the ${course} syllabus.` : 'It will appear here as soon as the training team publishes it for your course.'}</p>
       </div>
     );
   }
@@ -67,7 +67,7 @@ export default function MySyllabus({ modules = [], pct = 0, course = '', batch =
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h2 className="text-lg font-bold text-slate-900">{course || 'My course'}</h2>
-            <p className="text-sm text-slate-600 mt-0.5">{[batch, trainerName && `Trainer: ${trainerName}`].filter(Boolean).join(' · ')}</p>
+            <p className="text-sm text-slate-600 mt-0.5">{[batch && batch !== course && batch, trainerName && `Trainer: ${trainerName}`].filter(Boolean).join(' · ')}</p>
           </div>
           <div className="text-right">
             <div className="text-3xl font-extrabold text-slate-900 st-tabular">{pct}%</div>

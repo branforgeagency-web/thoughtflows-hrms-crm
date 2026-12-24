@@ -5,6 +5,7 @@ import Batch from '../models/Batch.js';
 import BatchSyllabus from '../models/BatchSyllabus.js';
 import CourseSyllabus from '../models/CourseSyllabus.js';
 import { moduleMatcher } from '../utils/moduleMatch.js';
+import { batchModules } from '../utils/courseSyllabusFor.js';
 import ClassAttendance from '../models/ClassAttendance.js';
 import LiveClassSession from '../models/LiveClassSession.js';
 import TrainerAssessment from '../models/TrainerAssessment.js';
@@ -140,15 +141,11 @@ export function registerTrainer360Routes(router, deps) {
     const syl = await BatchSyllabus.findOne({ batchKey }).lean();
     if (syl?.batch) names.push(syl.batch);
     const course = syl?.course || students[0]?.course || '';
-    let modules = (syl?.modules || []).map((m) => ({
+    const modules = (await batchModules(syl, course)).map((m) => ({
       name: m.name, done: Boolean(m.done), doneAt: m.doneAt || null,
       doneBy: m.doneBy || '', doneByTrainerId: m.doneByTrainerId || '', doneBranch: m.doneBranch || '',
       assignedTrainerName: m.assignedTrainerName || '', sessions: (m.sessions || []).map((x) => ({ ...x }))
     }));
-    if (!modules.length && course) {
-      const cs = await CourseSyllabus.findOne({ courseKey: courseKeyForSyllabus(course) }).lean();
-      modules = (cs?.modules || []).map((m) => ({ name: m.name, done: false, doneAt: null, sessions: [] }));
-    }
     const [attendance, tests, marks] = await Promise.all([
       names.length ? ClassAttendance.find({ batch: { $in: [...new Set(names)] } }).sort({ date: 1 }).lean() : [],
       names.length ? TrainerAssessment.find({ batch: { $in: [...new Set(names)] } }).select('name topic totalMarks scores').lean() : [],
