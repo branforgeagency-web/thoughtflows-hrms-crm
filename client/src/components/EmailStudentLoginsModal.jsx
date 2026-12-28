@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Mail, X } from 'lucide-react';
 import { getStudentLoginEmails, sendStudentLoginEmails, sendTestLoginEmail } from '../services/api';
 
-const PER_CALL = 10; // small groups: EmailJS sends one email a second
+const PER_CALL = 10; // small groups, so Stop works quickly
 const SHOWN = 100;
 const GROUPS = [['in_course', 'In course'], ['on_hold', 'On hold'], ['placed', 'Placed']];
 const errOf = (e, fallback) => e?.response?.data?.error || fallback;
@@ -131,6 +131,7 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
               {!data.configured && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2">Email is not set up on this server. {data.setup}</div>}
               {data.configured && freeSender && <div className="rounded-lg bg-amber-50 border border-amber-200 text-amber-900 px-3 py-2">The emails go from <b>{data.sender}</b>. Emails sent this way from a free address often land in Spam. Use an address on your own domain for the best result.</div>}
 
+              {data.configured && data.provider === 'Amazon SES' && !freeSender && <div className="rounded-lg bg-slate-50 border border-slate-200 text-slate-700 px-3 py-2">Sent through <b>Amazon SES</b> from <b>{data.sender}</b>.</div>}
               {data.configured && data.provider === 'EmailJS' && <div className="rounded-lg bg-slate-50 border border-slate-200 text-slate-700 px-3 py-2">Sent through <b>EmailJS</b>, from the mailbox connected there. EmailJS sends one email a second, so {toSend.length} emails take about {Math.max(1, Math.ceil((toSend.length * 1.1) / 60))} min.</div>}
 
               <div className="grid sm:grid-cols-[1fr_auto] gap-2 items-end rounded-xl border border-slate-200 p-3">

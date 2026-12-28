@@ -10,7 +10,7 @@ import Notification from '../models/Notification.js';
 // it (then weekly while it stays unpaid). Each reminder goes out once per due
 // date, on the channels the student kept on in Payments → Fee reminders:
 //   app       in-app notification (always available)
-//   email     EmailJS or Brevo              (utils/mailer.js)
+//   email     Amazon SES, EmailJS or Brevo  (utils/mailer.js)
 //   whatsapp  WhatsApp Cloud API template (WHATSAPP_CLOUD_TOKEN + WHATSAPP_PHONE_NUMBER_ID
 //             + WHATSAPP_FEE_TEMPLATE — an approved template with 3 body
 //             parameters: student name, pending amount, due date)
@@ -166,7 +166,7 @@ export async function runFeeReminders({ force = false } = {}) {
 
 export function startFeeReminderWorker() {
   const ch = reminderChannels();
-  console.log(`💸 Fee reminders: in-app ✓ · email ${ch.email ? '✓' : '✗ (set the EMAILJS_ keys)'} · WhatsApp ${ch.whatsapp ? '✓' : '✗ (set WHATSAPP_CLOUD_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_FEE_TEMPLATE)'}`);
+  console.log(`💸 Fee reminders: in-app ✓ · email ${ch.email ? '✓' : '✗ (set SES_SENDER_EMAIL)'} · WhatsApp ${ch.whatsapp ? '✓' : '✗ (set WHATSAPP_CLOUD_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_FEE_TEMPLATE)'}`);
   setTimeout(() => runFeeReminders(), 60 * 1000);
   setInterval(() => runFeeReminders(), TICK_MS);
 }
