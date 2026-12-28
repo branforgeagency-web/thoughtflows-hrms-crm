@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { BookOpen, CheckCircle2, ChevronRight, Layers, X, XCircle } from 'lucide-react';
 import { getStudentSharedQuestions } from '../services/api';
 import RichText from './RichText';
+import SolutionVoice from './SolutionVoice';
 
 const LETTERS = 'ABCDEF';
 
@@ -131,6 +132,7 @@ export default function SharedQuestionBankSets() {
                       <div className="rounded-xl bg-teal-50/70 border border-teal-200/80 p-3 text-xs text-teal-950">
                         <div className="font-bold mb-1">Rationale</div>
                         <RichText html={q.rationale} />
+                        <SolutionVoice question={{ source: 'bank', id: q._id }} solution={q.rationale} />
                       </div>
                     )}
                   </div>

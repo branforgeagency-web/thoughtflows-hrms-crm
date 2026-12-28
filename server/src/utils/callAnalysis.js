@@ -499,6 +499,17 @@ async function jsonOnce(modelName, parts, schema, maxOutputTokens, tag) {
   }
 }
 
+// One plain generateContent call (used for speech): the caller builds the request and reads the reply
+export async function geminiCall(modelName, payload, timeoutMs = 90000) {
+  const vertex = useVertex();
+  const url = vertex ? vertexUrl(modelName) : `${API_BASE}/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
+  const auth = vertex ? { Authorization: `Bearer ${await vertexAccessToken()}` } : { 'x-goog-api-key': process.env.GEMINI_API_KEY };
+  const r = await fetch(url, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(timeoutMs) });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(body?.error?.message || `Gemini request failed (${r.status})`), { status: r.status });
+  return body;
+}
+
 export async function geminiJson({ parts, schema, maxOutputTokens = 2048, tag = 'ai' }) {
   if (!isCallAiConfigured()) {
     const e = new Error('AI reading is not set up on the server (GEMINI_API_KEY is missing).');

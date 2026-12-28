@@ -17,7 +17,9 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -25,7 +27,6 @@ import androidx.appcompat.widget.SwitchCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.work.WorkManager
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -56,18 +57,79 @@ class MainActivity : AppCompatActivity() {
     // Recordings the HR has ticked (file paths) and how far back the list goes
     private val selected = mutableSetOf<String>()
     private var days = 7
-    private var wasSyncing = false
+    // What the screen shows. Read from the phone in the background: hundreds of files freeze the screen otherwise
+    private class Row(val file: File, val done: Boolean, val queued: Boolean, val complete: Boolean, val error: String,
+                      val name: String, val phone: String, val arrow: String, val whatsapp: Boolean, val at: Long, val found: CallLogMatcher.Call?)
+    private class Screen(val rows: List<Row>, val days: Int, val noFolder: Boolean, val googleDialer: Boolean, val queued: Int, val failed: Int)
+    private var screen: Screen? = null
+    private var loadNo = 0
+    private var loadedAt = 0L
+    private var needsReload = false
+    private var statusLine: TextView? = null
     private var syncButton: TextView? = null
     // "Add recordings": pick audio files (WhatsApp call recordings, shared files…) from anywhere
     private val pickAudio = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> importPicked(uris) }
 
+    // While the screen is open: keep the "Last activity" line moving, and read the list again when an upload ends
     private val refresher = object : Runnable {
         override fun run() {
-            val now = Prefs.syncing(this@MainActivity)
-            if (Prefs.token(this@MainActivity) != null && (now || wasSyncing)) render()
-            wasSyncing = now
-            ui.postDelayed(this, 2500)
+            val c = this@MainActivity
+            val s = screen
+            if (Prefs.token(c) != null && s != null) {
+                statusLine?.let { if (it.text.toString() != Prefs.status(c)) it.text = Prefs.status(c) }
+                val syncing = Prefs.syncing(c)
+                if (syncing != shownSyncing || (!syncing && Prefs.queue(c).size != s.queued)) needsReload = true
+                if (s.rows.any { !it.complete } && System.currentTimeMillis() - loadedAt > 30_000) needsReload = true
+                // Not while someone types: a redraw takes the focus off the box and closes the keyboard
+                if (needsReload && currentFocus !is EditText) reload()
+            } else if (Prefs.token(c) == null && shownSignedIn) render() // the server signed this phone out
+            ui.postDelayed(this, 2000)
         }
+    }
+    private var shownSyncing = false
+    private var shownSignedIn = false
+
+    /** Read the recordings, call log and queue in the background, then draw. */
+    private fun reload() {
+        needsReload = false
+        if (Prefs.token(this) == null) { render(); return }
+        val no = ++loadNo
+        val days = days
+        loadedAt = System.currentTimeMillis()
+        thread {
+            val s = load(days)
+            runOnUiThread { if (no == loadNo && !isFinishing && !isDestroyed) { screen = s; render() } }
+        }
+    }
+
+    private fun load(days: Int): Screen {
+        val access = SyncWorker.hasFileAccess(this)
+        val files = if (access) RecordingScanner.recent(this, days) else emptyList()
+        val calls = CallLogMatcher.load(this, days)
+        val done = Prefs.doneKeys(this)
+        val queue = Prefs.queue(this).toSet()
+        val failed = Prefs.failed(this)
+        val contacts = Prefs.contacts(this)
+        val rows = files.map { f ->
+            val typed = contacts[Prefs.keyOf(f)]
+            val at = RecordingScanner.callTime(this, f, typed)
+            val whatsapp = typed?.whatsapp ?: RecordingScanner.looksWhatsApp(f)
+            val found = if (whatsapp) null else CallLogMatcher.match(at, calls) // WhatsApp calls are not in the call log
+            val typedPhone = typed?.phone.orEmpty()
+            val isDone = Prefs.keyOf(f) in done
+            Row(
+                file = f, done = isDone, queued = !isDone && f.absolutePath in queue,
+                complete = RecordingScanner.isComplete(this, f),
+                error = if (isDone) "" else failed[f.absolutePath].orEmpty(),
+                name = typed?.name?.takeIf { it.isNotBlank() } ?: found?.name?.takeIf { it.isNotBlank() } ?: RecordingScanner.displayName(f),
+                phone = typedPhone.ifBlank { found?.number.orEmpty() },
+                arrow = when { found == null || typedPhone.isNotBlank() -> "📞"; found.incoming -> "↙"; else -> "↗" },
+                whatsapp = whatsapp, at = at, found = found
+            )
+        }
+        val noFolder = access && RecordingScanner.callFolders(this).isEmpty()
+        val fromPhone = files.any { !RecordingScanner.isPicked(this, it) }
+        return Screen(rows, days, noFolder, !fromPhone && RecordingScanner.usesGoogleDialer(this), queue.size, rows.count { it.error.isNotBlank() })
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -94,15 +156,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        // App was closed mid-upload: clear a "syncing" flag no running upload owns any more
-        if (Prefs.syncing(this)) thread {
-            val active = try {
-                WorkManager.getInstance(this).getWorkInfosForUniqueWork("call-sync-now").get().any { !it.state.isFinished }
-            } catch (_: Exception) { true }
-            if (!active) { Prefs.setSyncing(this, false); runOnUiThread { render() } }
-        }
         render()
-        ui.postDelayed(refresher, 2500)
+        reload()
+        thread { SyncWorker.start(this) } // calls still waiting from before go up now
+        ui.postDelayed(refresher, 2000)
     }
 
     override fun onPause() {
@@ -112,7 +169,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun render() {
         page.removeAllViews()
+        statusLine = null
+        syncButton = null
         val signedIn = Prefs.token(this) != null
+        shownSignedIn = signedIn
+        shownSyncing = Prefs.syncing(this)
         header(if (signedIn) "Hi ${firstName()} 👋" else "Send your call recordings to the dashboard")
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -177,7 +238,8 @@ class MainActivity : AppCompatActivity() {
                     Prefs.setApiBase(this, base)
                     Prefs.signIn(this, r.getString("token"), r.optString("name"), r.optString("email"))
                     SyncWorker.stopAuto(this)
-                    runOnUiThread { render() }
+                    SyncWorker.start(this)
+                    runOnUiThread { screen = null; render(); reload() }
                 } catch (e: Exception) {
                     runOnUiThread {
                         msg.setTextColor(red)
@@ -201,15 +263,18 @@ class MainActivity : AppCompatActivity() {
         val hasAccess = SyncWorker.hasFileAccess(this)
         val syncing = Prefs.syncing(this)
         val status = Prefs.status(this)
-        val folders = if (hasAccess) RecordingScanner.folders(this) else emptyList()
+        val list = screen
 
         // ---- status card ----
         val s = card(body)
         val (pillText, pillColor) = when {
             !hasAccess -> "Needs file access" to amber
             syncing -> "Syncing…" to tealDark
-            folders.isEmpty() -> "No recording folder" to amber
-            status.contains("failed") -> "Some failed" to amber
+            list == null -> "Checking…" to muted
+            list.queued > 0 -> "${list.queued} waiting to upload" to amber
+            list.failed > 0 -> "${list.failed} not uploaded" to amber
+            list.googleDialer -> "Can't read recordings" to amber
+            list.noFolder -> "No recording folder" to amber
             else -> "Ready" to green
         }
         s.addView(pill(pillText, pillColor))
@@ -224,7 +289,7 @@ class MainActivity : AppCompatActivity() {
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         s.addView(label("recordings synced from this phone", 13f, muted))
         s.addView(divider())
-        infoLine(s, "Last activity", status)
+        statusLine = infoLine(s, "Last activity", status)
 
         val hasCallLog = CallLogMatcher.hasAccess(this)
         if (!hasAccess || !hasCallLog) {
@@ -236,7 +301,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         if (hasAccess) {
-            renderRecordings(body, folders.isEmpty(), syncing)
+            renderRecordings(body, list)
         }
 
         // ---- preferences card ----
@@ -249,7 +314,10 @@ class MainActivity : AppCompatActivity() {
             isChecked = Prefs.wifiOnly(this@MainActivity)
             thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(teal, Color.WHITE))
             trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(tealSoft, line))
-            setOnCheckedChangeListener { _, v -> Prefs.setWifiOnly(this@MainActivity, v) }
+            setOnCheckedChangeListener { _, v ->
+                Prefs.setWifiOnly(this@MainActivity, v)
+                thread { SyncWorker.start(this@MainActivity, restart = true) } // calls already waiting follow the new choice
+            }
             setPadding(0, dp(6), 0, dp(10))
         }
         p.addView(sw, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -259,7 +327,7 @@ class MainActivity : AppCompatActivity() {
         outlineButton(p, "Save folder") {
             Prefs.setExtraFolder(this, extra.text.toString())
             Toast.makeText(this, "Folder saved", Toast.LENGTH_SHORT).show()
-            render()
+            reload()
         }
 
         // ---- account ----
@@ -270,13 +338,16 @@ class MainActivity : AppCompatActivity() {
         outlineButton(a, "Sign out", red) {
             Prefs.signOut(this)
             SyncWorker.cancel(this)
+            Prefs.clearQueue(this)
+            Prefs.setSyncing(this, false)
+            screen = null
             selected.clear()
             render()
         }
     }
 
     /** Recent call recordings with tick-boxes; the HR picks which ones go to the dashboard. */
-    private fun renderRecordings(body: LinearLayout, noFolder: Boolean, syncing: Boolean) {
+    private fun renderRecordings(body: LinearLayout, list: Screen?) {
         val c = card(body)
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         head.addView(label("Recent calls", 17f, ink, bold = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -284,18 +355,22 @@ class MainActivity : AppCompatActivity() {
         c.addView(head)
         outlineButton(c, "＋ Add recordings (WhatsApp calls / other files)", tealDark) { pickAudio.launch(arrayOf("audio/*", "video/mp4")) }
 
-        if (noFolder) {
-            c.addView(label("No call-recording folder found on this phone. Turn on call recording in your Phone app and make one call — or add your folder under Preferences.", 14f, muted).apply { setPadding(0, dp(10), 0, 0) })
+        if (list == null) {
+            c.addView(label("Looking for call recordings…", 14f, muted).apply { setPadding(0, dp(10), 0, 0) })
             return
         }
-        val files = RecordingScanner.recent(this, days)
-        val calls = CallLogMatcher.load(this, days)
-        val done = Prefs.doneKeys(this)
-        val fresh = files.filter { Prefs.keyOf(it) !in done }
-        selected.retainAll(fresh.map { it.absolutePath }.toSet())
+        val problem = when {
+            list.googleDialer -> "This phone uses the Google Phone app. It keeps call recordings to itself, so no other app can read them. Use the phone brand's own dialer if there is one, or add a recording with the button above."
+            list.noFolder -> "No call-recording folder found on this phone. Turn on call recording in your Phone app and make one call, or add your folder under Preferences."
+            else -> ""
+        }
+        if (problem.isNotBlank()) c.addView(label("⚠ $problem", 14f, amber).apply { setPadding(0, dp(10), 0, 0) })
+        val files = list.rows
+        val fresh = files.filter { !it.done && !it.queued && it.complete }
+        selected.retainAll(fresh.map { it.file.absolutePath }.toSet())
 
         if (files.isEmpty()) {
-            c.addView(label("No call recordings in the last $days days.", 14f, muted).apply { setPadding(0, dp(10), 0, 0) })
+            if (problem.isBlank()) c.addView(label("No call recordings in the last $days days.", 14f, muted).apply { setPadding(0, dp(10), 0, 0) })
         } else {
             val checks = mutableListOf<Pair<String, CheckBox>>()
             // Select all / clear
@@ -306,8 +381,10 @@ class MainActivity : AppCompatActivity() {
             c.addView(tools)
 
             val fmt = SimpleDateFormat("d MMM, h:mm a", Locale.ENGLISH)
-            files.forEach { f ->
-                val isDone = Prefs.keyOf(f) in done
+            files.forEach { row ->
+                val f = row.file
+                val isDone = row.done
+                val canTick = !isDone && !row.queued && row.complete
                 val rowView = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -316,37 +393,32 @@ class MainActivity : AppCompatActivity() {
                 val cb = CheckBox(this).apply {
                     buttonTintList = ColorStateList.valueOf(tealDark)
                     isChecked = f.absolutePath in selected
-                    isEnabled = !isDone && !syncing
-                    visibility = if (isDone) View.INVISIBLE else View.VISIBLE
+                    isEnabled = canTick
+                    visibility = if (isDone || row.queued) View.INVISIBLE else View.VISIBLE
                     setOnCheckedChangeListener { _, v ->
                         if (v) selected.add(f.absolutePath) else selected.remove(f.absolutePath)
                         updateSyncButton()
                     }
                 }
                 rowView.addView(cb)
-                val typed = Prefs.contact(this, f)
-                val isWhatsApp = typed?.whatsapp ?: RecordingScanner.looksWhatsApp(f)
-                val found = if (isWhatsApp) null else CallLogMatcher.match(f, calls) // WhatsApp calls are not in the call log
-                val shownName = typed?.name?.takeIf { it.isNotBlank() } ?: found?.name?.takeIf { it.isNotBlank() } ?: RecordingScanner.displayName(f)
-                val shownPhone = typed?.phone?.takeIf { it.isNotBlank() } ?: found?.number.orEmpty()
                 val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(6), 0, dp(8), 0) }
-                col.addView(label(shownName, 15f, if (isDone) muted else ink, bold = !isDone).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
-                if (shownPhone.isNotBlank()) {
-                    val dir = when { found == null || typed?.phone?.isNotBlank() == true -> "📞"; found.incoming -> "↙"; else -> "↗" }
-                    col.addView(label("$dir $shownPhone", 13f, tealDark, bold = true))
-                }
-                col.addView(label("${fmt.format(Date(f.lastModified()))}  ·  ${sizeText(f.length())}", 12f, muted))
+                col.addView(label(row.name, 15f, if (isDone) muted else ink, bold = !isDone).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                if (row.phone.isNotBlank()) col.addView(label("${row.arrow} ${row.phone}", 13f, tealDark, bold = true))
+                col.addView(label("${if (row.at > 0) fmt.format(Date(row.at)) else "Call date not known"}  ·  ${sizeText(f.length())}", 12f, muted))
+                if (!row.complete) col.addView(label("Still being saved, ready in a minute", 12f, amber))
+                if (row.error.isNotBlank()) col.addView(label("Not uploaded: ${row.error}", 12f, red))
                 rowView.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 // Right side: "Synced" badge (if sent) + Edit
                 val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
-                if (isWhatsApp) side.addView(pill("WhatsApp", Color.parseColor("#15803D")))
+                if (row.whatsapp) side.addView(pill("WhatsApp", Color.parseColor("#15803D")))
                 if (isDone) side.addView(pill("Synced", green))
+                if (row.queued) side.addView(pill("Waiting", amber))
                 side.addView(label("✏️ Edit", 13f, tealDark, bold = true).apply {
                     setPadding(dp(8), dp(6), dp(2), dp(6))
-                    setOnClickListener { editContact(f, isDone, found) }
+                    setOnClickListener { editContact(f, isDone, row.found) }
                 })
                 rowView.addView(side)
-                if (!isDone) {
+                if (canTick) {
                     checks.add(f.absolutePath to cb)
                     rowView.setOnClickListener { if (cb.isEnabled) cb.isChecked = !cb.isChecked }
                 }
@@ -359,20 +431,20 @@ class MainActivity : AppCompatActivity() {
         if (days < 30) c.addView(label("Show older calls (30 days)", 13f, tealDark, bold = true).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(14), 0, dp(2))
-            setOnClickListener { days = 30; render() }
+            setOnClickListener { days = 30; reload() }
         })
 
         syncButton = primaryButton(c, "") {
-            if (Prefs.syncing(this)) return@primaryButton
             if (selected.isEmpty()) { Toast.makeText(this, "Tick the calls you want to sync", Toast.LENGTH_SHORT).show(); return@primaryButton }
             val paths = selected.toList()
             selected.clear()
-            Prefs.setStatus(this, "Queued ${paths.size} — uploads as soon as there is internet${if (Prefs.wifiOnly(this)) " (Wi-Fi)" else ""}")
-            SyncWorker.syncFiles(this, paths)
-            wasSyncing = true
-            render()
+            if (!Prefs.syncing(this)) Prefs.setStatus(this, "${paths.size} waiting — they upload as soon as there is internet${if (Prefs.wifiOnly(this)) " (Wi-Fi)" else ""}")
+            thread {
+                SyncWorker.syncFiles(this, paths)
+                runOnUiThread { reload() }
+            }
         }
-        updateSyncButton(syncing)
+        updateSyncButton()
     }
 
     /** Name / number for one call. Before syncing it goes up with the recording; after, it updates the dashboard. */
@@ -406,6 +478,7 @@ class MainActivity : AppCompatActivity() {
             .setView(box)
             .setPositiveButton("Save", null)
             .setNegativeButton("Cancel", null)
+            .apply { if (isDone) setNeutralButton("Send again") { _, _ -> sendAgain(f) } }
             .create()
         dlg.setOnShowListener {
             dlg.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(tealDark)
@@ -418,7 +491,7 @@ class MainActivity : AppCompatActivity() {
                 Prefs.saveContact(this, f, name = n, phone = digits, whatsapp = waSwitch.isChecked)
                 val recId = Prefs.contact(this, f)?.recId.orEmpty()
                 dlg.dismiss()
-                render()
+                reload()
                 when {
                     !isDone -> Toast.makeText(this, "Saved — it goes with the recording when you sync", Toast.LENGTH_SHORT).show()
                     recId.isBlank() -> Toast.makeText(this, "Saved on this phone. This call was synced earlier — edit it in the dashboard too.", Toast.LENGTH_LONG).show()
@@ -435,43 +508,74 @@ class MainActivity : AppCompatActivity() {
         dlg.show()
     }
 
-    /** Copy picked recordings into the app's folder so they show in the list (marked as WhatsApp calls). */
+    /** For a call marked Synced that is not in the dashboard. The server skips it when it is there already. */
+    private fun sendAgain(f: File) {
+        thread {
+            Prefs.unmarkDone(this, Prefs.keyOf(f))
+            SyncWorker.syncFiles(this, listOf(f.absolutePath))
+            runOnUiThread { reload() }
+        }
+    }
+
+    /** Copy picked recordings into the app's folder so they show in the list. */
     private fun importPicked(uris: List<Uri>) {
         if (uris.isEmpty()) return
+        AlertDialog.Builder(this)
+            .setTitle(if (uris.size == 1) "What kind of call is this?" else "What kind of calls are these?")
+            .setPositiveButton("WhatsApp") { _, _ -> copyPicked(uris, true) }
+            .setNegativeButton("Phone call") { _, _ -> copyPicked(uris, false) }
+            .show()
+    }
+
+    private fun copyPicked(uris: List<Uri>, whatsapp: Boolean) {
         Toast.makeText(this, "Adding ${uris.size} recording(s)…", Toast.LENGTH_SHORT).show()
         thread {
             val dir = RecordingScanner.pickedDir(this) ?: filesDir
             var added = 0
             for (uri in uris) {
+                val tmp = File(cacheDir, "picked.tmp")
                 try {
-                    var name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cur ->
-                        if (cur.moveToFirst()) cur.getString(0) else null
-                    } ?: "recording-${System.currentTimeMillis()}.m4a"
-                    name = name.replace(Regex("[\\\\/:*?\"<>|]"), "_")
-                    if (!name.contains('.')) name += ".m4a"
+                    var name = ""
+                    var at = 0L // when the file was saved, if the phone says
+                    contentResolver.query(uri, null, null, null, null)?.use { cur ->
+                        if (cur.moveToFirst()) {
+                            cur.getColumnIndex(OpenableColumns.DISPLAY_NAME).let { if (it >= 0) name = cur.getString(it).orEmpty() }
+                            cur.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED).let { if (it >= 0) at = cur.getLong(it) }
+                        }
+                    }
+                    if (at > System.currentTimeMillis()) at = 0L
+                    name = name.replace(Regex("[\\\\/:*?\"<>|\n\r]"), "_").ifBlank { "recording-${System.currentTimeMillis()}" }
+                    if (name.substringAfterLast('.', "").lowercase() !in RecordingScanner.AUDIO_EXTS) {
+                        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(contentResolver.getType(uri))
+                        name += "." + (ext?.takeIf { it in RecordingScanner.AUDIO_EXTS } ?: "m4a")
+                    }
+                    contentResolver.openInputStream(uri)?.use { input -> tmp.outputStream().use { input.copyTo(it) } } ?: continue
+                    if (tmp.length() == 0L) continue
                     var dest = File(dir, name)
                     var i = 1
-                    while (dest.exists()) dest = File(dir, name.substringBeforeLast('.') + " ($i)." + name.substringAfterLast('.')).also { i++ }
-                    contentResolver.openInputStream(uri)?.use { input -> dest.outputStream().use { input.copyTo(it) } } ?: continue
-                    Prefs.saveContact(this, dest, whatsapp = true)
+                    // Same name and size = the same file added twice
+                    while (dest.exists() && dest.length() != tmp.length()) dest = File(dir, name.substringBeforeLast('.') + " ($i)." + name.substringAfterLast('.')).also { i++ }
+                    if (!dest.exists()) tmp.copyTo(dest)
+                    dest.setLastModified(System.currentTimeMillis()) // the list shows it as new
+                    Prefs.saveContact(this, dest, whatsapp = whatsapp, at = at)
                     added++
-                } catch (_: Exception) { }
+                } catch (_: Exception) {
+                } finally { tmp.delete() }
             }
             runOnUiThread {
                 Toast.makeText(this, if (added > 0) "Added $added — tick and sync. Tap ✏️ Edit to set the student's name / number." else "Could not add those files", Toast.LENGTH_LONG).show()
-                render()
+                reload()
             }
         }
     }
 
-    private fun updateSyncButton(syncing: Boolean = Prefs.syncing(this)) {
+    private fun updateSyncButton() {
         val b = syncButton ?: return
         b.text = when {
-            syncing -> "Syncing…"
             selected.isEmpty() -> "Select calls to sync"
             else -> "Sync selected (${selected.size})"
         }
-        b.alpha = if (syncing || selected.isEmpty()) 0.55f else 1f
+        b.alpha = if (selected.isEmpty()) 0.55f else 1f
     }
 
     private fun sizeText(bytes: Long) = if (bytes >= 1024 * 1024) String.format(Locale.ENGLISH, "%.1f MB", bytes / 1048576.0) else "${bytes / 1024} KB"
@@ -490,7 +594,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        render()
+        reload()
     }
 
     // ---------------- building blocks ----------------
@@ -537,9 +641,9 @@ class MainActivity : AppCompatActivity() {
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
     }
 
-    private fun infoLine(parent: LinearLayout, key: String, value: String) {
+    private fun infoLine(parent: LinearLayout, key: String, value: String): TextView {
         parent.addView(label(key.uppercase(), 11f, muted, bold = true).apply { letterSpacing = 0.06f; setPadding(0, dp(8), 0, dp(2)) })
-        parent.addView(label(value, 14f, ink))
+        return label(value, 14f, ink).also { parent.addView(it) }
     }
 
     private fun field(parent: LinearLayout, hint: String, type: Int) = EditText(this).apply {

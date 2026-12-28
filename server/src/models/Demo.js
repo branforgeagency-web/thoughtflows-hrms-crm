@@ -35,9 +35,20 @@ const demoSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
+  // Several possible times given at booking. The Trainer Head fixes one of them
+  // (→ timeSlot) with the trainer; until then timeSlot holds the first choice.
+  timeSlots: {
+    type: [String],
+    default: []
+  },
+  // All languages the student is fine with, as text: "Tamil, English"
   language: {
     type: String,
     default: 'Tamil'
+  },
+  languages: {
+    type: [String],
+    default: []
   },
   // Student's selected branch/location - must match the assigned trainer's
   // branchName for a demo notification to be sent (see findEligibleTrainers)

@@ -2,11 +2,14 @@ package com.thoughtflows.callsync
 
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
 class AuthError(msg: String) : Exception(msg)
-class HttpError(val code: Int, msg: String) : Exception(msg)
+/** [retry]: worth trying again later (server busy, storage hiccup); false = this recording is refused. */
+class HttpError(val code: Int, msg: String, val retry: Boolean = code !in 400..499 || code in setOf(408, 409, 425, 429)) : Exception(msg)
+class StoppedError : Exception("Upload stopped")
 
 /** Talks to the ThoughtFlows server (same endpoints the dashboard uses). */
 object Api {
@@ -51,25 +54,40 @@ object Api {
     )
 
     /** PUT the file straight into the academy's S3 bucket using the signed link. */
-    fun putFile(uploadUrl: String, f: File, mime: String) {
+    fun putFile(uploadUrl: String, f: File, mime: String, stopped: () -> Boolean = { false }) {
+        val size = f.length()
         val con = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "PUT"
             doOutput = true
             connectTimeout = 30_000
             readTimeout = 120_000
             setRequestProperty("Content-Type", mime)
-            setFixedLengthStreamingMode(f.length())
+            setFixedLengthStreamingMode(size)
         }
         try {
-            con.outputStream.use { out -> f.inputStream().use { it.copyTo(out) } }
+            f.inputStream().use { input ->
+                val out = con.outputStream
+                val buf = ByteArray(64 * 1024)
+                var left = size
+                while (left > 0) {
+                    if (stopped()) throw StoppedError()
+                    val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                    if (n < 0) throw IOException("The recording changed while uploading")
+                    out.write(buf, 0, n)
+                    left -= n
+                }
+                out.close()
+            }
+            if (f.length() != size) throw IOException("The recording was still being saved")
             val code = con.responseCode
-            if (code !in 200..299) throw HttpError(code, "Storage upload failed ($code)")
+            if (code !in 200..299) throw HttpError(code, "Storage upload failed ($code)", retry = true)
         } finally {
             con.disconnect()
         }
     }
 
-    fun phoneSync(base: String, token: String, f: File, storageKey: String, storageUrl: String, durationSec: Int,
+    /** [callTime]: when the call was made, 0 = not known (a file added by hand). */
+    fun phoneSync(base: String, token: String, f: File, storageKey: String, storageUrl: String, durationSec: Int, callTime: Long,
                   name: String = "", phone: String = "", contactSource: String = "", callType: String = "") = call(
         "POST", "$base/recordings/phone-sync", token,
         JSONObject()
@@ -77,7 +95,7 @@ object Api {
             .put("storageKey", storageKey)
             .put("storageUrl", storageUrl)
             .put("durationSeconds", durationSec)
-            .put("lastModified", f.lastModified())
+            .put("lastModified", callTime)
             .put("leadName", name)
             .put("leadPhone", phone)
             .put("contactSource", contactSource)

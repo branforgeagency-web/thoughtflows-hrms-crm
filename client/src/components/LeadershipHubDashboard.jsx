@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import DemoTimeChoice from './DemoTimeChoice';
+import { demoTimeForTrainer, demoTimeText } from '../utils/demoTimes';
 import { demoModeLabel } from '../utils/demoMeeting';
 import FoundersHubView from './FoundersHubView';
 import {
@@ -3514,7 +3516,7 @@ function HeadOfTrainingDashboard({ department, onBack, currentUser, onChanged, o
     if (!reassignDemoTarget || !reassignForm.toTrainerId) return;
     setReassigning(true);
     try {
-      await reassignDemo(reassignDemoTarget._id, { toTrainerId: reassignForm.toTrainerId, reason: reassignForm.reason });
+      await reassignDemo(reassignDemoTarget._id, { toTrainerId: reassignForm.toTrainerId, reason: reassignForm.reason, timeSlot: reassignForm.timeSlot });
       const toName = (currentRegionData?.trainersList || trainersList).find(t => t.trainerId === reassignForm.toTrainerId)?.trainerName || 'the new trainer';
       flashReassign(`✓ ${reassignDemoTarget.candidateName}'s demo reassigned to ${toName}`);
       setReassignDemoTarget(null);
@@ -3802,7 +3804,7 @@ function HeadOfTrainingDashboard({ department, onBack, currentUser, onChanged, o
                               <div className="text-[10px] text-slate-400 font-mono mt-0.5">{d.phone}</div>
                             </td>
                             <td className="py-3.5 pr-4 text-slate-600 font-medium">{d.course || '—'}</td>
-                            <td className="py-3.5 pr-4 text-slate-600 font-medium">{d.preferredDate || '—'} {d.timeSlot || d.time ? `· ${d.timeSlot || d.time}` : ''}</td>
+                            <td className="py-3.5 pr-4 text-slate-600 font-medium">{d.preferredDate || '—'} {d.timeSlot || d.time ? `· ${demoTimeText(d)}` : ''}</td>
                             <td className="py-3.5 pr-4 text-slate-600 font-medium">{d.language || '—'}</td>
                             <td className="py-3.5 pr-4 text-slate-600 font-medium">{d.location || d.branch || '—'}</td>
                             <td className="py-3.5 pr-4 text-slate-600 font-medium">
@@ -3865,7 +3867,7 @@ function HeadOfTrainingDashboard({ department, onBack, currentUser, onChanged, o
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <select
                   value={reassignForm.toTrainerId}
-                  onChange={(e) => setReassignForm((f) => ({ ...f, toTrainerId: e.target.value }))}
+                  onChange={(e) => { const id = e.target.value; setReassignForm((f) => ({ ...f, toTrainerId: id, timeSlot: demoTimeForTrainer(reassignDemoTarget, id, f.timeSlot || reassignDemoTarget.timeSlot) })); }}
                   className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs bg-white"
                 >
                   <option value="">Reassign to…</option>
@@ -3880,6 +3882,7 @@ function HeadOfTrainingDashboard({ department, onBack, currentUser, onChanged, o
                   className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs bg-white"
                 />
               </div>
+              <DemoTimeChoice demo={reassignDemoTarget} trainerId={reassignForm.toTrainerId} value={reassignForm.timeSlot} onChange={(timeSlot) => setReassignForm((x) => ({ ...x, timeSlot }))} />
               <button
                 onClick={confirmReassignOne}
                 disabled={reassigning || !reassignForm.toTrainerId}

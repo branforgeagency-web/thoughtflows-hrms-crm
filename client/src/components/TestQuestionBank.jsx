@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import SolutionVoice from './SolutionVoice';
 import { ArrowLeft, Plus, Pencil, Trash2, Upload, X, Flag, CheckCircle2, AlertCircle, Search, SlidersHorizontal, ChevronLeft, ChevronRight, ChevronDown, RefreshCw, FileQuestion, Lightbulb, FileSpreadsheet, Download, History, FolderInput, FolderOutput, LayoutGrid, BookOpen, Send } from 'lucide-react';
 import ShareQuestionsModal from './ShareQuestionsModal';
 import {
@@ -1091,6 +1092,7 @@ export default function TestQuestionBank({ canManage: canManageProp, fixedTestId
                           <button type="button" onClick={() => setExpanded((list) => (open ? list.filter((x) => x !== q._id) : [...list, q._id]))}
                             className="text-xs font-bold text-teal-700 hover:text-teal-900">{open ? 'Show less' : 'Show full solution'}</button>
                         )}
+                        {q.rationale && <SolutionVoice question={{ source: 'bank', id: q._id }} solution={q.rationale} />}
                       </div>
                       {(q.reports || []).length > 0 && (
                         <div className="mt-2 p-2 rounded-lg bg-rose-50 border border-rose-200 text-xs">

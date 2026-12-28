@@ -1,4 +1,6 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import DemoTimeChoice from './DemoTimeChoice';
+import { demoTimeForTrainer, demoTimeOpen, demoTimeText } from '../utils/demoTimes';
 import { demoLinkOf } from '../utils/demoMeeting';
 import HeadSidebarNav from './HeadSidebarNav';
 import { handedOverOnly } from '../utils/handover';
@@ -407,10 +409,11 @@ export default function TrainerHeadDashboard({
   const loadDashboardData = useCallback(() => {
     // --- Wave 1: trainers, batches, branches, students -> first paint ---
     Promise.all([
-      getStudents({ scope: 'training' }).catch(() => []),
-      getBatches().catch(() => []),
-      getBranches().catch(() => []),
-      getTrainerSettings().catch(() => [])
+      // null = failed: what is on screen stays (an empty list closed a running class)
+      getStudents({ scope: 'training' }).catch(() => null),
+      getBatches().catch(() => null),
+      getBranches().catch(() => null),
+      getTrainerSettings().catch(() => null)
     ])
       .then(([stData, bData, brData, trData]) => {
         // Pure Real Data: Use trainers returned directly from database / API
@@ -434,10 +437,10 @@ export default function TrainerHeadDashboard({
         });
 
         // Only students HR has handed over to training (or already allocated)
-        setStudents(handedOverOnly(stData));
-        setBatches(Array.isArray(bData) ? bData : []);
-        setBranches(Array.isArray(brData) ? brData : []);
-        setTrainers(realTrainers);
+        if (stData) setStudents(handedOverOnly(stData));
+        if (Array.isArray(bData)) setBatches(bData);
+        if (Array.isArray(brData)) setBranches(brData);
+        if (trData) setTrainers(realTrainers);
       })
       .catch(() => {})
       .finally(() => setLoading(false));
@@ -1607,6 +1610,10 @@ export default function TrainerHeadDashboard({
     });
   }, [formattedBatchesForSessionRoom, currentLeaderTrainerId, currentLeaderTrainerName, currentUser, scopedTrainerIds]);
 
+  // Once shown, the class room stays: taking it off the page would end the trainer's call
+  const roomShown = useRef(false);
+  if (myBatchesForSessionRoom.length > 0) roomShown.current = true;
+
   const myAssignedDemos = useMemo(() => {
     const leaderName = currentLeaderTrainerName.toLowerCase();
     const leaderId = String(currentLeaderTrainerId);
@@ -2047,12 +2054,14 @@ export default function TrainerHeadDashboard({
       if (isInitialAssign) {
         await assignDemo(reassignDemoTarget._id, {
           toTrainerId: reassignForm.toTrainerId,
-          reason: reassignForm.reason
+          reason: reassignForm.reason,
+          timeSlot: reassignForm.timeSlot
         });
       } else {
         await reassignDemo(reassignDemoTarget._id, {
           toTrainerId: reassignForm.toTrainerId,
-          reason: reassignForm.reason
+          reason: reassignForm.reason,
+          timeSlot: reassignForm.timeSlot
         });
       }
       const toTrainer = scopedTrainers.find((t) => (t.trainerId || t.id) === reassignForm.toTrainerId) || trainers.find((t) => (t.trainerId || t.id) === reassignForm.toTrainerId);
@@ -2451,7 +2460,7 @@ export default function TrainerHeadDashboard({
                 <span className="text-[11px] text-slate-500">{currentUser?.franchise ? 'Batches of your branch' : 'Batches allocated to you'} ({myBatchesForSessionRoom.length})</span>
               </div>
               {myBatchesForSessionRoom.length > 0 && <ClassJoinRequestsPanel compact trainerId={currentLeaderTrainerId && currentLeaderTrainerId !== 'LEADER' ? currentLeaderTrainerId : ''} />}
-              {myBatchesForSessionRoom.length > 0 ? (
+              {roomShown.current ? (
                 <ClassSessionRoom
                   trainerId={currentLeaderTrainerId}
                   trainerName={currentLeaderTrainerName}
@@ -5518,7 +5527,8 @@ export default function TrainerHeadDashboard({
                             </td>
                             <td className="py-3 px-3">
                               <span className="font-bold text-slate-900">{dm.preferredDate || 'TBD'}</span>
-                              <span className="text-[10px] text-slate-400 block">{dm.timeSlot || 'General'}</span>
+                              <span className="text-[10px] text-slate-400 block max-w-[190px] whitespace-normal">{demoTimeText(dm)}</span>
+                              {dm.language && <span className="text-[10px] text-slate-400 block">{dm.language}</span>}
                             </td>
                             <td className="py-3 px-3">
                               {dm.trainer && dm.trainer !== 'Unassigned' && dm.trainerId ? (
@@ -5566,7 +5576,7 @@ export default function TrainerHeadDashboard({
                                       type="button"
                                       onClick={() => {
                                         setReassignDemoTarget(dm);
-                                        setReassignForm({ toTrainerId: dm.hrSuggestedTrainerId || '', reason: '' });
+                                        setReassignForm({ toTrainerId: dm.hrSuggestedTrainerId || '', reason: '', timeSlot: demoTimeForTrainer(dm, dm.hrSuggestedTrainerId, dm.timeSlot) });
                                       }}
                                       className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
                                       title="Assign an available trainer to this demo"
@@ -5577,7 +5587,13 @@ export default function TrainerHeadDashboard({
 
                                     <button
                                       type="button"
-                                      onClick={() => handleSelfAssignDemo(dm._id || dm.id)}
+                                      onClick={() => {
+                                        // Several possible times: pick one in the dialog, with myself as the trainer
+                                        if (demoTimeOpen(dm)) {
+                                          setReassignDemoTarget(dm);
+                                          setReassignForm({ toTrainerId: currentLeaderTrainerId || '', reason: '', timeSlot: demoTimeForTrainer(dm, currentLeaderTrainerId, dm.timeSlot) });
+                                        } else handleSelfAssignDemo(dm._id || dm.id);
+                                      }}
                                       className="px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-700 font-bold text-xs border border-teal-200 transition-all cursor-pointer"
                                       title="Take this demo session personally"
                                     >
@@ -6298,7 +6314,7 @@ export default function TrainerHeadDashboard({
               </div>
               <div><strong>Course:</strong> <span className="font-semibold text-teal-800">{reassignDemoTarget.course}</span></div>
               <div className="flex items-center justify-between">
-                <div><strong>Scheduled Slot:</strong> {reassignDemoTarget.preferredDate} · {reassignDemoTarget.timeSlot || reassignDemoTarget.time || 'General'}</div>
+                <div><strong>Scheduled Slot:</strong> {reassignDemoTarget.preferredDate} · {demoTimeText(reassignDemoTarget)}</div>
                 <span className="text-[10px] text-slate-500">{reassignDemoTarget.mode || 'Online'}</span>
               </div>
               <div><strong>Branch &amp; Language:</strong> {reassignDemoTarget.branch || reassignDemoTarget.location || 'All Branches'} · {reassignDemoTarget.language || 'English'}</div>
@@ -6331,10 +6347,11 @@ export default function TrainerHeadDashboard({
                     <button
                       key={t.trainerId}
                       type="button"
-                      onClick={() => setReassignForm((p) => ({ ...p, toTrainerId: t.trainerId }))}
+                      onClick={() => setReassignForm((p) => ({ ...p, toTrainerId: t.trainerId, timeSlot: demoTimeForTrainer(reassignDemoTarget, t.trainerId, p.timeSlot || reassignDemoTarget.timeSlot) }))}
                       className={`px-2 py-1 rounded-lg border font-bold cursor-pointer ${reassignForm.toTrainerId === t.trainerId ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white border-emerald-300 text-emerald-800 hover:bg-emerald-100'}`}
                     >
                       {reassignDemoTarget.hrSuggestedTrainerId === t.trainerId ? '★ ' : ''}{t.trainerName}{t.branchName ? ` · ${t.branchName}` : ''}
+                      {demoTimeOpen(reassignDemoTarget) && t.slots?.length > 0 && <span className="block text-[9.5px] font-semibold opacity-80">{t.slots.join(', ')}</span>}
                     </button>
                   ))}
                 </div>
@@ -6354,7 +6371,7 @@ export default function TrainerHeadDashboard({
               </label>
               <select
                 value={reassignForm.toTrainerId}
-                onChange={(e) => setReassignForm((p) => ({ ...p, toTrainerId: e.target.value }))}
+                onChange={(e) => { const id = e.target.value; setReassignForm((p) => ({ ...p, toTrainerId: id, timeSlot: demoTimeForTrainer(reassignDemoTarget, id, p.timeSlot || reassignDemoTarget.timeSlot) })); }}
                 className="w-full bg-slate-50 border border-slate-200 text-xs font-semibold rounded-xl px-3 py-2 outline-none focus:border-[#00897b] cursor-pointer"
               >
                 <option value="">Select available faculty...</option>
@@ -6367,6 +6384,8 @@ export default function TrainerHeadDashboard({
                   ))}
               </select>
             </div>
+
+            <DemoTimeChoice demo={reassignDemoTarget} trainerId={reassignForm.toTrainerId} value={reassignForm.timeSlot} onChange={(timeSlot) => setReassignForm((p) => ({ ...p, timeSlot }))} />
 
             {/* Optional Reason Input */}
             <div className="space-y-1.5">

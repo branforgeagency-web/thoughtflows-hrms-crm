@@ -6,7 +6,6 @@ import {
   AlertCircle,
   RefreshCw,
   Volume2,
-  VolumeX,
   Trophy,
   RotateCcw,
   BarChart3,
@@ -26,7 +25,8 @@ import {
   reallocateStudentTest,
   reportTestQuestion
 } from '../services/api';
-import RichText, { htmlToText } from './RichText';
+import RichText from './RichText';
+import SolutionVoice from './SolutionVoice';
 
 const fontOf = (q) => (q?.font ? { fontFamily: q.font === 'ARIAL' ? 'Arial' : q.font } : undefined);
 
@@ -68,27 +68,6 @@ export default function StudentOnlineTest({ testId, onClose, onFinished }) {
   const [resultTab, setResultTab] = useState('review');
   const [leaderboardData, setLeaderboardData] = useState(null);
   const [loadingLeaderboard, setLoadingLeaderboard] = useState(false);
-
-  // Audio Rationale state
-  const [playingAudioIndex, setPlayingAudioIndex] = useState(null);
-  const audioElemRef = useRef(null);
-
-  const stopAudio = useCallback(() => {
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
-      window.speechSynthesis.cancel();
-    }
-    if (audioElemRef.current) {
-      audioElemRef.current.pause();
-      audioElemRef.current.currentTime = 0;
-    }
-    setPlayingAudioIndex(null);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      stopAudio();
-    };
-  }, [stopAudio]);
 
   const apply = useCallback((v) => {
     setView(v);
@@ -178,7 +157,6 @@ export default function StudentOnlineTest({ testId, onClose, onFinished }) {
 
   const handleRetake = async () => {
     if (!window.confirm('Do you want to reallocate and retake this exam? Your prior score will be preserved in your attempt history while you complete the new attempt.')) return;
-    stopAudio();
     setBusy(true);
     setError('');
     try {
@@ -193,47 +171,8 @@ export default function StudentOnlineTest({ testId, onClose, onFinished }) {
     }
   };
 
-  const playAudioRationale = (index, q) => {
-    if (playingAudioIndex === index) {
-      stopAudio();
-      return;
-    }
-    stopAudio();
-
-    if (q.audioRationaleUrl) {
-      if (!audioElemRef.current) audioElemRef.current = new Audio();
-      audioElemRef.current.src = q.audioRationaleUrl;
-      audioElemRef.current.onended = () => setPlayingAudioIndex(null);
-      audioElemRef.current.onerror = () => fallbackSpeech(index, q);
-      setPlayingAudioIndex(index);
-      audioElemRef.current.play().catch(() => fallbackSpeech(index, q));
-    } else {
-      fallbackSpeech(index, q);
-    }
-  };
-
-  const fallbackSpeech = (index, q) => {
-    if (typeof window === 'undefined' || !window.speechSynthesis) {
-      setError('Audio narration is not supported by your current browser.');
-      return;
-    }
-    const correctLetter = LETTERS[q.answer] || '';
-    const correctText = htmlToText(q.options?.[q.answer] || '');
-    const explanation = htmlToText(q.audioRationaleText || q.rationale || '') || 'Review course reference materials for full guidance.';
-    const toSpeak = `Explanation for Question ${index + 1}. The correct answer is option ${correctLetter}, ${correctText}. Rationale: ${explanation}`;
-
-    const utterance = new SpeechSynthesisUtterance(toSpeak);
-    utterance.rate = 0.95;
-    utterance.pitch = 1.0;
-    utterance.onend = () => setPlayingAudioIndex(null);
-    utterance.onerror = () => setPlayingAudioIndex(null);
-    setPlayingAudioIndex(index);
-    window.speechSynthesis.speak(utterance);
-  };
-
   const close = () => {
     if (view?.state === 'in_progress' && !window.confirm('Leave the test? The timer keeps running and your saved answers are submitted when time is up. You can come back before then.')) return;
-    stopAudio();
     onClose();
   };
 
@@ -407,7 +346,7 @@ export default function StudentOnlineTest({ testId, onClose, onFinished }) {
                   return (
                     <button
                       key={t.id}
-                      onClick={() => { stopAudio(); setResultTab(t.id); }}
+                      onClick={() => setResultTab(t.id)}
                       className={`pb-2.5 px-3 text-xs font-bold border-b-2 flex items-center gap-1.5 cursor-pointer transition-all ${
                         active
                           ? 'border-[#0d9488] text-[#0d9488]'
@@ -428,17 +367,9 @@ export default function StudentOnlineTest({ testId, onClose, onFinished }) {
                     <div className="flex items-center gap-2">
                       <Volume2 className="w-4 h-4 text-indigo-600" />
                       <span>
-                        <strong className="font-bold">Audio Rationale Available:</strong> Click <strong>Listen to Rationale</strong> on any question to hear audio explanations.
+                        <strong className="font-bold">Listen to any solution:</strong> choose English, Tamil, Malayalam, Hindi or Telugu below the solution, then click the voice icon.
                       </span>
                     </div>
-                    {playingAudioIndex !== null && (
-                      <button
-                        onClick={stopAudio}
-                        className="px-2.5 py-1 rounded-lg bg-rose-100 text-rose-800 text-[11px] font-bold hover:bg-rose-200 cursor-pointer"
-                      >
-                        ■ Stop Audio
-                      </button>
-                    )}
                   </div>
 
                   {view.rationale && (
@@ -450,7 +381,6 @@ export default function StudentOnlineTest({ testId, onClose, onFinished }) {
                   <div className="space-y-3">
                     {view.review?.map((q, i) => {
                       const isCorrect = q.yours === q.answer;
-                      const isPlaying = playingAudioIndex === i;
                       return (
                         <div
                           key={i}
@@ -511,20 +441,9 @@ export default function StudentOnlineTest({ testId, onClose, onFinished }) {
                               <span className="text-[11px] font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1">
                                 <span>💡</span> Explanation & Rationale
                               </span>
-                              <button
-                                onClick={() => playAudioRationale(i, q)}
-                                className={`px-3 py-1 rounded-full text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer ${
-                                  isPlaying
-                                    ? 'bg-indigo-600 text-white shadow-xs animate-pulse'
-                                    : 'bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200'
-                                }`}
-                                title="Listen to narration explaining the answer"
-                              >
-                                {isPlaying ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-                                <span>{isPlaying ? 'Playing Audio (Stop)' : 'Listen to Audio Rationale'}</span>
-                              </button>
                             </div>
                             <RichText html={q.rationale || 'The correct option aligns with standard medical coding guidelines and anatomical references.'} className="text-[11.5px] text-slate-700 leading-relaxed" />
+                            {q.rationale && <SolutionVoice question={{ source: 'test', id: testId, index: i }} solution={q.rationale} trainerAudioUrl={q.audioRationaleUrl} />}
                           </div>
                         </div>
                       );

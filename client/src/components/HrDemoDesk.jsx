@@ -28,6 +28,7 @@ import {
   Trash2
 } from 'lucide-react';
 import BookNewDemoModal from './BookNewDemoModal';
+import { demoTimeText } from '../utils/demoTimes';
 
 import { getDemos, createDemo, updateDemo, deleteDemo } from '../services/api';
 import { isSpecialtyCourse } from '../constants/courses';
@@ -198,7 +199,7 @@ export default function HrDemoDesk({ demos: propDemos, onRefreshDemos, onBookDem
   const handleShareWhatsApp = (demo) => {
     const link = demoLinkOf(demo);
     const dateStr = demo.preferredDate || 'Upcoming date';
-    const timeStr = demo.timeSlot || demo.time || 'Scheduled time';
+    const timeStr = demoTimeText(demo, 'Scheduled time');
     const trainerStr = demo.trainer && demo.trainer !== 'Unassigned' ? demo.trainer : 'Senior Faculty';
     const msg = `Hello ${demo.candidateName},\n\nYour demo session for *${demo.course}* has been booked!\n\n📅 *Date:* ${dateStr}\n⏰ *Time:* ${timeStr}\n👨‍🏫 *Faculty:* ${trainerStr}\n📍 *Mode:* ${demoModeLabel(demo.mode)}${link ? `\n🔗 *Join Link:* ${link}` : '\nℹ️ Your session link will be shared shortly.'}\n\nPlease join 5 minutes before the session starts. All the best!\n— ThoughtFlows Education Team`;
     redirectToWhatsAppWeb(demo.phone, msg);
@@ -687,7 +688,7 @@ export default function HrDemoDesk({ demos: propDemos, onRefreshDemos, onBookDem
                       <div className="flex items-center gap-1.5">
                         <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                         <span className="font-semibold text-slate-800 truncate">
-                          {[demo.preferredDate, demo.timeSlot].filter(Boolean).join(' ') || demo.time}
+                          {[demo.preferredDate, demoTimeText(demo, '')].filter(Boolean).join(' ') || demo.time}
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5">
@@ -937,7 +938,7 @@ export default function HrDemoDesk({ demos: propDemos, onRefreshDemos, onBookDem
                       {/* Slot */}
                       <td className="py-3 px-3.5">
                         <div className="font-bold text-slate-800">{demo.preferredDate || 'TBD'}</div>
-                        <div className="text-[10px] text-slate-400 font-mono">{demo.timeSlot || demo.time || 'General'}</div>
+                        <div className="text-[10px] text-slate-400 font-mono">{demoTimeText(demo)}</div>
                       </td>
 
                       {/* Current Stage */}
@@ -1055,8 +1056,6 @@ export default function HrDemoDesk({ demos: propDemos, onRefreshDemos, onBookDem
           mobile: '',
           course: 'CPC',
           mode: DEMO_ONLINE_MODE,
-          timeSlot: '4:00–6:00 PM',
-          language: 'Tamil',
           location: branchShort || 'Gandhipuram'
         }}
         onConfirm={async (demoData) => {
@@ -1067,7 +1066,6 @@ export default function HrDemoDesk({ demos: propDemos, onRefreshDemos, onBookDem
               phone: demoData.mobile || demoData.phone,
               course: demoData.course,
               mode: demoData.mode,
-              time: `${demoData.preferredDate || 'Today'} ${demoData.timeSlot}`,
               timeSlot: demoData.timeSlot,
               language: demoData.language,
               location: demoData.location,

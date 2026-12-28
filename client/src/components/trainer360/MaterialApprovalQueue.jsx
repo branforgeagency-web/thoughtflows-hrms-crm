@@ -4,6 +4,8 @@ import {
   getMaterialApprovals, decideMaterialApproval, withdrawMaterialSubmission, uploadTrainingMaterial, trainingMaterialFileUrl
 } from '../../services/api';
 import { isAmplifyStorageConfigured, uploadTrainingMaterialFile } from '../../services/amplifyStorage';
+import { VIDEO_MAX_MB, extOf, fileProblem, isVideoFile, mimeOf } from '../../utils/lmsUpload';
+import LmsMaterialViewer, { opensInViewer } from '../LmsMaterialViewer';
 import { Card, Btn, Pill, Empty, Tabs, Reload, Modal, useFlash, errOf, fmtWhen, inputCls, labelCls } from './ui';
 
 // PPT / material approval queue
@@ -12,7 +14,7 @@ import { Card, Btn, Pill, Empty, Tabs, Reload, Modal, useFlash, errOf, fmtWhen, 
 //   sends it back with what to change. Students never see unapproved files.
 
 const STATUS = { pending: ['Awaiting approval', 'amber'], approved: ['Approved', 'green'], rejected: ['Changes needed', 'red'] };
-const MAX_MB = 200;
+const MAX_MB = 400;
 const fmtSize = (b) => (b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 
 function Row({ m, canDecide, onOpen, onWithdraw }) {
@@ -43,6 +45,7 @@ export default function MaterialApprovalQueue({ currentUser = {} }) {
   const [mode, setMode] = useState('file');
   const [progress, setProgress] = useState('');
   const fileRef = useRef(null);
+  const [viewer, setViewer] = useState(null);
   const [flash, flashNode] = useFlash();
 
   const load = useCallback(async () => { setLoading(true); try { setData(await getMaterialApprovals()); } catch (e) { flash(errOf(e), 'err'); } setLoading(false); }, [flash]);
@@ -50,6 +53,7 @@ export default function MaterialApprovalQueue({ currentUser = {} }) {
 
   const open = (m) => {
     if (m.linkType === 'canva' && m.linkUrl) window.open(m.linkUrl.replace('?embed', ''), '_blank', 'noopener');
+    else if (opensInViewer(m)) setViewer(m);
     else window.open(trainingMaterialFileUrl(m._id), '_blank', 'noopener');
     if (data.canDecide && m.approvalStatus === 'pending') { setReview(m); setNote(''); }
   };
@@ -66,13 +70,15 @@ export default function MaterialApprovalQueue({ currentUser = {} }) {
       } else {
         const file = fileRef.current?.files?.[0];
         if (!file) throw new Error('Choose a file');
-        if (file.size > MAX_MB * 1048576) throw new Error(`The file is over ${MAX_MB} MB`);
+        const kind = extOf(file.name) === 'pdf' ? 'pdf' : isVideoFile(file.name) ? 'video' : '';
+        if (kind) { setProgress('Checking the file…'); const problem = await fileProblem(file, kind); if (problem) throw new Error(problem); }
+        else if (file.size > MAX_MB * 1048576) throw new Error(`The file is over ${MAX_MB} MB`);
         if (!isAmplifyStorageConfigured()) throw new Error('File storage is not configured in this build. Contact the administrator.');
-        const s3 = await uploadTrainingMaterialFile(file, { category: form.category, folder: form.folder, onProgress: ({ percent }) => setProgress(`Uploading ${percent}%`) });
+        const s3 = await uploadTrainingMaterialFile(file, { category: form.category, folder: form.folder, contentType: mimeOf(file), onProgress: ({ percent }) => setProgress(`Uploading ${percent}%`) });
         setProgress('Saving…');
         await uploadTrainingMaterial({
           title: form.title.trim() || file.name.replace(/\.[^.]+$/, ''), description: form.description, category: form.category, folder: form.folder,
-          fileName: file.name, fileSize: file.size, mimeType: file.type || 'application/octet-stream',
+          fileName: file.name, fileSize: file.size, mimeType: mimeOf(file),
           uploadedBy: currentUser.name, branch: currentUser.branch || '', storageKey: s3.storageKey, storageUrl: s3.storageUrl, storageProvider: 'amplify'
         });
       }
@@ -91,11 +97,11 @@ export default function MaterialApprovalQueue({ currentUser = {} }) {
     <div className="space-y-4">
       {flashNode}
       {!data.canDecide && (
-        <Card title={<span className="flex items-center gap-1.5"><Upload className="w-4 h-4 text-sky-700" />Submit a PPT / material for approval</span>} sub="Your Head of Trainer or Trainer Manager reviews it. Once approved it goes into the LMS library (view-only, no download).">
+        <Card title={<span className="flex items-center gap-1.5"><Upload className="w-4 h-4 text-sky-700" />Submit a PDF, video or PPT for approval</span>} sub="Your Head of Trainer or Trainer Manager reviews it. Once approved it goes into the LMS library (view-only, no download).">
           <Tabs value={mode} onChange={setMode} tabs={[{ id: 'file', label: 'Upload file' }, { id: 'canva', label: 'Canva link' }]} />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
             {mode === 'file'
-              ? <div className="sm:col-span-2"><label className={labelCls}>File (PPT, PPTX, PDF…, up to {MAX_MB} MB)</label><input ref={fileRef} type="file" accept=".ppt,.pptx,.pdf,.doc,.docx,.xlsx,.png,.jpg,.mp4" className={inputCls} /></div>
+              ? <div className="sm:col-span-2"><label className={labelCls}>PDF, PPT or document up to {MAX_MB} MB, or a video (MP4, MOV, WebM) up to {VIDEO_MAX_MB / 1024} GB</label><input ref={fileRef} type="file" accept=".ppt,.pptx,.pdf,.doc,.docx,.xlsx,.png,.jpg,.mp4,.m4v,.mov,.webm" className={inputCls} /></div>
               : <div className="sm:col-span-2"><label className={labelCls}>Canva link</label><input className={inputCls} placeholder="https://www.canva.com/design/…/view" value={form.linkUrl} onChange={(e) => setForm({ ...form, linkUrl: e.target.value })} /></div>}
             <div><label className={labelCls}>Title</label><input className={inputCls} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="e.g. CPT Musculoskeletal — Part 2" /></div>
             <div><label className={labelCls}>Folder / subject</label><input className={inputCls} value={form.folder} onChange={(e) => setForm({ ...form, folder: e.target.value })} placeholder="e.g. CPT" /></div>
@@ -121,9 +127,10 @@ export default function MaterialApprovalQueue({ currentUser = {} }) {
         {data.canDecide && <p className="text-[10.5px] text-slate-400 mt-3 flex items-center gap-1"><Link2 className="w-3 h-3" />Approved files appear in the LMS library; allocate them to trainers and assign them to batches there as usual.</p>}
       </Card>
 
-      {review && (
+      {viewer && <LmsMaterialViewer material={viewer} onClose={() => setViewer(null)} />}
+      {review && !viewer && (
         <Modal title={`Review · ${review.title}`} onClose={() => setReview(null)}>
-          <p className="text-xs text-slate-600 mb-3">Submitted by <b>{review.uploadedBy}</b> · {fmtWhen(review.createdAt)}. The file opened in a new tab.</p>
+          <p className="text-xs text-slate-600 mb-3">Submitted by <b>{review.uploadedBy}</b> · {fmtWhen(review.createdAt)}. Close the viewer to come back here.</p>
           <textarea className={inputCls} rows={3} placeholder="Feedback — required when sending back" value={note} onChange={(e) => setNote(e.target.value)} />
           <div className="flex justify-end gap-2 mt-3">
             <Btn tone="danger" disabled={!note.trim()} onClick={() => decide('rejected')}>Send back</Btn>

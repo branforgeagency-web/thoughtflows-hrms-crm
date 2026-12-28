@@ -19,7 +19,7 @@ const any = (list) => new RegExp(`^/(${list.join('|')})(/|$)`);
 const id = '[^/]+';
 
 const ALWAYS_READ = any(['health', 'auth/(trainer-credentials|device-check|departments)', 'franchise', 'branches', 'departments', 'stats', 'notifications', 'staff/profile', 'staff/photo', 'staff-chat', 'events/feed', 'meetings', 'attendance/me', 'hr-portal/(me|requests|ijp|increment)', 'payroll/(me|my-payslips)', 'staff-desk', 'community-posts', 'batch-timings']);
-const ALWAYS_WRITE = any(['auth', 'attendance/me', `notifications/(read-all|${id}/read)`, 'staff/profile', 'staff/photo', 'staff-chat', 'meetings', 'live/moderate', 'live/room', `student-portal/community/${id}/rsvp`, `staff-desk/leaves(/${id}/cancel)?$`, `payroll/my-payslips/${id}`]);
+const ALWAYS_WRITE = any(['auth', 'voice/solution', 'attendance/me', `notifications/(read-all|${id}/read)`, 'staff/profile', 'staff/photo', 'staff-chat', 'meetings', 'live/moderate', 'live/room', `student-portal/community/${id}/rsvp`, `staff-desk/leaves(/${id}/cancel)?$`, `payroll/my-payslips/${id}`]);
 
 const READ = {
   hr: any(['batch-timings', 'calls/log', 'closures', 'demos', 'feedback/summary', 'fees/rates', 'hr', 'leadership/(approvals|escalations|team)', 'leads', 'recordings', 'scheduling/leave-covers', 'settings', 'student-portal', 'students', 'trainer/(heads|leader-leaves|live-class|settings|team-attendance)', 'training/national-calendar']),

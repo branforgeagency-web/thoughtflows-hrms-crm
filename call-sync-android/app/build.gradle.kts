@@ -11,8 +11,8 @@ android {
         applicationId = "com.thoughtflows.callsync"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
         // Change here if the API moves (HR can also edit it on the sign-in screen)
         buildConfigField("String", "DEFAULT_API", "\"https://th-4d1191cd725248e3af890a18660fba76.ecs.ap-south-1.on.aws/api\"")
     }

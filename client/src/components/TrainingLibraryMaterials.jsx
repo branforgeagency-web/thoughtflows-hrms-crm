@@ -4,7 +4,9 @@ import {
   Eye,
   Send,
   Star,
+  FileText,
   UploadCloud,
+  Video,
   X,
   CheckCircle2,
   Download,
@@ -15,7 +17,6 @@ import {
   BookOpen,
   Folder,
   FolderPlus,
-  FolderUp,
   FolderInput,
   ArrowLeft,
   Pencil,
@@ -32,7 +33,7 @@ import {
   moveTrainingMaterialFolder,
   getTrainingFolders,
   createTrainingFolder,
-  renameTrainingFolder,
+  updateTrainingFolder,
   deleteTrainingFolder,
   allocateTrainingMaterial,
   getTrainerSettings,
@@ -41,6 +42,8 @@ import {
 } from '../services/api';
 import { isAmplifyStorageConfigured, uploadTrainingMaterialFile } from '../services/amplifyStorage';
 import LmsMaterialViewer from './LmsMaterialViewer';
+import { PDF_MAX_MB, VIDEO_ACCEPT, VIDEO_MAX_MB, extOf, fileProblem, isVideoFile, mimeOf } from '../utils/lmsUpload';
+import { byPath, isInOrUnder, isInside, joinPath, leafOf, optionLabel, parentOf, partsOf } from '../utils/folderPath';
 
 const CATEGORIES = [
   'General',
@@ -54,11 +57,6 @@ const CATEGORIES = [
   'Exam Practice',
   'Viva & Interview'
 ];
-// Hard ceiling for one file. Every material is stored in the academy's AWS S3
-// bucket — the database only ever holds the metadata row plus the S3 key. There
-// is deliberately no base64/MongoDB fallback: the bytes never enter Mongo.
-const MAX_MB = 400;
-
 const formatSize = (bytes = 0) =>
   bytes >= 1024 * 1024
     ? `${(bytes / (1024 * 1024)).toFixed(1)} MB`
@@ -72,12 +70,15 @@ const isPptMaterial = (m) => {
   return fmt === 'PPT' || fmt === 'PPTX' || name.endsWith('.ppt') || name.endsWith('.pptx') || mime.includes('presentation') || mime.includes('powerpoint') || isZipDeck;
 };
 
+const isVideo = (m) => isVideoFile(m?.fileName) || String(m?.mimeType || '').startsWith('video/');
+
 const formatBadgeStyle = (m) => {
   const fmt = String(m?.fileFormat || '').toUpperCase();
   if (fmt === 'CANVA') return 'bg-violet-100 text-violet-800 border-violet-200';
   if (fmt === 'PPT' || fmt === 'PPTX') return 'bg-amber-100 text-amber-800 border-amber-200';
   if ((fmt === 'ZIP' || String(m?.fileName || '').toLowerCase().endsWith('.zip')) && (m?.html5Status === 'ready')) return 'bg-teal-100 text-teal-800 border-teal-200';
   if (fmt === 'PDF') return 'bg-rose-100 text-rose-700 border-rose-200';
+  if (isVideo(m)) return 'bg-indigo-100 text-indigo-800 border-indigo-200';
   if (['PNG', 'JPG', 'JPEG', 'WEBP'].includes(fmt)) return 'bg-sky-100 text-sky-700 border-sky-200';
   return 'bg-slate-100 text-slate-700 border-slate-200';
 };
@@ -153,16 +154,21 @@ export default function TrainingLibraryMaterials({
   const [uploadProgressText, setUploadProgressText] = useState('');
   const [toast, setToast] = useState(null);
   const fileInputRef = useRef(null);
-  const folderInputRef = useRef(null);
+  const cancelUpload = useRef(null);
+  const [addKind, setAddKind] = useState('canva'); // canva | pdf | video
+  const [uploadPercent, setUploadPercent] = useState(0);
+  const [uploadError, setUploadError] = useState('');
 
   const [folders, setFolders] = useState([]);
-  const [activeFolder, setActiveFolder] = useState(null); // null = Root (All Folders view)
-  const [showNewFolderInput, setShowNewFolderInput] = useState(false);
+  const [activeFolder, setActiveFolder] = useState(null); // full path of the open folder; null = Root
+  // New-folder form: '' closed · 'upload' in the add box (goes in the chosen folder) · 'here' in the open folder
+  const [newFolderAt, setNewFolderAt] = useState('');
   const [newFolderName, setNewFolderName] = useState('');
   const [renamingFolder, setRenamingFolder] = useState(null);
   const [renameFolderValue, setRenameFolderValue] = useState('');
   const [moveFor, setMoveFor] = useState(null);
   const [moveTargetFolder, setMoveTargetFolder] = useState('');
+  const [moveNewFolder, setMoveNewFolder] = useState(''); // optional: a new folder inside the chosen one
 
   const [viewer, setViewer] = useState(null);
   const [assignFor, setAssignFor] = useState(null);
@@ -177,9 +183,11 @@ export default function TrainingLibraryMaterials({
   const [allocSearch, setAllocSearch] = useState('');
   const [allocSaving, setAllocSaving] = useState(false);
 
+  const toastTimer = useRef(null);
   const flash = (msg) => {
     setToast(msg);
-    setTimeout(() => setToast(null), 3500);
+    clearTimeout(toastTimer.current); // an earlier message must not close this one
+    toastTimer.current = setTimeout(() => setToast(null), 3500);
   };
 
   // ── Animated HTML5 copies of PowerPoints (made by the server on upload) ──
@@ -325,244 +333,193 @@ export default function TrainingLibraryMaterials({
     setAllocSaving(false);
   };
 
-  // Merge DB folders with any folder names referenced on materials
+  // Saved folders, plus any folder (and the folders above it) that a material is in
   const allFolders = useMemo(() => {
     const byName = new Map();
-    folders.forEach((f) => {
-      if (f?.name) byName.set(f.name, f);
+    folders.forEach((f) => { if (f?.name) byName.set(f.name, f); });
+    [...folders.map((f) => f?.name), ...materials.map((m) => String(m.folder || '').trim())].forEach((path) => {
+      for (let p = path; p; p = parentOf(p)) if (!byName.has(p)) byName.set(p, { _id: null, name: p });
     });
-    materials.forEach((m) => {
-      const name = String(m.folder || '').trim();
-      if (name && !byName.has(name)) {
-        byName.set(name, { _id: null, name });
-      }
-    });
-    return Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name));
+    return Array.from(byName.values()).sort((a, b) => byPath(a.name, b.name));
   }, [folders, materials]);
+  const folderOf = (m) => String(m.folder || '').trim();
+  const filesUnder = (path) => materials.filter((m) => isInOrUnder(folderOf(m), path)); // with its sub-folders
+  const shownFolders = allFolders.filter((f) => parentOf(f.name) === (activeFolder || ''));
 
   const openFolder = (folderName) => {
     setActiveFolder(folderName);
     setUploadFolder(folderName || '');
     setActiveTab('All');
+    setRenamingFolder(null);
+    setNewFolderAt('');
   };
 
   const handleCreateFolder = async (e) => {
     e?.preventDefault?.();
     const name = newFolderName.trim();
     if (!name) return;
+    const parent = newFolderAt === 'here' ? activeFolder || '' : uploadFolder;
     try {
-      await createTrainingFolder({ name });
+      const made = await createTrainingFolder({ name, parent });
       setNewFolderName('');
-      setShowNewFolderInput(false);
+      if (newFolderAt === 'upload') setUploadFolder(made.name);
+      setNewFolderAt('');
       await loadFolders();
-      setUploadFolder(name);
-      flash(`Folder "${name}" created`);
+      flash(`Folder "${leafOf(made.name)}" created${parent ? ` in "${leafOf(parent)}"` : ''}`);
     } catch (err) {
       flash(err?.response?.data?.error || 'Could not create folder');
     }
   };
 
+  // After a rename or move: the open folder and the chosen folder follow
+  const followFolder = (from, to) => {
+    const follow = (p) => (p && isInOrUnder(p, from) ? to + p.slice(from.length) : p);
+    setActiveFolder((p) => follow(p));
+    setUploadFolder((p) => follow(p));
+  };
+  // A folder known only from its materials has no record yet
+  const folderId = async (folder) => folder._id || (await createTrainingFolder({ name: leafOf(folder.name), parent: parentOf(folder.name) }))._id;
+
   const handleRenameFolder = async (folder) => {
     const next = renameFolderValue.trim();
-    if (!next || next === folder.name) {
+    if (!next || next === leafOf(folder.name)) {
       setRenamingFolder(null);
       return;
     }
     try {
-      if (folder._id) {
-        await renameTrainingFolder(folder._id, next);
-      }
-      if (activeFolder === folder.name) setActiveFolder(next);
-      if (uploadFolder === folder.name) setUploadFolder(next);
+      const saved = await updateTrainingFolder(await folderId(folder), { name: next });
+      followFolder(folder.name, saved.name);
       setRenamingFolder(null);
       await loadFolders();
       onChanged?.();
-      flash(`Renamed folder to "${next}"`);
+      flash(`Renamed folder to "${leafOf(saved.name)}"`);
     } catch (err) {
       flash(err?.response?.data?.error || 'Could not rename folder');
     }
   };
 
   const handleDeleteFolder = async (folder) => {
-    const count = materials.filter((m) => (m.folder || '') === folder.name).length;
-    const msg = count > 0
-      ? `Delete folder "${folder.name}"? The ${count} file(s) inside will be moved to Root (not deleted).`
-      : `Delete empty folder "${folder.name}"?`;
+    const count = filesUnder(folder.name).length;
+    const subs = allFolders.filter((f) => isInside(f.name, folder.name)).length;
+    const up = parentOf(folder.name);
+    const name = leafOf(folder.name);
+    const msg = count || subs
+      ? `Delete folder "${name}"${subs ? ` and the ${subs} folder(s) inside it` : ''}?${count ? ` The ${count} file(s) inside are not deleted. They move to ${up ? `"${leafOf(up)}"` : 'Root'}.` : ''}`
+      : `Delete empty folder "${name}"?`;
     if (!window.confirm(msg)) return;
     try {
-      if (folder._id) {
-        await deleteTrainingFolder(folder._id);
-      }
-      if (activeFolder === folder.name) setActiveFolder(null);
-      if (uploadFolder === folder.name) setUploadFolder('');
+      await deleteTrainingFolder(await folderId(folder));
+      if (activeFolder && isInOrUnder(activeFolder, folder.name)) setActiveFolder(up || null);
+      if (isInOrUnder(uploadFolder, folder.name)) setUploadFolder(up);
       await loadFolders();
       onChanged?.();
-      flash(`Folder "${folder.name}" deleted`);
+      flash(`Folder "${name}" deleted`);
     } catch (err) {
       flash(err?.response?.data?.error || 'Could not delete folder');
     }
   };
 
-  const handleMoveMaterial = async () => {
+  // moveFor: a material, or { isFolder: true, name, _id }
+  const openMove = (what, from) => { setMoveFor(what); setMoveTargetFolder(from); setMoveNewFolder(''); };
+  const handleMove = async () => {
     if (!moveFor) return;
+    const to = joinPath(moveTargetFolder, moveNewFolder);
     try {
-      await moveTrainingMaterialFolder(moveFor._id, moveTargetFolder.trim());
+      if (moveFor.isFolder) {
+        const saved = await updateTrainingFolder(await folderId(moveFor), { parent: to });
+        followFolder(moveFor.name, saved.name);
+      } else await moveTrainingMaterialFolder(moveFor._id, to);
       setMoveFor(null);
       await loadFolders();
       onChanged?.();
-      flash(moveTargetFolder.trim() ? `Moved to "${moveTargetFolder.trim()}"` : 'Moved to Root');
+      flash(to ? `Moved to "${to}"` : 'Moved to Root');
     } catch (err) {
-      flash(err?.response?.data?.error || 'Could not move file');
+      flash(err?.response?.data?.error || 'Could not move it');
     }
   };
 
-  const ALLOWED_EXTS = new Set([
-    'ppt', 'pptx', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'csv', 'txt',
-    'png', 'jpg', 'jpeg', 'webp', 'gif',
-    // Class recordings and media, which is what the 200 MB ceiling is for
-    'mp4', 'mov', 'webm', 'mkv', 'mp3', 'm4a', 'wav', 'zip'
-  ]);
-
-  const uploadSingleFile = async (file, targetFolder, customTitle = '', progressLabel = '') => {
-    const payload = {
-      title: customTitle || file.name.replace(/\.[^.]+$/, ''),
+  // The file goes straight from the browser to S3; the database gets only its details.
+  const uploadOne = async (file, title, label) => {
+    const mimeType = mimeOf(file);
+    const stored = await uploadTrainingMaterialFile(file, {
+      category: uploadCategory,
+      folder: uploadFolder,
+      contentType: mimeType,
+      onStart: (cancel) => { cancelUpload.current = cancel; },
+      onProgress: ({ percent, transferred, total }) => {
+        setUploadPercent(percent);
+        setUploadProgressText(`${label}${percent}% · ${formatSize(transferred)} of ${formatSize(total)}`);
+      }
+    });
+    cancelUpload.current = null;
+    setUploadProgressText(`${label}Saving to library…`);
+    await uploadTrainingMaterial({
+      title: title || file.name.replace(/\.[^.]+$/, ''),
       description: uploadNote.trim(),
       category: uploadCategory,
-      folder: targetFolder,
+      folder: uploadFolder,
       fileName: file.name,
       fileSize: file.size,
-      mimeType: file.type || 'application/octet-stream',
+      mimeType,
       uploadedBy: currentUser.name,
       uploaderId: myId,
-      branch: currentUser.branch || ''
-    };
-
-    // S3 is the only store. The file streams browser -> bucket; the database
-    // row below carries just the metadata and the S3 key.
-    let s3Result;
-    try {
-      s3Result = await uploadTrainingMaterialFile(file, {
-        category: uploadCategory,
-        folder: targetFolder,
-        onProgress: ({ percent, transferred, total }) => {
-          setUploadProgressText(
-            `${progressLabel}${percent}% · ${formatSize(transferred)} of ${formatSize(total)} → AWS S3`
-          );
-        }
-      });
-    } catch (amplifyErr) {
-      console.error('S3 upload failed:', amplifyErr);
-      throw new Error(
-        `"${file.name}" (${formatSize(file.size)}) could not be uploaded to the S3 bucket. ${
-          amplifyErr?.message || 'Please check your connection and try again.'
-        }`
-      );
-    }
-
-    payload.storageKey = s3Result.storageKey;
-    payload.storageUrl = s3Result.storageUrl;
-    payload.storageProvider = 'amplify';
-
-    setUploadProgressText(`${progressLabel}Saving to library…`);
-    await uploadTrainingMaterial(payload);
-    return 'amplify';
+      branch: currentUser.branch || '',
+      storageKey: stored.storageKey,
+      storageUrl: stored.storageUrl,
+      storageProvider: 'amplify'
+    });
   };
 
-  const handleFileUpload = async (e, isFolderUpload = false) => {
-    if (!canManage) return;
-    const rawFiles = Array.from(e.target.files || []);
-    if (!rawFiles.length) return;
-
-    // Every material lives in S3, so without a configured bucket there is
-    // nowhere to put the file — say so instead of failing per file.
+  const handleFileUpload = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!canManage || uploading || !files.length) return;
+    setUploadError('');
     if (!isAmplifyStorageConfigured()) {
-      flash('AWS S3 storage is not configured in this build, so materials cannot be uploaded. Contact the administrator.');
-      if (fileInputRef.current) fileInputRef.current.value = '';
-      if (folderInputRef.current) folderInputRef.current.value = '';
+      setUploadError('File storage (AWS S3) is not set up in this build, so files can\'t be uploaded. Contact the administrator.');
       return;
     }
-
-    // Filter valid files (skip system hidden files like .DS_Store / Thumbs.db)
-    const validFiles = [];
-    const oversized = [];
-    let skipped = 0;
-    for (const f of rawFiles) {
-      if (f.name.startsWith('.') || f.name.toLowerCase() === 'thumbs.db' || f.name.toLowerCase() === 'desktop.ini') {
-        continue;
-      }
-      const ext = (f.name.split('.').pop() || '').toLowerCase();
-      if (isFolderUpload && !ALLOWED_EXTS.has(ext)) {
-        skipped++;
-        continue;
-      }
-      if (f.size > MAX_MB * 1024 * 1024) {
-        oversized.push(`${f.name} (${formatSize(f.size)})`);
-        skipped++;
-        continue;
-      }
-      validFiles.push(f);
-    }
-
-    if (!validFiles.length) {
-      flash(
-        oversized.length
-          ? `Too large for the ${MAX_MB} MB limit: ${oversized.slice(0, 3).join(', ')}`
-          : `No valid files under ${MAX_MB} MB found to upload.`
-      );
-      if (fileInputRef.current) fileInputRef.current.value = '';
-      if (folderInputRef.current) folderInputRef.current.value = '';
-      return;
-    }
-
     setUploading(true);
-    let uploadedCount = 0;
-    let detectedFolder = uploadFolder.trim();
-
-    try {
-      for (let i = 0; i < validFiles.length; i++) {
-        const file = validFiles[i];
-        const progressLabel = validFiles.length > 1 ? `File ${i + 1}/${validFiles.length} · ` : '';
-        setUploadProgressText(`${progressLabel}Starting upload…`);
-        let targetFolder = uploadFolder.trim();
-        if (isFolderUpload && file.webkitRelativePath) {
-          const pcFolder = file.webkitRelativePath.split('/')[0]?.trim();
-          if (pcFolder) {
-            targetFolder = targetFolder || pcFolder;
-            detectedFolder = targetFolder;
-          }
-        }
-        const customTitle = validFiles.length === 1 && !isFolderUpload ? uploadTitle.trim() : '';
-        await uploadSingleFile(file, targetFolder, customTitle, progressLabel);
-        uploadedCount++;
+    setUploadPercent(0);
+    const problems = [];
+    let done = 0;
+    let stopped = false;
+    for (let i = 0; i < files.length && !stopped; i += 1) {
+      const file = files[i];
+      const label = files.length > 1 ? `File ${i + 1} of ${files.length} · ` : '';
+      setUploadPercent(0);
+      setUploadProgressText(`${label}Checking ${file.name}…`);
+      try {
+        const problem = await fileProblem(file, addKind);
+        if (problem) { problems.push(problem); continue; }
+        await uploadOne(file, files.length === 1 ? uploadTitle.trim() : '', label);
+        done += 1;
+      } catch (err) {
+        if (err?.name === 'CanceledError') { stopped = true; break; }
+        console.error('LMS upload failed:', err);
+        problems.push(`"${file.name}" could not be uploaded: ${err?.response?.data?.error || err?.message || 'check your internet and try again'}`);
       }
-
+    }
+    cancelUpload.current = null;
+    setUploading(false);
+    setUploadProgressText('');
+    setUploadError(problems.join('\n'));
+    if (done) {
       setUploadTitle('');
       setUploadNote('');
       await loadFolders();
-      if (isFolderUpload && detectedFolder) {
-        setActiveFolder(detectedFolder);
-        setUploadFolder(detectedFolder);
-      }
-      const folderLabel = detectedFolder ? ` into folder "${detectedFolder}"` : '';
-      const skipNote = skipped > 0 ? ` (${skipped} skipped: unsupported type or over ${MAX_MB} MB)` : '';
-      flash(
-        uploadedCount === 1
-          ? `"${validFiles[0].name}" uploaded to AWS S3${folderLabel}${skipNote}`
-          : `${uploadedCount} files uploaded to AWS S3${folderLabel}${skipNote}`
-      );
       onChanged?.();
-    } catch (err) {
-      flash(
-        err?.response?.data?.error ||
-          err?.message ||
-          `Upload failed after ${uploadedCount} file(s)`
-      );
     }
-    setUploading(false);
-    setUploadProgressText('');
-    if (fileInputRef.current) fileInputRef.current.value = '';
-    if (folderInputRef.current) folderInputRef.current.value = '';
+    if (stopped) flash(done ? `Upload stopped. ${done} file(s) were already saved.` : 'Upload stopped');
+    else if (done) flash(`${done === 1 && files.length === 1 ? `"${files[0].name}"` : `${done} files`} uploaded${uploadFolder ? ` to "${leafOf(uploadFolder)}"` : ''}. Allocate ${done === 1 ? 'it' : 'them'} to trainers next.`);
   };
+  // Closing the tab would stop the upload
+  useEffect(() => {
+    if (!uploading) return undefined;
+    const warn = (ev) => { ev.preventDefault(); ev.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [uploading]);
 
   const handleTogglePin = async (m) => {
     if (!myId) return;
@@ -615,7 +572,7 @@ export default function TrainingLibraryMaterials({
   };
 
   const tabs = useMemo(() => {
-    const base = ['All', 'PPT Decks', 'Pinned'];
+    const base = ['All', 'PPT Decks', 'PDFs', 'Videos', 'Pinned'];
     if (canManage) base.push('My uploads', 'Not allocated');
     return [...base, ...Array.from(new Set(materials.map((m) => m.category).filter(Boolean)))];
   }, [materials, canManage]);
@@ -625,18 +582,17 @@ export default function TrainingLibraryMaterials({
   const isSearching = Boolean(searchQuery.trim());
 
   const filtered = materials.filter((m) => {
-    const mFolder = String(m.folder || '').trim();
-    if (activeFolder !== null) {
-      if (mFolder !== activeFolder) return false;
-    } else if (!isSearching && activeTab === 'All' && allFolders.length > 0) {
-      // At Root with no search/filter, show only unfiled (root) materials below the folder cards
-      if (mFolder !== '') return false;
-    }
+    const mFolder = folderOf(m);
+    // Browsing: only what lies directly in the open folder. A search or a filter also looks in the folders inside it.
+    const browsing = !isSearching && activeTab === 'All';
+    if (browsing ? mFolder !== (activeFolder || '') : activeFolder !== null && !isInOrUnder(mFolder, activeFolder)) return false;
     if (activeTab === 'PPT Decks' && !isPptMaterial(m) && m.linkType !== 'canva') return false;
+    if (activeTab === 'PDFs' && extOf(m.fileName) !== 'pdf') return false;
+    if (activeTab === 'Videos' && !isVideo(m)) return false;
     if (activeTab === 'Pinned' && !(m.pinnedBy || []).includes(myId)) return false;
     if (activeTab === 'My uploads' && m.uploaderId !== myId) return false;
     if (activeTab === 'Not allocated' && allocationCount(m) > 0) return false;
-    if (!['All', 'PPT Decks', 'Pinned', 'My uploads', 'Not allocated'].includes(activeTab) && m.category !== activeTab) return false;
+    if (!['All', 'PPT Decks', 'PDFs', 'Videos', 'Pinned', 'My uploads', 'Not allocated'].includes(activeTab) && m.category !== activeTab) return false;
     if (isSearching) {
       const q = searchQuery.toLowerCase();
       return [m.title, m.description, m.category, m.folder, m.uploadedBy, m.fileName, m.fileFormat, ...(m.allocatedTrainers || []).map((a) => a.name)].some((v) =>
@@ -661,6 +617,39 @@ export default function TrainingLibraryMaterials({
         ['PINNED', materials.filter((m) => (m.pinnedBy || []).includes(myId)).length]
       ];
 
+  const newFolderForm = (parent) => (
+    <form onSubmit={handleCreateFolder} className="flex items-center gap-2 bg-white p-2.5 rounded-xl border border-teal-200">
+      <Folder className="w-4 h-4 text-teal-600 shrink-0 ml-1" />
+      <input
+        value={newFolderName}
+        onChange={(e) => setNewFolderName(e.target.value)}
+        placeholder={parent ? `New folder inside "${leafOf(parent)}"` : 'Enter folder name (e.g. CCP, CPC, ICD-10)'}
+        aria-label="Folder name"
+        maxLength={120}
+        autoFocus
+        className="flex-1 text-xs px-2 py-1 focus:outline-none"
+      />
+      <button
+        type="submit"
+        className="px-3 py-1.5 rounded-lg bg-[#00897b] hover:bg-[#007a6d] text-white text-xs font-bold cursor-pointer"
+      >
+        Create
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          setNewFolderAt('');
+          setNewFolderName('');
+        }}
+        className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+      >
+        <X className="w-4 h-4" />
+      </button>
+    </form>
+  );
+  // 📁 Root / CPC / Surgery — each part opens that folder
+  const crumbs = partsOf(activeFolder).map((name, i, all) => ({ name, path: joinPath(...all.slice(0, i + 1)) }));
+
   return (
     <div className="space-y-6 pb-12 animate-fadeIn text-slate-800">
       {toast && (
@@ -679,7 +668,7 @@ export default function TrainingLibraryMaterials({
                 <Presentation className="w-5 h-5" />
               </div>
               <div>
-                <h2 className="text-base font-bold text-slate-900 tracking-tight">Add Canva Teaching Material</h2>
+                <h2 className="text-base font-bold text-slate-900 tracking-tight">Add Teaching Material</h2>
                 <p className="text-[11px] text-slate-500">Head of Department &amp; Manager Upload Desk</p>
               </div>
             </div>
@@ -698,7 +687,7 @@ export default function TrainingLibraryMaterials({
             </div>
           </div>
           <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200 text-xs text-slate-600 leading-relaxed">
-            Add each presentation as a <strong>Canva link</strong> — animations and transitions play exactly as in Canva. Choose the category and folder below, paste the link and save. New materials are visible only to Trainer Head &amp; Manager. Use <strong>Allocate</strong> on a material (or on a folder) to choose which trainers can see it; students never get the link — they see it when the trainer shares the screen in class.
+            Add a <strong>Canva presentation</strong>, a <strong>study material PDF</strong> or a <strong>video</strong>. Choose the folder and category, then add it. New materials are visible only to Trainer Head &amp; Manager until you <strong>Allocate</strong> them to trainers. <strong>Assign</strong> a PDF or video to a batch and its students can open it in their dashboard (view only, no download). Students never get Canva links; they see those when the trainer shares the screen in class.
           </div>
           <div className="border border-dashed border-[#009688]/60 bg-[#f9fdfd] rounded-2xl p-4 sm:p-5 space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -707,7 +696,7 @@ export default function TrainingLibraryMaterials({
                   value={uploadFolder}
                   onChange={(e) => {
                     if (e.target.value === '__new__') {
-                      setShowNewFolderInput(true);
+                      setNewFolderAt('upload');
                     } else {
                       setUploadFolder(e.target.value);
                     }
@@ -717,14 +706,14 @@ export default function TrainingLibraryMaterials({
                   <option value="">📁 Root (No Folder)</option>
                   {allFolders.map((f) => (
                     <option key={f.name} value={f.name}>
-                      📁 {f.name}
+                      {optionLabel(f.name)}
                     </option>
                   ))}
                   <option value="__new__">+ Create New Folder…</option>
                 </select>
                 <button
                   type="button"
-                  onClick={() => setShowNewFolderInput((v) => !v)}
+                  onClick={() => setNewFolderAt((v) => (v === 'upload' ? '' : 'upload'))}
                   title="Create new folder"
                   className="p-2.5 rounded-xl bg-white border border-slate-200 hover:border-teal-500 text-teal-700 shrink-0 cursor-pointer"
                 >
@@ -756,65 +745,50 @@ export default function TrainingLibraryMaterials({
               />
             </div>
 
-            {showNewFolderInput && (
-              <form onSubmit={handleCreateFolder} className="flex items-center gap-2 bg-white p-2.5 rounded-xl border border-teal-200">
-                <Folder className="w-4 h-4 text-teal-600 shrink-0 ml-1" />
-                <input
-                  value={newFolderName}
-                  onChange={(e) => setNewFolderName(e.target.value)}
-                  placeholder="Enter folder name (e.g. CCP, CPC, ICD-10)"
-                  autoFocus
-                  className="flex-1 text-xs px-2 py-1 focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  className="px-3 py-1.5 rounded-lg bg-[#00897b] hover:bg-[#007a6d] text-white text-xs font-bold cursor-pointer"
-                >
-                  Create
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowNewFolderInput(false);
-                    setNewFolderName('');
-                  }}
-                  className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </form>
-            )}
-
-            <input
-              type="file"
-              ref={fileInputRef}
-              onChange={(e) => handleFileUpload(e, false)}
-              multiple
-              className="hidden"
-              accept=".ppt,.pptx,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.webm,.mkv,.mp3,.m4a,.wav,.zip"
-            />
-            <input
-              type="file"
-              ref={folderInputRef}
-              onChange={(e) => handleFileUpload(e, true)}
-              webkitdirectory=""
-              directory=""
-              multiple
-              className="hidden"
-            />
+            {newFolderAt === 'upload' && newFolderForm(uploadFolder)}
 
             <div className="flex items-center flex-wrap gap-2.5">
-{/* File / folder upload removed (2026-12-10): materials are added as Canva links */}
               {uploadFolder && (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-teal-50 border border-teal-200 text-teal-800 text-[11px] font-semibold">
                   <Folder className="w-3.5 h-3.5 text-teal-600" />
-                  <span>Target: {uploadFolder}</span>
+                  <span className="min-w-0 break-words">Target: {uploadFolder}</span>
                 </span>
               )}
             </div>
 
-            {(
+            <div role="tablist" aria-label="What to add" className="flex flex-wrap gap-2">
+              {[['canva', 'Canva presentation', Link2], ['pdf', 'Study material (PDF)', FileText], ['video', 'Video', Video]].map(([k, l, Icon]) => (
+                <button key={k} type="button" role="tab" aria-selected={addKind === k} disabled={uploading} onClick={() => { setAddKind(k); setUploadError(''); }}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer disabled:cursor-not-allowed ${addKind === k ? 'bg-[#0f242d] text-white border-[#0f242d]' : 'bg-white text-slate-600 border-slate-200 hover:border-teal-400 disabled:opacity-50'}`}>
+                  <Icon className="w-3.5 h-3.5" />{l}
+                </button>
+              ))}
+            </div>
 
+            {addKind !== 'canva' && (
+              <div className="bg-white rounded-xl border border-slate-200 p-3.5 space-y-2.5">
+                <input ref={fileInputRef} type="file" multiple hidden aria-label={addKind === 'pdf' ? 'PDF files' : 'Video files'} accept={addKind === 'pdf' ? '.pdf,application/pdf' : VIDEO_ACCEPT} onChange={handleFileUpload} />
+                {uploading ? (
+                  <div className="space-y-2" role="status">
+                    <div className="flex items-center justify-between gap-3 text-xs font-semibold text-slate-700">
+                      <span className="min-w-0 break-words">{uploadProgressText}</span>
+                      <button type="button" onClick={() => cancelUpload.current?.()} className="shrink-0 px-3 py-1.5 rounded-lg border border-slate-200 hover:border-rose-300 text-rose-700 font-bold cursor-pointer">Stop</button>
+                    </div>
+                    <div className="h-2 rounded-full bg-slate-100 overflow-hidden"><div className="h-full bg-teal-600 transition-all" style={{ width: `${uploadPercent}%` }} /></div>
+                    <p className="text-[11px] text-slate-500">Keep this page open until the upload finishes.</p>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button type="button" onClick={() => fileInputRef.current?.click()} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#00897b] hover:bg-[#007a6d] text-white text-xs font-bold cursor-pointer">
+                      <UploadCloud className="w-4 h-4" />{addKind === 'pdf' ? 'Choose PDF files' : 'Choose videos'}
+                    </button>
+                    <span className="text-[11px] text-slate-500">{addKind === 'pdf' ? `One or more PDFs, up to ${PDF_MAX_MB} MB each.` : `MP4, MOV or WebM, up to ${VIDEO_MAX_MB / 1024} GB each. MP4 plays on every phone.`} The title box above is used when you choose one file.</span>
+                  </div>
+                )}
+                {uploadError && <div role="alert" className="whitespace-pre-line text-[11px] font-semibold text-rose-700 bg-rose-50 rounded-lg px-3 py-2">{uploadError}</div>}
+              </div>
+            )}
+            {addKind === 'canva' && (
               <form onSubmit={saveCanvaLink} className="bg-white rounded-xl border border-violet-200 p-3.5 space-y-2.5">
                 <div className="text-xs font-bold text-violet-800 flex items-center gap-1.5"><Link2 className="w-3.5 h-3.5" /> Add a Canva presentation</div>
                 <p className="text-[11px] text-slate-500 leading-relaxed">
@@ -902,47 +876,54 @@ PPT decks and course materials allocated to you by your Trainer Head &amp; Manag
         </div>
 
         {/* Folder Breadcrumb or Folders Grid */}
-        {activeFolder !== null ? (
-          <div className="flex items-center justify-between flex-wrap gap-2 bg-teal-50/70 border border-teal-200 rounded-2xl px-4 py-3">
-            <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
-              <button
-                type="button"
-                onClick={() => openFolder(null)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-teal-400 text-slate-700 cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>All Folders</span>
-              </button>
-              <span className="text-slate-400">/</span>
-              <span className="inline-flex items-center gap-1.5 text-teal-800">
-                <Folder className="w-4 h-4 fill-teal-500/20 text-teal-600" />
-                <span>{activeFolder}</span>
-              </span>
-              <span className="text-[11px] font-medium text-slate-500">({filtered.length} files)</span>
-            </div>
-          </div>
-        ) : (
-          !isSearching &&
-          activeTab === 'All' &&
-          (allFolders.length > 0 || canManage) && (
+        {activeFolder !== null && (
+          <nav aria-label="Folder path" className="flex items-center flex-wrap gap-2 bg-teal-50/70 border border-teal-200 rounded-2xl px-4 py-3 text-xs font-bold text-slate-800">
+            <button
+              type="button"
+              onClick={() => openFolder(parentOf(activeFolder) || null)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-teal-400 text-slate-700 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back</span>
+            </button>
+            <button type="button" onClick={() => openFolder(null)} className="px-1 text-slate-600 hover:text-teal-700 hover:underline cursor-pointer">All Folders</button>
+            {crumbs.map((c, i) => (
+              <React.Fragment key={c.path}>
+                <span className="text-slate-400">/</span>
+                {i < crumbs.length - 1
+                  ? <button type="button" onClick={() => openFolder(c.path)} className="px-1 text-slate-600 hover:text-teal-700 hover:underline break-words text-left cursor-pointer">{c.name}</button>
+                  : (
+                    <span aria-current="page" className="inline-flex items-center gap-1.5 text-teal-800 min-w-0">
+                      <Folder className="w-4 h-4 fill-teal-500/20 text-teal-600 shrink-0" />
+                      <span className="min-w-0 break-words">{c.name}</span>
+                    </span>
+                  )}
+              </React.Fragment>
+            ))}
+            <span className="text-[11px] font-medium text-slate-500">({filtered.length} files)</span>
+          </nav>
+        )}
+        {!isSearching && activeTab === 'All' && (shownFolders.length > 0 || canManage) && (
             <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Folders</span>
-                {canManage && !showNewFolderInput && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">{activeFolder ? 'Folders inside' : 'Folders'}</span>
+                {canManage && newFolderAt !== 'here' && (
                   <button
                     type="button"
-                    onClick={() => setShowNewFolderInput(true)}
+                    onClick={() => { setNewFolderName(''); setNewFolderAt('here'); }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:border-teal-400 text-teal-700 text-xs font-semibold cursor-pointer"
                   >
                     <FolderPlus className="w-3.5 h-3.5" />
-                    <span>New Folder</span>
+                    <span>{activeFolder ? 'New Folder Here' : 'New Folder'}</span>
                   </button>
                 )}
               </div>
-              {allFolders.length > 0 && (
+              {canManage && newFolderAt === 'here' && newFolderForm(activeFolder)}
+              {shownFolders.length > 0 && (
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-                  {allFolders.map((folder) => {
-                    const count = materials.filter((m) => String(m.folder || '').trim() === folder.name).length;
+                  {shownFolders.map((folder) => {
+                    const count = filesUnder(folder.name).length;
+                    const subs = allFolders.filter((f) => parentOf(f.name) === folder.name).length;
                     const isRenaming = renamingFolder === folder.name;
                     return (
                       <div
@@ -989,9 +970,9 @@ PPT decks and course materials allocated to you by your Trainer Head &amp; Manag
                                 <Folder className="w-4 h-4 fill-amber-400/30" />
                               </div>
                               <div className="min-w-0 flex-1">
-                                <div className="text-xs font-bold text-slate-900 truncate">{folder.name}</div>
+                                <div className="text-xs font-bold text-slate-900 break-words">{leafOf(folder.name)}</div>
                                 <div className="text-[11px] text-slate-400 mt-0.5">
-                                  {count} {count === 1 ? 'file' : 'files'}
+                                  {subs > 0 && `${subs} ${subs === 1 ? 'folder' : 'folders'} · `}{count} {count === 1 ? 'file' : 'files'}
                                 </div>
                               </div>
                             </button>
@@ -1001,12 +982,12 @@ PPT decks and course materials allocated to you by your Trainer Head &amp; Manag
                                   type="button"
                                   onClick={() =>
                                     openAllocate(
-                                      materials.filter((m) => String(m.folder || '').trim() === folder.name),
-                                      folder.name
+                                      filesUnder(folder.name),
+                                      leafOf(folder.name)
                                     )
                                   }
                                   disabled={count === 0}
-                                  title={count === 0 ? 'Folder is empty' : 'Allocate all files in this folder to trainers'}
+                                  title={count === 0 ? 'Folder is empty' : subs ? 'Allocate all files in this folder and its sub-folders to trainers' : 'Allocate all files in this folder to trainers'}
                                   className="p-1 rounded hover:bg-slate-100 text-slate-400 hover:text-teal-700 disabled:opacity-30 cursor-pointer"
                                 >
                                   <Users className="w-3 h-3" />
@@ -1015,17 +996,28 @@ PPT decks and course materials allocated to you by your Trainer Head &amp; Manag
                                   type="button"
                                   onClick={() => {
                                     setRenamingFolder(folder.name);
-                                    setRenameFolderValue(folder.name);
+                                    setRenameFolderValue(leafOf(folder.name));
                                   }}
                                   title="Rename folder"
+                                  aria-label={`Rename folder ${leafOf(folder.name)}`}
                                   className="p-1 rounded hover:bg-slate-100 text-slate-400 hover:text-teal-700 cursor-pointer"
                                 >
                                   <Pencil className="w-3 h-3" />
                                 </button>
                                 <button
                                   type="button"
+                                  onClick={() => openMove({ ...folder, isFolder: true }, parentOf(folder.name))}
+                                  title="Move into another folder"
+                                  aria-label={`Move folder ${leafOf(folder.name)}`}
+                                  className="p-1 rounded hover:bg-slate-100 text-slate-400 hover:text-teal-700 cursor-pointer"
+                                >
+                                  <FolderInput className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
                                   onClick={() => handleDeleteFolder(folder)}
                                   title="Delete folder"
+                                  aria-label={`Delete folder ${leafOf(folder.name)}`}
                                   className="p-1 rounded hover:bg-slate-100 text-slate-400 hover:text-rose-600 cursor-pointer"
                                 >
                                   <Trash2 className="w-3 h-3" />
@@ -1040,7 +1032,6 @@ PPT decks and course materials allocated to you by your Trainer Head &amp; Manag
                 </div>
               )}
             </div>
-          )
         )}
 
         {filtered.length === 0 ? (
@@ -1050,7 +1041,11 @@ PPT decks and course materials allocated to you by your Trainer Head &amp; Manag
                 ? 'No PPTs or materials uploaded yet. Upload one above to share across all trainer dashboards.'
                 : 'No PPTs or materials have been allocated to you yet. Your Trainer Head or Manager will allocate files to you.'
               : activeFolder !== null
-              ? `No materials in folder "${activeFolder}" yet. Use the upload box above to add files here.`
+              ? shownFolders.length > 0 && activeTab === 'All' && !isSearching
+                ? `No files directly in "${leafOf(activeFolder)}". Open a folder above to see its files.`
+                : isSearching || activeTab !== 'All'
+                  ? `Nothing in "${leafOf(activeFolder)}" matches.`
+                  : `No materials in folder "${leafOf(activeFolder)}" yet.${canManage ? ' Use the box above to add files here.' : ''}`
               : allFolders.length > 0 && activeTab === 'All' && !isSearching
               ? 'All materials are organized inside folders above. Click any folder to view its files.'
               : 'No materials match this filter.'}
@@ -1088,14 +1083,14 @@ PPT decks and course materials allocated to you by your Trainer Head &amp; Manag
                             <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${b.cls}`}>{b.text}</span>
                           );
                         })()}
-                        {m.folder && activeFolder === null && (
+                        {m.folder && folderOf(m) !== activeFolder && (
                           <button
                             type="button"
                             onClick={() => openFolder(m.folder)}
                             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 cursor-pointer"
                           >
                             <Folder className="w-2.5 h-2.5" />
-                            <span>{m.folder}</span>
+                            <span className="text-left break-words">{m.folder}</span>
                           </button>
                         )}
                       </div>
@@ -1145,10 +1140,7 @@ PPT decks and course materials allocated to you by your Trainer Head &amp; Manag
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => {
-                              setMoveFor(m);
-                              setMoveTargetFolder(m.folder || '');
-                            }}
+                            onClick={() => openMove(m, folderOf(m))}
                             className="p-1 rounded hover:text-teal-700 cursor-pointer"
                             title="Move to folder"
                           >
@@ -1179,7 +1171,7 @@ PPT decks and course materials allocated to you by your Trainer Head &amp; Manag
                           className="py-2 px-3 rounded-xl bg-[#0f242d] hover:bg-[#1a3847] text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                         >
                           <Eye className="w-3.5 h-3.5" />
-                          <span>{isPpt ? 'View' : 'Open'}</span>
+                          <span>{isPpt ? 'View' : isVideo(m) ? 'Watch' : 'Open'}</span>
                         </button>
                         <button
                           type="button"
@@ -1208,7 +1200,7 @@ PPT decks and course materials allocated to you by your Trainer Head &amp; Manag
                         className="w-full py-2.5 px-3 rounded-xl bg-[#0f242d] hover:bg-[#1a3847] text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                       >
                         <Eye className="w-3.5 h-3.5 text-teal-400" />
-                        <span>{isPpt ? 'Open & View PPT' : 'Open & View'}</span>
+                        <span>{isPpt ? 'Open & View PPT' : isVideo(m) ? 'Watch video' : 'Open & View'}</span>
                       </button>
                     )}
                   </div>
@@ -1340,7 +1332,7 @@ PPT decks and course materials allocated to you by your Trainer Head &amp; Manag
                 </div>
                 <div className="text-[10px] text-slate-500 mt-0.5">
                   {allocateFor.materials.length > 1
-                    ? `${allocateFor.materials.length} files — the selection below replaces the allocation of every file in this folder`
+                    ? `${allocateFor.materials.length} files — the selection below replaces the allocation of every file in this folder and the folders inside it`
                     : 'Only the ticked trainers will see this file. Untick everyone to keep it Head & Manager only.'}
                 </div>
               </div>
@@ -1425,32 +1417,33 @@ PPT decks and course materials allocated to you by your Trainer Head &amp; Manag
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
           <div className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-100 space-y-4">
             <div className="flex items-center justify-between pb-2.5 border-b border-slate-100">
-              <h3 className="text-sm font-bold text-slate-900">Move to Folder</h3>
+              <h3 className="text-sm font-bold text-slate-900">{moveFor.isFolder ? 'Move Folder' : 'Move to Folder'}</h3>
               <button type="button" onClick={() => setMoveFor(null)} className="text-slate-400 hover:text-slate-600 cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="text-xs font-semibold text-slate-700 truncate">{moveFor.title}</div>
+            <div className="text-xs font-semibold text-slate-700 break-words">{moveFor.isFolder ? `📁 ${leafOf(moveFor.name)} (with everything inside it)` : moveFor.title}</div>
             <div className="space-y-2">
-              <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider">Select Folder</label>
+              <label htmlFor="tf-move-to" className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider">Move into</label>
               <select
-                value={allFolders.some((f) => f.name === moveTargetFolder) || moveTargetFolder === '' ? moveTargetFolder : '__custom__'}
-                onChange={(e) => {
-                  if (e.target.value !== '__custom__') setMoveTargetFolder(e.target.value);
-                }}
+                id="tf-move-to"
+                value={moveTargetFolder}
+                onChange={(e) => setMoveTargetFolder(e.target.value)}
                 className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-700 focus:outline-none focus:border-teal-500"
               >
                 <option value="">📁 Root (No Folder)</option>
-                {allFolders.map((f) => (
+                {allFolders.filter((f) => !moveFor.isFolder || !isInOrUnder(f.name, moveFor.name)).map((f) => (
                   <option key={f.name} value={f.name}>
-                    📁 {f.name}
+                    {optionLabel(f.name)}
                   </option>
                 ))}
               </select>
               <input
-                value={moveTargetFolder}
-                onChange={(e) => setMoveTargetFolder(e.target.value)}
-                placeholder="Or type a new folder name (e.g. CCP)"
+                value={moveNewFolder}
+                onChange={(e) => setMoveNewFolder(e.target.value)}
+                maxLength={120}
+                placeholder={`Or a new folder inside ${moveTargetFolder ? `"${leafOf(moveTargetFolder)}"` : 'Root'}`}
+                aria-label="New folder name"
                 className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-teal-500"
               />
             </div>
@@ -1464,7 +1457,7 @@ PPT decks and course materials allocated to you by your Trainer Head &amp; Manag
               </button>
               <button
                 type="button"
-                onClick={handleMoveMaterial}
+                onClick={handleMove}
                 className="px-4 py-2 rounded-xl bg-[#00897b] hover:bg-[#007a6d] text-white text-xs font-bold cursor-pointer"
               >
                 Move

@@ -11,6 +11,7 @@ import ClassroomProjectorMode, { isClassroomBatch } from './ClassroomProjectorMo
 import SessionRemarksForm, { emptyRemarks, hasRemarks } from './SessionRemarksForm';
 import {
   getLiveClasses,
+  getBatchRosters,
   startLiveClass,
   getLiveClassWindow,
   getTrainerClassJoin,
@@ -32,9 +33,14 @@ const fmtTimer = (secs) => [Math.floor(secs / 3600), Math.floor((secs % 3600) / 
 const fmtTime = (d) => (d ? new Date(d).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '');
 const todayKey = () => localDateKey();
 
-export default function ClassSessionRoom({ trainerId, trainerName, batches = [], materials = [], canDownload = false, onAttendanceSaved }) {
+export default function ClassSessionRoom({ trainerId, trainerName, batches: givenBatches = [], materials = [], canDownload = false, onAttendanceSaved }) {
   useFileToken(); // keeps file links (downloads / audio) signed with a fresh short-lived token
   const [viewerMaterial, setViewerMaterial] = useState(null);
+  // The batch's full student list comes from the server. The dashboard's own list can miss students
+  // (no trainer filled in, batch name typed differently), and goes empty when a reload fails.
+  const [rosters, setRosters] = useState({});
+  const rosterNames = [...new Set(givenBatches.map((b) => b.name).filter(Boolean))].sort().join('\n');
+  const batches = useMemo(() => givenBatches.map((b) => (rosters[b.name] ? { ...b, students: rosters[b.name] } : b)), [givenBatches, rosters]);
   const [batchId, setBatchId] = useState('');
   const batch = batches.find((b) => b.id === batchId) || batches[0] || null;
   const [topic, setTopic] = useState('');
@@ -61,7 +67,14 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
   const [classWindow, setClassWindow] = useState(null);
 
   const flash = (msg, ms = 3500) => { setToast(msg); setTimeout(() => setToast(''), ms); };
-  const liveBatch = live ? batches.find((b) => b.name === live.batch) || null : null;
+  // The batch of the running class, also when the dashboard has it under another spelling or not at all
+  const sameName = (a, b) => String(a || '').toLowerCase().replace(/[^a-z0-9]/g, '') === String(b || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const liveBatch = useMemo(() => {
+    if (!live) return null;
+    const hit = batches.find((b) => b.name === live.batch) || batches.find((b) => sameName(b.name, live.batch));
+    const students = rosters[live.batch] || hit?.students || [];
+    return hit ? { ...hit, students } : { id: live.batch, name: live.batch, course: live.course || '', students };
+  }, [live?.sessionId, live?.batch, batches, rosters]); // eslint-disable-line react-hooks/exhaustive-deps
   const roomBatch = liveBatch || batch;
   const batchMaterials = useMemo(
     () => (roomBatch ? materials.filter((m) => (m.assignments || []).some((a) => a.batch === roomBatch.name)) : []),
@@ -85,13 +98,26 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
         return liveMissRef.current >= 2 ? null : prev;
       });
       if (sess) {
-        const b = batches.find((x) => x.name === sess.batch);
+        const b = givenBatches.find((x) => x.name === sess.batch);
         if (b) setBatchId(b.id);
       }
     } catch (_) {}
-  }, [trainerId, batches]);
+  }, [trainerId, givenBatches]);
 
   useEffect(() => { refreshLive(); }, [refreshLive]);
+
+  const loadRosters = useCallback(() => {
+    const names = [...new Set([...rosterNames.split('\n'), live?.batch || ''].filter(Boolean))];
+    if (!names.length) return;
+    // What came earlier stays when one request fails
+    getBatchRosters(names).then((got) => setRosters((prev) => ({ ...prev, ...got }))).catch(() => {});
+  }, [rosterNames, live?.batch]);
+  useEffect(() => {
+    loadRosters();
+    const again = live ? setInterval(loadRosters, 60000) : null; // a student added during the class
+    const unsub = onDataUpdate((e) => { if (e === 'students' || e === 'batches') loadRosters(); });
+    return () => { clearInterval(again); unsub(); };
+  }, [loadRosters, live?.sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Re-check the batch's class time every minute so Start Class closes when the slot ends
   const batchNameForWindow = batch?.name || '';

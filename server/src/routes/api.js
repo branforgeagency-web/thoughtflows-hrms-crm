@@ -41,6 +41,7 @@ import LeaveRequest from '../models/LeaveRequest.js';
 import ClassAttendance from '../models/ClassAttendance.js';
 import TrainingMaterial from '../models/TrainingMaterial.js';
 import TrainingFolder from '../models/TrainingFolder.js';
+import { SEP as FOLDER_SEP, cleanPath as cleanFolderPath, isInside as folderIsInside, parentOf as parentFolderOf, partsOf as folderParts } from '../utils/folderPath.js';
 import Notification from '../models/Notification.js';
 import ClassFeedback from '../models/ClassFeedback.js';
 import { canonicalLeadSource } from '../constants/leadSourceCanon.js';
@@ -63,6 +64,7 @@ import { registerStudentExploreRoutes, PORTAL_REWARDS, computeMerit, loadPortalS
 import { registerStudentMessageRoutes } from './studentMessages.js';
 import { registerStudentSocialRoutes } from './studentSocial.js';
 import { registerStaffChatRoutes } from './staffChat.js';
+import { registerSolutionVoiceRoutes } from './solutionVoice.js';
 import { registerLiveRoomRoutes, liveRoomGate, openHostRoom, engagementReport } from './liveRoom.js';
 import { registerTrainerHomeRoutes } from './trainerHome.js';
 import { registerTrainerAcademicsRoutes } from './trainerAcademics.js';
@@ -1627,6 +1629,7 @@ router.post('/recordings/:id/reattach', async (req, res) => {
     rec.storageCheckedAt = new Date();
     if (fileName && !rec.originalFileName) rec.originalFileName = fileName;
     if (Number(durationSeconds) > 0 && !rec.durationSeconds) rec.durationSeconds = Number(durationSeconds);
+    rec.fileSize = 0; // read from storage when needed
     rec.ai = undefined; // analyse the new audio
     await rec.save();
     res.json(rec);
@@ -1927,6 +1930,41 @@ const parsePhoneRecordingName = (fileName = '') => {
 
 const digitsLooseRx = (digits) => new RegExp(digits.split('').join('\\D*') + '$');
 
+// Has this HR already synced this file? The name alone is not enough: some phones reuse names, and
+// a call synced while it was still going on has the same name as the complete file. So the size counts.
+//   same    → the recording that already holds this file
+//   replace → a recording whose audio should become this file (only part of the call, or its file is lost)
+//   neither → a different call: save it as a new recording
+async function findSyncedRecording(fileName, counselorName, size) {
+  const rows = await CallRecording.find({ originalFileName: fileName, counselorName, isDeleted: { $ne: true } }).sort({ createdAt: -1 }).limit(20);
+  const sameCall = Boolean(parsePhoneRecordingName(fileName).recordedAt); // date + time in the name = one single call
+  let replace = null;
+  for (const row of rows) {
+    const key = row.storageKey || (String(row.audioUrl || '').match(/(recordings\/[^?#]+)/i) || [])[1] || '';
+    let rowSize = Number(row.fileSize) || 0;
+    let lost = Boolean(row.storageMissing);
+    // Ask storage when the size is not known (older rows), or to be sure the file is really there
+    if (!lost && key && isS3Configured() && (!rowSize || size === rowSize)) {
+      const c = await checkRecordingObject(key, row.storageUrl, row.audioUrl);
+      lost = c.exists === false;
+      if (!rowSize && c.size) {
+        rowSize = Number(c.size);
+        await CallRecording.updateOne({ _id: row._id }, { $set: { fileSize: rowSize } });
+      }
+    }
+    if (lost) {
+      if (sameCall || !row.fileSize || !size || row.fileSize === size) replace = replace || row;
+      continue;
+    }
+    if (!size || !rowSize || size === rowSize) return { same: row }; // size unknown: trust the name, as before
+    if (sameCall) {
+      if (size < rowSize) return { same: row }; // the dashboard already has the longer file
+      replace = row;
+    }
+  }
+  return { replace };
+}
+
 // ---- "ThoughtFlows Call Sync" Android app -------------------------------------
 // The app signs in with the HR's normal login once, swaps that session for a
 // recordings-only device token, then uploads new call recordings in the background:
@@ -1948,15 +1986,15 @@ router.post('/recordings/phone-sync/upload-url', async (req, res) => {
     if (fileSize > 200 * 1024 * 1024) return res.status(413).json({ error: 'Recording is larger than 200 MB' });
     if (!isS3Configured()) return res.status(503).json({ error: 'File storage is not configured on the server (AWS keys missing).' });
     // Already synced by this HR → tell the app to skip the upload entirely
-    const dup = await CallRecording.findOne({ originalFileName: fileName, counselorName: req.user?.name || '', isDeleted: { $ne: true }, storageMissing: { $ne: true } }).select('_id').lean();
-    if (dup) return res.json({ status: 'duplicate' });
+    const { same } = await findSyncedRecording(fileName, req.user?.name || '', fileSize);
+    if (same) return res.json({ status: 'duplicate', recordingId: String(same._id) });
     const safeName = fileName.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-120) || `call.${ext}`;
     const storageKey = `recordings/phone-sync/${Date.now()}-${crypto.randomBytes(3).toString('hex')}-${safeName}`;
     const uploadUrl = presignPutUrl({ key: storageKey, expiresIn: 1800 });
     if (!uploadUrl) return res.status(503).json({ error: 'File storage is not configured on the server (AWS keys missing).' });
     res.json({ status: 'upload', uploadUrl, storageKey, storageUrl: signedUrlForStoredFile({ storageKey, expiresIn: 7 * 24 * 3600 }) || storageKey });
   } catch (e) {
-    res.status(400).json({ error: e.message });
+    res.status(500).json({ error: e.message });
   }
 });
 
@@ -1978,24 +2016,31 @@ router.post('/recordings/phone-sync', async (req, res) => {
     if (!AUDIO_EXTS_SYNC.includes(ext)) return res.status(400).json({ error: `Not an audio file (.${ext || '?'})` });
 
     // The file must really be in S3 before anything is saved
-    if (await recordingFileMissing(storageKey || (String(s3StorageUrl).match(/(recordings\/[^?#]+)/i) || [])[1] || '', s3StorageUrl)) {
-      return res.status(409).json({ error: S3_MISSING_MSG, code: 'S3_MISSING' });
+    const uploadedKey = storageKey || (String(s3StorageUrl).match(/(recordings\/[^?#]+)/i) || [])[1] || '';
+    let fileSize = 0;
+    if (uploadedKey && isS3Configured()) {
+      const stored = await checkRecordingObject(uploadedKey, s3StorageUrl);
+      if (stored.exists === false) return res.status(409).json({ error: S3_MISSING_MSG, code: 'S3_MISSING' });
+      fileSize = Number(stored.size) || 0;
     }
 
     // Skip files this counsellor already synced
-    const dup = await CallRecording.findOne({ originalFileName: fileName, counselorName, isDeleted: { $ne: true } });
-    if (dup) {
-      // Same file synced again: point the record at this fresh upload, so a recording
-      // whose earlier upload never reached S3 ("NoSuchKey" on download) is repaired.
-      if (storageKey && (storageKey !== dup.storageKey || dup.storageMissing)) {
-        dup.storageKey = storageKey;
-        dup.storageUrl = s3StorageUrl;
-        dup.audioUrl = s3StorageUrl;
-        if (dup.storageMissing) { dup.storageMissing = false; dup.ai = undefined; }
-        dup.storageCheckedAt = new Date();
-        await dup.save();
-      }
-      return res.json({ status: 'duplicate', recording: dup });
+    const { same, replace } = await findSyncedRecording(fileName, counselorName, fileSize);
+    if (same) return res.json({ status: 'duplicate', recording: same });
+    if (replace) {
+      // The complete file of a call that was synced half, or a file that was lost: same
+      // recording (lead, notes, audit stay), new audio, and the AI listens again
+      replace.storageKey = storageKey || uploadedKey;
+      replace.storageUrl = s3StorageUrl;
+      replace.audioUrl = s3StorageUrl;
+      replace.storageProvider = 'amplify';
+      replace.storageMissing = false;
+      replace.storageCheckedAt = new Date();
+      replace.fileSize = fileSize;
+      if (Number(durationSeconds) > 0) replace.durationSeconds = Number(durationSeconds);
+      replace.ai = undefined;
+      await replace.save();
+      return res.json({ status: 'duplicate', replaced: true, recording: replace });
     }
 
     const parsed = parsePhoneRecordingName(fileName);
@@ -2047,6 +2092,7 @@ router.post('/recordings/phone-sync', async (req, res) => {
       storageProvider: 'amplify',
       source: 'phone_sync',
       originalFileName: fileName,
+      fileSize,
       recordedAt: recordedAt || undefined
     });
 
@@ -11653,10 +11699,15 @@ function notifyTrainer(trainer, demo) {
 // lead moved to Demo Booked). Used by POST /demos and by public booking links.
 async function createDemoRecord(rawData = {}, req = {}) {
     const course = rawData.course || rawData.subject || 'CPC';
-    const language = rawData.language || 'Tamil';
+    // One or more languages and times the student is fine with
+    const textList = (v, max) => [...new Set((Array.isArray(v) ? v : []).map((x) => String(x || '').trim().slice(0, 60)).filter(Boolean))].slice(0, max);
+    const languages = textList(rawData.languages, 8);
+    const language = languages.join(', ') || rawData.language || 'Tamil';
     const location = rawData.location || rawData.branchName || '';
     const preferredDate = rawData.preferredDate || todayStr();
-    const demoSlot = rawData.timeSlot || rawData.time || '10:00–11:30 AM';
+    const timeSlots = textList(rawData.timeSlots, 10);
+    const demoSlot = timeSlots[0] || rawData.timeSlot || rawData.time || '10:00–11:30 AM';
+    const slotText = timeSlots.length > 1 ? timeSlots.join(' or ') : demoSlot;
     const isSpecialty = isSpecialtyCourse(course);
 
     const bookedByName = rawData.bookedBy || rawData.counselor || req.user?.name || '';
@@ -11679,6 +11730,9 @@ async function createDemoRecord(rawData = {}, req = {}) {
       bookedBy: bookedByName,
       preferredDate,
       timeSlot: demoSlot,
+      timeSlots: timeSlots.length ? timeSlots : [demoSlot],
+      languages: languages.length ? languages : [language],
+      ...(timeSlots.length > 1 ? { time: `${preferredDate} ${explicitTrainerId ? demoSlot : slotText}` } : {}),
       trainer: explicitTrainer,
       trainerId: explicitTrainerId,
       trainerRole: rawData.trainerRole || '',
@@ -11716,13 +11770,23 @@ async function createDemoRecord(rawData = {}, req = {}) {
     let freeTrainers = [];
     if (!explicitTrainerId) {
       try {
-        const match = await matchDemoTrainers({ date: preferredDate, slots: [demoSlot], language, course, branch: demoBranch });
-        freeTrainers = (match.slots?.[demoSlot]?.available || []).slice(0, 15);
+        const slots = timeSlots.length ? timeSlots : [demoSlot];
+        const match = await matchDemoTrainers({ date: preferredDate, slots, language, course, branch: demoBranch });
+        // One row per trainer, with the times they are free at. Free at more of the times first.
+        const byId = new Map();
+        for (const slot of slots) {
+          for (const t of match.slots?.[slot]?.available || []) {
+            const row = byId.get(t.trainerId);
+            if (row) row.slots.push(slot);
+            else byId.set(t.trainerId, { ...t, slots: [slot] });
+          }
+        }
+        freeTrainers = [...byId.values()].sort((a, b) => b.slots.length - a.slots.length).slice(0, 15);
         enrichedPayload.availableTrainersAtBooking = freeTrainers;
         enrichedPayload.noTrainerAvailable = freeTrainers.length === 0;
         enrichedPayload.trainerCheckedAt = new Date();
         if (!freeTrainers.length) {
-          enrichedPayload.noEligibleTrainerReason = `No ${language} trainer free on ${preferredDate} at ${demoSlot}`;
+          enrichedPayload.noEligibleTrainerReason = `No ${language} trainer free on ${preferredDate} at ${slotText}`;
         }
       } catch (e) { console.warn('demo trainer availability check failed:', e.message); }
     }
@@ -11741,7 +11805,7 @@ async function createDemoRecord(rawData = {}, req = {}) {
     const freeText = explicitTrainerId
       ? ''
       : freeTrainers.length
-        ? ` Free ${language} trainers: ${freeTrainers.slice(0, 6).map((t) => `${t.trainerName}${t.branchName ? ` (${t.branchName})` : ''}`).join(', ')}${freeTrainers.length > 6 ? ` +${freeTrainers.length - 6} more` : ''}.${suggested ? ` HR prefers ${suggested.trainerName}.` : ''}`
+        ? ` Free ${language} trainers: ${freeTrainers.slice(0, 6).map((t) => `${t.trainerName}${t.branchName ? ` (${t.branchName})` : ''}${timeSlots.length > 1 ? ` at ${t.slots.join(' / ')}` : ''}`).join(', ')}${freeTrainers.length > 6 ? ` +${freeTrainers.length - 6} more` : ''}.${suggested ? ` HR prefers ${suggested.trainerName}.` : ''}`
         : ` ⚠ No ${language} trainer is free at this time — please arrange a trainer or reschedule.`;
 
     if (explicitTrainerId) {
@@ -11791,7 +11855,7 @@ async function createDemoRecord(rawData = {}, req = {}) {
         : `${!freeTrainers.length ? '⚠ No trainer free — ' : 'New Demo to Assign: '}${newDemo.candidateName}`;
       const leaderMessage = explicitTrainerId
         ? `${course} · ${language} · ${newDemo.branch || newDemo.location} · ${preferredDate} ${demoSlot}. Trainer: ${explicitTrainer}. Booked by ${bookedByName || 'HR'}.`
-        : `${course} · ${language} · ${newDemo.branch || newDemo.location} · ${preferredDate} ${demoSlot}. Booked by ${bookedByName || 'HR'}.${freeText}`;
+        : `${course} · ${language} · ${newDemo.branch || newDemo.location} · ${preferredDate} ${slotText}. Booked by ${bookedByName || 'HR'}.${timeSlots.length > 1 ? ' Fix one time when you assign the trainer.' : ''}${freeText}`;
 
       for (const recipientName of leaderNames) {
         if (explicitTrainer && recipientName.toLowerCase() === explicitTrainer.toLowerCase()) continue;
@@ -11998,7 +12062,7 @@ router.put('/demos/:id/acknowledge', async (req, res) => {
 // originalTrainerName are captured once (on the first reassignment) and never
 // overwritten again, so both dashboards and the Head of Trainer can always see
 // who a demo was booked for vs who is actually taking it.
-async function reassignOneDemo(demo, { toTrainerId, reason, by }) {
+async function reassignOneDemo(demo, { toTrainerId, reason, by, timeSlot = '' }) {
   const toTrainer = await Trainer.findOne({ trainerId: toTrainerId }).lean();
   if (!toTrainer) {
     const err = new Error('That trainer was not found.');
@@ -12012,6 +12076,24 @@ async function reassignOneDemo(demo, { toTrainerId, reason, by }) {
   }
   const fromTrainerId = demo.trainerId || '';
   const fromTrainerName = demo.trainer || demo.trainerMapping || '';
+
+  // Booked with several possible times: one is fixed together with the trainer
+  const choices = demo.timeSlots || [];
+  const fromSlot = demo.timeSlot || '';
+  let newSlot = String(timeSlot || '').trim();
+  if (newSlot && newSlot !== fromSlot && !choices.includes(newSlot)) {
+    const err = new Error('The student did not choose that time. Use Reschedule to set another time.');
+    err.status = 400;
+    throw err;
+  }
+  const timeWasOpen = !fromTrainerId && choices.length > 1;
+  if (!newSlot && timeWasOpen) { // not picked: the first time this trainer was free at
+    newSlot = (demo.availableTrainersAtBooking || []).find((t) => t.trainerId === toTrainer.trainerId)?.slots?.[0] || fromSlot;
+  }
+  if (newSlot && (timeWasOpen || newSlot !== fromSlot)) {
+    demo.timeSlot = newSlot;
+    demo.time = `${demo.preferredDate} ${newSlot}`;
+  }
 
   if (!demo.reassigned) {
     demo.originalTrainerId = fromTrainerId;
@@ -12048,11 +12130,22 @@ async function reassignOneDemo(demo, { toTrainerId, reason, by }) {
   }
   await demo.save();
 
+  // The HR tells the student which of the times it is
+  const hrName = String(demo.bookedBy || demo.counselor || '').trim();
+  if (hrName && !/^booking link/i.test(hrName) && (timeWasOpen || demo.timeSlot !== fromSlot)) {
+    pushNotification({
+      audience: 'hr', recipientName: hrName, type: 'demo',
+      title: `Demo time fixed: ${demo.candidateName}`,
+      message: `${demo.preferredDate} ${demo.timeSlot} with ${toTrainer.trainerName} (${demo.course || 'demo'}). Please tell the student.`,
+      demoId: String(demo._id), createdBy: by || ''
+    }).catch(() => {});
+  }
+
   if (fromTrainerId) {
     pushNotification({
       audience: 'trainer', recipientId: fromTrainerId, recipientName: fromTrainerName, type: 'demo-reassigned',
       title: `Demo reassigned: ${demo.candidateName}`,
-      message: `Your demo with ${demo.candidateName} on ${demo.preferredDate} ${demo.timeSlot || ''} has been reassigned to ${toTrainer.trainerName}${reason ? ` (${reason})` : ''}.`,
+      message: `Your demo with ${demo.candidateName} on ${demo.preferredDate} ${fromSlot} has been reassigned to ${toTrainer.trainerName}${reason ? ` (${reason})` : ''}.`,
       createdBy: by || ''
     }).catch(() => {});
   }
@@ -12074,9 +12167,9 @@ router.post('/demos/:id/assign', async (req, res) => {
     }
     const demo = await Demo.findById(req.params.id);
     if (!demo) return res.status(404).json({ error: 'Demo not found' });
-    const { toTrainerId, reason = '' } = req.body || {};
+    const { toTrainerId, reason = '', timeSlot = '' } = req.body || {};
     if (!toTrainerId) return res.status(400).json({ error: 'toTrainerId is required' });
-    const updated = await reassignOneDemo(demo, { toTrainerId, reason, by: req.user?.name || (isTrainerManagerUser(req) ? 'Trainer Manager' : 'Trainer Head') });
+    const updated = await reassignOneDemo(demo, { toTrainerId, reason, timeSlot, by: req.user?.name || (isTrainerManagerUser(req) ? 'Trainer Manager' : 'Trainer Head') });
     res.json(updated);
   } catch (err) {
     res.status(err.status || 400).json({ error: err.message });
@@ -12091,9 +12184,9 @@ router.post('/demos/:id/reassign', async (req, res) => {
     }
     const demo = await Demo.findById(req.params.id);
     if (!demo) return res.status(404).json({ error: 'Demo not found' });
-    const { toTrainerId, reason = '' } = req.body || {};
+    const { toTrainerId, reason = '', timeSlot = '' } = req.body || {};
     if (!toTrainerId) return res.status(400).json({ error: 'toTrainerId is required' });
-    const updated = await reassignOneDemo(demo, { toTrainerId, reason, by: req.user?.name || (isTrainerManagerUser(req) ? 'Trainer Manager' : 'Trainer Head') });
+    const updated = await reassignOneDemo(demo, { toTrainerId, reason, timeSlot, by: req.user?.name || (isTrainerManagerUser(req) ? 'Trainer Manager' : 'Trainer Head') });
     res.json(updated);
   } catch (err) {
     res.status(err.status || 400).json({ error: err.message });
@@ -12177,6 +12270,7 @@ router.post('/demos/:id/reschedule', async (req, res) => {
     });
     demo.preferredDate = preferredDate;
     demo.timeSlot = timeSlot;
+    demo.timeSlots = [timeSlot];
     demo.time = timeSlot;
     demo.status = 'booked';
     demo.autoMissed = false;
@@ -13747,7 +13841,10 @@ const DEMO_MISSED_GRACE_MINUTES = 30;
 
 function demoScheduledStart(demo) {
   if (!demo.preferredDate) return null;
-  const range = parseSlotToRange(demo.timeSlot || demo.time || '');
+  // No trainer yet and several possible times: not missed before the last of them has passed
+  const open = !demo.trainerId && (demo.timeSlots || []).length > 1;
+  const range = (open ? demo.timeSlots : [demo.timeSlot || demo.time || '']).map((s) => parseSlotToRange(s)).filter(Boolean)
+    .sort((a, b) => b.startMin - a.startMin)[0];
   if (!range) return null;
   const h = Math.floor(range.startMin / 60);
   const m = range.startMin % 60;
@@ -14285,14 +14382,14 @@ router.post('/trainer/attendance', async (req, res) => {
     if (!batch) return res.status(400).json({ error: 'batch is required' });
     const trainerId = req.user?.franchise ? String(req.user.sub) : isTrainerReq(req) ? myTrainerId(req) : bodyTrainerId;
     const records = {};
-    let guestOk = null; // module-handover trainer marking this batch's attendance
+    let guestOk = null; // this batch's own trainer, substitute or module trainer marking its attendance
     for (const [k, v] of Object.entries(rawRecords || {})) {
       if (!['Present', 'Late', 'Absent'].includes(v)) continue;
       if (isTrainerReq(req)) {
         const stRec = await findStudentByAnyId(k);
         if (!trainerOwnsStudent(req, stRec)) {
-          if (guestOk === null) guestOk = await isGuestTrainerFor(req, batch);
-          if (!(guestOk && stRec && sameBatch(studentBatchOf(stRec), batch))) continue;
+          if (guestOk === null) guestOk = (await isGuestTrainerFor(req, batch) || await runsBatch(req, batch)) ? new Set((await batchRoster(batch, trainerId)).map((s) => String(s._id))) : false;
+          if (!(guestOk && stRec && (sameBatch(studentBatchOf(stRec), batch) || guestOk.has(String(stRec._id))))) continue;
         }
       }
       records[k] = v;
@@ -18523,6 +18620,8 @@ router.post('/hr/call-allocate', async (req, res) => {
 // Training material files live in AWS S3 only — the database holds the metadata
 // row and the S3 key, never the bytes. Hard ceiling for one file:
 const MAX_S3_MATERIAL_BYTES = 400 * 1024 * 1024;
+const MAX_S3_VIDEO_BYTES = 2 * 1024 * 1024 * 1024; // class videos
+const materialLimit = (fileName) => (/\.(mp4|m4v|mov|webm)$/i.test(String(fileName || '')) ? MAX_S3_VIDEO_BYTES : MAX_S3_MATERIAL_BYTES);
 // Above this, an S3-backed file is never proxied through Node — the client is
 // redirected to the bucket so the download/stream uses S3 bandwidth and Range
 // requests instead of this process's memory.
@@ -18579,6 +18678,19 @@ function isMaterialAllocatedToUser(doc, user = {}) {
     if (name && String(a.name || '').trim().toLowerCase() === name) return true;
     return false;
   });
+}
+
+// Make sure a folder and every folder above it exist
+async function ensureTrainingFolder(req, path, by = '') {
+  const parts = folderParts(path);
+  for (let i = 1; i <= parts.length; i += 1) {
+    const name = parts.slice(0, i).join(FOLDER_SEP);
+    await TrainingFolder.updateOne(
+      { name },
+      { $setOnInsert: { name, createdBy: by || req.user?.name || '', createdById: String(req.user?.trainerId || req.user?.sub || req.user?.id || '') } },
+      { upsert: true }
+    );
+  }
 }
 
 router.get('/training/materials', async (req, res) => {
@@ -18639,14 +18751,8 @@ router.post('/training/materials', async (req, res) => {
       if (canva.error) return res.status(400).json({ error: canva.error });
       const cleanTitle = String(title || '').trim();
       if (!cleanTitle) return res.status(400).json({ error: 'Give the Canva presentation a title.' });
-      const linkFolder = String(folder || '').trim();
-      if (linkFolder) {
-        await TrainingFolder.updateOne(
-          { name: linkFolder },
-          { $setOnInsert: { name: linkFolder, createdBy: uploadedBy || req.user?.name || '', createdById: String(req.user?.trainerId || req.user?.sub || req.user?.id || uploaderId || '') } },
-          { upsert: true }
-        );
-      }
+      const linkFolder = cleanFolderPath(folder);
+      await ensureTrainingFolder(req, linkFolder, uploadedBy);
       const linkDoc = await TrainingMaterial.create({
         title: cleanTitle,
         description: description || '',
@@ -18678,27 +18784,15 @@ router.post('/training/materials', async (req, res) => {
       return res.status(400).json({ error: 'The file must be uploaded to S3 storage before the material can be saved.' });
     }
     if (!fileName) return res.status(400).json({ error: 'A file is required' });
-    const cleanFolder = String(folder || '').trim();
-    if (cleanFolder) {
-      await TrainingFolder.updateOne(
-        { name: cleanFolder },
-        {
-          $setOnInsert: {
-            name: cleanFolder,
-            createdBy: uploadedBy || req.user?.name || '',
-            createdById: String(req.user?.trainerId || req.user?.sub || req.user?.id || uploaderId || '')
-          }
-        },
-        { upsert: true }
-      );
-    }
+    const cleanFolder = cleanFolderPath(folder);
+    await ensureTrainingFolder(req, cleanFolder, uploadedBy);
     // The bytes never reach this server, so the size the client reports is all
     // we can enforce the library limit against.
     const size = Number(req.body?.fileSize) || 0;
-    if (size > MAX_S3_MATERIAL_BYTES) {
+    if (size > materialLimit(fileName)) {
       return res.status(413).json({
         error: `This file is ${(size / (1024 * 1024)).toFixed(1)} MB. The limit for one training material is ${Math.round(
-          MAX_S3_MATERIAL_BYTES / (1024 * 1024)
+          materialLimit(fileName) / (1024 * 1024)
         )} MB.`
       });
     }
@@ -18902,6 +18996,21 @@ router.post('/training/materials/html5/convert-all', async (req, res) => {
   }
 });
 
+// Link to the stored PDF / video / picture for the in-dashboard viewer. Lasts 6 hours: a video asks
+// for more of the file while it plays, also after an hour.
+router.get('/training/materials/:id/view-url', async (req, res) => {
+  try {
+    const doc = mongoose.isValidObjectId(req.params.id) ? await TrainingMaterial.findById(req.params.id).lean() : null;
+    if (!doc || doc.linkType) return res.status(404).json({ error: 'Material not found' });
+    const denied = await materialViewDenied(req, doc);
+    if (denied) return res.status(403).json({ error: denied });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ url: signedUrlForStoredFile({ storageKey: doc.storageKey, storageUrl: doc.storageUrl, expiresIn: 6 * 3600 }) });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
 router.get('/training/materials/:id/file', async (req, res) => {
   try {
     const doc = await TrainingMaterial.findById(req.params.id).select('+data');
@@ -19090,20 +19199,8 @@ router.put('/training/materials/:id/move', async (req, res) => {
     if (!canManageTrainingMaterials(req)) {
       return res.status(403).json({ error: 'Only Head of Department and Manager can move materials.' });
     }
-    const cleanFolder = String(req.body?.folder || '').trim();
-    if (cleanFolder) {
-      await TrainingFolder.updateOne(
-        { name: cleanFolder },
-        {
-          $setOnInsert: {
-            name: cleanFolder,
-            createdBy: req.user?.name || '',
-            createdById: String(req.user?.trainerId || req.user?.sub || req.user?.id || '')
-          }
-        },
-        { upsert: true }
-      );
-    }
+    const cleanFolder = cleanFolderPath(req.body?.folder);
+    await ensureTrainingFolder(req, cleanFolder);
     const doc = await TrainingMaterial.findByIdAndUpdate(
       req.params.id,
       { $set: { folder: cleanFolder } },
@@ -19125,15 +19222,27 @@ router.get('/training/folders', async (_req, res) => {
   }
 });
 
+// Same place, same name (capital letters don't matter)
+const sameFolder = (path, exceptId = null) => TrainingFolder.findOne({ ...(exceptId ? { _id: { $ne: exceptId } } : {}), name: new RegExp(`^${escapeRegex(path)}$`, 'i') });
+const folderExists = (path) => {
+  const parts = folderParts(path);
+  return `Folder "${parts[parts.length - 1]}" already exists ${parts.length > 1 ? `in "${parts[parts.length - 2]}"` : 'here'}`;
+};
+// One folder's own name: "›" separates folders, so it can't be inside a name
+const folderNameOf = (v) => String(v || '').replace(/›/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+
+// { name, parent } — parent: full path of the folder it goes in, '' = top level
 router.post('/training/folders', async (req, res) => {
   try {
     if (!canManageTrainingMaterials(req)) {
       return res.status(403).json({ error: 'Only Head of Department and Manager can create folders.' });
     }
-    const name = String(req.body?.name || '').trim();
-    if (!name) return res.status(400).json({ error: 'Folder name is required' });
-    const existing = await TrainingFolder.findOne({ name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') });
-    if (existing) return res.status(409).json({ error: `Folder "${existing.name}" already exists` });
+    const own = folderNameOf(req.body?.name);
+    if (!own) return res.status(400).json({ error: 'Folder name is required' });
+    const parent = cleanFolderPath(req.body?.parent);
+    const name = parent ? `${parent}${FOLDER_SEP}${own}` : own;
+    if (await sameFolder(name)) return res.status(409).json({ error: folderExists(name) });
+    await ensureTrainingFolder(req, parent);
     const doc = await TrainingFolder.create({
       name,
       description: String(req.body?.description || '').trim(),
@@ -19146,40 +19255,52 @@ router.post('/training/folders', async (req, res) => {
   }
 });
 
+// Rename { name } and / or move into another folder { parent } ('' = top level). Everything inside goes along.
 router.put('/training/folders/:id', async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid id' });
     if (!canManageTrainingMaterials(req)) {
-      return res.status(403).json({ error: 'Only Head of Department and Manager can rename folders.' });
+      return res.status(403).json({ error: 'Only Head of Department and Manager can rename or move folders.' });
     }
-    const newName = String(req.body?.name || '').trim();
-    if (!newName) return res.status(400).json({ error: 'Folder name is required' });
     const folder = await TrainingFolder.findById(req.params.id);
     if (!folder) return res.status(404).json({ error: 'Folder not found' });
-    const duplicate = await TrainingFolder.findOne({
-      _id: { $ne: folder._id },
-      name: new RegExp(`^${newName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i')
-    });
-    if (duplicate) return res.status(409).json({ error: `Folder "${duplicate.name}" already exists` });
-    const oldName = folder.name;
-    folder.name = newName;
+    const from = folder.name;
+    const own = req.body?.name === undefined ? folderParts(from).pop() : folderNameOf(req.body.name);
+    if (!own) return res.status(400).json({ error: 'Folder name is required' });
+    const parent = req.body?.parent === undefined ? parentFolderOf(from) : cleanFolderPath(req.body.parent);
+    if (parent === from || folderIsInside(parent, from)) return res.status(400).json({ error: 'A folder can\'t be moved into itself.' });
+    const to = parent ? `${parent}${FOLDER_SEP}${own}` : own;
+    if (to === from) return res.json(folder);
+    if (await sameFolder(to, folder._id)) return res.status(409).json({ error: folderExists(to) });
+    await ensureTrainingFolder(req, parent);
+    const inside = { $regex: `^${escapeRegex(from + FOLDER_SEP)}` };
+    const [subFolders, files] = await Promise.all([
+      TrainingFolder.find({ name: inside }).select('name').lean(),
+      TrainingMaterial.find({ $or: [{ folder: from }, { folder: inside }] }).select('folder').lean()
+    ]);
+    folder.name = to;
     await folder.save();
-    await TrainingMaterial.updateMany({ folder: oldName }, { $set: { folder: newName } });
+    const moved = (path) => to + path.slice(from.length);
+    if (subFolders.length) await TrainingFolder.bulkWrite(subFolders.map((f) => ({ updateOne: { filter: { _id: f._id }, update: { $set: { name: moved(f.name) } } } })));
+    if (files.length) await TrainingMaterial.bulkWrite(files.map((m) => ({ updateOne: { filter: { _id: m._id }, update: { $set: { folder: moved(m.folder) } } } })));
     res.json(folder);
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
 });
 
+// Deletes the folder and the folders inside it. No file is deleted: they move one level up.
 router.delete('/training/folders/:id', async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid id' });
     if (!canManageTrainingMaterials(req)) {
       return res.status(403).json({ error: 'Only Head of Department and Manager can delete folders.' });
     }
-    const deleted = await TrainingFolder.findByIdAndDelete(req.params.id);
-    if (!deleted) return res.status(404).json({ error: 'Folder not found' });
-    await TrainingMaterial.updateMany({ folder: deleted.name }, { $set: { folder: '' } });
+    const folder = await TrainingFolder.findById(req.params.id).lean();
+    if (!folder) return res.status(404).json({ error: 'Folder not found' });
+    const inside = { $regex: `^${escapeRegex(folder.name + FOLDER_SEP)}` };
+    await TrainingMaterial.updateMany({ $or: [{ folder: folder.name }, { folder: inside }] }, { $set: { folder: parentFolderOf(folder.name) } });
+    await TrainingFolder.deleteMany({ $or: [{ _id: folder._id }, { name: inside }] });
     res.json({ success: true });
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -20789,6 +20910,7 @@ router.get('/student-portal/me', async (req, res) => {
         category: m.category,
         fileName: m.fileName,
         fileFormat: m.fileFormat,
+        mimeType: m.mimeType,
         fileSize: m.fileSize,
         inClassOnly: m.linkType === 'canva', // Canva decks: the trainer presents them in class
         uploadedBy: m.uploadedBy,
@@ -22200,6 +22322,48 @@ router.get('/trainer/live-class/window', async (req, res) => {
     const batch = String(req.query?.batch || '').trim();
     if (!batch) return res.status(400).json({ error: 'batch is required' });
     res.json(await batchClassWindow(batch, sessionTrainerId(req)));
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Every student of a batch, for the live class list and attendance. A student belongs to it by
+// batch name (upper / lower case and spaces don't matter) or by the batch link, also when their
+// own trainer was never filled in. The same rule as the count on the batch cards.
+async function batchRoster(batch, trainerId = '') {
+  const key = batchMatchKey(batch);
+  if (!key) return [];
+  const [docs, names] = await Promise.all([Batch.find().select('batchName').lean(), Student.distinct('batchName', { batchName: { $nin: ['', null] } })]);
+  const same = names.filter((n) => batchMatchKey(n) === key);
+  const ids = docs.filter((d) => batchMatchKey(d.batchName) === key).map((d) => String(d._id));
+  const others = new Set(docs.map((d) => batchMatchKey(d.batchName)).filter((k) => k !== key));
+  const or = [...(same.length ? [{ batchName: { $in: same } }] : []), ...(ids.length ? [{ batchId: { $in: ids } }] : [])];
+  // No batch by this name: the class of a trainer's students who have only a course
+  if (!or.length && trainerId) or.push({ trainerId, course: batch, batchName: { $in: ['', null] } });
+  if (!or.length) return [];
+  const list = await Student.find({ $or: or }).select('studentId name mode course batchName batchId trainerId').sort({ name: 1 }).lean();
+  // An old link to this batch, but moved to another batch since
+  return list.filter((s) => batchMatchKey(s.batchName) === key || !others.has(batchMatchKey(s.batchName)));
+}
+// May this person take the batch's class? Its trainer, a substitute, a module trainer, or a leader
+async function runsBatch(req, batch) {
+  if (!isTrainerReq(req) || isTrainerLeader(req) || req.user?.franchise) return true;
+  if (await trainerTeachesBatch(req, batch)) return true;
+  const me = myTrainerId(req);
+  if (!me) return false;
+  const key = batchMatchKey(batch);
+  const mine = await Batch.find({ trainerId: me }).select('batchName').lean();
+  return mine.some((b) => batchMatchKey(b.batchName) === key);
+}
+
+// Students of one or more batches (names, one per line) → { rosters: { [name]: [student] } }
+router.get('/trainer/live-class/rosters', async (req, res) => {
+  try {
+    if (normalizeDept(req.user?.department, req.user?.role) === 'student') return res.status(403).json(NOT_YOUR_RECORD);
+    const names = [...new Set(String(req.query.batches || '').split('\n').map((n) => n.trim()).filter(Boolean))].slice(0, 40);
+    const rosters = {};
+    for (const n of names) if (await runsBatch(req, n)) rosters[n] = await batchRoster(n, sessionTrainerId(req));
+    res.json({ rosters });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -26611,6 +26775,7 @@ router.get('/meetings/:id/people', async (req, res) => {
 // Allowed when the token was issued as room admin, or — for meetings — when the
 // caller became host / co-host after joining (host handed over mid-meeting).
 registerLiveRoomRoutes(router);
+registerSolutionVoiceRoutes(router);
 
 router.post('/live/moderate', async (req, res) => {
   try {

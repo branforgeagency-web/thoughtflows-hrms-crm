@@ -29,6 +29,9 @@ const TIME_SLOTS = [
   '4:00–6:00 PM'
 ];
 
+// "Tamil, English" or ['Tamil', 'English'] → the languages of this form
+const pickLanguages = (v) => LANGUAGES.filter((l) => (Array.isArray(v) ? v : String(v || '').split(/[,/&]/)).some((x) => String(x).trim().toLowerCase() === l.toLowerCase()));
+
 const LANGUAGES = ['Tamil', 'English', 'Telugu', 'Malayalam', 'Hindi', 'Kannada'];
 
 // Branches / locations a student can select — must match a Trainer's
@@ -98,8 +101,14 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
     const today = new Date();
     return today.toISOString().split('T')[0];
   });
-  const [timeSlot, setTimeSlot] = useState(initialData?.timeSlot || '10:00–11:30 AM');
-  const [language, setLanguage] = useState(initialData?.language || 'Tamil');
+  // One or more of each. The first time tapped is the first choice.
+  const [timeSlots, setTimeSlots] = useState(() => (initialData?.timeSlots?.length ? initialData.timeSlots : [initialData?.timeSlot]).filter((s) => TIME_SLOTS.includes(s)));
+  const [languages, setLanguages] = useState(() => pickLanguages(initialData?.languages?.length ? initialData.languages : initialData?.language));
+  const language = languages.join(', '); // as saved and shown everywhere
+  const languageText = languages.join(' / ');
+  const toggleIn = (set) => (v) => set((prev) => (prev.includes(v) ? prev.filter((x) => x !== v) : [...prev, v]));
+  const toggleSlot = toggleIn(setTimeSlots);
+  const toggleLanguage = (l) => setLanguages((prev) => LANGUAGES.filter((x) => (x === l ? !prev.includes(l) : prev.includes(x))));
   const [location, setLocation] = useState(initialLoc);
   const [toastMsg, setToastMsg] = useState(null);
   const [outsideFixedTiming, setOutsideFixedTiming] = useState(false);
@@ -113,7 +122,7 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
   const [showBusy, setShowBusy] = useState(false);
   const customSlot = outsideFixedTiming ? customTimeRequested.trim() : '';
   useEffect(() => {
-    if (!preferredDate || !language) return undefined;
+    if (!preferredDate || !language) { setAvail(null); setAvailLoading(false); return undefined; }
     let cancelled = false;
     setAvailLoading(true);
     setAvailError('');
@@ -132,12 +141,15 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
     return () => { cancelled = true; clearTimeout(t); };
   }, [preferredDate, language, course, location, customSlot]);
 
-  const activeSlot = outsideFixedTiming ? customSlot : timeSlot;
-  const slotInfo = activeSlot ? avail?.slots?.[activeSlot] : null;
-  const freeList = slotInfo?.available || [];
+  const chosenSlots = [...timeSlots, ...(customSlot && !timeSlots.includes(customSlot) ? [customSlot] : [])];
+  const slotsKey = chosenSlots.join('|');
+  const freeAt = (slot) => avail?.slots?.[slot]?.available || [];
   const freeCount = (slot) => avail?.slots?.[slot]?.available?.length;
-  useEffect(() => { setSuggestedTrainerId(''); setShowBusy(false); }, [activeSlot, preferredDate, language]);
-  const otherFreeSlots = TIME_SLOTS.filter((s) => s !== activeSlot && (freeCount(s) || 0) > 0);
+  const freeList = chosenSlots.flatMap(freeAt); // the same trainer can be free at several times
+  const busyCount = chosenSlots.reduce((n, s) => n + (avail?.slots?.[s]?.busy?.length || 0), 0);
+  const checking = availLoading && chosenSlots.some((s) => !avail?.slots?.[s]);
+  useEffect(() => { setSuggestedTrainerId(''); setShowBusy(false); }, [slotsKey, preferredDate, language]);
+  const otherFreeSlots = TIME_SLOTS.filter((s) => !chosenSlots.includes(s) && (freeCount(s) || 0) > 0);
 
   useEffect(() => {
     const match = normalizeLocation(initialData?.branch) || normalizeLocation(initialData?.location) || normalizeLocation(userBranchClean);
@@ -161,13 +173,23 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
       return;
     }
 
+    if (!languages.length) {
+      showToast('Please choose at least one language');
+      return;
+    }
+
+    if (!outsideFixedTiming && !timeSlots.length) {
+      showToast('Please choose at least one time slot');
+      return;
+    }
+
     if (outsideFixedTiming && !customTimeRequested.trim()) {
       showToast('Please enter the requested time for this outside-fixed-timing demo');
       return;
     }
 
     const courseLabel = COURSES.find((c) => c.key === course)?.label || course;
-    const effectiveTimeSlot = outsideFixedTiming ? customTimeRequested.trim() : timeSlot;
+    const timeText = chosenSlots.join(' or ');
     const suggested = freeList.find((t) => t.trainerId === suggestedTrainerId) || null;
 
     const demoPayload = {
@@ -179,9 +201,11 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
       course: courseLabel,
       mode,
       preferredDate,
-      time: `${preferredDate} ${effectiveTimeSlot}`,
-      timeSlot: effectiveTimeSlot,
+      time: `${preferredDate} ${timeText}`,
+      timeSlot: chosenSlots[0],
+      timeSlots: chosenSlots,
       language,
+      languages,
       location,
       branch: location,
       counselor: currentUser?.name || '',
@@ -199,7 +223,7 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
     }
 
     if (outsideFixedTiming) {
-      showToast(`✓ Demo booked for ${studentName} at ${effectiveTimeSlot} (outside fixed timings). Flagged for Trainer Head & Manager to coordinate.`);
+      showToast(`✓ Demo booked for ${studentName} at ${timeText} (outside fixed timings). Flagged for Trainer Head & Manager to coordinate.`);
     } else {
       showToast(`✓ Demo booked for ${studentName}! Moved to Trainer Head & Manager for assignment.`);
     }
@@ -379,26 +403,55 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
             />
           </div>
 
+          {/* Preferred language */}
+          <div>
+            <label className="block text-[11px] font-bold text-slate-600 font-mono mb-1.5 flex items-center gap-1.5">
+              <span>🗣️</span>
+              <span>Languages the student is fine with * <span className="font-normal text-slate-400">(choose one or more)</span></span>
+            </label>
+            <div className="flex items-center gap-2 flex-wrap">
+              {LANGUAGES.map((lang) => {
+                const isSelected = languages.includes(lang);
+                return (
+                  <button
+                    key={lang}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => toggleLanguage(lang)}
+                    className={`py-1 px-3 rounded-xl text-[11px] font-bold transition-all border cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#0e6977] border-[#0e6977] text-white shadow-xs'
+                        : 'bg-white border-teal-300/80 text-[#00695c] hover:border-teal-500'
+                    }`}
+                  >
+                    {isSelected ? '✓ ' : ''}{lang}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Time slot picker */}
           <div>
             <label className="block text-[11px] font-bold text-slate-600 font-mono mb-1.5">
-              Time Slot Selection
+              Times the student can attend * <span className="font-normal text-slate-400">(choose one or more)</span>
             </label>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {TIME_SLOTS.map((slot) => {
-                const isSelected = !outsideFixedTiming && timeSlot === slot;
+                const isSelected = timeSlots.includes(slot);
                 return (
                   <button
                     key={slot}
                     type="button"
-                    onClick={() => { setOutsideFixedTiming(false); setTimeSlot(slot); }}
+                    aria-pressed={isSelected}
+                    onClick={() => toggleSlot(slot)}
                     className={`py-2 px-2 rounded-xl text-[10.5px] font-bold transition-all text-center border cursor-pointer ${
                       isSelected
                         ? 'bg-[#0e6977] border-[#0e6977] text-white shadow-xs scale-[1.02]'
                         : 'bg-white border-teal-300/80 text-[#00695c] hover:border-teal-500'
                     }`}
                   >
-                    <span className="block">{slot}</span>
+                    <span className="block">{isSelected ? '✓ ' : ''}{slot}</span>
                     {avail && freeCount(slot) !== undefined && (
                       <span className={`block text-[9.5px] font-extrabold mt-0.5 ${isSelected ? 'text-teal-100' : freeCount(slot) > 0 ? 'text-emerald-600' : 'text-rose-500'}`}>
                         {freeCount(slot) > 0 ? `${freeCount(slot)} trainer${freeCount(slot) === 1 ? '' : 's'} free` : 'No trainer free'}
@@ -419,6 +472,11 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
                 ⏰ Outside Fixed Timings — notify the respective Head to coordinate
               </button>
             </div>
+            {chosenSlots.length > 1 && (
+              <p className="mt-2 text-[10.5px] font-semibold text-[#0e6977]">
+                First choice: {chosenSlots[0]}. Also possible: {chosenSlots.slice(1).join(', ')}. The Trainer Head fixes one time with the trainer, and you get a notification to tell the student.
+              </p>
+            )}
             {outsideFixedTiming && (
               <div className="mt-2 p-3 rounded-xl border border-amber-300 bg-amber-50">
                 <label className="block text-[10.5px] font-bold text-amber-800 font-mono mb-1">
@@ -439,24 +497,26 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
             )}
           </div>
 
-          {/* Trainer availability for the chosen language + date + slot */}
-          {activeSlot && (
+          {/* Trainer availability for the chosen languages + date + times */}
+          {chosenSlots.length > 0 && languages.length > 0 && (
             <div className={`rounded-xl border p-3 space-y-2 ${
-              availLoading && !slotInfo ? 'bg-slate-50 border-slate-200'
+              checking ? 'bg-slate-50 border-slate-200'
                 : freeList.length ? 'bg-emerald-50/70 border-emerald-200' : 'bg-amber-50 border-amber-300'
             }`}>
               {availError ? (
                 <p className="text-[11px] font-semibold text-rose-600">Could not check trainers: {availError}. The demo will still go to Trainer Head &amp; Manager.</p>
-              ) : availLoading && !slotInfo ? (
-                <p className="text-[11px] font-semibold text-slate-500">Checking which {language} trainers are free…</p>
+              ) : checking ? (
+                <p className="text-[11px] font-semibold text-slate-500">Checking which {languageText} trainers are free…</p>
               ) : freeList.length ? (
                 <>
-                  <div className="text-[11.5px] font-extrabold text-emerald-900">
-                    ✓ {freeList.length} {language} trainer{freeList.length === 1 ? '' : 's'} free on {preferredDate} at {activeSlot}
+                  {chosenSlots.map((slot) => { const list = freeAt(slot); return (
+                  <div key={slot} className="space-y-1.5">
+                  <div className={`text-[11.5px] font-extrabold ${list.length ? 'text-emerald-900' : 'text-amber-900'}`}>
+                    {list.length ? '✓' : '✕'} {list.length || 'No'} {languageText} trainer{list.length === 1 ? '' : 's'} free on {preferredDate} at {slot}
                     {availLoading && <span className="font-normal text-emerald-700"> · updating…</span>}
                   </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {freeList.map((t) => {
+                    {list.map((t) => {
                       const picked = suggestedTrainerId === t.trainerId;
                       return (
                         <button
@@ -479,6 +539,8 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
                       );
                     })}
                   </div>
+                  </div>
+                  ); })}
                   <p className="text-[10.5px] text-emerald-800">
                     This list goes to Trainer Head &amp; Manager with the demo — they confirm the trainer. Tap a trainer to mark them as preferred (optional).
                   </p>
@@ -486,18 +548,18 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
               ) : (
                 <>
                   <div className="text-[11.5px] font-extrabold text-amber-900">
-                    ⚠ No {language} trainer is free on {preferredDate} at {activeSlot}
+                    ⚠ No {languageText} trainer is free on {preferredDate} at {chosenSlots.join(' or ')}
                   </div>
                   <p className="text-[10.5px] text-amber-800">
                     You can still book — the demo goes to Trainer Head &amp; Manager to arrange a trainer.
-                    {avail?.languageTrainers === 0 && ` No active trainer has ${language} in their profile.`}
+                    {avail?.languageTrainers === 0 && ` No active trainer has ${languageText} in their profile.`}
                     {avail?.trainersWithoutLanguage > 0 && ` (${avail.trainersWithoutLanguage} trainer${avail.trainersWithoutLanguage === 1 ? ' has' : 's have'} no languages set yet.)`}
                   </p>
-                  {otherFreeSlots.length > 0 && !outsideFixedTiming && (
+                  {otherFreeSlots.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
-                      <span className="font-bold text-amber-900">Free at:</span>
+                      <span className="font-bold text-amber-900">Free at (tap to add):</span>
                       {otherFreeSlots.map((s) => (
-                        <button key={s} type="button" onClick={() => setTimeSlot(s)} className="px-2 py-0.5 rounded-lg bg-white border border-emerald-300 text-emerald-700 font-bold cursor-pointer hover:bg-emerald-50">
+                        <button key={s} type="button" onClick={() => toggleSlot(s)} className="px-2 py-0.5 rounded-lg bg-white border border-emerald-300 text-emerald-700 font-bold cursor-pointer hover:bg-emerald-50">
                           {s} ({freeCount(s)})
                         </button>
                       ))}
@@ -505,16 +567,16 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
                   )}
                 </>
               )}
-              {slotInfo?.busy?.length > 0 && (
+              {busyCount > 0 && !checking && (
                 <div>
                   <button type="button" onClick={() => setShowBusy((v) => !v)} className="text-[10.5px] font-bold text-slate-500 hover:text-slate-700 cursor-pointer">
-                    {showBusy ? '▾' : '▸'} {slotInfo.busy.length} {language} trainer{slotInfo.busy.length === 1 ? '' : 's'} busy
+                    {showBusy ? '▾' : '▸'} See which {languageText} trainers are busy
                   </button>
                   {showBusy && (
                     <ul className="mt-1 space-y-0.5 text-[10.5px] text-slate-600">
-                      {slotInfo.busy.slice(0, 15).map((b) => (
-                        <li key={b.trainerId}><strong>{b.trainerName}</strong>{b.branchName ? ` (${b.branchName})` : ''} — {b.reason}</li>
-                      ))}
+                      {chosenSlots.flatMap((s) => (avail?.slots?.[s]?.busy || []).slice(0, 15).map((b) => (
+                        <li key={`${s}-${b.trainerId}`}>{chosenSlots.length > 1 && <span className="font-mono text-slate-400">{s} · </span>}<strong>{b.trainerName}</strong>{b.branchName ? ` (${b.branchName})` : ''} — {b.reason}</li>
+                      )))}
                     </ul>
                   )}
                 </div>
@@ -522,40 +584,13 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
             </div>
           )}
 
-          {/* Preferred language */}
-          <div>
-            <label className="block text-[11px] font-bold text-slate-600 font-mono mb-1.5 flex items-center gap-1.5">
-              <span>🗣️</span>
-              <span>Preferred Language</span>
-            </label>
-            <div className="flex items-center gap-2 flex-wrap">
-              {LANGUAGES.map((lang) => {
-                const isSelected = language === lang;
-                return (
-                  <button
-                    key={lang}
-                    type="button"
-                    onClick={() => setLanguage(lang)}
-                    className={`py-1 px-3 rounded-xl text-[11px] font-bold transition-all border cursor-pointer ${
-                      isSelected
-                        ? 'bg-[#0e6977] border-[#0e6977] text-white shadow-xs'
-                        : 'bg-white border-teal-300/80 text-[#00695c] hover:border-teal-500'
-                    }`}
-                  >
-                    {lang}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
           {/* Demo routing note */}
           <div className="rounded-xl p-3 bg-teal-50/70 border border-teal-200/90 text-teal-950 flex items-center gap-2.5">
             <span className="text-base shrink-0">📋</span>
             <span className="text-[11px] font-medium leading-relaxed">
               {freeList.length
                 ? <>This demo and the list of free trainers{suggestedTrainerId ? ' (with your preferred trainer)' : ''} go to the <strong>Trainer Head</strong> and <strong>Trainer Manager</strong> to confirm the trainer.</>
-                : <>No trainer is free for this slot, so the <strong>Trainer Head</strong> and <strong>Trainer Manager</strong> will be alerted to arrange one.</>}
+                : <>No trainer is free yet for these choices, so the <strong>Trainer Head</strong> and <strong>Trainer Manager</strong> will be alerted to arrange one.</>}
             </span>
           </div>
 

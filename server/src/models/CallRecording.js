@@ -108,6 +108,11 @@ const callRecordingSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
+  // Size of the audio file in bytes: two different calls can have the same file name
+  fileSize: {
+    type: Number,
+    default: 0
+  },
   // 'ai' when the student's name / number was picked up from the call by the AI
   // (bulk-synced recordings arrive with only a file name)
   leadNameSource: { type: String, default: '' },

@@ -574,14 +574,14 @@ export default function TrainingDepartmentDashboard({
       // Batches where the Head of Trainer handed me some modules (another branch's batch)
       getMyModuleAssignments()
         .then((rows) => setGuestAssignments((Array.isArray(rows) ? rows : []).filter((r) => r.active)))
-        .catch(() => setGuestAssignments([]));
+        .catch(() => {}); // a failed reload keeps what is on screen (a class may be running)
       // Substitute classes (another trainer is on approved leave)
       getMyCovers()
         .then((rows) => setCoverAssignments(Array.isArray(rows) ? rows : []))
-        .catch(() => setCoverAssignments([]));
+        .catch(() => {});
       getBatches()
         .then((rows) => setMyBatchDocs(Array.isArray(rows) ? rows : []))
-        .catch(() => setMyBatchDocs([]));
+        .catch(() => {});
       // This month's student ratings feed the quality score
       if (trainerId) {
         getFeedbackSummary({ trainerId, days: new Date().getDate() })
@@ -624,12 +624,12 @@ export default function TrainingDepartmentDashboard({
       // First paint needs the roster (it may decide the active identity) and
       // the student list; everything above streams in behind them.
       const [rosterRes, stRes] = await Promise.all([
-        getTrainerSettings().catch(() => []),
-        getStudents({ scope: 'training' }).catch(() => [])
+        getTrainerSettings().catch(() => null),
+        getStudents({ scope: 'training' }).catch(() => null)
       ]);
 
       const mergedRoster = [...(Array.isArray(rosterRes) ? rosterRes : [])];
-      setTrainerRoster(mergedRoster);
+      if (rosterRes) setTrainerRoster(mergedRoster);
       if (!hasSignedInUser && !pickedIdentity && mergedRoster.length > 0) {
         const first = mergedRoster[0];
         setPickedIdentity({
@@ -642,7 +642,7 @@ export default function TrainingDepartmentDashboard({
         });
       }
       // Only students HR has handed over to training (or already allocated)
-      setStudents(handedOverOnly(stRes));
+      if (stRes) setStudents(handedOverOnly(stRes));
     } catch (err) {
       console.error('Error fetching real trainer data:', err);
     } finally {
@@ -1011,8 +1011,14 @@ export default function TrainingDepartmentDashboard({
   // Batches = HR-assigned batch names of the trainer's students (+ module-handover batches)
   const batches = React.useMemo(() => {
     const map = {};
+    const spelling = {}; // "cpc morning 1 " and "CPC Morning 1" are one batch
+    [...(myBatchDocs || []).map((d) => d.batchName || d.name), ...myStudents.map((st) => st.batchName || st.course || 'Unassigned batch')].filter(Boolean).forEach((n) => {
+      const k = String(n).toLowerCase().replace(/[^a-z0-9]/g, '') || n;
+      if (!spelling[k]) spelling[k] = n;
+    });
     myStudents.forEach(st => {
-      const key = st.batchName || st.course || 'Unassigned batch';
+      const name = st.batchName || st.course || 'Unassigned batch';
+      const key = spelling[String(name).toLowerCase().replace(/[^a-z0-9]/g, '') || name] || name;
       if (!map[key]) {
         map[key] = {
           id: key.toLowerCase().replace(/[^a-z0-9]/g, '-'),

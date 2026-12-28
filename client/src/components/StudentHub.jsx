@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import SolutionVoice from './SolutionVoice';
 import { AlertTriangle, ArrowRight, Bell, BookOpen, Bookmark, BookmarkCheck, Calendar, CalendarClock, CheckCircle2, ClipboardList, CreditCard, GraduationCap, HelpCircle, History, Layers, Lightbulb, MessageSquare, RefreshCw, Trophy, Users, Video } from 'lucide-react';
 import {
   getStudentToday, getStudentAttendanceHub, getStudentProgressHub, getStudentExamsHub, toggleQuestionBookmark, getStudentExtraTrainers
@@ -399,7 +400,7 @@ export function ExamsHub() {
         ))}
       </div>
       {showYours && <div className="text-[10.5px] mt-1"><span className="text-rose-600 font-bold">Your answer: {letter(q.yourAnswer)}</span> · <span className="text-emerald-700 font-bold">Correct: {letter(q.correctAnswer)}</span></div>}
-      {q.rationale && <div className="text-[11px] text-slate-600 mt-1 bg-slate-50 rounded-lg px-2 py-1"><b>Why:</b> {q.rationale}</div>}
+      {q.rationale && <div className="text-[11px] text-slate-600 mt-1 bg-slate-50 rounded-lg px-2 py-1"><b>Why:</b> {q.rationale}<SolutionVoice question={{ source: 'test', id: q.assessmentId, index: q.qIndex }} solution={q.rationale} /></div>}
     </div>
   );
   const TABS = [['history', 'Performance history'], ['incorrect', `Incorrect answers (${data.incorrect.length})`], ['bookmarks', `Bookmarked (${data.bookmarks.length})`]];

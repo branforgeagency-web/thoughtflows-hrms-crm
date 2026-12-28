@@ -136,8 +136,9 @@ export const MAX_PRESIGN_SECONDS = 604800;
  * recordings (up to the 200 MB LMS cap) stream straight from the browser to the
  * bucket — they never pass through the Node API server.
  */
+// contentType: when the browser doesn't know the file's type · onStart(cancel): gives a function that stops the upload
 export async function uploadTrainingMaterialFile(file, options = {}) {
-  const { category = 'general', folder = '', onProgress } = options;
+  const { category = 'general', folder = '', onProgress, contentType, onStart } = options;
   const cleanCategory = String(category).toLowerCase().replace(/[^a-z0-9_-]/g, '_');
   const cleanFolder = String(folder || '').toLowerCase().replace(/[^a-z0-9_-]/g, '_');
   const cleanName = sanitizeFileName(file.name);
@@ -149,7 +150,7 @@ export async function uploadTrainingMaterialFile(file, options = {}) {
     path: storagePath,
     data: file,
     options: {
-      contentType: file.type || 'application/octet-stream',
+      contentType: contentType || file.type || 'application/octet-stream',
       onProgress: (progress) => {
         if (onProgress && progress.totalBytes) {
           const pct = Math.round((progress.transferredBytes / progress.totalBytes) * 100);
@@ -159,6 +160,7 @@ export async function uploadTrainingMaterialFile(file, options = {}) {
     }
   });
 
+  onStart?.(() => task.cancel());
   const result = await task.result;
   const urlResult = await getUrl({ path: storagePath, options: { expiresIn: MAX_PRESIGN_SECONDS } });
 
@@ -168,7 +170,7 @@ export async function uploadTrainingMaterialFile(file, options = {}) {
     path: result.path || storagePath,
     fileName: file.name,
     fileSize: file.size,
-    mimeType: file.type || 'application/octet-stream',
+    mimeType: contentType || file.type || 'application/octet-stream',
     storageProvider: 'amplify'
   };
 }

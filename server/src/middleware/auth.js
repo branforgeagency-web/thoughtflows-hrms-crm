@@ -323,7 +323,7 @@ const STUDENT_RULES = [
   ['PUT', /^\/notifications\/[^/]+\/read$/],
   ['GET', /^\/student-portal\/submissions\/[^/]+\/file$/],
   ['GET', /^\/training\/materials\/[^/]+\/file$/],
-  ['GET', /^\/training\/materials\/[^/]+\/html5-url$/],
+  ['GET', /^\/training\/materials\/[^/]+\/(html5-url|view-url)$/],
   ['POST', /^\/trainer\/doubts$/, (req, u) => { req.body = { ...(req.body || {}), studentId: u.studentId || req.body?.studentId || '' }; }],
   ['POST', /^\/leadership\/escalations$/, (req, u) => { req.body = { ...(req.body || {}), raisedBy: `${u.name || 'Student'} (${u.studentId || req.body?.studentId || ''})`, studentId: u.studentId || req.body?.studentId || '' }; }],
   ['POST', /^\/demos$/],
@@ -372,6 +372,8 @@ const STUDENT_RULES = [
   ['GET', /^\/notifications\/popups$/],
   // Report a wrong test question / a TF Connect message (routes pin them to the signed-in student)
   ['POST', /^\/student-portal\/tests\/[^/]+\/report$/],
+  // Solution explained aloud (the route checks that the student may see this solution)
+  ['POST', /^\/voice\/solution$/],
   ['POST', /^\/student-portal\/connect\/messages\/[^/]+\/report$/],
   // Book a new demo from the Course Store: which trainers are free in each slot
   ['POST', /^\/demos\/trainer-availability$/]

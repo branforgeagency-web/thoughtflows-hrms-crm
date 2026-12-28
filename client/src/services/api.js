@@ -931,16 +931,16 @@ export const getDemos = async (params) => {
   return res.data;
 };
 // Trainer Head & Trainer Manager — assign an unassigned demo to a faculty member
-export const assignDemo = async (id, { toTrainerId, reason }) => {
-  const res = await api.post(`/demos/${id}/assign`, { toTrainerId, reason });
+export const assignDemo = async (id, { toTrainerId, reason, timeSlot }) => {
+  const res = await api.post(`/demos/${id}/assign`, { toTrainerId, reason, timeSlot });
   notifyDataUpdate('demos');
   return res.data;
 };
 
 // Trainer Head & Trainer Manager — move one demo (or every upcoming demo of a trainer,
 // optionally scoped to one date) to a different trainer, e.g. on leave.
-export const reassignDemo = async (id, { toTrainerId, reason }) => {
-  const res = await api.post(`/demos/${id}/reassign`, { toTrainerId, reason });
+export const reassignDemo = async (id, { toTrainerId, reason, timeSlot }) => {
+  const res = await api.post(`/demos/${id}/reassign`, { toTrainerId, reason, timeSlot });
   notifyDataUpdate('demos');
   return res.data;
 };
@@ -1678,6 +1678,9 @@ export const uploadTrainingMaterial = async (data) => {
 export const trainingMaterialFileUrl = (id, download = false) =>
   withAuthToken(`${API_BASE}/training/materials/${id}/file${download ? '?download=1' : ''}`);
 
+// Direct link to a stored PDF / video / picture, good for 6 hours (long videos)
+export const getMaterialViewUrl = async (id) => (await api.get(`/training/materials/${id}/view-url`, { skipCache: true })).data.url;
+
 // Animated HTML5 slideshow of a PowerPoint: { status, path? } — path is under the API
 export const getTrainingMaterialHtml5 = async (id) => {
   const res = await api.get(`/training/materials/${id}/html5-url`);
@@ -1746,8 +1749,9 @@ export const createTrainingFolder = async (data) => {
   return res.data;
 };
 
-export const renameTrainingFolder = async (id, name) => {
-  const res = await api.put(`/training/folders/${id}`, { name });
+// data: { name } to rename, { parent } to move into another folder ('' = top level)
+export const updateTrainingFolder = async (id, data) => {
+  const res = await api.put(`/training/folders/${id}`, data);
   notifyDataUpdate('materials');
   return res.data;
 };
@@ -2507,6 +2511,8 @@ export const deleteCommunityPost = async (id) => {
   return res.data;
 };
 
+// Every student of these batches, by batch name
+export const getBatchRosters = async (names) => (await api.get('/trainer/live-class/rosters', { params: { batches: names.join('\n') } })).data.rosters || {};
 export const getLiveClasses = async (params) => {
   const res = await api.get('/trainer/live-class', { params });
   return res.data;
@@ -3355,3 +3361,6 @@ export const commitBulkTrainerAllocation = async (rows) => {
   notifyDataUpdate('notifications');
   return res.data;
 };
+
+// Solution of a question explained aloud → { status: 'ready' | 'working' | 'failed', url, text, error }
+export const getSolutionVoice = async (body) => (await api.post('/voice/solution', body)).data;

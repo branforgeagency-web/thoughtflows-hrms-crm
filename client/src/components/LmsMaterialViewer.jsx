@@ -22,7 +22,9 @@ import {
   AlertCircle,
   Loader2
 } from 'lucide-react';
-import { fetchTrainingMaterialBuffer, trainingMaterialFileUrl, getTrainingMaterialHtml5 } from '../services/api';
+import PdfPages from './PdfPages';
+import useBackGuard from '../utils/backGuard';
+import { fetchTrainingMaterialBuffer, trainingMaterialFileUrl, getTrainingMaterialHtml5, getMaterialViewUrl } from '../services/api';
 import { getStorageFileUrl, storedInActiveBucket } from '../services/amplifyStorage';
 
 // Files at or under this size are downloaded whole and rendered locally (PPTX
@@ -42,6 +44,15 @@ const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif']);
 // the material row has a fixed lifetime, so re-sign from the S3 key when we can
 // and only fall back to the saved URL / the API redirect.
 async function resolveDirectUrl(material) {
+  // Signed by the server, long enough for a long class video
+  if (material?._id) {
+    try {
+      const url = await getMaterialViewUrl(material._id);
+      if (url) return url;
+    } catch (err) {
+      if (err?.response?.status === 403) throw err; // not allocated / assigned to this person
+    }
+  }
   // A file uploaded from another environment sits in a different bucket that
   // this browser build cannot sign for — let the API server sign it instead.
   const otherBucket = material?.storageUrl && !storedInActiveBucket(material.storageUrl);
@@ -645,9 +656,18 @@ function CanvaMaterialViewer({ material, onClose }) {
   );
 }
 
+// Word, Excel and other files have no viewer
+export const opensInViewer = (m) => {
+  const e = String(m?.fileName || '').split('.').pop().toLowerCase();
+  return e === 'pdf' || e === 'zip' || PRESENTATION_EXTS.has(e) || VIDEO_EXTS.has(e) || AUDIO_EXTS.has(e) || IMAGE_EXTS.has(e);
+};
+
 export default function LmsMaterialViewer(props) {
+  // Back closes this viewer. During a class it used to ask to leave the class instead
+  useBackGuard(true, () => { props.onClose?.(); });
   if (props?.material?.linkType === 'canva') return <CanvaMaterialViewer material={props.material} onClose={props.onClose} />;
-  return <FileMaterialViewer {...props} />;
+  // On <body>, above everything: in the class Full View it used to open behind the class
+  return createPortal(<FileMaterialViewer {...props} />, document.body);
 }
 
 function FileMaterialViewer({ material, canDownload: _downloadIgnored, onClose }) {
@@ -1033,7 +1053,7 @@ function FileMaterialViewer({ material, canDownload: _downloadIgnored, onClose }
     <div
       ref={containerRef}
       onContextMenu={!canDownload ? (e) => e.preventDefault() : undefined}
-      className={`fixed inset-0 z-[95] flex items-center justify-center animate-fadeIn ${isFullscreen ? 'bg-black p-0' : 'bg-slate-950/80 backdrop-blur-sm p-2 sm:p-4'}`}
+      className={`fixed inset-0 z-[9999] flex items-center justify-center animate-fadeIn ${isFullscreen ? 'bg-black p-0' : 'bg-slate-950/80 backdrop-blur-sm p-2 sm:p-4'}`}
     >
       <div className={`bg-[#0f172a] flex flex-col overflow-hidden text-white relative ${isFullscreen ? 'w-screen h-screen' : 'rounded-2xl w-full max-w-7xl h-[92vh] shadow-2xl border border-slate-700/80'}`}>
         {/* Full laptop view: the slides get the whole screen; only two small buttons float top-right */}
@@ -1172,7 +1192,7 @@ function FileMaterialViewer({ material, canDownload: _downloadIgnored, onClose }
           {!loading && error && (
             <div className="m-auto max-w-md text-center p-6 rounded-2xl bg-slate-900 border border-rose-500/30 space-y-2">
               <AlertCircle className="w-8 h-8 text-rose-400 mx-auto" />
-              <h4 className="text-sm font-bold text-white">Could not open presentation</h4>
+              <h4 className="text-sm font-bold text-white">Could not open this file</h4>
               <p className="text-xs text-slate-400">{error}</p>
             </div>
           )}
@@ -1352,13 +1372,7 @@ function FileMaterialViewer({ material, canDownload: _downloadIgnored, onClose }
           )}
 
           {!loading && !error && viewerMode === 'pdf' && blobUrl && (
-            <div className="w-full h-full bg-slate-900 relative">
-              <iframe
-                title={material?.title || 'PDF Viewer'}
-                src={canDownload ? blobUrl : `${blobUrl}#toolbar=0&navpanes=0&scrollbar=1`}
-                className="w-full h-full border-0"
-              />
-            </div>
+            <PdfPages key={blobUrl} url={blobUrl} onError={(e) => setError(e?.name === 'PasswordException' ? 'This PDF has a password. Upload it again without a password.' : 'The PDF could not be opened. Check your internet and try again.')} />
           )}
 
           {!loading && !error && viewerMode === 'image' && blobUrl && (
@@ -1378,6 +1392,8 @@ function FileMaterialViewer({ material, canDownload: _downloadIgnored, onClose }
               <video
                 src={blobUrl}
                 controls
+                playsInline
+                onError={() => setError('The video could not be played. Check your internet and try again, or use Chrome.')}
                 controlsList={canDownload ? undefined : 'nodownload'}
                 disablePictureInPicture={!canDownload}
                 onContextMenu={!canDownload ? (e) => e.preventDefault() : undefined}

@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import DemoTimeChoice from './DemoTimeChoice';
+import { demoTimeForTrainer, demoTimeText } from '../utils/demoTimes';
 import {
   Home,
   PlayCircle,
@@ -389,7 +391,7 @@ export default function TrainerRoleDashboard({
     if (!reassignDemoTarget || !reassignForm.toTrainerId) return;
     setReassigning(true);
     try {
-      await reassignDemo(reassignDemoTarget._id, { toTrainerId: reassignForm.toTrainerId, reason: reassignForm.reason });
+      await reassignDemo(reassignDemoTarget._id, { toTrainerId: reassignForm.toTrainerId, reason: reassignForm.reason, timeSlot: reassignForm.timeSlot });
       const toName = scopedTrainers.find((t) => (t.trainerId || t.id) === reassignForm.toTrainerId)?.name || 'the new trainer';
       flashToast(`✓ ${reassignDemoTarget.candidateName}'s demo reassigned to ${toName}`);
       setReassignDemoTarget(null);
@@ -1237,7 +1239,7 @@ export default function TrainerRoleDashboard({
                           <td className="py-2.5 px-3 font-semibold text-teal-700">{dm.course || 'CPC'}</td>
                           <td className="py-2.5 px-3">
                             {dm.preferredDate || 'TBD'}
-                            <div className="text-[10px] text-slate-400">{dm.timeSlot || 'General'}</div>
+                            <div className="text-[10px] text-slate-400">{demoTimeText(dm)}</div>
                           </td>
                           <td className="py-2.5 px-3 font-medium text-slate-900">
                             {dm.trainer || dm.trainerMapping || 'Unassigned'}
@@ -1358,7 +1360,7 @@ export default function TrainerRoleDashboard({
                           <td className="py-3 px-3 font-semibold text-teal-700">{dm.course || 'CPC'}</td>
                           <td className="py-3 px-3">
                             <span className="font-medium text-slate-900">{dm.preferredDate || 'TBD'}</span>
-                            <span className="text-[10px] text-slate-400 block">{dm.timeSlot || 'General'}</span>
+                            <span className="text-[10px] text-slate-400 block">{demoTimeText(dm)}</span>
                           </td>
                           <td className="py-3 px-3 font-medium text-slate-900">{dm.trainer || dm.trainerMapping || 'Unassigned'}</td>
                           <td className="py-3 px-3">
@@ -1790,7 +1792,7 @@ export default function TrainerRoleDashboard({
               <label className="text-xs font-bold text-slate-700">Select New Faculty</label>
               <select
                 value={reassignForm.toTrainerId}
-                onChange={(e) => setReassignForm((p) => ({ ...p, toTrainerId: e.target.value }))}
+                onChange={(e) => { const id = e.target.value; setReassignForm((p) => ({ ...p, toTrainerId: id, timeSlot: demoTimeForTrainer(reassignDemoTarget, id, p.timeSlot || reassignDemoTarget.timeSlot) })); }}
                 className="w-full bg-slate-50 border border-slate-200 text-xs font-semibold rounded-xl px-3 py-2 outline-none focus:border-[#00897b]"
               >
                 <option value="">Choose trainer...</option>
@@ -1801,6 +1803,7 @@ export default function TrainerRoleDashboard({
                 ))}
               </select>
             </div>
+            <DemoTimeChoice demo={reassignDemoTarget} trainerId={reassignForm.toTrainerId} value={reassignForm.timeSlot} onChange={(timeSlot) => setReassignForm((x) => ({ ...x, timeSlot }))} />
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-slate-700">Reason</label>
               <input

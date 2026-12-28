@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import useFileToken from '../hooks/useFileToken';
 import LiveClassroom from './LiveClassroom';
+import LmsMaterialViewer, { opensInViewer } from './LmsMaterialViewer';
 import { pageIsClosing } from './meeting/resumeMeeting';
 import {
   Home,
@@ -288,6 +289,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
   const [lmsQuery, setLmsQuery] = useState('');
   const [lmsFilter, setLmsFilter] = useState('All');
   const [lmsCat, setLmsCat] = useState('All');
+  const [lmsOpen, setLmsOpen] = useState(null); // PDF, video or slides open in the viewer
   // Private learning data is saved per student, so the next student on a shared branch computer never sees it
   const lsKey = (k) => `${k}:${currentUser?.studentId || currentUser?.email || 'me'}`;
   const [lmsBookmarks, setLmsBookmarks] = useState(() => { try { return JSON.parse(localStorage.getItem(lsKey('tf-lms-bookmarks')) || '{}'); } catch (_) { return {}; } });
@@ -1626,6 +1628,8 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                                 <button type="button" onClick={() => { markViewed(m); openModal('foundationResource', { resource: m }); }} className="px-3 py-1.5 rounded-xl bg-[#0d9488] text-white text-xs font-bold cursor-pointer">View</button>
                               ) : m.inClassOnly
                                 ? <span className="px-3 py-1.5 rounded-xl bg-violet-50 text-violet-700 border border-violet-200 text-xs font-bold" title="Your trainer presents this in the live class">Shown in class</span>
+                                : opensInViewer(m)
+                                ? <button type="button" onClick={() => { markViewed(m); setLmsOpen(m); }} className="px-3 py-1.5 rounded-xl bg-[#483ec7] text-white text-xs font-bold flex items-center gap-1 cursor-pointer"><ExternalLink className="w-3 h-3" />Open</button>
                                 : <a href={trainingMaterialFileUrl(m.id)} onClick={() => markViewed(m)} target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded-xl bg-[#483ec7] text-white text-xs font-bold flex items-center gap-1"><ExternalLink className="w-3 h-3" />Open</a>}
                               {!m.isFoundation && <button onClick={() => openModal('submit', {}, { type: 'assignment', title: `Answers — ${m.title}`, materialId: m.id })} className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer">{sub ? 'Resubmit' : 'Submit'}</button>}
                             </div>
@@ -3794,6 +3798,8 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
       )}
 
       {renderModal()}
+
+      {lmsOpen && <LmsMaterialViewer material={{ ...lmsOpen, _id: lmsOpen.id }} onClose={() => setLmsOpen(null)} />}
 
       {testId && <StudentOnlineTest testId={testId} onClose={() => { setTestId(null); load(true); }} onFinished={() => load(true)} />}
 

@@ -101,7 +101,8 @@ export function registerSchedulingRoutes(router, deps) {
     if (!isDate(date) || !slotList.length) return { slots: {}, trainersWithoutLanguage: 0 };
     const all = await activeTrainers();
     const trainersWithoutLanguage = all.filter((t) => !(t.languages || []).length).length;
-    const trainers = language ? all.filter((t) => A.matchesTags(t, { languages: [language] })) : all;
+    const languages = String(language || '').split(',').map((l) => l.trim()).filter(Boolean); // any of them
+    const trainers = languages.length ? all.filter((t) => A.matchesTags(t, { languages })) : all;
     const ctx = await loadCtx({ trainerIds: trainers.map((t) => t.trainerId), dates: [date], trainers });
     const out = {};
     for (const slot of slotList) {

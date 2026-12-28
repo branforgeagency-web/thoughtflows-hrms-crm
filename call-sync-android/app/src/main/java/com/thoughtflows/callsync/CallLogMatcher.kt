@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.CallLog
 import androidx.core.content.ContextCompat
-import java.io.File
 import kotlin.math.abs
 
 /**
@@ -48,9 +47,9 @@ object CallLogMatcher {
         return out
     }
 
-    /** The call this recording was made during, or null when nothing fits closely enough. */
-    fun match(f: File, calls: List<Call>): Call? {
-        val t = f.lastModified()
+    /** The call a recording saved at [t] was made during, or null when nothing fits closely enough. */
+    fun match(t: Long, calls: List<Call>): Call? {
+        if (t <= 0) return null
         return calls
             .filter { it.durationSec > 0 }
             .map { call ->

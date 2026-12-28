@@ -75,6 +75,7 @@ export default function PhoneRecordingSync({ isOpen, onClose, onDone }) {
           res = await send(await uploadRecordingFile(file, 'phone-sync'));
         }
         if (res.status === 'matched') update(i, { status: 'matched', detail: `→ ${res.lead.fullName} (${res.lead.phone})` });
+        else if (res.replaced) update(i, { status: 'matched', detail: 'Complete recording saved in place of the earlier one' });
         else if (res.status === 'duplicate') update(i, { status: 'duplicate', detail: 'Already synced' });
         else update(i, { status: 'unmatched', detail: `No lead found for ${res.parsed?.phone || res.parsed?.name || 'this file'} — saved as "Unknown caller"` });
       } catch (err) {
