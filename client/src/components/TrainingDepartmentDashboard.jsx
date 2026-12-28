@@ -71,7 +71,7 @@ import ClassSessionRoom from './ClassSessionRoom';
 import ClassroomProjectorMode, { isClassroomBatch } from './ClassroomProjectorMode';
 import UtilizationDashboard from './UtilizationDashboard';
 import {
-  getStudents,
+  getTrainingStudents,
   updateStudent,
   getDemos,
   updateDemo,
@@ -593,7 +593,7 @@ export default function TrainingDepartmentDashboard({
       // the student list; everything above streams in behind them.
       const [rosterRes, stRes] = await Promise.all([
         getTrainerSettings().catch(() => null),
-        getStudents({ scope: 'training' }).catch(() => null)
+        getTrainingStudents().catch(() => null)
       ]);
 
       const mergedRoster = [...(Array.isArray(rosterRes) ? rosterRes : [])];

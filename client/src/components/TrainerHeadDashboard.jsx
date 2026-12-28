@@ -62,7 +62,7 @@ import {
   Trash2
 } from 'lucide-react';
 import {
-  getStudents,
+  getTrainingStudents,
   getBatches,
   getBranches,
   getTrainerSettings,
@@ -400,7 +400,7 @@ export default function TrainerHeadDashboard({
     let studentsError = '';
     if (lists) Promise.all([
       // null = failed: what is on screen stays (an empty list closed a running class)
-      getStudents({ scope: 'training' }).catch((e) => { studentsError = e?.response?.data?.error || e?.response?.data?.message || (e?.response ? `Server error ${e.response.status}` : 'The server did not answer'); return null; }),
+      getTrainingStudents().catch((e) => { studentsError = e?.response?.data?.error || e?.response?.data?.message || (e?.response ? `Server error ${e.response.status}` : 'The server did not answer'); return null; }),
       getBatches().catch(() => null),
       getBranches().catch(() => null),
       getTrainerSettings().catch(() => null)

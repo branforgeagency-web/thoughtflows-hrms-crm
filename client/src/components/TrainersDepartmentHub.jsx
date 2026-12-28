@@ -29,7 +29,7 @@ import TrainerRoleLoginModal from './TrainerRoleLoginModal';
 import {
   getTrainerSettings,
   getBatches,
-  getStudents,
+  getTrainingStudents,
   getDemos,
   getBranches,
   onDataUpdate,
@@ -265,7 +265,7 @@ export default function TrainersDepartmentHub({
     getBatches().then((d) => setBatches(Array.isArray(d) ? d : [])).catch(() => {});
     getDemos().then((d) => setDemos(Array.isArray(d) ? d : [])).catch(() => {});
     getBranches().then((d) => setBranches(Array.isArray(d) ? d : [])).catch(() => {});
-    getStudents({ scope: 'training' })
+    getTrainingStudents()
       .then((d) => setStudents(handedOverOnly(d)))
       .catch(() => {})
       .finally(() => setLoading(false));

@@ -402,12 +402,14 @@ router.use((req, res, next) => {
 });
 
 // Health Check
+const SERVER_STARTED_AT = new Date().toISOString();
 router.get('/health', (req, res) => {
   const isMongoConnected = mongoose.connection.readyState === 1;
   res.json({
     status: 'online',
     system: 'Thoughtflows HRMS & CRM API',
     version: '2.0.0',
+    startedAt: SERVER_STARTED_AT, // changes with every deployment that really went live
     timestamp: new Date().toISOString(),
     database: isMongoConnected ? 'connected' : 'offline'
   });
@@ -7293,7 +7295,8 @@ router.get('/students', async (req, res) => {
     let totalCount = null;
     if (hasPagination) {
       [students, totalCount] = await Promise.all([
-        Student.find(query).select(projection).sort({ createdAt: -1 }).skip(skip).limit(limitNum).lean(),
+        // _id too: students of one bulk upload share a time and would jump between pages
+        Student.find(query).select(projection).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limitNum).lean(),
         Student.countDocuments(query)
       ]);
     } else {

@@ -6,6 +6,10 @@ const PER_CALL = 10; // small groups: EmailJS sends one email a second
 const SHOWN = 100;
 const GROUPS = [['in_course', 'In course'], ['on_hold', 'On hold'], ['placed', 'Placed']];
 const errOf = (e, fallback) => e?.response?.data?.error || fallback;
+// An older server does not know this page and answers 404 "Student not found"
+const loadErr = (e) => (e?.response?.status === 404
+  ? 'The server is still running an older version that does not have Email Logins. Wait for the server deployment to finish, then try again.'
+  : e?.response ? errOf(e, `The server could not load the students (error ${e.response.status}).`) : 'The server took too long or did not answer. Please try again.');
 const when = (v) => new Date(v).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
 
 // Email every admitted student their dashboard link, login email and password.
@@ -26,7 +30,7 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
 
   const load = () => getStudentLoginEmails()
     .then((d) => { if (alive.current) { setData(d); setError(''); } })
-    .catch((e) => { if (alive.current) setError(errOf(e, 'Could not load the students. Please try again.')); });
+    .catch((e) => { if (alive.current) setError(loadErr(e)); });
   useEffect(() => {
     alive.current = true;
     load();
@@ -45,6 +49,15 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
   }, [data, groups, again]);
 
   const lists = { send: toSend, sent, problems };
+  // Why a list is empty, in words
+  const all = data?.students?.length || 0;
+  const emptyText = () => {
+    if (search.trim()) return 'No student matches your search.';
+    if (!all) return 'The server found no admitted students for your login. HR staff see only their own students; Admin sees everyone.';
+    if (!groups.length || !(toSend.length + sent.length + problems.length)) return 'No students in the groups ticked above.';
+    if (tab === 'send') return [sent.length ? `${sent.length} already emailed` : '', problems.length ? `${problems.length} can't be emailed (open “Can't send” to see why)` : ''].filter(Boolean).join(', ') + '. Nobody is waiting for an email.';
+    return tab === 'sent' ? 'Nobody has been emailed yet.' : 'No problems. Every student here can be emailed.';
+  };
   const q = search.trim().toLowerCase();
   const list = lists[tab].filter((s) => !q || `${s.name} ${s.studentId} ${s.email}`.toLowerCase().includes(q));
   const running = Boolean(run?.running);
@@ -169,7 +182,7 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
                       <div className={`shrink-0 max-w-[45%] text-right ${s.problem ? 'text-rose-700' : 'text-slate-500'}`}>{s.problem || (s.sentAt ? `Emailed ${when(s.sentAt)}` : '')}</div>
                     </div>
                   ))}
-                  {!list.length && <div className="px-3 py-6 text-center text-slate-500">No students here.</div>}
+                  {!list.length && <div className="px-3 py-6 text-center text-slate-500">{emptyText()}</div>}
                   {list.length > SHOWN && <div className="px-3 py-2 text-center text-slate-500">Showing {SHOWN} of {list.length}. Type a name to find a student.</div>}
                 </div>
               </div>
