@@ -4,6 +4,7 @@ import { demoTimeForTrainer, demoTimeOpen, demoTimeText } from '../utils/demoTim
 import { demoLinkOf } from '../utils/demoMeeting';
 import HeadSidebarNav, { NAV_ICONS, navIdsOf } from './HeadSidebarNav';
 import { handedOverOnly } from '../utils/handover';
+import RowPager, { useRowPager } from './RowPager';
 import StudentLoginDetails from './StudentLoginDetails';
 import CopyStudentLogins, { StudentLoginSelectBar } from './CopyStudentLogins';
 import { weakStatusOf, WEAK_PASS } from '../utils/weakStudents';
@@ -397,15 +398,32 @@ export default function TrainerHeadDashboard({
     const lists = parts !== 'panels';
     const panels = parts !== 'lists';
     // --- Wave 1: trainers, batches, branches, students -> first paint ---
-    let studentsError = '';
+    // Students appear as soon as they are here, without waiting for the other lists.
+    // Failed: what is on screen stays (an empty list closed a running class).
+    if (lists) {
+      const mine = studentsRetry.current.run = (studentsRetry.current.run || 0) + 1;
+      getTrainingStudents().then((stData) => {
+        if (mine !== studentsRetry.current.run) return; // a newer load is on its way
+        clearTimeout(studentsRetry.current.timer);
+        // Only students HR has handed over to training (or already allocated)
+        setStudents(handedOverOnly(stData));
+        studentsRetry.current.tries = 0;
+        setStudentsLoad({ status: 'ok', message: '' });
+      }).catch((e) => {
+        if (mine !== studentsRetry.current.run) return;
+        clearTimeout(studentsRetry.current.timer);
+        setStudentsLoad({ status: 'error', message: e?.response?.data?.error || e?.response?.data?.message || (e?.response ? `Server error ${e.response.status}` : 'The server did not answer') });
+        // Try again by itself after 5, 15 and 30 seconds (server restarting, slow internet)
+        const waitMs = [5000, 15000, 30000][studentsRetry.current.tries];
+        if (waitMs) { studentsRetry.current.tries += 1; studentsRetry.current.timer = setTimeout(() => loadAgain.current('lists'), waitMs); }
+      });
+    }
     if (lists) Promise.all([
-      // null = failed: what is on screen stays (an empty list closed a running class)
-      getTrainingStudents().catch((e) => { studentsError = e?.response?.data?.error || e?.response?.data?.message || (e?.response ? `Server error ${e.response.status}` : 'The server did not answer'); return null; }),
       getBatches().catch(() => null),
       getBranches().catch(() => null),
       getTrainerSettings().catch(() => null)
     ])
-      .then(([stData, bData, brData, trData]) => {
+      .then(([bData, brData, trData]) => {
         // Pure Real Data: Use trainers returned directly from database / API
         const realTrainers = [...(Array.isArray(trData) ? trData : [])];
         const knownIds = new Set(realTrainers.map((t) => t.trainerId).filter(Boolean));
@@ -430,18 +448,6 @@ export default function TrainerHeadDashboard({
           }
         });
 
-        // Only students HR has handed over to training (or already allocated)
-        clearTimeout(studentsRetry.current.timer);
-        if (stData) {
-          setStudents(handedOverOnly(stData));
-          studentsRetry.current.tries = 0;
-          setStudentsLoad({ status: 'ok', message: '' });
-        } else {
-          setStudentsLoad({ status: 'error', message: studentsError });
-          // Try again by itself after 5, 15 and 30 seconds (server restarting, slow internet)
-          const waitMs = [5000, 15000, 30000][studentsRetry.current.tries];
-          if (waitMs) { studentsRetry.current.tries += 1; studentsRetry.current.timer = setTimeout(() => loadAgain.current('lists'), waitMs); }
-        }
         if (Array.isArray(bData)) setBatches(bData);
         if (Array.isArray(brData)) setBranches(brData);
         if (trData) setTrainers(realTrainers);
@@ -960,6 +966,7 @@ export default function TrainerHeadDashboard({
 
     return list;
   }, [allocationTabFilter, pendingAllocationStudents, allocatedStudents, allHandedOverStudents, allocationBranchFilter, allocationTimingFilter, allocationSearch]);
+  const allocationPager = useRowPager(displayedAllocationList, [allocationTabFilter, allocationBranchFilter, allocationTimingFilter, allocationSearch].join('|'));
 
   const handleConfirmAllocation = async () => {
     const isBulk = bulkAllocatingOpen && selectedAllocationIds.length > 0;
@@ -1760,6 +1767,8 @@ export default function TrainerHeadDashboard({
     return filteredStudentsAllModes.filter((s) => isClassroomStudent(s) === wantClassroom);
   }, [filteredStudentsAllModes, studentModeFilter]);
 
+  const studentPager = useRowPager(filteredStudents, [selectedBranch, selectedBatch, selectedTrainer, studentCourseFilter, studentAttendanceFilter, studentSyllabusFilter, studentCertifiedFilter, studentPlacementFilter, studentHandoverFilter, studentModeFilter, searchQuery].join('|'));
+
   // Filtered Trainer & Batch Mapping
   const mappingUniqueBranches = useMemo(() => Array.from(new Set(trainerBatchMapping.map(t => t.branch).filter(Boolean))).sort(), [trainerBatchMapping]);
   const mappingUniqueCourses = useMemo(() => Array.from(new Set(trainerBatchMapping.map(t => t.course).filter(Boolean))).sort(), [trainerBatchMapping]);
@@ -2158,7 +2167,7 @@ export default function TrainerHeadDashboard({
 
       {/* ================= LEFT SIDEBAR (Standard Dark Theme #0b1720) ================= */}
       <aside
-        className={`fixed lg:static top-0 bottom-0 left-0 z-50 w-64 bg-[#0b1720] border-r border-[#152a36] shrink-0 flex flex-col transition-transform duration-300 ${
+        className={`fixed lg:static top-0 bottom-0 left-0 z-50 w-72 bg-[#0b1720] border-r border-[#152a36] shrink-0 flex flex-col transition-transform duration-300 ${
           navOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
@@ -3849,7 +3858,7 @@ export default function TrainerHeadDashboard({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-slate-700">
-                      {filteredStudents.map((st) => {
+                      {studentPager.rows.map((st) => {
                         const att = Math.round(Number(st.attendancePercentage ?? st.attendance ?? 85));
                         const isRisk = att < 75;
                         return (
@@ -3975,6 +3984,7 @@ export default function TrainerHeadDashboard({
                     </tbody>
                   </table>
                 </div>
+                <RowPager {...studentPager} />
               </div>
             </div>
           )}
@@ -5901,7 +5911,7 @@ export default function TrainerHeadDashboard({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-slate-700">
-                      {displayedAllocationList.map((st) => {
+                      {allocationPager.rows.map((st) => {
                         const isPending = isStudentHandedOver(st) && !st.trainerId;
                         const hrNote = st.trainerNote || st.handoverNote || '';
                         const rowKey = st.studentId || st._id;
@@ -6003,13 +6013,14 @@ export default function TrainerHeadDashboard({
                       {displayedAllocationList.length === 0 && (
                         <tr>
                           <td colSpan={11} className="py-10 text-center text-slate-400">
-                            No students match the selected allocation filters.
+                            {studentsLoad.status === 'loading' ? 'Loading students…' : 'No students match the selected allocation filters.'}
                           </td>
                         </tr>
                       )}
                     </tbody>
                   </table>
                 </div>
+                <RowPager {...allocationPager} />
               </div>
             </div>
           )}

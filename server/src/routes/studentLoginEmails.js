@@ -1,5 +1,5 @@
 import Student from '../models/Student.js';
-import User from '../models/User.js';
+import User, { userDataVersion } from '../models/User.js';
 import { normalizeDept } from '../middleware/auth.js';
 import { mailInfo } from '../utils/mailer.js';
 import { sendStudentLoginEmail, studentLoginUrl, isRealStudentEmail } from '../utils/studentLoginEmail.js';
@@ -12,6 +12,29 @@ const MAX_PER_CALL = 20;
 const AT_ONCE = 4;
 const FIELDS = 'name studentId email course statusGroup hrName counselorAssigned allocatedTo counselor counselorName bookedBy createdBy assignedTo spokenBy branch leadBranch location addedByBranch createdAt';
 const mailOf = (st) => String(st?.email || '').trim().toLowerCase();
+const LIST_FIELDS = Object.fromEntries(FIELDS.split(' ').map((f) => [f, 1]));
+const LIST_TTL_MS = 60 * 1000;
+
+// Every student (only the fields above, newest first) and every login, read together and
+// shared by everyone who opens the window. Kept for a minute, and dropped as soon as any
+// login changes: a new admission, an email sent, Reset login. Passwords are not kept, only
+// whether there is a readable one. Sending never uses this; it reads each student again.
+let list = null; // { at, version, promise }
+function readList() {
+  const version = userDataVersion();
+  if (list && list.version === version && Date.now() - list.at < LIST_TTL_MS) return list.promise;
+  const mine = { at: Date.now(), version };
+  mine.promise = Promise.all([
+    // answered from the index "login_email_list" alone, without opening the full records
+    Student.find({}, LIST_FIELDS).sort({ createdAt: -1 }).lean(),
+    User.find({}).select('email password status active role department loginEmailedAt').lean()
+  ]).then(([students, users]) => ({
+    students,
+    byEmail: new Map(users.map(({ password, ...u }) => [String(u.email).toLowerCase(), { ...u, password: !password || isEncrypted(password) ? '' : 'yes' }]))
+  })).catch((e) => { if (list === mine) list = null; throw e; });
+  list = mine;
+  return mine.promise;
+}
 const isEncrypted = (v) => /^\$2[aby]\$/.test(String(v || '')); // can't be read back
 
 export function registerStudentLoginEmailRoutes(router, d) {
@@ -27,16 +50,8 @@ export function registerStudentLoginEmailRoutes(router, d) {
     return '';
   };
 
-  // The students this person may see and change, newest first, one row per email address
-  async function rowsFor(req, ids = null) {
-    await d.ensureStaffNamesLoaded();
-    const scope = await d.studentRoleScope(req, {});
-    const and = [...(await d.fastStudentScope(req, scope)), ...(ids ? [{ _id: { $in: ids } }] : [])];
-    const students = (await Student.find(and.length ? { $and: and } : {}).select(FIELDS).sort({ createdAt: -1 }).lean())
-      .filter((st) => d.ownsStudent(req, st));
-    const users = await User.find({ email: { $in: [...new Set(students.map(mailOf).filter(Boolean))] } })
-      .select('email password status active role department loginEmailedAt').lean();
-    const byEmail = new Map(users.map((u) => [String(u.email).toLowerCase(), u]));
+  // One row per email address, newest student first
+  function toRows(students, byEmail) {
     const seen = new Set();
     const rows = [];
     for (const st of students) {
@@ -48,12 +63,39 @@ export function registerStudentLoginEmailRoutes(router, d) {
     }
     return rows;
   }
+  const scopeOf = async (req) => {
+    await d.ensureStaffNamesLoaded();
+    return d.fastStudentScope(req, await d.studentRoleScope(req, {}));
+  };
+
+  // The students this person may see and change, for the window
+  async function listFor(req) {
+    const [and, { students, byEmail }] = await Promise.all([scopeOf(req), readList()]);
+    // An HR's / branch's scope is a list of ids; anything else is asked from the database
+    const byIds = and.length === 1 && Array.isArray(and[0]?._id?.$in);
+    let mine = students;
+    if (and.length) {
+      const ids = new Set((byIds ? and[0]._id.$in : (await Student.find({ $and: and }).select('_id').lean()).map((x) => x._id)).map(String));
+      mine = students.filter((st) => ids.has(String(st._id)));
+    }
+    return toRows(mine.filter((st) => d.ownsStudent(req, st)), byEmail);
+  }
+
+  // The chosen students, read fresh for sending
+  async function rowsFor(req, ids) {
+    const and = [...(await scopeOf(req)), { _id: { $in: ids } }];
+    const students = (await Student.find({ $and: and }).select(FIELDS).sort({ createdAt: -1 }).lean())
+      .filter((st) => d.ownsStudent(req, st));
+    const users = await User.find({ email: { $in: [...new Set(students.map(mailOf).filter(Boolean))] } })
+      .select('email password status active role department loginEmailedAt').lean();
+    return toRows(students, new Map(users.map((u) => [String(u.email).toLowerCase(), u])));
+  }
 
   router.get('/students/login-emails', async (req, res) => {
     try {
       res.set('Cache-Control', 'no-store');
       if (!allowed(req)) return res.status(403).json({ error: 'Only HR, Admin and Leadership can email student logins.' });
-      const rows = await rowsFor(req);
+      const rows = await listFor(req);
       res.json({
         ...mailInfo(),
         portalUrl: studentLoginUrl(),

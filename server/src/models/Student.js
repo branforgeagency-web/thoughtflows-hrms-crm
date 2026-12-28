@@ -602,6 +602,7 @@ studentSchema.post('findOneAndUpdate', async function (res) {
 });
 
 studentSchema.index({ createdAt: -1 });
+studentSchema.index({ updatedAt: -1 }); // what changed since the last look (utils/trainingStudents.js)
 studentSchema.index({ branch: 1, statusGroup: 1, createdAt: -1 });
 studentSchema.index({ statusGroup: 1, createdAt: -1 });
 studentSchema.index({ hrName: 1, createdAt: -1 });
@@ -648,5 +649,12 @@ studentSchema.index({ 'receipts.at': 1 });
 studentSchema.index({
   statusGroup: 1, placementStatus: 1, placementStage: 1, jobReadyStatus: 1, isPlacementReady: 1, syllabusCompleted: 1
 }, { name: 'stats_counts' });
+
+// Email Logins window: the whole list comes from this index, not from the full records
+// (same fields as FIELDS in routes/studentLoginEmails.js)
+studentSchema.index({
+  createdAt: -1, _id: -1, name: 1, studentId: 1, email: 1, course: 1, statusGroup: 1, hrName: 1, counselorAssigned: 1, allocatedTo: 1,
+  counselor: 1, counselorName: 1, bookedBy: 1, createdBy: 1, assignedTo: 1, spokenBy: 1, branch: 1, leadBranch: 1, location: 1, addedByBranch: 1
+}, { name: 'login_email_list' });
 
 export default mongoose.models.Student || mongoose.model('Student', studentSchema);

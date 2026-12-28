@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Mail, X } from 'lucide-react';
-import { getStudentLoginEmails, sendStudentLoginEmails, sendTestLoginEmail } from '../services/api';
+import { getAuthToken, getStudentLoginEmails, sendStudentLoginEmails, sendTestLoginEmail } from '../services/api';
 
 const PER_CALL = 10; // small groups, so Stop works quickly
 const SHOWN = 100;
@@ -12,10 +12,13 @@ const loadErr = (e) => (e?.response?.status === 404
   : e?.response ? errOf(e, `The server could not load the students (error ${e.response.status}).`) : 'The server took too long or did not answer. Please try again.');
 const when = (v) => new Date(v).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
 
+// The last list of this login, shown at once when the window is opened again, while the new one loads
+let lastList = { token: '', data: null };
+
 // Email every admitted student their dashboard link, login email and password.
 // Goes in small groups with a progress bar; Stop is safe, the rest stay "to send".
 export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = '' }) {
-  const [data, setData] = useState(null);
+  const [data, setData] = useState(() => (lastList.data && lastList.token === getAuthToken() ? lastList.data : null));
   const [error, setError] = useState('');
   const [groups, setGroups] = useState(GROUPS.map(([k]) => k));
   const [again, setAgain] = useState(false);
@@ -29,7 +32,7 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
   const alive = useRef(true);
 
   const load = () => getStudentLoginEmails()
-    .then((d) => { if (alive.current) { setData(d); setError(''); } })
+    .then((d) => { lastList = { token: getAuthToken(), data: d }; if (alive.current) { setData(d); setError(''); } })
     .catch((e) => { if (alive.current) setError(loadErr(e)); });
   useEffect(() => {
     alive.current = true;
@@ -132,7 +135,6 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
               {data.configured && freeSender && <div className="rounded-lg bg-amber-50 border border-amber-200 text-amber-900 px-3 py-2">The emails go from <b>{data.sender}</b>. Emails sent this way from a free address often land in Spam. Use an address on your own domain for the best result.</div>}
 
               {data.configured && data.provider === 'Amazon SES' && !freeSender && <div className="rounded-lg bg-slate-50 border border-slate-200 text-slate-700 px-3 py-2">Sent through <b>Amazon SES</b> from <b>{data.sender}</b>.</div>}
-              {data.configured && data.provider === 'EmailJS' && <div className="rounded-lg bg-slate-50 border border-slate-200 text-slate-700 px-3 py-2">Sent through <b>EmailJS</b>, from the mailbox connected there. EmailJS sends one email a second, so {toSend.length} emails take about {Math.max(1, Math.ceil((toSend.length * 1.1) / 60))} min.</div>}
 
               <div className="grid sm:grid-cols-[1fr_auto] gap-2 items-end rounded-xl border border-slate-200 p-3">
                 <label className="block">

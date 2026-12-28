@@ -10,6 +10,7 @@ import {
 import { readSpreadsheet, parseCsv } from './spreadsheetReader';
 import RichText, { htmlToText } from './RichText';
 import { parseQuestionText as parseFullQuestionFormat } from '../utils/questionPaste';
+import { readWordQuestions } from '../utils/wordQuestions';
 import QuestionEditor, { LANGUAGES } from './QuestionEditor';
 
 // Question Bank: every Test Series question in one list (paged on the server,
@@ -41,7 +42,8 @@ export function parseQuestionText(text, defaults = {}) {
   let mode = 'q'; // q → opts → done, or sol (solution text, may run over several lines)
   const push = () => {
     if (cur && cur.q.trim() && cur.options.length >= 2) {
-      if (cur.answer < 0 || cur.answer >= cur.options.length) cur.answer = 0;
+      cur.answerFound = cur.answer >= 0 && cur.answer < cur.options.length;
+      if (!cur.answerFound) cur.answer = 0;
       if (cur.options.length === 2 && cur.options.every((o) => /^(true|false)$/i.test(o))) cur.qType = 'True/False';
       out.push(cur);
     }
@@ -98,11 +100,12 @@ const textToHtml = (v) => {
 // Any pasted / .txt questions: the full format above, else the panel's own layout
 export function parseAnyQuestionText(text, defaults = {}) {
   if (FULL_FORMAT_RX.test(String(text || ''))) {
-    return parseFullQuestionFormat(text).map(({ answerFound, chapter, audioRationaleUrl, system, subtopic, ...q }) => ({
+    return parseFullQuestionFormat(text).map(({ chapter, audioRationaleUrl, system, subtopic, ...q }) => ({
       ...blankQ(defaults),
       q: textToHtml(q.q),
       options: q.options.map(textToHtml),
       answer: q.answer,
+      answerFound: q.answerFound,
       marks: q.marks || 1,
       rationale: textToHtml(q.rationale),
       // "Subject: DIGESTIVE SYSTEM" at the top of a file is the body system → Topic.
@@ -192,6 +195,51 @@ function rowsToQuestions(rows) {
   return { questions, skipped, mapped };
 }
 
+// A question whose right answer is not marked is left out and listed, never saved with "A" as its answer
+function checkAnswers(list, from = 0, where = '') {
+  const questions = [];
+  const skipped = [];
+  list.forEach(({ answerFound, ...q }, i) => {
+    const row = from + i + 1;
+    if (answerFound === false) skipped.push({ row, error: `${where}No correct answer found for "${htmlToText(q.q).slice(0, 80)}". Add a line like "ANS: c" under its options` });
+    else questions.push({ ...q, row });
+  });
+  return { questions, skipped };
+}
+
+// One Word file → { questions, skipped, mapped, notes }. Questions typed one below another, or a table with column names.
+export async function readWordFileQuestions(file, from = 0, where = '') {
+  const isSheet = (rows) => !rowsToQuestions(rows).headerError && rows.length > 1;
+  const { text, sheets, pictures, old, answers } = await readWordQuestions(file, isSheet);
+  const long = FULL_FORMAT_RX.test(text); // that format is made safe while reading
+  const list = parseAnyQuestionText(text).map((q) => (long ? q : { ...q, q: cellHtml(q.q), options: q.options.map(cellHtml), rationale: cellHtml(q.rationale) }));
+  const out = { ...checkAnswers(list, from, where), mapped: [], notes: [] };
+  sheets.forEach((rows, k) => {
+    const s = rowsToQuestions(rows);
+    const label = sheets.length > 1 ? `Table ${k + 1}, ` : '';
+    const base = from + (k ? out.questions.length + out.skipped.length : list.length);
+    out.questions.push(...s.questions.map((q, i) => ({ ...q, row: base + i + 1 })));
+    out.skipped.push(...s.skipped.map((x, i) => ({ row: base + s.questions.length + i + 1, error: `${where}${label}row ${x.row}: ${x.error}` })));
+    if (!list.length) out.mapped = [...new Set([...out.mapped, ...s.mapped])];
+  });
+  if (answers > list.length) out.notes.push(`${where}${answers - list.length} answer line(s) had no readable question above them. Compare the count with your file before uploading.`);
+  if (pictures) out.notes.push(`${where}${pictures} picture(s) in the Word file are not uploaded. Add them with Edit after uploading.`);
+  if (!out.questions.length && !out.skipped.length) {
+    throw new Error(old
+      ? `No questions recognised in ${file.name}. In old .doc files, automatic numbers (1. and a.) cannot be read. Open it in Word, use File → Save As → Word Document (.docx), and upload that.`
+      : `No questions recognised in ${file.name}. Use the "1. … / a. … / ANS: c" layout, or a table with column names. Download the Word template to see it.`);
+  }
+  return out;
+}
+
+const downloadWordTemplate = async () => {
+  const { WORD_TEMPLATE } = await import('../utils/wordTemplate');
+  const a = document.createElement('a');
+  a.href = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${WORD_TEMPLATE}`;
+  a.download = 'question-upload-template.docx';
+  a.click();
+};
+
 const CHUNK = 500;
 const downloadCsv = (name, lines) => {
   const url = URL.createObjectURL(new Blob([`\uFEFF${lines.join('\n')}`], { type: 'text/csv;charset=utf-8' }));
@@ -274,21 +322,31 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
     setReading(true);
     try {
       if (files.length > 1) {
-        // Many .txt files at once (e.g. one file per subject) — each file's "Subject:" line labels its questions
-        if (files.some((x) => !/\.txt$/i.test(x.name))) throw new Error('To upload several files together, pick only .txt files. Excel / CSV files go one at a time.');
+        // Many text / Word files at once (e.g. one file per subject) — each file's "Subject:" line labels its questions
+        if (files.some((x) => !/\.(txt|docx?)$/i.test(x.name))) throw new Error('To upload several files together, pick only Word or .txt files. Excel / CSV files go one at a time.');
         const all = [];
         const skipped = [];
+        const notes = [];
         for (const x of files) {
-          const qs = parseAnyQuestionText(await x.text());
-          if (!qs.length) skipped.push({ row: all.length + 1, error: `${x.name}: no questions recognised` });
-          qs.forEach((q) => all.push({ ...q, row: all.length + 1, file: x.name }));
+          const from = all.length + skipped.length;
+          try {
+            const r = /\.docx?$/i.test(x.name) ? await readWordFileQuestions(x, from, `${x.name}: `) : checkAnswers(parseAnyQuestionText(await x.text()), from, `${x.name}: `);
+            if (!r.questions.length && !r.skipped.length) throw new Error('no questions recognised');
+            r.questions.forEach((q) => all.push({ ...q, file: x.name }));
+            skipped.push(...r.skipped);
+            notes.push(...(r.notes || []));
+          } catch (e) {
+            skipped.push({ row: from + 1, error: `${x.name}: ${e.message}` });
+          }
         }
-        if (!all.length) throw new Error('No questions recognised in these text files.');
-        setParsed({ questions: all, skipped, mapped: [], source: `${files.length} text files`, multi: true });
+        if (!all.length) throw new Error(skipped[0]?.error || 'No questions recognised in these files.');
+        setParsed({ questions: all, skipped, notes, mapped: [], source: `${files.length} files`, multi: true });
+      } else if (/\.docx?$/i.test(file.name)) {
+        setParsed({ ...await readWordFileQuestions(file), source: file.name });
       } else if (/\.txt$/i.test(file.name)) {
-        const qs = parseAnyQuestionText(await file.text()).map((q, i) => ({ ...q, row: i + 1 }));
-        if (!qs.length) throw new Error('No questions recognised in this text file — use the "1. … / a. … / ANS: c" layout or the "Question 1 / Q: / Correct Answer:" layout.');
-        setParsed({ questions: qs, skipped: [], mapped: [], source: file.name });
+        const r = checkAnswers(parseAnyQuestionText(await file.text()));
+        if (!r.questions.length && !r.skipped.length) throw new Error('No questions recognised in this text file — use the "1. … / a. … / ANS: c" layout or the "Question 1 / Q: / Correct Answer:" layout.');
+        setParsed({ ...r, mapped: [], source: file.name });
       } else {
         const { rows } = await readSpreadsheet(file);
         const out = rowsToQuestions(rows);
@@ -310,9 +368,9 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
       if (out.headerError) { setParseError(out.headerError); return; }
       setParsed({ ...out, source: 'pasted rows' });
     } else {
-      const qs = parseAnyQuestionText(text).map((q, i) => ({ ...q, row: i + 1 }));
-      if (!qs.length) { setParseError('Nothing recognised. Paste spreadsheet rows (with the header row) or the "1. … / a. … / ANS: c" layout.'); return; }
-      setParsed({ questions: qs, skipped: [], mapped: [], source: 'pasted text' });
+      const r = checkAnswers(parseAnyQuestionText(text));
+      if (!r.questions.length && !r.skipped.length) { setParseError('Nothing recognised. Paste spreadsheet rows (with the header row) or the "1. … / a. … / ANS: c" layout.'); return; }
+      setParsed({ ...r, mapped: [], source: 'pasted text' });
     }
   };
 
@@ -418,7 +476,7 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200">
           <div>
             <h3 className="text-base font-extrabold text-slate-900">Bulk Upload Questions</h3>
-            <p className="text-[11px] text-slate-500">Excel (.xlsx), CSV or text · 20,000+ rows are sent in batches of {CHUNK}</p>
+            <p className="text-[11px] text-slate-500">Word (.docx, .doc), Excel (.xlsx), CSV or text · 20,000+ rows are sent in batches of {CHUNK}</p>
           </div>
           {!busy && <button type="button" onClick={onClose} className="p-1 rounded hover:bg-slate-100"><X className="w-4 h-4" /></button>}
         </div>
@@ -429,15 +487,17 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="flex flex-col items-center justify-center gap-2 p-6 rounded-xl border-2 border-dashed border-teal-300 bg-teal-50/40 cursor-pointer hover:bg-teal-50 text-center">
                   <FileSpreadsheet className="w-8 h-8 text-teal-600" />
-                  <span className="text-sm font-bold text-slate-800">{reading ? 'Reading file…' : 'Choose Excel / CSV / .txt'}</span>
-                  <span className="text-[11px] text-slate-500">First row = column names · or select many .txt files together</span>
-                  <input type="file" multiple accept=".xlsx,.csv,.tsv,.txt" className="hidden" disabled={reading} onChange={(e) => { const files = [...(e.target.files || [])]; e.target.value = ''; onFile(files); }} />
+                  <span className="text-sm font-bold text-slate-800">{reading ? 'Reading file…' : 'Choose Word / Excel / CSV / .txt'}</span>
+                  <span className="text-[11px] text-slate-500">Excel / CSV: first row = column names · You can select many Word or .txt files together</span>
+                  <input type="file" multiple accept=".docx,.doc,.xlsx,.csv,.tsv,.txt" className="hidden" disabled={reading} onChange={(e) => { const files = [...(e.target.files || [])]; e.target.value = ''; onFile(files); }} />
                 </label>
                 <div className="rounded-xl border border-slate-200 p-4 text-xs text-slate-600 space-y-2">
-                  <div className="font-bold text-slate-800">Columns</div>
+                  <div className="font-bold text-slate-800">Excel / CSV columns</div>
                   <div>Question · Option A–E · Answer (A–E) · Solution · Subject · Topic · Marks · Negative Marks · Difficulty · Language · Hint · Type · Test ID</div>
                   <div className="text-slate-500">Only Question, Option A, Option B and Answer are required. Fill <b>Test ID</b> (e.g. TST2503FBB6) to put each row straight into that test.</div>
-                  <button type="button" onClick={() => downloadCsv('question-upload-template.csv', [TEMPLATE.trim()])} className="inline-flex items-center gap-1 font-bold text-teal-700 hover:underline"><Download className="w-3.5 h-3.5" />Download template</button>
+                  <button type="button" onClick={() => downloadCsv('question-upload-template.csv', [TEMPLATE.trim()])} className="inline-flex items-center gap-1 font-bold text-teal-700 hover:underline"><Download className="w-3.5 h-3.5" />Excel / CSV template</button>
+                  <div className="pt-2 border-t border-slate-100"><b className="text-slate-800">Word:</b> number each question, put options a–d below it, then <b>ANS: c</b> and <b>Solution: …</b> A table with the columns above also works.</div>
+                  <button type="button" onClick={downloadWordTemplate} className="inline-flex items-center gap-1 font-bold text-teal-700 hover:underline"><Download className="w-3.5 h-3.5" />Word template</button>
                 </div>
               </div>
 
@@ -456,13 +516,14 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
                 <div className="space-y-3">
                   <div className="grid grid-cols-3 gap-2 text-center">
                     <div className="rounded-xl bg-emerald-50 p-3"><div className="text-xl font-extrabold text-emerald-700">{parsed.questions.length.toLocaleString('en-IN')}</div><div className="text-[11px] font-semibold text-emerald-800">ready to upload</div></div>
-                    <div className={`rounded-xl p-3 ${parsed.skipped.length ? 'bg-amber-50' : 'bg-slate-50'}`}><div className={`text-xl font-extrabold ${parsed.skipped.length ? 'text-amber-700' : 'text-slate-400'}`}>{parsed.skipped.length.toLocaleString('en-IN')}</div><div className="text-[11px] font-semibold text-slate-600">rows with problems</div></div>
+                    <div className={`rounded-xl p-3 ${parsed.skipped.length ? 'bg-amber-50' : 'bg-slate-50'}`}><div className={`text-xl font-extrabold ${parsed.skipped.length ? 'text-amber-700' : 'text-slate-400'}`}>{parsed.skipped.length.toLocaleString('en-IN')}</div><div className="text-[11px] font-semibold text-slate-600">with problems (not uploaded)</div></div>
                     <div className="rounded-xl bg-slate-50 p-3"><div className="text-xl font-extrabold text-slate-700">{parsed.mapped.length || '—'}</div><div className="text-[11px] font-semibold text-slate-600">columns matched</div></div>
                   </div>
                   <div className="text-[11px] text-slate-500">{parsed.source}{parsed.mapped.length ? ` · ${parsed.mapped.join(', ')}` : ''}</div>
+                  {(parsed.notes || []).map((n) => <div key={n} className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-[11px] font-semibold text-amber-900">{n}</div>)}
                   {parsed.skipped.length > 0 && (
                     <div className="max-h-28 overflow-y-auto rounded-lg border border-amber-200 bg-amber-50/50 p-2 text-[11px] text-amber-900 space-y-0.5">
-                      {parsed.skipped.slice(0, 50).map((s) => <div key={s.row}>Row {s.row}: {s.error}</div>)}
+                      {parsed.skipped.slice(0, 50).map((s) => <div key={`${s.row}-${s.error}`}>{parsed.mapped.length ? 'Row' : 'No.'} {s.row}: {s.error}</div>)}
                       {parsed.skipped.length > 50 && <div>…and {parsed.skipped.length - 50} more (download the report after uploading)</div>}
                     </div>
                   )}

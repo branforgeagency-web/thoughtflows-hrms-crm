@@ -33,6 +33,28 @@ const fmtTimer = (secs) => [Math.floor(secs / 3600), Math.floor((secs % 3600) / 
 const fmtTime = (d) => (d ? new Date(d).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '');
 const todayKey = () => localDateKey();
 
+// The attendance a student entered themselves in this class
+const selfMarkOf = (session, s) => (session?.selfMarks || []).find((m) => m.studentId === studentKeyOf(s)) || null;
+
+function SelfMarkedList({ session, roster, onRefresh }) {
+  const done = roster.filter((s) => selfMarkOf(session, s));
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-xs font-bold text-slate-900">Attendance marked by students: {done.length} of {roster.length}</div>
+        <button type="button" onClick={onRefresh} title="Refresh" className="text-slate-400 hover:text-slate-700"><RefreshCw className="w-3.5 h-3.5" /></button>
+      </div>
+      <div className="mt-2 flex flex-wrap gap-1.5 max-h-40 overflow-y-auto">
+        {roster.map((s) => {
+          const m = selfMarkOf(session, s);
+          return <span key={studentKeyOf(s)} title={m ? `${m.status} · ${fmtTime(m.at)}` : 'Not marked yet'} className={`px-2 py-1 rounded-lg border text-[11px] font-semibold ${!m ? 'bg-slate-50 border-slate-200 text-slate-500' : m.status === 'Late' ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>{m ? '✓ ' : ''}{s.name}{m?.status === 'Late' ? ' (late)' : ''}</span>;
+        })}
+        {!roster.length && <span className="text-xs text-slate-400">No students in this batch.</span>}
+      </div>
+    </div>
+  );
+}
+
 export default function ClassSessionRoom({ trainerId, trainerName, batches: givenBatches = [], materials = [], canDownload = false, onAttendanceSaved }) {
   useFileToken(); // keeps file links (downloads / audio) signed with a fresh short-lived token
   const [viewerMaterial, setViewerMaterial] = useState(null);
@@ -173,8 +195,8 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches: give
       const sess = await startLiveClass({ trainerId: tId, trainerName: tName, batch: bName, topic: topic.trim() || batch?.module || '', classroomMode });
       setLive(sess);
       flash(classroomMode
-        ? '✓ Class started — the timer is running. Click Record if this class must be recorded'
-        : '✓ Class is live — your batch can now join from the Student Portal', classroomMode ? 6000 : 3500);
+        ? '✓ Class started. Students can now mark their attendance in their dashboard. Click Record if this class must be recorded'
+        : '✓ Class is live. Your batch can now join and mark their attendance', classroomMode ? 6000 : 3500);
     } catch (e) {
       if (e?.response?.data?.window) setClassWindow(e.response.data.window);
       setError(e?.response?.data?.error || e.message);
@@ -189,16 +211,16 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches: give
     if (!live) return;
     const inRoom = Boolean(live.classroomMode);
     if (!window.confirm(inRoom
-      ? 'End this class? The timer and any recording stop. You can then mark attendance.'
-      : 'End the class for everyone? The classroom will close for all students.')) return;
+      ? 'End this class? The timer and any recording stop, and students can no longer mark their attendance. You can then check the list and save it.'
+      : 'End the class for everyone? The classroom will close for all students, and they can no longer mark their attendance.')) return;
     try {
       const res = await endLiveClass({ sessionId: live.sessionId });
       const ended = res?.sessions?.[0] || live;
       if (inRoom) {
-        // Students were in the classroom — attendance is marked Present / Absent in Projector View
+        // Students entered their attendance during class — the trainer checks the list and saves it
         setLive(null);
         setProjectorOpen(true);
-        flash('✓ Classroom session ended — mark today\'s attendance and click Save attendance', 6000);
+        flash('✓ Class ended. Check who marked their attendance, then click Save attendance', 6000);
         return;
       }
       const b = liveBatch || batch;
@@ -209,14 +231,10 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches: give
         const dur = typeof j?.durationMinutes === 'number' && j.durationMinutes > 0
           ? j.durationMinutes
           : (j?.joinedAt ? Math.max(0, Math.round(((j.lastJoinAt ? new Date(j.lastJoinAt) : new Date(ended.endedAt || Date.now())) - new Date(j.joinedAt)) / 60000)) : 0);
-        // Online sessions: Present is only available after student attends at least 1 hr 45 min (105 mins)
-        if (dur >= 105) {
-          marks[studentKeyOf(s)] = 'Present';
-        } else if (j) {
-          marks[studentKeyOf(s)] = 'Late';
-        } else {
-          marks[studentKeyOf(s)] = 'Absent';
-        }
+        // Students enter their own attendance. Not entered = Absent (the trainer can correct it).
+        // Online sessions: Present only after 1 hr 45 min (105 mins) in class
+        const own = selfMarkOf(ended, s);
+        marks[studentKeyOf(s)] = !own ? 'Absent' : own.direct ? own.status : dur >= 105 ? 'Present' : 'Late';
       });
       setLive(null);
       setEndReview({ session: ended, batch: b, marks, remarks: emptyRemarks() });
@@ -348,11 +366,11 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches: give
                   <h3 className="text-sm font-bold text-slate-900">How this class runs</h3>
                 </div>
                 <ol className="text-xs text-slate-600 space-y-1.5 list-decimal pl-4">
-                  <li>Students attend this batch in the classroom only — no online link is sent and students cannot join online.</li>
-                  <li>Show this dashboard on the classroom projector and click <b>Start Class</b> — the class timer starts.</li>
+                  <li>Students attend this batch in the classroom only. They cannot join online.</li>
+                  <li>Show this dashboard on the classroom projector and click <b>Start Class</b>. The timer starts, and students can now press <b>Mark my attendance</b> in their own dashboard: Present in the first 15 minutes, Late after that.</li>
                   <li>Click <b>Record</b> only if this class must be recorded. The browser asks once what to record — choose <b>Entire screen</b>, so everything on the projector and your voice are saved to Class Recordings.</li>
-                  <li>Click <b>End Class</b> when done — Projector View opens to mark attendance. (Or use <b>Attendance only</b> below without opening the room.)</li>
-                  <li>Mark each student <b>Present</b> or <b>Absent</b> (tap a name to switch), then click <b>Save attendance</b>. You can save again later in class if someone comes in late.</li>
+                  <li>Click <b>End Class</b> when done. Projector View opens with everyone who marked their attendance.</li>
+                  <li>Correct a name if needed (tap to switch), then click <b>Save attendance</b>. Students who did not mark are saved as Absent.</li>
                   <li>Saving updates attendance % on the student's portal, HR's student CRM and the Leadership view, and ticks today's topic in the syllabus tracker.</li>
                 </ol>
                 {classWindow?.start && (
@@ -374,7 +392,7 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches: give
               <button onClick={() => setProjectorOpen(true)}
                 className="w-full py-3 rounded-2xl bg-white hover:bg-slate-50 text-[#00796b] border border-teal-200 text-xs font-bold flex items-center justify-center gap-2">
                 <Maximize2 className="w-4 h-4" />
-                <span>Attendance only · Projector View</span>
+                <span>Attendance list · Projector View</span>
               </button>
             </>
           ) : (
@@ -383,9 +401,9 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches: give
             <h3 className="text-sm font-bold text-slate-900 pb-2">How this class runs</h3>
             <ol className="text-xs text-slate-600 space-y-1.5 list-decimal pl-4">
               <li>Click <b>Start Class</b> — your private live classroom opens right here and you join as host.</li>
-              <li>Your {batch.students.length} students see <b>LIVE NOW → Join Class</b> on their portal (you can also WhatsApp them).</li>
-              <li>Who joined and when is tracked on the right. Add notes — students see them after class.</li>
-              <li>Click <b>End Class</b> — the classroom closes for everyone and attendance is pre-filled from the join list for you to confirm.</li>
+              <li>Your {batch.students.length} students see <b>Join class</b> on their portal (you can also WhatsApp them). After joining they press <b>Mark my attendance</b>.</li>
+              <li>Who joined, and who marked attendance, is shown on the right. Add notes — students see them after class.</li>
+              <li>Click <b>End Class</b> — the classroom closes for everyone and attendance is filled from what the students marked, for you to confirm.</li>
             </ol>
             <div className="text-xs text-slate-500 mt-3">Materials for this batch: <b className="text-slate-800">{batchMaterials.length}</b></div>
           </div>
@@ -435,12 +453,13 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches: give
             <div className="flex items-center gap-2 flex-wrap">
               <ClassroomRecorder sessionId={live.sessionId} onMessage={(m) => flash(m, 6000)} />
               <button onClick={() => setProjectorOpen(true)}
-                className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold flex items-center gap-1.5 border border-slate-700"><CheckSquare className="w-4 h-4" />Mark attendance</button>
+                className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold flex items-center gap-1.5 border border-slate-700"><CheckSquare className="w-4 h-4" />Attendance list</button>
               <button onClick={handleEnd} className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-xs font-bold">End Class</button>
             </div>
           </div>
           <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-sm space-y-3">
-            <div className="text-xs font-bold text-slate-900">Session materials <span className="font-medium text-slate-400">· open a PPT here to teach — keep this page open while recording</span></div>
+            <SelfMarkedList session={live} roster={roster} onRefresh={refreshLive} />
+            <div className="text-xs font-bold text-slate-900 pt-3 border-t border-slate-100">Session materials <span className="font-medium text-slate-400">· open a PPT here to teach — keep this page open while recording</span></div>
             {batchMaterials.length === 0 ? (
               <div className="py-4 text-center text-xs text-slate-400">No materials assigned to {roomBatch?.name}. Assign them from Library & Materials.</div>
             ) : (
@@ -585,7 +604,7 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches: give
                               <span className="font-bold text-white truncate block">{s.name}</span>
                               {j && (
                                 <span className="text-[10px] text-slate-400">
-                                  Joined {fmtTime(j.joinedAt)} · <span className={dur >= 105 ? 'text-emerald-400 font-bold' : 'text-amber-400 font-medium'}>{dur}m attended</span>
+                                  {selfMarkOf(live, s) ? <b className="text-emerald-700">✓ Marked</b> : <b className="text-rose-700">Not marked</b>} · joined {fmtTime(j.joinedAt)} · <span className={dur >= 105 ? 'text-emerald-400 font-bold' : 'text-amber-400 font-medium'}>{dur}m attended</span>
                                 </span>
                               )}
                             </div>
@@ -665,7 +684,7 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches: give
               </button>
               {live.classroomMode ? (
                 <button onClick={() => setProjectorOpen(true)}
-                  className="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold flex items-center gap-1.5"><CheckSquare className="w-4 h-4" />Mark attendance</button>
+                  className="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold flex items-center gap-1.5"><CheckSquare className="w-4 h-4" />Attendance list</button>
               ) : (<>
               <button onClick={() => { try { navigator.clipboard.writeText(inviteText().replace(/\*/g, '')); flash('Invite copied'); } catch (_) {} }}
                 className="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold flex items-center gap-1.5"><Copy className="w-4 h-4" />Copy invite</button>
@@ -733,9 +752,9 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches: give
                   <li>Only you are in this room — students attend in the classroom and cannot join online.</li>
                   <li>Click the <b>screen-share</b> button in the room to show your screen on the projector.</li>
                   <li>The timer shows how long the class has run. Click <b>Record</b> only if this class must be recorded — it saves your shared screen and mic to Class Recordings.</li>
-                  <li>Mark attendance any time with <b>Mark attendance</b>, or after <b>End Class</b>.</li>
+                  <li>Students mark their own attendance. Check it in <b>Attendance list</b>, or after <b>End Class</b>.</li>
                 </ul>
-                <button onClick={() => setProjectorOpen(true)} className="w-full py-2.5 rounded-xl bg-[#009688] hover:bg-[#00897b] text-white text-xs font-bold flex items-center justify-center gap-1.5"><CheckSquare className="w-4 h-4" />Mark attendance · {roster.length} students</button>
+                <button onClick={() => setProjectorOpen(true)} className="w-full py-2.5 rounded-xl bg-[#009688] hover:bg-[#00897b] text-white text-xs font-bold flex items-center justify-center gap-1.5"><CheckSquare className="w-4 h-4" />Attendance list · {roster.length} students</button>
               </div>
               ) : (
               <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-sm">
@@ -756,7 +775,7 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches: give
                           <span className="font-semibold text-slate-800 truncate block">{s.name}</span>
                           {j && (
                             <span className="text-[10px] text-slate-400">
-                              Joined {fmtTime(j.joinedAt)} · <span className={dur >= 105 ? 'text-emerald-600 font-bold' : 'text-amber-600 font-medium'}>{dur}m attended</span>
+                              {selfMarkOf(live, s) ? <b className="text-emerald-700">✓ Marked</b> : <b className="text-rose-700">Not marked</b>} · joined {fmtTime(j.joinedAt)} · <span className={dur >= 105 ? 'text-emerald-600 font-bold' : 'text-amber-600 font-medium'}>{dur}m attended</span>
                             </span>
                           )}
                         </div>
@@ -807,7 +826,7 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches: give
           <div className="bg-white rounded-2xl w-full max-w-lg p-6 relative max-h-[90vh] overflow-y-auto">
             <button onClick={skipEndReview} className="absolute top-4 right-4 p-1 rounded-lg text-slate-400 hover:bg-slate-100"><X className="w-5 h-5" /></button>
             <h3 className="text-base font-bold text-slate-900">Class ended — attendance &amp; session remarks</h3>
-            <p className="text-xs text-slate-500 mt-0.5">{endReview.batch?.name} · {endReview.session.topic || 'Class'} · pre-filled from who joined</p>
+            <p className="text-xs text-slate-500 mt-0.5">{endReview.batch?.name} · {endReview.session.topic || 'Class'} · filled from what the students marked</p>
 
             <div className="bg-teal-50/80 border border-teal-200 rounded-xl p-3 my-3 text-xs text-teal-950 space-y-1">
               <div className="font-bold flex items-center gap-1.5 text-teal-900">
@@ -828,13 +847,15 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches: give
                 const dur = typeof j?.durationMinutes === 'number' && j.durationMinutes > 0
                   ? j.durationMinutes
                   : (j?.joinedAt ? Math.max(0, Math.round(((j.lastJoinAt ? new Date(j.lastJoinAt) : new Date(endReview.session.endedAt || Date.now())) - new Date(j.joinedAt)) / 60000)) : 0);
-                const canMarkPresent = dur >= 105;
+                const own = selfMarkOf(endReview.session, s);
+                const canMarkPresent = dur >= 105 || Boolean(own?.direct);
                 return (
                   <div key={k} className="py-2.5 flex items-center justify-between gap-3 text-xs">
                     <div className="min-w-0">
                       <span className="font-semibold text-slate-800 truncate block">{s.name}</span>
+                      <div className={`mt-0.5 text-[10px] font-semibold ${own ? 'text-emerald-700' : 'text-rose-700'}`}>{own ? `Marked by student at ${fmtTime(own.at)}` : 'Did not mark attendance'}</div>
                       <div className="mt-0.5">
-                        {canMarkPresent ? (
+                        {own?.direct ? null : canMarkPresent ? (
                           <span className="text-[10px] text-emerald-700 font-bold bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
                             ✓ {Math.floor(dur / 60)}h {dur % 60}m (Eligible for Present)
                           </span>

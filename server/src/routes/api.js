@@ -66,6 +66,7 @@ import { registerStudentSocialRoutes } from './studentSocial.js';
 import { registerStaffChatRoutes } from './staffChat.js';
 import { registerSolutionVoiceRoutes } from './solutionVoice.js';
 import { registerStudentLoginEmailRoutes } from './studentLoginEmails.js';
+import { registerSelfAttendanceRoutes } from './selfAttendance.js';
 import { registerLiveRoomRoutes, liveRoomGate, openHostRoom, engagementReport } from './liveRoom.js';
 import { registerTrainerHomeRoutes } from './trainerHome.js';
 import { registerTrainerAcademicsRoutes } from './trainerAcademics.js';
@@ -117,6 +118,7 @@ import { registerOperationalWasteRoutes } from './operationalWaste.js';
 import { registerTopicAllocationRoutes, topicPlanForBatch, topicFmtClock } from './topicAllocation.js';
 import { mailInfo, sendMail } from '../utils/mailer.js';
 import { sendStudentLoginEmail } from '../utils/studentLoginEmail.js';
+import { HANDED_TO_TRAINING, TRAINING_FIELDS, trainingStudents, fits } from '../utils/trainingStudents.js';
 import { registerBulkAllocationUndoRoutes } from './bulkAllocationUndo.js';
 import { registerBatchStageRoutes, buildStages, syncActiveStageTrainer, batchStageHooks } from './batchStages.js';
 import TopicClassPlan from '../models/TopicClassPlan.js';
@@ -7226,15 +7228,7 @@ router.get('/students', async (req, res) => {
     // list was too slow through the live proxy and the dashboards came up empty.
     const trainingScope = req.query.scope === 'training';
     if (trainingScope) {
-      andConditions.push({
-        $or: [
-          { handoverStatus: { $in: ['Sent to Training', 'Handed Over to Head of Trainer', 'Handed Over to Department Head of Training'] } },
-          { headOfTrainer: { $nin: ['', null] } },
-          { trainerId: { $nin: ['', null] } },
-          { trainerName: { $nin: ['', null] } },
-          { allocatedTrainerAt: { $ne: null } }
-        ]
-      });
+      andConditions.push(HANDED_TO_TRAINING);
     }
     const strictBranch = req.query.branchOnly === 'true' ? (scope.userBranch || branchShort(req.query.branch || '')) : '';
     if (strictBranch && !/^all/i.test(strictBranch)) andConditions.push(await strictBranchStudentCond(strictBranch));
@@ -7286,14 +7280,32 @@ router.get('/students', async (req, res) => {
     const projection = req.query.includeDocuments === 'true'
       ? ''
       : trainingScope
-        ? '-documents -receipts -certificates -mockInterviewAttempts -batchHistory -studentModuleProgress -interviews -address -preferredLocations -skills -feeReminderLog -portalPrefs -practiceStats -socialBio'
+        ? TRAINING_FIELDS
         : cccpScope
           ? CCCP_STUDENT_FIELDS
           : '-documents -feeReminderLog -portalPrefs -practiceStats -socialBio -batchHistory';
 
+    // The plain training list (no filter or search): from the copy in memory
+    let kept = null;
+    if (trainingScope && hasPagination && !franchiseTag() && !byDatabaseScope(req) && Object.keys(req.query).every((k) => ['scope', 'page', 'limit'].includes(k))) {
+      const conds = await fastStudentScope(req, scope);
+      const all = await trainingStudents({ check: pageNum === 1 });
+      if (!conds.length) kept = all;
+      else if (conds.length === 1 && Array.isArray(conds[0]?._id?.$in)) {
+        const ids = new Set(conds[0]._id.$in.map(String));
+        kept = all.filter((s) => ids.has(String(s._id)));
+      } else {
+        const test = all.map((s) => fits(s, { $and: conds }));
+        if (!test.includes(null)) kept = all.filter((_, i) => test[i]);
+      }
+    }
+
     let students;
     let totalCount = null;
-    if (hasPagination) {
+    if (kept) {
+      students = kept.slice(skip, skip + limitNum);
+      totalCount = kept.length;
+    } else if (hasPagination) {
       [students, totalCount] = await Promise.all([
         // _id too: students of one bulk upload share a time and would jump between pages
         Student.find(query).select(projection).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limitNum).lean(),
@@ -14462,6 +14474,8 @@ router.post('/trainer/attendance', async (req, res) => {
     for (const [k, v] of Object.entries(records)) {
       if (v === 'Present') {
         const student = await findStudentByAnyId(k);
+        // Sat in the classroom and entered it there: the online minutes don't apply
+        if (liveSession && (liveSession.selfMarks || []).some((m) => m.direct && m.studentId === student?.studentId)) continue;
         const studentIsOnline = isOnlineSession || student?.mode === 'Online';
         if (studentIsOnline && liveSession) {
           const join = (liveSession.joins || []).find((j) => j.studentId === student?.studentId || j.name === student?.name);
@@ -20843,7 +20857,7 @@ router.get('/student-portal/me', async (req, res) => {
     const [trainer, liveSessions, attendanceDocs, assessments, materials, doubts, submissions, requests, referrals, placements, tickets, partners] = await Promise.all([
       st.trainerId ? Trainer.findOne({ trainerId: st.trainerId }) : null,
       // Only the student's own batch — a trainer with several batches must not show another batch's class
-      batch ? LiveClassSession.find({ batch, isLive: true }) : [],
+      batch ? LiveClassSession.find({ isLive: true, $or: [{ batch }, { combinedBatches: batch }] }) : [],
       ClassAttendance.find({
         $or: [
           { [`records.${key}`]: { $exists: true } },
@@ -22297,6 +22311,7 @@ const trainerSessionView = (sess) => sess && ({
       late: Boolean(sess.startedAt && j.joinedAt && (new Date(j.joinedAt) - new Date(sess.startedAt)) > LATE_AFTER_MIN * 60000)
     };
   }),
+  selfMarks: (sess.selfMarks || []).map((m) => ({ studentId: m.studentId, name: m.name, at: m.at, status: m.status, direct: Boolean(m.direct) })),
   notes: sess.notes || [],
   attendanceSaved: sess.attendanceSaved
 });
@@ -22598,11 +22613,17 @@ router.post('/trainer/live-class/start', async (req, res) => {
     sess.meetingSource = 'livekit';
     sess.roomName = classRoomName(sess);
     await sess.save();
-    // Classroom session: students are in the room, so no "live now" alerts or join links
-    if (classroomMode) return res.json(trainerSessionView(sess));
+    // Classroom session: students are in the room, so no join links, only their attendance
+    if (classroomMode) {
+      await notifyBatch(batch, {
+        type: 'live', title: 'Your class has started. Mark your attendance',
+        message: `${sess.topic || batch} with ${trainerName || 'your trainer'} has started in the classroom. Open Classes and press "Mark my attendance".`, createdBy: trainerName
+      });
+      return res.json(trainerSessionView(sess));
+    }
     await notifyBatch(batch, {
       type: 'live', title: `${trainerName || 'Your trainer'} is live now`,
-      message: `${sess.topic || 'Class'} has started — open Live Classes to join.`, createdBy: trainerName
+      message: `${sess.topic || 'Class'} has started — open Live Classes to join and mark your attendance.`, createdBy: trainerName
     });
     // Students from other batches whose join request for today was approved
     try {
@@ -22766,7 +22787,7 @@ router.post('/trainer/live-class/end', async (req, res) => {
       }
       await s.save();
       // Ask every student who attended to rate the trainer for this session
-      const joined = [...new Set((s.joins || []).map((j) => j.studentId).filter(Boolean))];
+      const joined = [...new Set([...(s.joins || []), ...(s.selfMarks || [])].map((j) => j.studentId).filter(Boolean))];
       for (const sid of joined) {
         notifyStudent(sid, {
           type: 'feedback_request',
@@ -22902,6 +22923,11 @@ router.post('/student-portal/live-class/join', async (req, res) => {
   }
 });
 
+// STUDENT enters their own attendance while the class is running
+const presentAfterMinutes = registerSelfAttendanceRoutes(router, {
+  portalStudentOf, studentBatchOf, studentKeyOf, isSessionLive, sameBatch: (a, b) => sameBatch(a, b), recomputeAttendance, lateAfterMin: LATE_AFTER_MIN
+});
+
 // STUDENT heartbeat during live class (accumulates attendance duration)
 router.post('/student-portal/live-class/heartbeat', async (req, res) => {
   try {
@@ -22927,6 +22953,7 @@ router.post('/student-portal/live-class/heartbeat', async (req, res) => {
         { _id: sess._id, 'joins.studentId': st.studentId },
         { $set: { 'joins.$.lastJoinAt': now, 'joins.$.durationMinutes': dur } }
       );
+      await presentAfterMinutes(sess, st, dur);
     } else {
       await LiveClassSession.updateOne(
         { _id: sess._id },

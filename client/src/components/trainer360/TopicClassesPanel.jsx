@@ -17,9 +17,11 @@ const PRESENT_MIN = 105; // same online rule as regular classes
 
 function AttendanceReview({ detail, session, onSaved, flash }) {
   const joins = Object.fromEntries((session?.joins || []).map((j) => [j.studentId, j]));
+  const own = Object.fromEntries((session?.selfMarks || []).map((m) => [m.studentId, m])); // entered by the student
   const auto = (sid) => {
+    if (own[sid]?.direct) return own[sid].status;
     const j = joins[sid];
-    if (!j) return 'Absent';
+    if (!j || !own[sid]) return 'Absent';
     const dur = j.durationMinutes || (j.joinedAt ? Math.round((new Date(j.lastJoinAt || session.endedAt || Date.now()) - new Date(j.joinedAt)) / 60000) : 0);
     return dur >= PRESENT_MIN ? 'Present' : 'Late';
   };
@@ -57,10 +59,10 @@ function AttendanceReview({ detail, session, onSaved, flash }) {
                   return (
                     <tr key={s.studentId} className="border-t border-sky-50 text-xs">
                       <td className="px-3 py-1.5 font-semibold text-slate-800">{s.name}</td>
-                      <td className="px-3 py-1.5 text-slate-500">{j ? `${j.durationMinutes || 0} min in class` : 'Did not join'}</td>
+                      <td className="px-3 py-1.5 text-slate-500">{j ? `${j.durationMinutes || 0} min in class` : 'Did not join'} · {own[s.studentId] ? 'marked attendance' : <b className="text-rose-700">did not mark</b>}</td>
                       <td className="px-3 py-1.5 text-right">
                         <select disabled={b.attendanceSaved} value={marks[s.studentId]} onChange={(e) => setMarks((m) => ({ ...m, [s.studentId]: e.target.value }))} className="px-2 py-1 rounded-lg border border-slate-200 text-xs font-bold bg-white">
-                          {auto(s.studentId) === 'Present' && <option>Present</option>}<option>Late</option><option>Absent</option>
+                          {(auto(s.studentId) === 'Present' || (j?.durationMinutes || 0) >= PRESENT_MIN) && <option>Present</option>}<option>Late</option><option>Absent</option>
                         </select>
                       </td>
                     </tr>

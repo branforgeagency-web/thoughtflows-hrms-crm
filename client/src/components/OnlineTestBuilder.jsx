@@ -104,8 +104,21 @@ export default function OnlineTestBuilder({ test, onClose, onSaved, initialTab =
     return { ...q, options, answer };
   }));
 
-  const importPasted = (textArg) => {
-    const parsed = parsePasted(typeof textArg === 'string' ? textArg : paste);
+  const importPasted = (textArg) => addParsed(parsePasted(typeof textArg === 'string' ? textArg : paste));
+  // Word file: same reader as Test Series → Bulk Upload
+  const importWord = async (file) => {
+    setError(''); setImportNote('');
+    try {
+      const [{ readWordFileQuestions }, { htmlToText }] = await Promise.all([import('./TestQuestionBank'), import('./RichText')]);
+      const { questions: qs, skipped, notes } = await readWordFileQuestions(file);
+      if (qs.length) addParsed(qs.map((q) => ({ q: htmlToText(q.q), options: q.options.map(htmlToText), answer: q.answer, marks: q.marks || 1, negMarks: q.negMarks || 0, chapter: '', audioRationaleUrl: '', rationale: htmlToText(q.rationale || '') })));
+      const problems = [...skipped.map((s) => `No. ${s.row}: ${s.error}`), ...notes];
+      if (problems.length) setError(`${skipped.length ? `${skipped.length} question(s) not added. ` : ''}${problems.slice(0, 5).join(' · ')}${problems.length > 5 ? ` · and ${problems.length - 5} more` : ''}`);
+    } catch (e) {
+      setError(e.message);
+    }
+  };
+  const addParsed = (parsed) => {
     if (!parsed.length) { setError('Nothing recognised — use the format shown above the box.'); return; }
     const missing = parsed.filter((q) => q._noAnswer).length;
     setQuestions((list) => [...list.filter((q) => q.q.trim()), ...parsed.map(({ _noAnswer, ...q }) => q)]);
@@ -336,15 +349,16 @@ export default function OnlineTestBuilder({ test, onClose, onSaved, initialTab =
                         Parse & Add Questions
                       </button>
                       <label className="px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50 cursor-pointer">
-                        Upload .txt file
+                        Upload Word / .txt file
                         <input
                           type="file"
-                          accept=".txt,text/plain"
+                          accept=".docx,.doc,.txt,text/plain"
                           className="hidden"
                           onChange={(e) => {
                             const f = e.target.files?.[0];
                             e.target.value = '';
                             if (!f) return;
+                            if (/\.docx?$/i.test(f.name)) { importWord(f); return; }
                             const r = new FileReader();
                             r.onload = () => importPasted(String(r.result || ''));
                             r.readAsText(f);

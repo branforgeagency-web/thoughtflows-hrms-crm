@@ -339,6 +339,9 @@ const STUDENT_RULES = [
   ['POST', /^\/student-portal\/doubts\/[^/]+\/(followup|resolve)$/],
   // Attendance minutes while in a live class (was missing: every heartbeat was refused)
   ['POST', /^\/student-portal\/live-class\/heartbeat$/, (req, u) => { req.body = { ...(req.body || {}), studentId: u.studentId || req.body?.studentId, email: u.email || req.body?.email }; }],
+  // Own attendance, while the class is running (the route pins it to the signed-in student)
+  ['GET', /^\/student-portal\/class-attendance$/],
+  ['POST', /^\/student-portal\/class-attendance$/],
   // Own class notes typed during live classes (the routes pin them to the signed-in student)
   ['GET', /^\/student-portal\/class-notes$/],
   ['PUT', /^\/student-portal\/class-notes\/[^/]+$/],

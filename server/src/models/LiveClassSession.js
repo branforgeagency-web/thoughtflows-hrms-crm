@@ -40,6 +40,12 @@ const liveClassSessionSchema = new mongoose.Schema(
       }],
       default: []
     },
+    // Attendance the students entered themselves (routes/selfAttendance.js).
+    // direct = sat in the classroom, so no joining online was needed
+    selfMarks: {
+      type: [{ _id: false, studentId: String, name: String, at: Date, status: String, direct: { type: Boolean, default: false } }],
+      default: []
+    },
     // Notes the trainer adds during class — shown to the batch afterwards
     notes: { type: [{ text: String, at: Date }], default: [] },
     attendanceSaved: { type: Boolean, default: false },

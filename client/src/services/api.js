@@ -753,17 +753,17 @@ export const getStudents = async (params) => {
   return res.data;
 };
 
-// Every student of the Training department, in parts of 300. One request for all of them
-// was too slow on the live server, and the trainer dashboards then showed 0 students.
-const TRAINING_PART = 300;
+// Every student of the Training department, in parts of 500 (utils/trainingStudents.js on the
+// server keeps the list ready). One request for all of them was too slow on the live server.
+const TRAINING_PART = 500;
 export const getTrainingStudents = async () => {
   const part = (page) => getStudents({ scope: 'training', page, limit: TRAINING_PART });
   const first = await part(1);
   if (Array.isArray(first)) return first;
   const parts = [first.students || []];
   const pages = Number(first.totalPages) || 1;
-  for (let p = 2; p <= pages; p += 3) { // three at a time
-    const got = await Promise.all([p, p + 1, p + 2].filter((n) => n <= pages).map(part));
+  for (let p = 2; p <= pages; p += 4) { // four at a time
+    const got = await Promise.all([p, p + 1, p + 2, p + 3].filter((n) => n <= pages).map(part));
     got.forEach((r) => parts.push(r.students || []));
   }
   // A student added while loading can move onto the next part: keep each one once
@@ -2645,6 +2645,13 @@ export const markLiveClassAttendanceSaved = async (sessionId) => {
   return res.data;
 };
 
+// Student's own attendance while their class is running → { now } (null = no class running)
+export const getMyClassAttendance = async () => (await api.get('/student-portal/class-attendance', { skipCache: true })).data;
+export const markMyClassAttendance = async (sessionId) => {
+  const r = await api.post('/student-portal/class-attendance', { sessionId });
+  notifyDataUpdate('trainer_attendance');
+  return r.data;
+};
 // Student joins the live class of their batch (logged for attendance)
 // Course Calendar: every batch of the student's course + requests to join another batch's class
 export const getCourseCalendar = async (params = {}) => (await api.get('/student-portal/course-calendar', { params, skipCache: true })).data;

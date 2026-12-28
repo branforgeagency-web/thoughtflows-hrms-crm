@@ -5,7 +5,8 @@ import { getTrainerAttendance, recordTrainerAttendance, getBatchDetail, onDataUp
 
 // Classroom (offline) batch → Projector View
 //   The trainer opens the dashboard on the classroom projector, starts the
-//   session and marks each student Present / Absent in front of the class.
+//   session, and students mark their own attendance in their dashboard while it runs. Their
+//   entries appear here by themselves; the trainer corrects a name if needed and saves.
 //   Saving writes the day's ClassAttendance record (no 105-min online rule),
 //   which recalculates attendance % on the student, HR and Leadership dashboards.
 //   Only names + IDs are shown — no phone numbers or attendance % on the projector.
@@ -108,6 +109,22 @@ export default function ClassroomProjectorMode({ trainerId, trainerName, batch, 
     return () => { alive = false; };
   }, [batch?.name, date]);
 
+  // Students mark their own attendance during class: bring in new entries every 10 seconds.
+  // A name the trainer already set here is left as it is.
+  useEffect(() => {
+    let alive = true;
+    const t = setInterval(async () => {
+      try {
+        const list = await getTrainerAttendance({ batch: batch?.name, date, t: Date.now() });
+        const rec = (Array.isArray(list) ? list : []).find((a) => a.batch === batch?.name && a.date === date)?.records;
+        if (!alive || !rec) return;
+        setSavedMarks((prev) => ({ ...prev, ...rec }));
+        setMarks((prev) => ({ ...rec, ...prev }));
+      } catch (_) { /* next time */ }
+    }, 10000);
+    return () => { alive = false; clearInterval(t); };
+  }, [batch?.name, date]);
+
   // Keep an in-browser draft so a refresh or accidental close doesn't lose marks
   useEffect(() => { writeDraft(key, { startedAt, topic, marks }); }, [key, startedAt, topic, marks]);
 
@@ -154,11 +171,6 @@ export default function ClassroomProjectorMode({ trainerId, trainerName, batch, 
   const setMark = (s, val) => setMarks((prev) => ({ ...prev, [studentKeyOf(s)]: val }));
   // Tapping a card: Unmarked → Present → Absent → Present …
   const toggle = (s) => setMark(s, statusOf(s) === 'Present' ? 'Absent' : 'Present');
-  const markAll = (val) => setMarks((prev) => {
-    const next = { ...prev };
-    students.forEach((s) => { next[studentKeyOf(s)] = val; });
-    return next;
-  });
   const markRemainingAbsent = () => setMarks((prev) => {
     const next = { ...prev };
     students.forEach((s) => { if (!next[studentKeyOf(s)]) next[studentKeyOf(s)] = 'Absent'; });
@@ -168,7 +180,7 @@ export default function ClassroomProjectorMode({ trainerId, trainerName, batch, 
   const handleSave = async () => {
     if (!batch) return;
     if (counts.unmarked > 0) {
-      const ok = window.confirm(`${counts.unmarked} student(s) are not marked yet. Mark them Absent and save?`);
+      const ok = window.confirm(`${counts.unmarked} student(s) did not mark their attendance. Save them as Absent?`);
       if (!ok) return;
     }
     const records = {};
@@ -198,6 +210,7 @@ export default function ClassroomProjectorMode({ trainerId, trainerName, batch, 
 
   const handleClose = async () => {
     if (unsaved && !window.confirm('Attendance has unsaved changes. Close the classroom session anyway?')) return;
+    if (!unsaved && Object.keys(savedMarks).length && counts.unmarked > 0 && !window.confirm(`${counts.unmarked} student(s) did not mark their attendance and are not saved as Absent. Close anyway?`)) return;
     if (document.fullscreenElement) { try { await document.exitFullscreen(); } catch (_) {} }
     if (!unsaved) clearDraft(key);
     onClose?.();
@@ -264,8 +277,7 @@ export default function ClassroomProjectorMode({ trainerId, trainerName, batch, 
             className="pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-white text-sm w-64 focus:outline-none focus:border-[#009688]" />
         </div>
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-slate-500 mr-1 hidden md:inline">Tap a student to switch Present / Absent</span>
-          <button onClick={() => markAll('Present')} className="px-4 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 font-bold">Mark all present</button>
+          <span className="text-slate-500 mr-1 hidden md:inline">Students mark themselves in their dashboard. Tap a name only to correct it.</span>
           {counts.unmarked > 0 && (
             <button onClick={markRemainingAbsent} className="px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 font-bold">Mark remaining absent</button>
           )}
@@ -308,7 +320,7 @@ export default function ClassroomProjectorMode({ trainerId, trainerName, batch, 
                       Absent
                     </button>
                   </div>
-                  {st === 'Late' && <div className="text-[11px] font-bold text-amber-700 -mt-1">Saved earlier as Late</div>}
+                  {st === 'Late' && <div className="text-[11px] font-bold text-amber-700 -mt-1">Late</div>}
                 </div>
               );
             })}
@@ -323,10 +335,12 @@ export default function ClassroomProjectorMode({ trainerId, trainerName, batch, 
             <span className={`font-bold ${toast.tone === 'ok' ? 'text-emerald-700' : 'text-rose-700'}`}>{toast.text}</span>
           ) : unsaved ? (
             <span className="font-bold text-amber-700">Unsaved changes — save before you end the session.</span>
+          ) : Object.keys(savedMarks).length && counts.unmarked > 0 ? (
+            <span className="font-bold text-amber-700">{counts.unmarked} not marked yet. When the class is over, click Save attendance to save them as Absent.</span>
           ) : Object.keys(savedMarks).length ? (
             <span className="font-semibold text-emerald-700">✓ Today's attendance is saved.</span>
           ) : (
-            <span className="text-slate-500">Mark every student, then save. Saving updates the student, HR and Leadership dashboards.</span>
+            <span className="text-slate-500">Students' entries appear here by themselves. Save when the class is over.</span>
           )}
         </div>
         <button onClick={handleSave} disabled={saving || students.length === 0}

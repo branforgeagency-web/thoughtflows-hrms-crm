@@ -1780,8 +1780,8 @@ export default function TrainingDepartmentDashboard({
       
       {/* ================= LEFT SIDEBAR ================= */}
       {navOpen && <div className="fixed inset-0 z-[45] bg-slate-900/60 lg:hidden" onClick={() => setNavOpen(false)} />}
-      <aside className={`fixed lg:static inset-y-0 left-0 z-[46] w-72 bg-[#0c1921] border-r border-[#172d3b] flex flex-col justify-between shrink-0 overflow-y-auto transition-transform duration-200 ${navOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0`}>
-        <div>
+      <aside className={`fixed lg:static inset-y-0 left-0 z-[46] w-72 bg-[#0c1921] border-r border-[#172d3b] flex flex-col shrink-0 transition-transform duration-200 ${navOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0`}>
+        <div className="flex-1 min-h-0 flex flex-col">
           {/* Top Logo Card */}
           <div className="p-4 pb-2">
             <div className="bg-white rounded-2xl p-3 shadow-sm flex items-center justify-center border border-slate-100">

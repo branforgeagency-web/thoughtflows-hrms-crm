@@ -88,6 +88,7 @@ import {
   getDmUnread
 } from '../services/api';
 import NotificationBell from './NotificationBell';
+import ClassAttendanceCard, { useClassAttendance, AttendanceButton, attendanceText } from './StudentClassAttendance';
 import MyClassNotes, { LiveClassNotesPanel } from './StudentClassNotes';
 import { COURSE_CATEGORIES } from '../constants/courses';
 import { isAmplifyStorageConfigured, uploadStudentSubmissionFile, uploadResumeFile } from '../services/amplifyStorage';
@@ -338,6 +339,8 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
   // --------------------------------------------------------------------------
   const st = portal?.student || null;
   const trainer = portal?.trainer || null;
+  // Attends in the classroom (offline batch), so there is nothing to join online
+  const isOfflineStudent = /classroom|offline/i.test(portal?.batchInfo?.mode || st?.mode || '');
   // While the student is in the call, a refresh that briefly comes back
   // without the session must not unmount the classroom and drop them from class. The
   // call itself ends when the trainer ends it (the room closes, onLeft fires).
@@ -356,6 +359,12 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
       else if (serverLive?.sessionId && sessionStorage.getItem(classKey) === `${st?.studentId}|${serverLive.sessionId}`) setInLiveClass(true);
     } catch (_) { /* storage off */ }
   }, [inLiveClass, live?.sessionId, serverLive?.sessionId, st?.studentId]);
+  // Own attendance for the class running now, online or in the classroom
+  const att = useClassAttendance(Boolean(st?.studentId), { fast: inLiveClass, onMarked: (n) => showToast(`✓ ${attendanceText(n)}`, 6000) });
+  // The class started or ended: the rest of the page follows at once, not after 3 minutes
+  const runningId = att.now?.sessionId || '';
+  const seenRunning = React.useRef('');
+  useEffect(() => { if (seenRunning.current !== runningId) { seenRunning.current = runningId; if (st?.studentId) load(true); } }, [runningId]); // eslint-disable-line react-hooks/exhaustive-deps
   const attendance = portal?.attendance || [];
   const assessments = portal?.assessments || [];
   const materials = portal?.materials || [];
@@ -893,7 +902,8 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
         {explore?.agreement?.needsAcceptance && (
           <button type="button" onClick={() => go('agreements')} className="w-full text-left rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 text-[12px] font-bold text-amber-900 cursor-pointer hover:bg-amber-100">📝 A new student agreement is waiting for your acceptance — tap to read and accept.</button>
         )}
-        <div className="st-hero-strip st-hero-dots bg-slate-900 rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-white">
+        <ClassAttendanceCard att={att} onJoin={handleOpenLiveClass} go={go} />
+        <div hidden={Boolean(att.now)} className={`st-hero-strip st-hero-dots bg-slate-900 rounded-2xl px-5 py-4 ${att.now ? 'hidden' : 'flex'} flex-col sm:flex-row sm:items-center justify-between gap-4 text-white`}>
           <div className="flex items-center gap-3.5 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center flex-shrink-0">
               <Video className="w-5 h-5 text-teal-300" />
@@ -928,7 +938,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
             onClick={handleOpenLiveClass}
             className="px-5 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer flex-shrink-0 transition bg-white hover:bg-teal-50 text-slate-900 shadow-sm"
           >
-            {live ? 'Join live class' : (st.batchTiming ? `Join ${st.batchTiming.split(/[-–]/)[0].trim()} class` : 'Classroom status')}
+            {live ? 'Join live class' : isOfflineStudent ? 'Class status' : (st.batchTiming ? `Join ${st.batchTiming.split(/[-–]/)[0].trim()} class` : 'Classroom status')}
           </button>
         </div>
 
@@ -1395,6 +1405,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
         ].filter(Boolean).join(' · ') || 'Batch not allocated yet'}
         right={<HeaderStat label="Classes held" value={attendance.length} />}
       />
+      <ClassAttendanceCard att={att} onJoin={handleOpenLiveClass} go={go} />
       <Card>
         <CardTitle icon="🔴" title="Live Class" />
         {live ? (
@@ -1404,7 +1415,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
           </div>
         ) : (
           <div className="text-xs text-slate-600 space-y-1">
-            <div>No class is live right now.</div>
+            <div>{att.now?.offline ? 'Your class is running in the classroom. There is no online joining for it.' : 'No class is live right now.'}</div>
             {(st.batchTiming || trainer?.workingDays) && <div className="text-slate-500">Regular schedule: <b>{[trainer?.workingDays, st.batchTiming].filter(Boolean).join(' · ')}</b></div>}
           </div>
         )}
@@ -3377,18 +3388,25 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
             </Modal>
           );
         }
+        if (att.now) {
+          return (
+            <Modal title="Your class is running" onClose={closeModal}>
+              <ClassAttendanceCard att={att} onJoin={handleOpenLiveClass} go={(k) => { closeModal(); go(k); }} />
+            </Modal>
+          );
+        }
         return (
           <Modal title="Classroom status" onClose={closeModal}>
             <div className="text-center">
               <Pill tone="amber">NOT STARTED</Pill>
               <h3 className="text-base font-extrabold text-slate-900 mt-3">Waiting for your trainer</h3>
-              <p className="text-xs text-slate-500 mt-1">You can join as soon as {trainer?.trainerName || 'your trainer'} starts the class. This page checks every 30 seconds.</p>
+              <p className="text-xs text-slate-500 mt-1">You can {isOfflineStudent ? 'mark your attendance' : 'join and mark your attendance'} as soon as {trainer?.trainerName || 'your trainer'} starts the class. This page checks every 30 seconds.</p>
               <div className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-3 mt-4 text-left space-y-1">
                 <div>• Course: <b>{st.course}</b></div>
                 <div>• Batch: <b>{d.batch || 'Not allocated'}</b></div>
                 <div>• Timing: <b>{st.batchTiming || 'Not set'}</b></div>
               </div>
-              <Btn tone="light" className="mx-auto mt-4" onClick={() => load(true)}><RefreshCw className="w-4 h-4" />Check again</Btn>
+              <Btn tone="light" className="mx-auto mt-4" onClick={() => { load(true); att.reload(); }}><RefreshCw className="w-4 h-4" />Check again</Btn>
             </div>
           </Modal>
         );
@@ -3704,6 +3722,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                     </span>
                   </div>
                 </div>
+                <AttendanceButton att={att} />
                 <button
                   onClick={() => setShowClassNotes((v) => !v)}
                   className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all border shadow-sm ${showClassNotes ? 'bg-amber-500 hover:bg-amber-400 text-slate-900 border-amber-400' : 'bg-slate-800 hover:bg-slate-700 text-white border-slate-700'}`}

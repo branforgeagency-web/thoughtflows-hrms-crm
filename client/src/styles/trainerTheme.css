@@ -145,5 +145,12 @@
 /* ---------- Cards: white on light blue with a soft blue edge ---------- */
 .trainer-theme main .bg-white { border-color: var(--tt-border); }
 
-/* Open page inside a sidebar section (trainer menu) */
-.trainer-theme aside .trainer-subnav-on { background-color: var(--tt-primary-soft); color: var(--tt-primary-dark); }
+/* ---------- Menu (HeadSidebarNav) ----------
+   is-page: the page you are on, the only solid blue item · is-open: the section it belongs to */
+.trainer-theme aside .trainer-nav-item { color: var(--tt-text-2); }
+.trainer-theme aside .trainer-nav-item:hover { background-color: #f1f5f9; color: #0f172a; }
+.trainer-theme aside .trainer-nav-item.is-open { color: var(--tt-primary-dark); font-weight: 700; }
+.trainer-theme aside .trainer-nav-item.is-page,
+.trainer-theme aside .trainer-nav-item.is-page:hover { background-color: var(--tt-primary); color: #ffffff; font-weight: 600; }
+.trainer-theme aside .trainer-nav-item:focus-visible { outline: 2px solid var(--tt-primary); outline-offset: -2px; }
+.trainer-theme aside .trainer-nav-pages { border-left: 2px solid var(--tt-border); }
