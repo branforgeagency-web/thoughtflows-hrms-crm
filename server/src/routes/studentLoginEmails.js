@@ -118,7 +118,8 @@ export function registerStudentLoginEmailRoutes(router, d) {
       if (!isRealStudentEmail(to)) return res.status(400).json({ error: 'Type a correct email address.' });
       const r = await sendStudentLoginEmail({ name: 'Sample Student', email: to, password: 'SAMPLE-ONLY', studentId: 'SAMPLE', course: 'CPC', admitted: true });
       if (!r.sent) return res.status(502).json({ error: `Not sent: ${r.reason}` });
-      res.json({ sent: true });
+      const { provider, sender } = mailInfo();
+      res.json({ sent: true, provider, sender, messageId: r.messageId || '' });
     } catch (e) {
       res.status(500).json({ error: e.message });
     }

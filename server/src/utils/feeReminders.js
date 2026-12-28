@@ -10,7 +10,7 @@ import Notification from '../models/Notification.js';
 // it (then weekly while it stays unpaid). Each reminder goes out once per due
 // date, on the channels the student kept on in Payments → Fee reminders:
 //   app       in-app notification (always available)
-//   email     Amazon SES or Brevo  (utils/mailer.js)
+//   email     Amazon SES  (utils/mailer.js)
 //   whatsapp  WhatsApp Cloud API template (WHATSAPP_CLOUD_TOKEN + WHATSAPP_PHONE_NUMBER_ID
 //             + WHATSAPP_FEE_TEMPLATE — an approved template with 3 body
 //             parameters: student name, pending amount, due date)

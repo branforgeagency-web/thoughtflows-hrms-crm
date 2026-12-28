@@ -413,7 +413,8 @@ router.get('/health', (req, res) => {
     version: '2.0.0',
     startedAt: SERVER_STARTED_AT, // changes with every deployment that really went live
     timestamp: new Date().toISOString(),
-    database: isMongoConnected ? 'connected' : 'offline'
+    database: isMongoConnected ? 'connected' : 'offline',
+    email: mailInfo().configured ? mailInfo().provider : 'not set up' // no address or key
   });
 });
 

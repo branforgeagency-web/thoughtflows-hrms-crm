@@ -100,8 +100,8 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
   const sendTest = async () => {
     setTest({ busy: true, ok: '', error: '' });
     try {
-      await sendTestLoginEmail(testTo.trim());
-      setTest({ busy: false, ok: `Test email sent to ${testTo.trim()}. Check the inbox and the Spam folder.`, error: '' });
+      const r = await sendTestLoginEmail(testTo.trim());
+      setTest({ busy: false, ok: `${r.provider || 'The email service'} accepted the test email to ${testTo.trim()}${r.sender ? `, sent from ${r.sender}` : ''}. Check the inbox and the Spam folder.`, error: '' });
     } catch (e) {
       setTest({ busy: false, ok: '', error: errOf(e, 'Could not send the test email.') });
     }

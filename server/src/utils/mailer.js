@@ -1,13 +1,11 @@
 // One place that sends every email: student logins, demo links, fee reminders.
-// The first one that is set is used:
 //
 //   Amazon SES  SES_SENDER_EMAIL (an address of a domain verified in SES), SES_SENDER_NAME,
 //            SES_REPLY_TO. Uses the server's AWS keys (AWS_ACCESS_KEY_ID, …) or its ECS role,
 //            which needs the permission ses:SendEmail. SES_REGION if it is not AWS_REGION.
-//   Brevo    BREVO_API_KEY, BREVO_SENDER_EMAIL — used only when SES_SENDER_EMAIL is empty
+// There is no other service to fall back to: a missing setting is reported, never hidden by
+// sending from an old account.
 import { SESv2Client, SendEmailCommand } from '@aws-sdk/client-sesv2';
-
-const TIMEOUT_MS = 10000;
 
 const val = (k) => String(process.env[k] || '').trim();
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -18,8 +16,7 @@ export function mailInfo() {
     const keys = Boolean((val('AWS_ACCESS_KEY_ID') && val('AWS_SECRET_ACCESS_KEY')) || val('AWS_CONTAINER_CREDENTIALS_RELATIVE_URI') || val('AWS_CONTAINER_CREDENTIALS_FULL_URI'));
     return { provider: 'Amazon SES', configured: keys, sender: val('SES_SENDER_EMAIL'), setup: keys ? '' : 'Add AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY to the server settings.' };
   }
-  const brevo = Boolean(val('BREVO_API_KEY') && val('BREVO_SENDER_EMAIL'));
-  return { provider: brevo ? 'Brevo' : '', configured: brevo, sender: val('BREVO_SENDER_EMAIL'), setup: brevo ? '' : 'Add SES_SENDER_EMAIL to the server settings (Amazon SES).' };
+  return { provider: '', configured: false, sender: '', setup: 'Add SES_SENDER_EMAIL to the server settings (Amazon SES).' };
 }
 
 // ---- Amazon SES ----
@@ -73,28 +70,13 @@ async function viaSes({ to, subject, text, html }) {
   }
 }
 
-async function viaBrevo({ to, name, subject, text, html }) {
-  const r = await fetch('https://api.brevo.com/v3/smtp/email', {
-    method: 'POST',
-    headers: { 'api-key': val('BREVO_API_KEY'), 'content-type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify({
-      sender: { email: val('BREVO_SENDER_EMAIL'), name: val('BREVO_SENDER_NAME') || 'ThoughtFlows Academy' },
-      to: [{ email: to, ...(name ? { name } : {}) }], subject, textContent: text, ...(html ? { htmlContent: html } : {})
-    }),
-    signal: AbortSignal.timeout(TIMEOUT_MS)
-  });
-  const d = await r.json().catch(() => ({}));
-  if (r.ok) return { sent: true, messageId: d.messageId };
-  return { sent: false, reason: d.message || `email service error ${r.status}`, stop: [401, 402, 403, 429].includes(r.status) || /credit|quota|limit|sender/i.test(`${d.code || ''} ${d.message || ''}`) };
-}
-
 // → { sent: true } or { sent: false, reason, stop }. Never throws. stop = the email
 // account itself has a problem, so sending more now would fail too.
-export async function sendMail({ to, name = '', subject, text, html = '' }) {
+export async function sendMail({ to, subject, text, html = '' }) {
   const info = mailInfo();
   if (!info.configured) return { sent: false, reason: `email is not set up on the server. ${info.setup}`, stop: true };
   try {
-    const out = await (info.provider === 'Amazon SES' ? viaSes : viaBrevo)({ to, name, subject, text, html });
+    const out = await viaSes({ to, subject, text, html });
     if (!out.sent) console.warn(`[mail] ${info.provider}: ${out.reason}`);
     return out;
   } catch (e) {
