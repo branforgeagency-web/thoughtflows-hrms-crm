@@ -819,6 +819,12 @@ export const getStudentLoginDetails = async (id) => (await api.get(`/students/${
 // Several students at once → { logins: [{ name, studentId, email, password }], skipped: [{ id, name, reason }] }
 export const getStudentLoginsBulk = async (ids) => (await api.post('/students/login-details', { ids })).data;
 
+// Email Logins: { configured, sender, portalUrl, students: [{ id, name, studentId, email, group, problem, sentAt }] }
+export const getStudentLoginEmails = async () => (await api.get('/students/login-emails', { skipCache: true, timeout: 60000 })).data;
+// Up to 20 students per call → { results: [{ id, sent, already, reason, at }], stop }
+export const sendStudentLoginEmails = async (ids, againBefore = '') => (await api.post('/students/login-emails', { ids, ...(againBefore ? { againBefore } : {}) }, { timeout: 90000 })).data;
+export const sendTestLoginEmail = async (to) => (await api.post('/students/login-emails/test', { to })).data;
+
 export const updateStudent = async (id, studentData) => {
   const res = await api.put(`/students/${id}`, studentData);
   notifyDataUpdate('students');
@@ -2691,6 +2697,8 @@ export const getTrainerTeamAttendance = async (params = {}) => {
   const res = await api.get('/trainer/team-attendance', { params });
   return res.data;
 };
+// One month per trainer from real logins → { month, isCurrent, rows: [{ present, absent, leave, weekOff, attendancePct, … }] }
+export const getTrainerAttendanceSummary = async (month) => (await api.get('/trainer/attendance-summary', { params: { month }, skipCache: true })).data;
 export const updateTrainerStaffLeave = async (payload) => {
   const res = await api.post('/trainer/staff-leave', payload);
   notifyDataUpdate('attendance');

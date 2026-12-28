@@ -1,0 +1,199 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Mail, X } from 'lucide-react';
+import { getStudentLoginEmails, sendStudentLoginEmails, sendTestLoginEmail } from '../services/api';
+
+const PER_CALL = 10; // small groups: EmailJS sends one email a second
+const SHOWN = 100;
+const GROUPS = [['in_course', 'In course'], ['on_hold', 'On hold'], ['placed', 'Placed']];
+const errOf = (e, fallback) => e?.response?.data?.error || fallback;
+const when = (v) => new Date(v).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+
+// Email every admitted student their dashboard link, login email and password.
+// Goes in small groups with a progress bar; Stop is safe, the rest stay "to send".
+export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = '' }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [groups, setGroups] = useState(GROUPS.map(([k]) => k));
+  const [again, setAgain] = useState(false);
+  const [tab, setTab] = useState('send');
+  const [search, setSearch] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const [run, setRun] = useState(null); // { total, done, sent, failed: [], stopped, running }
+  const [testTo, setTestTo] = useState(defaultTestEmail);
+  const [test, setTest] = useState({ busy: false, ok: '', error: '' });
+  const stopRef = useRef(false);
+  const alive = useRef(true);
+
+  const load = () => getStudentLoginEmails()
+    .then((d) => { if (alive.current) { setData(d); setError(''); } })
+    .catch((e) => { if (alive.current) setError(errOf(e, 'Could not load the students. Please try again.')); });
+  useEffect(() => {
+    alive.current = true;
+    load();
+    return () => { alive.current = false; stopRef.current = true; };
+  }, []);
+
+  const { toSend, sent, problems, counts } = useMemo(() => {
+    const all = data?.students || [];
+    const picked = all.filter((s) => groups.includes(s.group));
+    return {
+      toSend: picked.filter((s) => !s.problem && (again || !s.sentAt)),
+      sent: picked.filter((s) => s.sentAt),
+      problems: picked.filter((s) => s.problem),
+      counts: Object.fromEntries(GROUPS.map(([k]) => [k, all.filter((s) => s.group === k).length]))
+    };
+  }, [data, groups, again]);
+
+  const lists = { send: toSend, sent, problems };
+  const q = search.trim().toLowerCase();
+  const list = lists[tab].filter((s) => !q || `${s.name} ${s.studentId} ${s.email}`.toLowerCase().includes(q));
+  const running = Boolean(run?.running);
+
+  const start = async () => {
+    setConfirming(false);
+    stopRef.current = false;
+    const ids = toSend.map((s) => s.id);
+    const againBefore = again ? new Date().toISOString() : '';
+    const names = new Map(toSend.map((s) => [s.id, s]));
+    const r = { total: ids.length, done: 0, sent: 0, failed: [], stopped: '', running: true };
+    setRun({ ...r });
+    for (let i = 0; i < ids.length; i += PER_CALL) {
+      if (stopRef.current) { r.stopped = 'You stopped the sending.'; break; }
+      try {
+        const out = await sendStudentLoginEmails(ids.slice(i, i + PER_CALL), againBefore);
+        out.results.forEach((x) => {
+          if (x.sent) r.sent += 1;
+          else if (!x.already) r.failed.push({ ...names.get(x.id), reason: x.reason });
+        });
+        r.done += out.results.length;
+        if (out.stop) r.stopped = `The email service refused: ${String(out.stop).replace(/[.\s]+$/, '')}.`;
+      } catch (e) {
+        r.stopped = errOf(e, 'The connection to the server was lost.');
+      }
+      if (!alive.current) return;
+      setRun({ ...r });
+      if (r.stopped) break;
+    }
+    r.running = false;
+    if (!alive.current) return;
+    setRun({ ...r });
+    setAgain(false);
+    load();
+  };
+
+  const sendTest = async () => {
+    setTest({ busy: true, ok: '', error: '' });
+    try {
+      await sendTestLoginEmail(testTo.trim());
+      setTest({ busy: false, ok: `Test email sent to ${testTo.trim()}. Check the inbox and the Spam folder.`, error: '' });
+    } catch (e) {
+      setTest({ busy: false, ok: '', error: errOf(e, 'Could not send the test email.') });
+    }
+  };
+
+  const freeSender = /@(gmail|yahoo|outlook|hotmail)\./i.test(data?.sender || '');
+  const tabBtn = (k, label, n) => (
+    <button key={k} type="button" onClick={() => setTab(k)} className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${tab === k ? 'bg-[#00897b] text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>{label} ({n})</button>
+  );
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-slate-900/50" role="dialog" aria-modal="true" aria-label="Email student logins">
+      <div className="w-full max-w-2xl max-h-[92vh] flex flex-col bg-white rounded-2xl shadow-2xl text-slate-800">
+        <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-200">
+          <div className="flex items-center gap-3">
+            <Mail className="w-5 h-5 text-[#00897b] shrink-0" />
+            <div>
+              <h3 className="font-extrabold text-base">Email student logins</h3>
+              <p className="text-xs text-slate-500">Each student gets a welcome email with the dashboard link, their login email and password.</p>
+            </div>
+          </div>
+          <button type="button" onClick={onClose} disabled={running} aria-label="Close" className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer disabled:opacity-40"><X className="w-4 h-4" /></button>
+        </div>
+
+        <div className="overflow-y-auto px-5 py-4 space-y-4 text-xs">
+          {error && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-800 font-semibold px-3 py-2">{error} <button type="button" onClick={load} className="underline cursor-pointer">Try again</button></div>}
+          {!data && !error && <div className="py-10 text-center text-slate-500">Loading students…</div>}
+          {data && (
+            <>
+              {!data.configured && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2">Email is not set up on this server. {data.setup}</div>}
+              {data.configured && freeSender && <div className="rounded-lg bg-amber-50 border border-amber-200 text-amber-900 px-3 py-2">The emails go from <b>{data.sender}</b>. Emails sent this way from a free address often land in Spam. Use an address on your own domain for the best result.</div>}
+
+              {data.configured && data.provider === 'EmailJS' && <div className="rounded-lg bg-slate-50 border border-slate-200 text-slate-700 px-3 py-2">Sent through <b>EmailJS</b>, from the mailbox connected there. EmailJS sends one email a second, so {toSend.length} emails take about {Math.max(1, Math.ceil((toSend.length * 1.1) / 60))} min.</div>}
+
+              <div className="grid sm:grid-cols-[1fr_auto] gap-2 items-end rounded-xl border border-slate-200 p-3">
+                <label className="block">
+                  <span className="font-bold text-slate-700">See the email first: send a test to</span>
+                  <input type="email" value={testTo} onChange={(e) => setTestTo(e.target.value)} placeholder="your email address" className="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 outline-none focus:border-[#00897b]" />
+                </label>
+                <button type="button" onClick={sendTest} disabled={test.busy || !testTo.trim() || !data.configured} className="px-4 py-2 rounded-lg border border-[#00897b] text-[#00695c] font-bold hover:bg-teal-50 cursor-pointer disabled:opacity-50">{test.busy ? 'Sending…' : 'Send test'}</button>
+                {(test.ok || test.error) && <div className={`sm:col-span-2 font-semibold ${test.ok ? 'text-emerald-700' : 'text-rose-700'}`}>{test.ok || test.error}</div>}
+                <div className="sm:col-span-2 text-slate-500 break-all">Dashboard link in the email: {data.portalUrl}</div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <span className="font-bold text-slate-700">Students:</span>
+                {GROUPS.map(([k, label]) => (
+                  <label key={k} className="flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" disabled={running} checked={groups.includes(k)} onChange={() => setGroups((g) => (g.includes(k) ? g.filter((x) => x !== k) : [...g, k]))} className="w-4 h-4 accent-teal-600" />
+                    {label} ({counts[k]})
+                  </label>
+                ))}
+                {(sent.length > 0 || again) && (
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" disabled={running} checked={again} onChange={(e) => setAgain(e.target.checked)} className="w-4 h-4 accent-teal-600" />
+                    Send again to those already emailed
+                  </label>
+                )}
+              </div>
+
+              {run && (
+                <div className="rounded-xl border border-teal-200 bg-teal-50 p-3 space-y-2" aria-live="polite">
+                  <div className="font-bold text-teal-900">{running ? `Sending… ${run.done} of ${run.total}. Keep this window open.` : `${run.sent} email${run.sent === 1 ? '' : 's'} sent${run.failed.length ? `, ${run.failed.length} not sent` : ''}.`}</div>
+                  <div className="h-2 rounded-full bg-white overflow-hidden"><div className="h-full bg-[#00897b] transition-all" style={{ width: `${run.total ? (run.done / run.total) * 100 : 0}%` }} /></div>
+                  {run.stopped && <div className="font-semibold text-rose-700">{run.stopped} The students left are still under “To send”, so you can continue later.</div>}
+                  {run.failed.length > 0 && <div className="max-h-28 overflow-y-auto text-rose-800">{run.failed.map((f) => <div key={f.id}>{f.name} ({f.email}): {f.reason}</div>)}</div>}
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {tabBtn('send', 'To send', toSend.length)}
+                  {tabBtn('sent', 'Already emailed', sent.length)}
+                  {tabBtn('problems', "Can't send", problems.length)}
+                  <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, ID or email" className="flex-1 min-w-[160px] border border-slate-300 rounded-lg px-3 py-1.5 outline-none focus:border-[#00897b]" />
+                </div>
+                <div className="max-h-56 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
+                  {list.slice(0, SHOWN).map((s) => (
+                    <div key={s.id} className="flex items-center justify-between gap-3 px-3 py-2">
+                      <div className="min-w-0"><div className="font-bold truncate">{s.name || 'No name'}</div><div className="text-slate-500 truncate">{[s.studentId, s.email].filter(Boolean).join(' · ')}</div></div>
+                      <div className={`shrink-0 max-w-[45%] text-right ${s.problem ? 'text-rose-700' : 'text-slate-500'}`}>{s.problem || (s.sentAt ? `Emailed ${when(s.sentAt)}` : '')}</div>
+                    </div>
+                  ))}
+                  {!list.length && <div className="px-3 py-6 text-center text-slate-500">No students here.</div>}
+                  {list.length > SHOWN && <div className="px-3 py-2 text-center text-slate-500">Showing {SHOWN} of {list.length}. Type a name to find a student.</div>}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-3 border-t border-slate-200 text-xs">
+          {running ? (
+            <button type="button" onClick={() => { stopRef.current = true; }} className="px-4 py-2 rounded-lg bg-rose-600 text-white font-bold cursor-pointer">Stop</button>
+          ) : confirming ? (
+            <>
+              <span className="mr-auto font-bold">Send login emails to {toSend.length} student{toSend.length === 1 ? '' : 's'} now?</span>
+              <button type="button" onClick={() => setConfirming(false)} className="px-4 py-2 rounded-lg border border-slate-300 font-bold cursor-pointer">Cancel</button>
+              <button type="button" onClick={start} className="px-4 py-2 rounded-lg bg-[#00897b] text-white font-bold cursor-pointer">Yes, send</button>
+            </>
+          ) : (
+            <>
+              <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg border border-slate-300 font-bold cursor-pointer">Close</button>
+              <button type="button" onClick={() => setConfirming(true)} disabled={!data?.configured || !toSend.length} className="px-4 py-2 rounded-lg bg-[#00897b] hover:bg-[#00796b] text-white font-bold cursor-pointer disabled:opacity-50">{data ? `Send to ${toSend.length} student${toSend.length === 1 ? '' : 's'}` : 'Send'}</button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

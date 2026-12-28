@@ -1,5 +1,5 @@
 import { ALL_COURSES } from '../constants/courses';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   X,
   Users,
@@ -76,6 +76,9 @@ function TrainerOptions({ trainers = [], detail = 'full' }) {
     </optgroup>
   ));
 }
+
+const ROWS = 50;
+const byName = new Intl.Collator(undefined, { sensitivity: 'base' });
 
 export function CreateBatchModal({
   isOpen,
@@ -159,9 +162,15 @@ export function CreateBatchModal({
     }
   }, [course, scheduledTime, selectedTrainer, nameEdited]);
 
+  // Only the first rows are drawn: thousands of students made every key press slow
+  const [shown, setShown] = useState(ROWS);
+  const typed = useDeferredValue(studentSearch);
+  const typedCourse = useDeferredValue(course);
+  useEffect(() => { setShown(ROWS); }, [typed, typedCourse, onlyUnallocated, isOpen]);
   const candidateStudents = useMemo(() => {
-    const q = studentSearch.trim().toLowerCase();
-    const courseLower = course.trim().toLowerCase();
+    if (!isOpen) return [];
+    const q = typed.trim().toLowerCase();
+    const courseLower = typedCourse.trim().toLowerCase();
     return students
       .filter((s) => {
         if (onlyUnallocated && s.trainerId && s.batchName) return false;
@@ -177,9 +186,9 @@ export function CreateBatchModal({
         const aMatch = String(a.course || '').toLowerCase().includes(courseLower) ? 0 : 1;
         const bMatch = String(b.course || '').toLowerCase().includes(courseLower) ? 0 : 1;
         if (aMatch !== bMatch) return aMatch - bMatch;
-        return String(a.name || '').localeCompare(String(b.name || ''));
+        return byName.compare(String(a.name || ''), String(b.name || ''));
       });
-  }, [students, onlyUnallocated, studentSearch, course]);
+  }, [isOpen, students, onlyUnallocated, typed, typedCourse]);
 
   if (!isOpen) return null;
 
@@ -434,7 +443,7 @@ export function CreateBatchModal({
               {candidateStudents.length === 0 ? (
                 <div className="p-4 text-center text-slate-400">No matching students found.</div>
               ) : (
-                candidateStudents.map((st) => {
+                candidateStudents.slice(0, shown).map((st) => {
                   const sid = st.studentId || st._id;
                   const checked = selectedIds.includes(sid);
                   return (
@@ -456,6 +465,11 @@ export function CreateBatchModal({
                     </label>
                   );
                 })
+              )}
+              {candidateStudents.length > shown && (
+                <button type="button" onClick={() => setShown((n) => n + ROWS)} className="w-full py-2 text-[11px] font-bold text-teal-700 hover:bg-teal-50 cursor-pointer">
+                  Showing {shown} of {candidateStudents.length} students. Show more, or type a name above
+                </button>
               )}
             </div>
 

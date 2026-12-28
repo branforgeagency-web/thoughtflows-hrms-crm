@@ -1,3 +1,4 @@
+import { mailInfo, sendMail } from './mailer.js';
 import mongoose from 'mongoose';
 import Student from '../models/Student.js';
 import Notification from '../models/Notification.js';
@@ -9,7 +10,7 @@ import Notification from '../models/Notification.js';
 // it (then weekly while it stays unpaid). Each reminder goes out once per due
 // date, on the channels the student kept on in Payments → Fee reminders:
 //   app       in-app notification (always available)
-//   email     Brevo transactional email   (BREVO_API_KEY + BREVO_SENDER_EMAIL)
+//   email     EmailJS or Brevo              (utils/mailer.js)
 //   whatsapp  WhatsApp Cloud API template (WHATSAPP_CLOUD_TOKEN + WHATSAPP_PHONE_NUMBER_ID
 //             + WHATSAPP_FEE_TEMPLATE — an approved template with 3 body
 //             parameters: student name, pending amount, due date)
@@ -36,7 +37,7 @@ const balanceOf = (st) => (typeof st.pendingBalance === 'number' && st.pendingBa
 
 export const reminderChannels = () => ({
   app: true,
-  email: Boolean(process.env.BREVO_API_KEY && process.env.BREVO_SENDER_EMAIL),
+  email: mailInfo().configured,
   whatsapp: Boolean(process.env.WHATSAPP_CLOUD_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID && process.env.WHATSAPP_FEE_TEMPLATE)
 });
 export const DEFAULT_FEE_REMINDERS = { app: true, email: true, whatsapp: true };
@@ -61,17 +62,12 @@ const messageFor = (st, stage, due, balance) => {
 
 async function sendEmail(st, msg) {
   if (!st.email) return 'no email';
-  const r = await fetch('https://api.brevo.com/v3/smtp/email', {
-    method: 'POST',
-    headers: { 'api-key': process.env.BREVO_API_KEY, 'content-type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify({
-      sender: { email: process.env.BREVO_SENDER_EMAIL, name: process.env.BREVO_SENDER_NAME || 'ThoughtFlows Academy' },
-      to: [{ email: st.email, name: st.name || '' }],
-      subject: `ThoughtFlows: ${msg.title}`,
-      textContent: `${msg.text}\n\nYou can see your fee ledger and receipts in the Student Portal → Payments. To stop email reminders, switch them off there.`
-    })
+  const r = await sendMail({
+    to: st.email, name: st.name || '',
+    subject: `ThoughtFlows: ${msg.title}`,
+    text: `${msg.text}\n\nYou can see your fee ledger and receipts in the Student Portal → Payments. To stop email reminders, switch them off there.`
   });
-  return r.ok ? 'sent' : `failed ${r.status}`;
+  return r.sent ? 'sent' : `failed ${r.reason}`;
 }
 
 async function sendWhatsapp(st, stageDue, balance) {
@@ -170,7 +166,7 @@ export async function runFeeReminders({ force = false } = {}) {
 
 export function startFeeReminderWorker() {
   const ch = reminderChannels();
-  console.log(`💸 Fee reminders: in-app ✓ · email ${ch.email ? '✓' : '✗ (set BREVO_API_KEY, BREVO_SENDER_EMAIL)'} · WhatsApp ${ch.whatsapp ? '✓' : '✗ (set WHATSAPP_CLOUD_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_FEE_TEMPLATE)'}`);
+  console.log(`💸 Fee reminders: in-app ✓ · email ${ch.email ? '✓' : '✗ (set the EMAILJS_ keys)'} · WhatsApp ${ch.whatsapp ? '✓' : '✗ (set WHATSAPP_CLOUD_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_FEE_TEMPLATE)'}`);
   setTimeout(() => runFeeReminders(), 60 * 1000);
   setInterval(() => runFeeReminders(), TICK_MS);
 }

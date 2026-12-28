@@ -12,6 +12,8 @@ import AttendanceEdit from '../models/AttendanceEdit.js';
 import AttendanceSheet from '../models/AttendanceSheet.js';
 import AuditLog from '../models/AuditLog.js';
 import Payslip from '../models/Payslip.js';
+import ClassAttendance from '../models/ClassAttendance.js';
+import SalaryStructure from '../models/SalaryStructure.js';
 import { loadAttendanceEdits, applyEditToRecord, editStatus, isActiveEdit } from '../utils/attendanceEdits.js';
 import { registerPayrollRoutes, payrollAccess, isPayrollAdmin } from './payroll.js';
 import { registerHrPortalRoutes } from './hrportal.js';
@@ -122,7 +124,7 @@ function attMinutes(a) {
   return s && e ? Math.max(0, Math.round((new Date(e) - new Date(s)) / 60000) - (a.breakMinutes || 0)) : 0;
 }
 
-export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanceFor }) {
+export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanceFor, trainerScope }) {
   const notify = (p) => Promise.resolve().then(() => pushNotification(p)).catch(() => {});
 
   async function me(req) {
@@ -379,6 +381,89 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
         return { ...e, deptLabel: DEPT_LABEL[e.dept] || e.dept, days, totals: { ...t, present: t.P + t.HD * 0.5 + t.HL * 0.5, leave: t.L + t.HL * 0.5 } };
       });
       res.json({ month, dates, rows, holidays: ctx.policy.holidays.filter((h) => h.date >= from && h.date <= to), weeklyOff: ctx.policy.weeklyOff });
+    } catch (e) { fail(res, e); }
+  });
+
+  // ---- Trainer dashboards: one month of every trainer in view (Head: all · Manager / TL: own
+  // team · Trainer: self). Same day rules as the register above, so both always agree. ----
+  router.get('/trainer/attendance-summary', async (req, res) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const now = zonedParts();
+      const thisMonth = now.date.slice(0, 7);
+      const asked = String(req.query.month || '');
+      const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(asked) && asked <= thisMonth ? asked : thisMonth;
+      const from = `${month}-01`;
+      const [y, mo] = month.split('-').map(Number);
+      const monthEnd = `${month}-${String(new Date(Date.UTC(y, mo, 0)).getUTCDate()).padStart(2, '0')}`;
+      const to = monthEnd < now.date ? monthEnd : now.date; // nothing to count after today
+
+      const { list } = await trainerScope(req);
+      // The login gives the email attendance is saved under, and the role (part-time or not)
+      const staff = (await activeStaff()).filter((u) => deptOf(u) === 'training' || deptOf(u) === 'leadership' || deptOf(u) === 'admin');
+      const byEmail = new Map(staff.map((u) => [norm(u.email), u]));
+      const byName = new Map();
+      staff.forEach((u) => { const k = rosterNameKey(u.name); byName.set(k, byName.has(k) ? null : u); }); // null = two people with this name
+      const people = new Map(); // one row per person, even with two trainer records
+      for (const t of list) {
+        const user = byEmail.get(norm(t.email)) || byName.get(rosterNameKey(t.trainerName)) || null;
+        const key = user ? norm(user.email) : t.trainerId;
+        const had = people.get(key);
+        if (had) { had.ids.push(t.trainerId); continue; }
+        people.set(key, { ids: [t.trainerId], t, user, emp: { email: norm(user?.email || t.email), name: user?.name || t.trainerName, role: user?.role || t.role || '' } });
+      }
+      const rows = [...people.values()];
+      const emails = rows.map((r) => r.emp.email).filter(Boolean);
+      const [ctx, registers, users, pay, first] = await Promise.all([
+        dayContext(rows.map((r) => r.emp), from, to),
+        ClassAttendance.find({ date: { $gte: from, $lte: to } }).select('trainerId trainerName').lean(),
+        User.find({ email: { $in: emails } }).select('email createdAt profile.dateOfJoining').lean(),
+        SalaryStructure.find({ email: { $in: emails } }).select('email joiningDate').lean().catch(() => []),
+        // Login attendance did not exist before this day: nobody was absent then
+        Attendance.findOne({}).sort({ date: 1 }).select('date').lean()
+      ]);
+      const recordsFrom = first?.date || now.date;
+      const userBy = new Map(users.map((u) => [norm(u.email), u]));
+      const payBy = new Map(pay.map((p) => [norm(p.email), p]));
+      // Registers by trainer ID, else by name (saved under an older ID of the same person)
+      const rowById = new Map(rows.flatMap((r) => r.ids.map((x) => [x, r])));
+      const rowByName = new Map(rows.map((r) => [rosterNameKey(r.t.trainerName), r]));
+      const classes = new Map();
+      registers.forEach((c) => {
+        const r = rowById.get(c.trainerId) || rowByName.get(rosterNameKey(c.trainerName));
+        if (r) classes.set(r, (classes.get(r) || 0) + 1);
+      });
+
+      const out = rows.map((r) => {
+        const { ids, t, user, emp } = r;
+        const row = {
+          trainerId: t.trainerId, ids, trainerName: t.trainerName || emp.name, branch: t.branchName || user?.branch || '', shift: t.shift || '', hasLogin: Boolean(user),
+          classesMarked: classes.get(r) || 0,
+          present: 0, halfDays: 0, absent: 0, leave: 0, weekOff: 0, holidays: 0, late: 0,
+          absentDates: [], leaveDates: [], halfDates: [], logoutMissingDates: [], attendancePct: null, today: ''
+        };
+        const u = userBy.get(emp.email);
+        const joined = [payBy.get(emp.email)?.joiningDate, u?.profile?.dateOfJoining].find(isDate) || (u?.createdAt ? zonedParts(new Date(u.createdAt)).date : '');
+        for (let d = from; d <= to; d = addDays(d, 1)) {
+          const s = dayStatus(emp, d, ctx, now);
+          if (d === now.date) row.today = s.code === 'A' && !s.edited ? (user ? 'Not logged in' : '') : s.label;
+          // Not absent before joining, without a staff login, or while today is still running
+          const countAbsent = s.edited || (user && d < now.date && d >= recordsFrom && !(joined && d < joined));
+          if (s.code === 'P') row.present += 1;
+          else if (s.code === 'HD') { row.present += 0.5; row.absent += 0.5; row.halfDays += 1; row.halfDates.push(d); }
+          else if (s.code === 'HL') { row.present += 0.5; row.leave += 0.5; row.halfDays += 1; row.leaveDates.push(d); }
+          else if (s.code === 'L') { row.leave += 1; row.leaveDates.push(d); }
+          else if (s.code === 'WO') row.weekOff += 1;
+          else if (s.code === 'H') row.holidays += 1;
+          else if (s.code === 'A' && countAbsent) { row.absent += 1; row.absentDates.push(d); }
+          if (s.late) row.late += 1;
+          if (s.login && !s.logout && d < now.date) row.logoutMissingDates.push(d);
+        }
+        const due = row.present + row.absent;
+        if (due) row.attendancePct = Math.round((row.present / due) * 100);
+        return row;
+      }).sort((a, b) => a.trainerName.localeCompare(b.trainerName));
+      res.json({ month, from, to, isCurrent: month === thisMonth, recordsFrom, rows: out });
     } catch (e) { fail(res, e); }
   });
 

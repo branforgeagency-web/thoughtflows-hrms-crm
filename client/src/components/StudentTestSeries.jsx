@@ -33,12 +33,16 @@ export default function StudentTestSeries({ onOpenTest, refreshKey = 0 }) {
       <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center">
         <ListChecks className="w-8 h-8 text-slate-300 mx-auto mb-2" />
         <div className="text-sm font-bold text-slate-700">No test packages yet</div>
-        <p className="text-xs text-slate-500 mt-1">When your trainer enrols you in a test package, its tests appear here.</p>
+        <p className="text-xs text-slate-500 mt-1">Your test packages appear here when they open by your fee payment, or when your trainer enrols you.</p>
       </div>
     );
   }
 
   const active = series.find((s) => s.id === activeId) || series[0];
+  // Titles of the package; a package with one open title shows its tests directly
+  const titles = active.titles || [];
+  const showTitles = titles.length > 1;
+  const groups = showTitles ? titles.map((x, i) => ({ ...x, tests: active.tests.filter((t) => t.titleNo === i) })) : [{ title: '', locked: false, tests: active.tests }];
   const allTests = series.flatMap((s) => s.tests || []);
   const scoredTests = allTests.filter((t) => t.bestScore != null && t.totalMarks > 0);
   const avgPct = scoredTests.length
@@ -101,8 +105,22 @@ export default function StudentTestSeries({ onOpenTest, refreshKey = 0 }) {
         </div>
       </div>
 
+      {active.limited && (
+        <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold flex items-start gap-2">
+          <Lock className="w-4 h-4 flex-shrink-0" />You have a part of this package. The locked titles open as soon as your course fee is fully paid.
+        </div>
+      )}
+
+      {groups.map((g, gi) => (
+      <section key={gi} className="space-y-3">
+      {showTitles && (
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <h3 className={`text-sm font-extrabold flex items-center gap-1.5 ${g.locked ? 'text-slate-500' : 'text-slate-900'}`}>{g.locked && <Lock className="w-3.5 h-3.5" />}{g.title}</h3>
+          <span className="text-[11px] font-semibold text-slate-500">{g.locked ? `${g.count} test${g.count === 1 ? '' : 's'} · opens after full payment` : `${g.tests.filter((t) => t.taken).length}/${g.tests.length} taken`}</span>
+        </div>
+      )}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        {active.tests.map((t, i) => {
+        {g.tests.map((t, i) => {
           const passed = t.bestScore != null && t.bestScore >= t.passMark;
           return (
             <div key={t.id} className={`rounded-2xl border p-4 flex flex-col gap-3 ${t.locked ? 'bg-slate-50 border-dashed border-slate-300' : 'bg-white border-slate-200'}`}>
@@ -159,6 +177,8 @@ export default function StudentTestSeries({ onOpenTest, refreshKey = 0 }) {
           );
         })}
       </div>
+      </section>
+      ))}
 
       {/* Weak-Topic Identification & Accuracy Breakdown (SRS Section 5) */}
       {scoredTests.length > 0 && (

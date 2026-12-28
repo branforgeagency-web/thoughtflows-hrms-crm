@@ -28,6 +28,7 @@ import StudentProfileModal from './StudentProfileModal';
 import CompleteRegistrationModal from './CompleteRegistrationModal';
 import EditStudentModal from './EditStudentModal';
 import BulkAdmitStudentsModal from './BulkAdmitStudentsModal';
+import EmailStudentLoginsModal from './EmailStudentLoginsModal';
 import PaginationBar from './PaginationBar';
 
 import { getRegistrationFormLink, getStudents, getStudentFilterOptions, createStudent, updateStudent, deleteStudent, resetStudentLogin, onDataUpdate, getTeam, getStudentsClassStatus } from '../services/api';
@@ -131,6 +132,7 @@ export default function HrAdmittedStudentsCrm({
   const [copiedLink, setCopiedLink] = useState(false);
   const [showCompleteRegModal, setShowCompleteRegModal] = useState(false);
   const [showBulkAdmit, setShowBulkAdmit] = useState(false);
+  const [showEmailLogins, setShowEmailLogins] = useState(false);
   const [completeRegInitialData, setCompleteRegInitialData] = useState(null);
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [editingStudent, setEditingStudent] = useState(null);
@@ -553,6 +555,15 @@ export default function HrAdmittedStudentsCrm({
           >
             <UserPlus className="w-3.5 h-3.5 text-slate-700" />
             <span>Bulk Upload</span>
+          </button>
+
+          <button
+            onClick={() => setShowEmailLogins(true)}
+            title="Email students their dashboard link, login email and password"
+            className="flex items-center gap-1.5 bg-white hover:bg-teal-50 text-slate-900 font-bold text-xs px-3.5 py-2 rounded-xl transition-all shadow-xs cursor-pointer"
+          >
+            <Mail className="w-3.5 h-3.5 text-slate-700" />
+            <span>Email Logins</span>
           </button>
 
           <button
@@ -1245,6 +1256,8 @@ export default function HrAdmittedStudentsCrm({
           }}
         />
       )}
+
+      {showEmailLogins && <EmailStudentLoginsModal defaultTestEmail={currentUser?.email || ''} onClose={() => setShowEmailLogins(false)} />}
 
       {/* Bulk admission upload */}
       {showBulkAdmit && (

@@ -150,6 +150,7 @@ const STAFF_RULES = [
   // HR may delete only their own admissions (owner / team / branch check is in the route)
   ['DELETE', /^\/students\/[^/]+$/, ['hr']],
   ['POST', /^\/students\/[^/]+\/reset-login$/, ['hr']],
+  ['POST', /^\/students\/login-emails(\/test)?$/, ['hr']], // own-student check is in the route
   ['POST', /^\/students\/login-details$/, ['training']], // copy several logins — own-student check is in the route
   ['PUT', /^\/students\/[^/]+$/, ['hr', 'cccp', 'training']],
   ['POST', /^\/students\/[^/]+\/handover(-to-head)?$/, ['hr']],
@@ -239,7 +240,8 @@ const READ_RULES = [
   // Placement Tracker and CCCP student pages hold mobile numbers, emails and fees
   [/^\/cccp\/(home|tracker|students)(\/|$)/, ['cccp']],
   // Student login (email + password) in trainer dashboards — own-student check is in the route
-  [/^\/students\/[^/]+\/login-details$/, ['training']]
+  [/^\/students\/[^/]+\/login-details$/, ['training']],
+  [/^\/students\/login-emails$/, ['hr']]
 ];
 
 export function normalizeDept(dept = '', role = '') {

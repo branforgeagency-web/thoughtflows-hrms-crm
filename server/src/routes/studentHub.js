@@ -128,7 +128,7 @@ export function registerStudentHubRoutes(router, { findPortalStudent, studentBat
       // Today's tasks: pending tests, revision, practice
       const tasks = [];
       try {
-        const { tests } = await studentPackageTests(st.studentId, 'name level allocated allocateOnly openDate closeDate');
+        const { tests } = await studentPackageTests(st, 'name level allocated allocateOnly openDate closeDate');
         const done = new Set((await TestAttempt.find({ studentId: st.studentId, status: 'submitted' }).select('assessmentId').lean()).map((a) => String(a.assessmentId)));
         const open = tests.filter((t) => !done.has(String(t._id)) && ((!t.level && !t.allocateOnly) || (t.allocated || []).some((x) => x.studentId === st.studentId))
           && (!t.openDate || String(t.openDate).slice(0, 10) <= today) && (!t.closeDate || String(t.closeDate).slice(0, 10) >= today));

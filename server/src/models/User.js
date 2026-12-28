@@ -110,6 +110,12 @@ const userSchema = new mongoose.Schema({
     type: String,
     default: 'bg-indigo-600'
   },
+  // Student logins: when the welcome email with these login details was last sent.
+  // Cleared by Reset login, because the emailed password no longer works.
+  loginEmailedAt: {
+    type: Date,
+    default: null
+  },
   createdFrom: {
     type: String,
     default: ''

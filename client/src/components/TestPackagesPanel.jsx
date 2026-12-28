@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Package, Plus, Pencil, Trash2, X, Loader2, AlertCircle, CheckCircle2, ArrowLeft, Search,
   Download, UserPlus, MinusCircle, Eye, EyeOff, FileQuestion, ChevronRight, Lock
@@ -10,7 +10,9 @@ import {
 // Test Series → Packages. A package holds the tests of a course (or of several).
 // Students enrolled in a Published package see its tests in their portal; a test that
 // is in no published package is not visible to any student.
-//   cards → one package (Tests / Students) · Add / Edit: courses on the left, their tests on the right
+//   A package can have several titles, each with its own tests. With "Open by fees" on, fully
+//   paid students get every title and part-paid students only the titles marked for them.
+//   cards → one package (Tests / Students) · Add / Edit: titles, then courses and their tests
 const errOf = (e) => e?.response?.data?.error || e?.message || 'Something went wrong';
 const fmtDate = (d) => { if (!d) return '—'; const x = new Date(d); return Number.isNaN(x.getTime()) ? '—' : x.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }); };
 const many = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -99,7 +101,7 @@ export default function TestPackagesPanel() {
     <>
       {toast && <div role="status" className="fixed bottom-5 right-5 z-[60] p-3 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-lg">{toast}</div>}
       {form && (
-        <PackageForm initial={form.initial} courses={data?.courses || []} tests={data?.tests || []}
+        <PackageForm initial={form.initial} courses={data?.courses || []} tests={data?.tests || []} studentCourses={data?.studentCourses || []}
           onClose={() => setForm(null)}
           onSaved={async (msg, id) => { setForm(null); flash(msg); await load(); if (id) setOpen({ id, tab: 'students' }); }} />
       )}
@@ -108,6 +110,7 @@ export default function TestPackagesPanel() {
 
   if (current) {
     const tests = current.testIds.map((id) => testById[id]).filter(Boolean);
+    const multi = current.sections.length > 1;
     return (
       <div className="space-y-5 text-slate-900">
         {alert}
@@ -117,6 +120,7 @@ export default function TestPackagesPanel() {
             <div className="flex flex-wrap items-center gap-2.5"><h2 className="text-xl font-extrabold">{current.name}</h2><StatusPill on={current.status === 'Active'} /></div>
             <p className="text-sm text-slate-600 mt-1">{current.courses.map((c) => c.name).join(', ')} · Added {current.createdBy ? `by ${current.createdBy} ` : ''}on {fmtDate(current.createdAt)}</p>
             {current.description && <p className="text-sm text-slate-600 mt-1">{current.description}</p>}
+            {current.feeRule.on && <p className="text-sm text-slate-700 mt-2"><b>Opens by fees</b> for {current.feeRule.courses.join(', ')}: {many(current.feeFull, 'fully paid student')} with every title{current.sections.some((x) => x.partPaid) ? `, ${many(current.feeLimited, 'part-paid student')} (${current.feeRule.partPct}% or more) with limited titles` : ''}.</p>}
           </div>
           {canManage && (
             <div className="flex flex-wrap gap-2">
@@ -131,26 +135,35 @@ export default function TestPackagesPanel() {
           ? <PackageStudents pkg={current} onChanged={load} />
           : (
             <div className="space-y-5">
-              {current.courses.map((c) => (
-                <section key={c.id}>
-                  <div className="flex flex-wrap items-center gap-2 mb-2">
-                    <h3 className="text-sm font-bold">{c.name}</h3>
-                    {c.status !== 'Published' && <span className="text-xs font-semibold text-amber-800">Draft course, hidden from students</span>}
-                    {c.status !== 'Published' && canManage && <button type="button" onClick={() => publishCourse(c)} className="text-xs font-bold text-[#00695c] hover:underline cursor-pointer">Publish course</button>}
-                  </div>
-                  <ul className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100">
-                    {tests.filter((t) => t.courseId === c.id).map((t) => (
-                      <li key={t.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
-                        <FileQuestion className={`w-4 h-4 ${t.ready ? 'text-[#00695c]' : 'text-slate-400'}`} />
-                        <span className="flex-1 min-w-[180px] text-sm font-semibold">{t.name}</span>
-                        {t.level > 0 && <span className="inline-flex items-center gap-1 text-xs text-slate-600"><Lock className="w-3 h-3" />Level {t.level}, trainer allocates</span>}
-                        <span className="text-xs text-slate-600">{many(t.questionCount, 'question')}</span>
-                        {!t.ready && <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900">{notReadyText(t)}</span>}
-                      </li>
-                    ))}
-                  </ul>
-                </section>
+              {current.courses.filter((c) => c.status !== 'Published').map((c) => (
+                <div key={c.id} className="flex flex-wrap items-center gap-2 text-xs"><span className="font-semibold text-amber-800">{c.name} is a draft course, hidden from students</span>
+                  {canManage && <button type="button" onClick={() => publishCourse(c)} className="font-bold text-[#00695c] hover:underline cursor-pointer">Publish course</button>}</div>
               ))}
+              {current.sections.map((x, i) => {
+                const mine = x.testIds.map((id) => testById[id]).filter(Boolean);
+                return mine.length > 0 && (
+                  <section key={i}>
+                    {(multi || (x.title && x.title !== current.name)) && (
+                      <div className="flex flex-wrap items-center gap-2 mb-2">
+                        <h3 className="text-sm font-bold">{x.title}</h3>
+                        {current.feeRule.on && <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${x.partPaid ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-700'}`}>{x.partPaid ? 'Part paid and fully paid' : 'Fully paid only'}</span>}
+                      </div>
+                    )}
+                    <ul className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100">
+                      {mine.map((t) => (
+                        <li key={t.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
+                          <FileQuestion className={`w-4 h-4 ${t.ready ? 'text-[#00695c]' : 'text-slate-400'}`} />
+                          <span className="flex-1 min-w-[180px] text-sm font-semibold">{t.name}</span>
+                          {current.courses.length > 1 && <span className="text-xs text-slate-600">{current.courses.find((c) => c.id === t.courseId)?.name}</span>}
+                          {t.level > 0 && <span className="inline-flex items-center gap-1 text-xs text-slate-600"><Lock className="w-3 h-3" />Level {t.level}, trainer allocates</span>}
+                          <span className="text-xs text-slate-600">{many(t.questionCount, 'question')}</span>
+                          {!t.ready && <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900">{notReadyText(t)}</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                );
+              })}
               {!tests.length && <div className="py-10 text-center text-sm text-slate-600 bg-white rounded-2xl border border-slate-200">The tests of this package were deleted. Edit the package to pick others.</div>}
             </div>
           )}
@@ -208,9 +221,13 @@ export default function TestPackagesPanel() {
               <p className="text-xs text-slate-600 mt-1">{p.courses.map((c) => c.name).join(', ') || 'No course'}</p>
 
               <ul className="mt-4 space-y-1.5 text-[13px] text-slate-700">
-                {names.slice(0, 3).map((t) => <li key={t.id} className="flex items-center gap-2"><FileQuestion className="w-3.5 h-3.5 flex-shrink-0 text-slate-400" /><span className="truncate">{t.name}</span></li>)}
-                {names.length > 3 && <li className="pl-[22px] text-xs text-slate-500">and {names.length - 3} more</li>}
+                {p.sections.length > 1
+                  ? p.sections.slice(0, 4).map((x, i) => <li key={i} className="flex items-center justify-between gap-2"><span className="truncate font-semibold">{x.title}</span><span className="text-xs text-slate-500 whitespace-nowrap">{many(x.testIds.length, 'test')}</span></li>)
+                  : names.slice(0, 3).map((t) => <li key={t.id} className="flex items-center gap-2"><FileQuestion className="w-3.5 h-3.5 flex-shrink-0 text-slate-400" /><span className="truncate">{t.name}</span></li>)}
+                {p.sections.length > 4 && <li className="text-xs text-slate-500">and {many(p.sections.length - 4, 'more title')}</li>}
+                {p.sections.length < 2 && names.length > 3 && <li className="pl-[22px] text-xs text-slate-500">and {names.length - 3} more</li>}
               </ul>
+              {p.feeRule.on && <p className="mt-3 text-xs font-semibold text-[#00695c]">Opens by fees: {p.feeFull} full, {p.feeLimited} limited</p>}
               {p.readyCount < p.testCount && <p className="mt-3 text-xs font-semibold text-amber-800">{draft ? 'Draft course: only' : 'Only'} {p.readyCount} of {many(p.testCount, 'test')} ready for students</p>}
 
               <div className="mt-auto pt-5 flex items-center justify-between gap-3">
@@ -227,31 +244,59 @@ export default function TestPackagesPanel() {
   );
 }
 
-// Add / edit: pick a course on the left, tick its tests on the right. Courses can be mixed.
-function PackageForm({ initial, courses, tests, onClose, onSaved }) {
+// Add / edit. Titles on top (each has its own tests), then the tests of the open title:
+// course on the left, its tests on the right. Last, who gets the package by fees.
+const blankTitle = (key, partPaid = false) => ({ key, title: '', testIds: [], partPaid });
+function PackageForm({ initial, courses, tests, studentCourses, onClose, onSaved }) {
   const [name, setName] = useState(initial?.name || '');
   const [description, setDescription] = useState(initial?.description || '');
   const [sortOrder, setSortOrder] = useState(String(initial?.sortOrder ?? 0));
   const [published, setPublished] = useState(initial ? initial.status === 'Active' : true);
-  const [picked, setPicked] = useState(initial?.testIds || []);
+  const nextKey = useRef(100);
+  const [titles, setTitles] = useState(() => (initial?.sections?.length ? initial.sections.map((x, i) => ({ key: i, title: x.title, testIds: x.testIds, partPaid: x.partPaid })) : [blankTitle(0)]));
+  const [at, setAt] = useState(titles[0].key);
+  const [rule, setRule] = useState(initial?.feeRule || { on: false, courses: [], partPct: 50 });
   const [course, setCourse] = useState(initial?.courses?.[0]?.id || courses.find((c) => tests.some((t) => t.courseId === c.id))?.id || '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  const cur = titles.find((x) => x.key === at) || titles[0];
+  const known = useMemo(() => new Set(tests.map((t) => t.id)), [tests]);
+  const inTitle = useMemo(() => new Map(titles.flatMap((x) => x.testIds.map((id) => [id, x]))), [titles]);
+  const patch = (key, p) => setTitles((all) => all.map((x) => (x.key === key ? { ...x, ...p } : x)));
+  const setTests = (fn) => setTitles((all) => all.map((x) => (x.key === cur.key ? { ...x, testIds: fn(x.testIds) } : x)));
+  const addTitle = () => { const t = blankTitle(nextKey.current++); setTitles((all) => [...all, t]); setAt(t.key); };
+  const removeTitle = () => {
+    if (cur.testIds.length && !window.confirm(`Remove the title "${cur.title || 'without a name'}" and its ${many(cur.testIds.length, 'test')} from this package?`)) return;
+    const rest = titles.filter((x) => x.key !== cur.key);
+    setTitles(rest); setAt(rest[0].key);
+  };
+  const multi = titles.length > 1;
+  useEffect(() => { setError(''); }, [name, titles, rule]); // the message goes once something is changed
   const withTests = courses.filter((c) => tests.some((t) => t.courseId === c.id));
   const list = tests.filter((t) => t.courseId === course);
-  const allShown = list.length > 0 && list.every((t) => picked.includes(t.id));
-  const pickedTests = tests.filter((t) => picked.includes(t.id));
+  const free = list.filter((t) => !inTitle.has(t.id) || inTitle.get(t.id).key === cur.key); // a test sits under one title
+  const allShown = free.length > 0 && free.every((t) => cur.testIds.includes(t.id));
+  const total = titles.reduce((n, x) => n + x.testIds.filter((id) => known.has(id)).length, 0);
+  // A course picked earlier stays in the list even when no student has it now
+  const ruleCourses = [...studentCourses, ...rule.courses.filter((c) => !studentCourses.some((x) => x.name === c)).map((c) => ({ name: c, students: 0 }))];
+  const partTitles = titles.filter((x) => x.partPaid);
 
   const save = async (e) => {
     e.preventDefault();
-    if (!name.trim()) { setError('Enter a package name.'); return; }
-    if (!pickedTests.length) { setError('Tick at least one test.'); return; }
+    const sections = titles.map((x) => ({ title: x.title.trim() || (multi ? '' : name.trim()), partPaid: x.partPaid, testIds: x.testIds.filter((id) => known.has(id)) }));
+    const stop = (msg, key) => { setError(msg); if (key !== undefined) setAt(key); };
+    if (!name.trim()) return stop('Enter a package name.');
+    const noName = sections.findIndex((x) => !x.title);
+    if (noName >= 0) return stop('Enter a name for every title.', titles[noName].key);
+    const noTests = sections.findIndex((x) => !x.testIds.length);
+    if (noTests >= 0) return stop(multi ? `Tick at least one test for "${sections[noTests].title}".` : 'Tick at least one test.', titles[noTests].key);
+    if (rule.on && !rule.courses.length) return stop('Pick the student courses that get this package by fees.');
     setBusy(true); setError('');
     try {
-      const body = { name: name.trim(), description, sortOrder: Number(sortOrder) || 0, testIds: pickedTests.map((t) => t.id), status: published ? 'Active' : 'Inactive' };
+      const body = { name: name.trim(), description, sortOrder: Number(sortOrder) || 0, sections, testIds: sections.flatMap((x) => x.testIds), feeRule: { ...rule, partPct: Number(rule.partPct) || 50 }, status: published ? 'Active' : 'Inactive' };
       const r = initial ? await updateTestPackage(initial.id, body) : await createTestPackage(body);
-      onSaved(initial ? '✓ Package updated' : '✓ Package added. Now enrol its students', initial ? '' : r?.id);
+      onSaved(initial ? '✓ Package updated' : rule.on ? '✓ Package added. It opens by fees' : '✓ Package added. Now enrol its students', initial ? '' : r?.id);
     } catch (err) { setError(errOf(err)); setBusy(false); }
   };
 
@@ -264,15 +309,33 @@ function PackageForm({ initial, courses, tests, onClose, onSaved }) {
         </div>
         <div className="p-5 overflow-y-auto space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_90px] gap-3 text-xs font-bold text-slate-600">
-            <label>Package name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. CPMA Level 1" className={`${field} mt-1 font-normal`} /></label>
+            <label>Package name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. CPC Complete Package" className={`${field} mt-1 font-normal`} /></label>
             <label>Description (optional)<input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Shown to students" className={`${field} mt-1 font-normal`} /></label>
             <label title="Lower numbers come first in the student's list">Order<input type="number" min={0} value={sortOrder} onChange={(e) => setSortOrder(e.target.value)} className={`${field} mt-1 font-normal`} /></label>
           </div>
+
+          <section aria-label="Titles" className="space-y-3">
+            <div>
+              <h4 className="text-sm font-extrabold">Titles in this package</h4>
+              <p className="text-xs text-slate-600">Add as many titles as you need. Open a title to pick its tests.</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {titles.map((x, i) => (
+                <button key={x.key} type="button" aria-pressed={x.key === cur.key} onClick={() => setAt(x.key)} className={`px-3.5 py-2 rounded-xl border text-xs font-bold cursor-pointer max-w-[240px] truncate ${x.key === cur.key ? 'bg-[#009688] border-[#009688] text-white' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'}`}>{x.title.trim() || `Title ${i + 1}`} · {x.testIds.length}</button>
+              ))}
+              <button type="button" onClick={addTitle} className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl border border-dashed border-slate-400 text-xs font-bold text-[#00695c] hover:bg-slate-50 cursor-pointer"><Plus className="w-3.5 h-3.5" />Add title</button>
+            </div>
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="flex-1 min-w-[220px] text-xs font-bold text-slate-600">Title name{!multi && ' (optional with one title)'}<input value={cur.title} onChange={(e) => patch(cur.key, { title: e.target.value })} placeholder="e.g. Anatomy, Mock Exams" className={`${field} mt-1 font-normal`} /></label>
+              {multi && <button type="button" onClick={removeTitle} className={`${plainBtn} !text-rose-600 hover:bg-rose-50`}><Trash2 className="w-4 h-4" />Remove title</button>}
+            </div>
+          </section>
+
           <div className="grid grid-cols-1 sm:grid-cols-[230px_1fr] rounded-2xl border border-slate-200 overflow-hidden">
-            <div className="bg-slate-50 border-b sm:border-b-0 sm:border-r border-slate-200 max-h-36 sm:max-h-80 overflow-y-auto p-2">
+            <div className="bg-slate-50 border-b sm:border-b-0 sm:border-r border-slate-200 max-h-36 sm:max-h-72 overflow-y-auto p-2">
               {!withTests.length && <p className="p-3 text-xs text-slate-600">No course has tests yet.</p>}
               {withTests.map((c) => {
-                const n = pickedTests.filter((t) => t.courseId === c.id).length;
+                const n = tests.filter((t) => t.courseId === c.id && cur.testIds.includes(t.id)).length;
                 return (
                   <button key={c.id} type="button" aria-pressed={course === c.id} onClick={() => setCourse(c.id)} className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-left text-[13px] cursor-pointer ${course === c.id ? 'bg-white border border-slate-200 font-bold' : 'border border-transparent font-medium text-slate-700 hover:bg-white/70'}`}>
                     <span className="min-w-0">{c.name}{c.status !== 'Published' && <span className="block text-[11px] font-semibold text-amber-800">Draft</span>}</span>
@@ -281,27 +344,61 @@ function PackageForm({ initial, courses, tests, onClose, onSaved }) {
                 );
               })}
             </div>
-            <div className="max-h-80 overflow-y-auto">
+            <div className="max-h-72 overflow-y-auto">
               {list.length > 0 && (
                 <label className="sticky top-0 bg-white flex items-center gap-3 px-4 py-3 border-b border-slate-100 text-xs font-bold text-slate-700 cursor-pointer">
-                  <input type="checkbox" className="w-4 h-4" checked={allShown} onChange={(e) => setPicked((p) => (e.target.checked ? [...new Set([...p, ...list.map((t) => t.id)])] : p.filter((id) => !list.some((t) => t.id === id))))} />
-                  Select all {many(list.length, 'test')}
+                  <input type="checkbox" className="w-4 h-4" checked={allShown} disabled={!free.length} onChange={(e) => setTests((p) => (e.target.checked ? [...new Set([...p, ...free.map((t) => t.id)])] : p.filter((id) => !free.some((t) => t.id === id))))} />
+                  Select all {many(free.length, 'test')}{multi && ` for ${cur.title.trim() || 'this title'}`}
                 </label>
               )}
-              {list.map((t) => (
-                <label key={t.id} className="flex items-center gap-3 px-4 py-2.5 cursor-pointer hover:bg-slate-50">
-                  <input type="checkbox" className="w-4 h-4" checked={picked.includes(t.id)} onChange={(e) => setPicked((p) => (e.target.checked ? [...p, t.id] : p.filter((x) => x !== t.id)))} />
-                  <span className="flex-1 min-w-0 text-sm font-semibold">{t.name}<span className="block text-xs font-normal text-slate-600">{many(t.questionCount, 'question')}{t.level ? ` · Level ${t.level}, trainer allocates` : ''}</span></span>
-                  {!t.ready && <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900">{notReadyText(t)}</span>}
-                </label>
-              ))}
+              {list.map((t) => {
+                const other = inTitle.get(t.id) && inTitle.get(t.id).key !== cur.key ? inTitle.get(t.id) : null;
+                return (
+                  <label key={t.id} className={`flex items-center gap-3 px-4 py-2.5 ${other ? 'opacity-60' : 'cursor-pointer hover:bg-slate-50'}`}>
+                    <input type="checkbox" className="w-4 h-4" disabled={Boolean(other)} checked={cur.testIds.includes(t.id)} onChange={(e) => setTests((p) => (e.target.checked ? [...p, t.id] : p.filter((x) => x !== t.id)))} />
+                    <span className="flex-1 min-w-0 text-sm font-semibold">{t.name}<span className="block text-xs font-normal text-slate-600">{other ? `Already under ${other.title.trim() || 'another title'}` : `${many(t.questionCount, 'question')}${t.level ? ` · Level ${t.level}, trainer allocates` : ''}`}</span></span>
+                    {!t.ready && <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900">{notReadyText(t)}</span>}
+                  </label>
+                );
+              })}
             </div>
           </div>
+
+          <section aria-label="Open by fees" className="rounded-2xl border border-slate-200 p-4 space-y-4">
+            <label className="flex items-start gap-3 cursor-pointer">
+              <input type="checkbox" className="w-4 h-4 mt-0.5" checked={rule.on} onChange={(e) => setRule({ ...rule, on: e.target.checked })} />
+              <span><span className="block text-sm font-extrabold">Open automatically by fees</span><span className="block text-xs text-slate-600">No need to enrol students. The package opens as soon as HR records the payment.</span></span>
+            </label>
+            {rule.on && (
+              <>
+                <fieldset>
+                  <legend className="text-xs font-bold text-slate-600 mb-1.5">For students of these courses</legend>
+                  {!ruleCourses.length && <p className="text-xs text-slate-600">No student has a course yet.</p>}
+                  <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto">
+                    {ruleCourses.map((c) => {
+                      const on = rule.courses.includes(c.name);
+                      return <button key={c.name} type="button" aria-pressed={on} onClick={() => setRule({ ...rule, courses: on ? rule.courses.filter((x) => x !== c.name) : [...rule.courses, c.name] })} className={`px-3 py-1.5 rounded-full border text-xs font-bold cursor-pointer ${on ? 'bg-[#009688] border-[#009688] text-white' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'}`}>{c.name} ({c.students})</button>;
+                    })}
+                  </div>
+                </fieldset>
+                <div className="grid sm:grid-cols-2 gap-3 text-sm">
+                  <div className="rounded-xl bg-slate-50 p-3"><div className="font-bold">Fully paid</div><div className="text-xs text-slate-600 mt-0.5">Gets the full package: {many(titles.length, 'title')}, {many(total, 'test')}.</div></div>
+                  <div className="rounded-xl bg-slate-50 p-3">
+                    <label className="font-bold flex flex-wrap items-center gap-2">Paid at least<input type="number" min={1} max={99} aria-label="Least part of the fee paid, in percent" value={rule.partPct} onChange={(e) => setRule({ ...rule, partPct: e.target.value })} className="w-16 px-2 py-1 rounded-lg border border-slate-300 bg-white text-sm" />% of the fee</label>
+                    <div className="text-xs text-slate-600 mt-1">Gets only the titles you tick here:</div>
+                    <div className="mt-1.5 space-y-1.5">{titles.map((x, i) => <label key={x.key} className="flex items-center gap-2 text-xs font-semibold cursor-pointer"><input type="checkbox" className="w-4 h-4" checked={x.partPaid} onChange={(e) => patch(x.key, { partPaid: e.target.checked })} />{x.title.trim() || (multi ? `Title ${i + 1}` : 'All tests')}</label>)}</div>
+                    {!partTitles.length && <div className="mt-2 text-xs font-semibold text-amber-800">Nothing ticked: part-paid students get nothing from this package.</div>}
+                    {partTitles.length === titles.length && <div className="mt-2 text-xs font-semibold text-amber-800">Every title is ticked: part-paid students get the full package.</div>}
+                  </div>
+                </div>
+              </>
+            )}
+          </section>
           {error && <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">{error}</div>}
         </div>
         <div className="flex flex-wrap items-center gap-3 px-5 py-4 border-t border-slate-200">
-          <label className="flex items-center gap-2 text-sm font-semibold cursor-pointer"><input type="checkbox" className="w-4 h-4" checked={published} onChange={(e) => setPublished(e.target.checked)} />Published to enrolled students</label>
-          <span className="ml-auto text-xs text-slate-600">{many(pickedTests.length, 'test')} selected</span>
+          <label className="flex items-center gap-2 text-sm font-semibold cursor-pointer"><input type="checkbox" className="w-4 h-4" checked={published} onChange={(e) => setPublished(e.target.checked)} />Published to students</label>
+          <span className="ml-auto text-xs text-slate-600">{many(titles.length, 'title')}, {many(total, 'test')}</span>
           <button type="button" disabled={busy} onClick={onClose} className={plainBtn}>Cancel</button>
           <button type="submit" disabled={busy} className={primaryBtn}>{busy && <Loader2 className="w-4 h-4 animate-spin" />}{initial ? 'Save package' : 'Add package'}</button>
         </div>
@@ -343,7 +440,11 @@ function PackageStudents({ pkg, onChanged }) {
   const page = Math.min(pageNo, pages); // the list can get shorter after enrolling
   const pageRows = rows.slice((page - 1) * perPage, page * perPage);
   const byId = useMemo(() => Object.fromEntries(students.map((s) => [s.studentId, s])), [students]);
-  const toAssign = picked.filter((id) => byId[id] && !byId[id].assigned);
+  const byFees = Boolean(data?.package?.feeRule);
+  // Limited by fees can still be given the full package by hand
+  const toAssign = picked.filter((id) => byId[id] && byId[id].source !== 'manual');
+  const toFees = byFees ? picked.filter((id) => byId[id] && (byId[id].source === 'manual' || byId[id].excluded)) : [];
+  const accessText = (s) => (!s.level ? (s.excluded ? 'Removed by hand' : byFees ? 'Not opened' : 'Not enrolled') : s.level === 'limited' ? 'Limited, by fees' : s.source === 'fee' ? 'Full, by fees' : byFees ? 'Full, enrolled' : 'Enrolled');
   const toRemove = picked.filter((id) => byId[id]?.assigned);
   const assignedCount = students.filter((s) => s.assigned).length;
   const pageIds = pageRows.map((s) => s.studentId);
@@ -364,13 +465,13 @@ function PackageStudents({ pkg, onChanged }) {
 
   const exportList = () => downloadCsv(`${pkg.name.replace(/[^\w-]+/g, '_')}_students.csv`,
     ['#', 'Student ID', 'Student Name', 'Email', 'Mobile', 'Course', 'Batch', 'Reg. Date', 'Packages', 'Package status'],
-    rows.map((s, i) => [i + 1, s.studentId, s.name, s.email, s.phone, s.course, s.batch, fmtDate(s.regDate), s.packages, s.assigned ? 'Enrolled' : 'Not enrolled']));
+    rows.map((s, i) => [i + 1, s.studentId, s.name, s.email, s.phone, s.course, s.batch, fmtDate(s.regDate), s.packages, accessText(s)]));
 
   return (
     <div className="space-y-4">
       {pkg.status !== 'Active' && <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold">This package is unpublished. Enrolled students will see its tests once it is published.</div>}
       <div className="flex flex-wrap items-center gap-3">
-        <Segments label="Enrolment" value={show} onChange={setShow} items={[['all', 'All', students.length], ['assigned', 'Enrolled', assignedCount], ['not_assigned', 'Not enrolled', students.length - assignedCount]]} />
+        <Segments label="Enrolment" value={show} onChange={setShow} items={[['all', 'All', students.length], ['assigned', byFees ? 'Has package' : 'Enrolled', assignedCount], ['not_assigned', byFees ? 'No package' : 'Not enrolled', students.length - assignedCount]]} />
         <div className="relative flex-1 min-w-[200px] max-w-sm">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search students" placeholder="Name, email, mobile or ID" className={`${field} pl-9`} />
@@ -390,7 +491,7 @@ function PackageStudents({ pkg, onChanged }) {
       {result && (
         <div role="status" className={`p-3 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${result.skipped?.length ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-emerald-50 border-emerald-200 text-emerald-900'}`}>
           <CheckCircle2 className="w-4 h-4" />
-          {result.action === 'remove' ? `Removed ${many(result.removed, 'student')}.` : `Enrolled ${many(result.assigned, 'student')}.${result.alreadyAssigned ? ` ${result.alreadyAssigned} already enrolled.` : ''}`}
+          {result.action === 'fees' ? `${many(result.changed, 'student')} now follow the fee rule.` : result.action === 'remove' ? `Removed ${many(result.removed, 'student')}.` : `Enrolled ${many(result.assigned, 'student')}.${result.alreadyAssigned ? ` ${result.alreadyAssigned} already enrolled.` : ''}`}
           {result.skipped?.length ? ` ${result.skipped.length} skipped.` : ''}
         </div>
       )}
@@ -406,6 +507,7 @@ function PackageStudents({ pkg, onChanged }) {
           {picked.length > 0 && <button type="button" onClick={() => setPicked([])} className="text-xs font-bold text-slate-600 hover:underline cursor-pointer">Clear</button>}
           <div className="ml-auto flex flex-wrap gap-2">
             {toRemove.length > 0 && <button type="button" disabled={busy} onClick={() => act(toRemove, 'remove')} className={`${plainBtn} !py-2 !text-xs !text-rose-600`}><MinusCircle className="w-4 h-4" />Remove {toRemove.length}</button>}
+            {toFees.length > 0 && <button type="button" disabled={busy} onClick={() => act(toFees, 'fees')} title="Undo the choice made by hand. The fee paid decides again" className={`${plainBtn} !py-2 !text-xs`}>Follow fees ({toFees.length})</button>}
             <button type="button" disabled={busy || !toAssign.length} onClick={() => act(toAssign, 'assign')} className={`${primaryBtn} !py-2 !text-xs`}>{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserPlus className="w-4 h-4" />}Enrol{toAssign.length ? ` ${toAssign.length} selected` : ' selected'}</button>
           </div>
         </div>
@@ -424,8 +526,8 @@ function PackageStudents({ pkg, onChanged }) {
                   <td className={td}>{s.course || '—'}</td>
                   <td className={td}>{s.batch || '—'}</td>
                   <td className={`${td} whitespace-nowrap`}>{fmtDate(s.regDate)}</td>
-                  <td className={td} title={s.assigned && s.assignedBy ? `By ${s.assignedBy} on ${fmtDate(s.assignedAt)}` : undefined}>
-                    <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap ${s.assigned ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{s.assigned ? 'Enrolled' : 'Not enrolled'}</span>
+                  <td className={td} title={s.source === 'manual' && s.assignedBy ? `By ${s.assignedBy} on ${fmtDate(s.assignedAt)}` : undefined}>
+                    <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap ${s.level === 'limited' ? 'bg-amber-100 text-amber-900' : s.assigned ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{accessText(s)}</span>
                   </td>
                   <td className={`${td} text-right`}>
                     <button type="button" disabled={busy} onClick={() => act([s.studentId], s.assigned ? 'remove' : 'assign')} className={`text-xs font-bold hover:underline cursor-pointer disabled:opacity-50 ${s.assigned ? 'text-rose-600' : 'text-[#00695c]'}`}>{s.assigned ? 'Remove' : 'Enrol'}</button>

@@ -51,8 +51,12 @@ export default function App() {
   }, []);
 
   const [isDepartmentsOpen, setIsDepartmentsOpen] = useState(false);
-  const [isLoginOpen, setIsLoginOpen] = useState(false);
-  const [loginDepartment, setLoginDepartment] = useState('hr');
+  // ?login=student (the link in the student login email) opens the student sign-in directly
+  const [studentLoginLink] = useState(() => {
+    try { return new URLSearchParams(window.location.search).get('login') === 'student' && !sessionStorage.getItem('thoughtflows_user'); } catch { return false; }
+  });
+  const [isLoginOpen, setIsLoginOpen] = useState(studentLoginLink);
+  const [loginDepartment, setLoginDepartment] = useState(studentLoginLink ? 'student' : 'hr');
   const [showLoginDeptSelector, setShowLoginDeptSelector] = useState(false);
   const [selectedStaff, setSelectedStaff] = useState(null);
   const [backendHealth, setBackendHealth] = useState(null);

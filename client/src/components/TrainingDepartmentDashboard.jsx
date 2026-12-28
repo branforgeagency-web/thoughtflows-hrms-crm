@@ -652,6 +652,7 @@ export default function TrainingDepartmentDashboard({
 
   // Notifications are the cross-device signal: a new one (student doubt,
   // submission, HR handover…) means the data behind it changed, so reload it.
+  const reloadTimer = React.useRef(null);
   const seenNotifIds = React.useRef(null);
   const loadNotifications = async () => {
     if (!trainerId) return;
@@ -671,13 +672,14 @@ export default function TrainingDepartmentDashboard({
     loadNotifications();
     const unsub = onDataUpdate((entity) => {
       if (['students', 'doubts', 'assessments', 'leads', 'demos', 'trainer_attendance', 'materials', 'trainer_settings'].includes(entity)) {
-        loadRealData();
+        clearTimeout(reloadTimer.current); // several signals for one change → one reload
+        reloadTimer.current = setTimeout(loadRealData, 400);
       }
       if (entity === 'notifications' || entity === 'students' || entity === 'demos') loadNotifications();
     });
     // Poll so HR handovers / new demos made on other machines reach the trainer
     const poll = setInterval(() => { loadNotifications(); }, 60000);
-    return () => { unsub(); clearInterval(poll); };
+    return () => { unsub(); clearInterval(poll); clearTimeout(reloadTimer.current); };
   }, [trainerId]);
 
   // Students allocated to this trainer by HR at handover. Legacy students that
@@ -5459,7 +5461,7 @@ export default function TrainingDepartmentDashboard({
         trainers={trainerId ? [{ trainerId, trainerName, branchName: trainerBranch }] : []}
         students={myStudents}
         branches={trainerBranch ? [trainerBranch] : []}
-        onCreated={() => { loadRealData(); setBatchToast('✓ Batch created — it now shows in My Batches, Class Session Room and Batch Desk'); setTimeout(() => setBatchToast(''), 5000); }}
+        onCreated={() => { setBatchToast('✓ Batch created — it now shows in My Batches, Class Session Room and Batch Desk'); setTimeout(() => setBatchToast(''), 5000); }}
         flashToast={(m) => { setBatchToast(m); setTimeout(() => setBatchToast(''), 5000); }}
       />
       {addStudentsBatch && (() => {
