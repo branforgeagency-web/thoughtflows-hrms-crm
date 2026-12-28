@@ -4,7 +4,7 @@ import { useChat, useLocalParticipant, useParticipants, useTracks } from '@livek
 import { Track } from 'livekit-client';
 import VideoTile from './meeting/VideoTile';
 import { hasVideo } from './meeting/meetingUtils';
-import { MessageSquare, Users, Mic, MicOff, Video, VideoOff, MonitorOff, Send, X, PictureInPicture2, Crown, MonitorUp, ChevronUp, ChevronDown } from 'lucide-react';
+import { MessageSquare, PenLine, Users, Mic, MicOff, Video, VideoOff, MonitorOff, Send, X, PictureInPicture2, Crown, MonitorUp, ChevronUp, ChevronDown } from 'lucide-react';
 
 // ---------------------------------------------------------------------------
 // Floating presenter panel (class trainer / host; in meetings anyone who shares).
@@ -54,8 +54,9 @@ function copyStyles(fromDoc, toDoc) {
 }
 
 // `chat` (meetings): the meeting's own chat, which also holds private messages. hideButton: opened
-// from the meeting toolbar through the ref instead of the button in the corner.
-function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll, label = 'Class', buttonTop = 58, chat = null, chatBlocked = false, hideButton = false }, ref) {
+// from the meeting toolbar through the ref instead of the button in the corner. onPen: write on the
+// shared screen. quiet: a whiteboard is shown, so the window doesn't open by itself.
+function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll, label = 'Class', buttonTop = 58, chat = null, chatBlocked = false, hideButton = false, onPen, quiet = false, waiting = null, onAdmitAll }, ref) {
   const { localParticipant, isScreenShareEnabled, isMicrophoneEnabled, isCameraEnabled } = useLocalParticipant();
   const participants = useParticipants();
   const roomChat = useChat();
@@ -194,6 +195,7 @@ function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll, label = 'Clas
   // Screen share started → try to open the panel; if the browser blocks it,
   // ask the trainer to click once. Share stopped → hide the prompt.
   useEffect(() => {
+    if (quiet && !wasSharing.current) return;
     if (isScreenShareEnabled && !wasSharing.current) {
       wasSharing.current = true;
       if (!winRef.current && !autoTried.current) {
@@ -205,7 +207,7 @@ function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll, label = 'Clas
       setPrompt(false);
       if (openedForShare.current) { openedForShare.current = false; closePanel(); }
     }
-  }, [isScreenShareEnabled, openPanel, closePanel]);
+  }, [isScreenShareEnabled, quiet, openPanel, closePanel]);
   useImperativeHandle(ref, () => ({ open: () => openPanel(false) }), [openPanel]);
 
   // Leaving the class closes the floating window
@@ -235,6 +237,7 @@ function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll, label = 'Clas
             {hands.length > 0 && <span style={{ background: '#f59e0b', borderRadius: 99, padding: '2px 8px', fontSize: 11, fontWeight: 800 }}>✋ {hands.length}</span>}
             {!miniOpen && miniUnread > 0 && <span style={{ background: '#e11d48', borderRadius: 99, padding: '2px 8px', fontSize: 11, fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 4 }}><MessageSquare size={11} />{miniUnread}</span>}
             <span style={{ fontSize: 11, color: '#94a3b8', display: 'inline-flex', alignItems: 'center', gap: 3 }}><Users size={12} />{participants.length}</span>
+            {onPen && <button type="button" onClick={onPen} title="Write on the slide everyone sees" style={{ background: '#0d9488', border: 'none', color: '#fff', borderRadius: 8, padding: '5px 8px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, fontWeight: 700 }}><PenLine size={14} />Pen</button>}
             <button type="button" onClick={() => openPanel(false)} title="Open as a window that stays on top of other apps" style={{ background: 'rgba(255,255,255,.08)', border: 'none', color: '#fff', borderRadius: 8, padding: 5, cursor: 'pointer', display: 'inline-flex' }}><PictureInPicture2 size={14} /></button>
             <button type="button" onClick={() => setMiniOpen((o) => !o)} title={miniOpen ? 'Collapse' : 'Show chat & people'} style={{ background: '#0d9488', border: 'none', color: '#fff', borderRadius: 8, padding: '5px 8px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, fontWeight: 700 }}>
               {miniOpen ? <ChevronDown size={14} /> : <><ChevronUp size={14} />Chat &amp; people</>}
@@ -255,6 +258,7 @@ function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll, label = 'Clas
                 sharing={isScreenShareEnabled}
                 onToggleMic={toggleMic}
                 onStopShare={stopShare}
+                onPen={onPen} waiting={waiting} onAdmitAll={onAdmitAll}
                 onClose={() => setMiniOpen(false)}
               />
             </div>
@@ -299,6 +303,7 @@ function LivePresenterPanel({ hands = [], onLowerHand, onLowerAll, label = 'Clas
           sharing={isScreenShareEnabled}
           onToggleMic={toggleMic}
           onStopShare={stopShare}
+          onPen={onPen} waiting={waiting} onAdmitAll={onAdmitAll}
           onClose={closePanel}
         />,
         mount
@@ -320,7 +325,7 @@ function PeopleVideos({ tiles, me }) {
   );
 }
 
-function FloatingContent({ participants, me, chatMessages, send, isSending, chatBlocked, hands, onLowerHand, onLowerAll, micOn, camOn, sharing, onToggleMic, onToggleCam, onStopShare, onClose }) {
+function FloatingContent({ participants, me, chatMessages, send, isSending, chatBlocked, hands, onLowerHand, onLowerAll, micOn, camOn, sharing, onToggleMic, onToggleCam, onStopShare, onPen, waiting, onAdmitAll, onClose }) {
   const tiles = useTracks([Track.Source.Camera], { onlySubscribed: false });
   const videos = tiles.filter(hasVideo).length;
   // Opens on the videos when anyone has one on; after that the person's own choice stays
@@ -382,6 +387,13 @@ function FloatingContent({ participants, me, chatMessages, send, isSending, chat
           </div>
         )}
       </div>
+
+      {waiting?.length > 0 && (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '8px 12px', background: '#fff', color: '#0f172a', fontWeight: 700, fontSize: 12.5 }}>
+          <span style={{ minWidth: 0 }}>{waiting.map((p) => p.name).join(', ')} waiting to come in</span>
+          <button type="button" onClick={onAdmitAll} style={{ background: '#0b5cff', color: '#fff', border: 'none', borderRadius: 8, padding: '6px 10px', fontWeight: 700, cursor: 'pointer', flexShrink: 0 }}>Let in</button>
+        </div>
+      )}
 
       {/* Raised hands */}
       {hands.length > 0 && (
@@ -473,6 +485,11 @@ function FloatingContent({ participants, me, chatMessages, send, isSending, chat
         <button type="button" onClick={onToggleCam} style={ctl(camOn ? '#334155' : '#e11d48')} title={camOn ? 'Stop my video' : 'Start my video'}>
           {camOn ? <Video size={14} /> : <VideoOff size={14} />} Video
         </button>
+        {onPen && (
+          <button type="button" onClick={onPen} style={ctl('#0d9488')} title="Write on the slide everyone sees">
+            <PenLine size={14} /> Pen
+          </button>
+        )}
         {sharing && (
           <button type="button" onClick={onStopShare} style={ctl('#b45309')} title="Stop sharing my screen">
             <MonitorOff size={14} /> Stop share

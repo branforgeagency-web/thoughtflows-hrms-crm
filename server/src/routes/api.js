@@ -63,6 +63,7 @@ import { registerStudentExploreRoutes, PORTAL_REWARDS, computeMerit, loadPortalS
 import { registerStudentMessageRoutes } from './studentMessages.js';
 import { registerStudentSocialRoutes } from './studentSocial.js';
 import { registerStaffChatRoutes } from './staffChat.js';
+import { registerLiveRoomRoutes, liveRoomGate, openHostRoom, engagementReport } from './liveRoom.js';
 import { registerTrainerHomeRoutes } from './trainerHome.js';
 import { registerTrainerAcademicsRoutes } from './trainerAcademics.js';
 import { registerCodiviaRoutes } from './codivia.js';
@@ -20190,6 +20191,7 @@ router.get('/demos/:id/classroom-join', async (req, res) => {
     const staleLink = joinBase && demo.link && !String(demo.link).startsWith(joinBase + '/');
     if (demo.meetingProvider !== 'livekit' || !demo.demoRoom || !demo.joinCode || staleLink) demo = await ensureDemoClassroom(demo, joinBase);
     await Demo.updateMany({ demoRoom: demo.demoRoom }, { $set: { classroomLiveAt: new Date() } });
+    await openHostRoom(demo.demoRoom);
     const token = livekitToken({
       room: demo.demoRoom,
       identity: `trainer-${demo.trainerId || req.user?.id || 'demo'}`,
@@ -20232,17 +20234,20 @@ router.post('/public/demo/:code/join', async (req, res) => {
     if (!demo.demoRoom || !demoClassroomLive(demo)) {
       return res.status(409).json({ error: 'Your trainer has not started the demo yet. Keep this page open — it will let you in as soon as it starts.', waiting: true });
     }
+    const gate = await liveRoomGate(demo.demoRoom, `demo-${demo._id}`, demo.candidateName || 'Candidate');
+    if (gate.waiting) return res.json({ waiting: true });
     if (!demo.classroomJoinedAt) await Demo.updateOne({ _id: demo._id }, { $set: { classroomJoinedAt: new Date() } });
     const token = livekitToken({
       room: demo.demoRoom,
       identity: `demo-${demo._id}`,
       name: demo.candidateName || 'Candidate',
       host: false,
+      allow: gate.allow,
       metadata: { demoId: demo._id.toString() }
     });
     res.json({ provider: 'livekit', serverUrl: livekitUrl(), token, roomName: demo.demoRoom });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(e.status || 500).json({ error: e.message });
   }
 });
 
@@ -22430,6 +22435,7 @@ router.get('/trainer/live-class/:id/join', async (req, res) => {
       return res.status(409).json({ error: 'This class was started on the old setup. End it and click Start Class again to open it in the new classroom.' });
     }
     if (!livekitConfigured()) return res.status(503).json({ error: LIVEKIT_NOT_CONFIGURED });
+    await openHostRoom(sess.roomName);
     const token = livekitToken({
       room: sess.roomName,
       identity: `trainer-${sess.trainerId}`,
@@ -22463,6 +22469,19 @@ router.get('/trainer/live-class/:id/observe', async (req, res) => {
       metadata: { sessionId: sess._id.toString(), observer: true }
     });
     res.json({ provider: 'livekit', serverUrl: livekitUrl(), token, roomName: sess.roomName, observer: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Engagement of each student in one class (time on screen, talking, chat, polls), during and after it
+router.get('/trainer/live-class/:id/engagement', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid session' });
+    const sess = await LiveClassSession.findById(req.params.id).select('trainerId trainerName roomName').lean();
+    if (!sess) return res.status(404).json({ error: 'Session not found' });
+    if (!trainerOwnsRecord(req, sess) || normalizeDept(req.user?.department, req.user?.role) === 'student') return res.status(403).json(NOT_YOUR_RECORD);
+    res.json(sess.roomName ? await engagementReport(sess.roomName) : { people: [], polls: [], quizzes: 0 });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -22659,6 +22678,10 @@ router.post('/student-portal/live-class/join', async (req, res) => {
     if (sess.meetingSource !== 'livekit' || !sess.roomName) return res.status(409).json({ error: 'Your trainer needs to restart the class in the new classroom. Please tell your trainer.' });
     if (!livekitConfigured()) return res.status(503).json({ error: 'The live classroom is temporarily unavailable. Please tell your trainer.' });
 
+    // Locked, removed by the trainer, or still in the waiting room (attendance starts once let in)
+    const gate = await liveRoomGate(sess.roomName, `student-${st.studentId}`, st.name || 'Student');
+    if (gate.waiting) return res.json({ waiting: true });
+
     const now = new Date();
     const existing = (sess.joins || []).find((j) => j.studentId === st.studentId);
     if (existing) {
@@ -22672,6 +22695,7 @@ router.post('/student-portal/live-class/join', async (req, res) => {
       identity: `student-${st.studentId}`,
       name: st.name || 'Student',
       host: false,
+      allow: gate.allow,
       metadata: { studentId: st.studentId, sessionId: sess._id.toString() }
     });
     res.json({ provider: 'livekit', serverUrl: livekitUrl(), token, roomName: sess.roomName, sessionId: sess._id.toString(), topic: sess.topic, trainerName: sess.trainerName });
@@ -26412,12 +26436,13 @@ router.get('/meetings/:id/join', async (req, res) => {
     const wasIn = (m.participants || []).some((p) => p.key === `staff-${key}`); // came back after a network drop
     if (!host && (m.removed || []).includes(`staff-${key}`)) return res.status(403).json({ error: MEETING_REMOVED });
     if (!host && m.locked && !wasIn) return res.status(423).json({ error: MEETING_LOCKED });
+    if (!host && (await liveRoomGate(m.roomName, `staff-${key}`, name, { ownLock: true })).waiting) return res.json({ waiting: true });
     await syncMeetingRoom(m);
     await recordMeetingJoin(m, { key: `staff-${key}`, name, guest: false, email: String(req.user?.email || '').trim().toLowerCase() });
     const token = livekitToken({ room: m.roomName, identity: `staff-${key}`, name, host, allow: meetingAllow(m), metadata: { meetingId: m._id.toString(), kind: 'meeting' } });
     res.json({ provider: 'livekit', serverUrl: livekitUrl(), token, roomName: m.roomName, host });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(e.status || 500).json({ error: e.message });
   }
 });
 
@@ -26585,6 +26610,8 @@ router.get('/meetings/:id/people', async (req, res) => {
 //   body: { token: <the LiveKit token this host joined with>, identity: '<participant>' | '*', what: 'mic' | 'camera' | 'both' }
 // Allowed when the token was issued as room admin, or — for meetings — when the
 // caller became host / co-host after joining (host handed over mid-meeting).
+registerLiveRoomRoutes(router);
+
 router.post('/live/moderate', async (req, res) => {
   try {
     if (!livekitConfigured()) return res.status(503).json({ error: LIVEKIT_NOT_CONFIGURED });
@@ -26726,11 +26753,12 @@ router.post('/public/meeting/:code/join', async (req, res) => {
     const guestId = `guest-${String(req.body?.guestId || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 24) || cryptoRandomInt(1e9)}`;
     if ((m.removed || []).includes(guestId)) return res.status(403).json({ error: MEETING_REMOVED });
     if (m.locked && !(m.participants || []).some((p) => p.key === `email:${email}`)) return res.status(423).json({ error: MEETING_LOCKED });
+    if ((await liveRoomGate(m.roomName, guestId, name, { ownLock: true })).waiting) return res.json({ waiting: true });
     await recordMeetingJoin(m, { key: `email:${email}`, name, guest: true, email });
     const token = livekitToken({ room: m.roomName, identity: guestId, name, host: false, allow: meetingAllow(m), metadata: { meetingId: m._id.toString(), kind: 'meeting', guest: true } });
     res.json({ provider: 'livekit', serverUrl: livekitUrl(), token, roomName: m.roomName });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(e.status || 500).json({ error: e.message });
   }
 });
 

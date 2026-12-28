@@ -14,6 +14,7 @@ import {
 } from '../services/api';
 import SyllabusSections, { groupModules } from './syllabus/SyllabusSections';
 import { BatchStagePanel, MyStageBatches } from './BatchStages';
+import EngagementReport from './EngagementReport';
 import SessionRemarksForm, { emptyRemarks, hasRemarks, REMARK_COVERAGE_LABEL } from './SessionRemarksForm';
 
 // Trainer's per-batch desk:
@@ -190,6 +191,7 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
   };
 
   // Post-class remarks editor (one session open at a time)
+  const [reportFor, setReportFor] = useState({}); // past classes whose engagement was opened
   const saveRemarks = async () => {
     if (!remarkEdit || !hasRemarks(remarkEdit.value)) return;
     setSavingRemark(true);
@@ -493,6 +495,10 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
                     </button>
                   </div>
                 </div>
+                <details className="rounded-xl border border-slate-200 px-3 py-2 text-xs" onToggle={(e) => { if (e.currentTarget.open) setReportFor((x) => ({ ...x, [s.sessionId]: true })); }}>
+                  <summary className="cursor-pointer font-bold text-slate-700">Engagement</summary>
+                  {reportFor[s.sessionId] && <EngagementReport sessionId={s.sessionId} />}
+                </details>
                 {s.trainerRemarks && remarkEdit?.sessionId !== s.sessionId && (
                   <div className="bg-teal-50/60 border border-teal-100 rounded-xl px-3 py-2 text-[11px] text-slate-700 space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">

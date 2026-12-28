@@ -117,7 +117,9 @@ const PUBLIC_ROUTES = [
   ['POST', /^\/public\/session\/[A-Za-z0-9]{6,32}\/join$/],
   // Staff meeting guest link /join/meet/<code> (no login; host must allow guests)
   ['GET', /^\/public\/meeting\/[A-Za-z0-9]{6,32}$/],
-  ['POST', /^\/public\/meeting\/[A-Za-z0-9]{6,32}\/join$/]
+  ['POST', /^\/public\/meeting\/[A-Za-z0-9]{6,32}\/join$/],
+  // Host tools, polls, groups inside a live room: checked with the person's own LiveKit token (routes/liveRoom.js)
+  ['POST', /^\/live\/room\/[a-z-]{3,20}$/]
 ];
 
 // Staff routes limited to Admin / Leadership

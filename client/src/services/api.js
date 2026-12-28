@@ -1337,6 +1337,9 @@ export const getMeetingPeople = async (id) => (await api.get(`/meetings/${encode
 export const setMeetingHost = async (id, data) => { const r = await api.post(`/meetings/${encodeURIComponent(id)}/hosts`, data); notifyDataUpdate('meetings'); return r.data; };
 // Host settings while live: { locked, allow: { mic, video, share, chat }, spotlight, remove }
 export const setMeetingRoom = async (id, data) => (await api.post(`/meetings/${encodeURIComponent(id)}/room`, data)).data;
+// Host tools inside a live room (lock, waiting room, polls, groups, activity): the LiveKit token says who is asking
+export const liveRoom = async (action, token, data = {}) => (await api.post(`/live/room/${action}`, { ...data, token })).data;
+export const getClassEngagement = async (sessionId) => (await api.get(`/trainer/live-class/${encodeURIComponent(sessionId)}/engagement`, { skipCache: true })).data;
 export const endMeeting = async (id) => { const r = await api.post(`/meetings/${encodeURIComponent(id)}/end`); notifyDataUpdate('meetings'); return r.data; };
 export const getPublicMeeting = async (code) => (await api.get(`/public/meeting/${encodeURIComponent(code)}`, { skipCache: true })).data;
 export const joinPublicMeeting = async (code, data) => (await api.post(`/public/meeting/${encodeURIComponent(code)}/join`, data)).data;

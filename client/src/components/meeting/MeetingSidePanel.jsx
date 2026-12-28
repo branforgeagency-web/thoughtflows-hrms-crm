@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Copy, Hand, Mic, MicOff, MonitorUp, Search, Send, Video, VideoOff, X } from 'lucide-react';
+import { Copy, FileDown, Hand, Mic, MicOff, MonitorUp, Paperclip, Search, Send, Video, VideoOff, X } from 'lucide-react';
+import { FILE_ACCEPT } from './roomFiles';
 import { initialsOf, nameOf, timeOf, toneOf } from './meetingUtils';
 
 export const Avatar = ({ p, size = 32 }) => (
@@ -52,9 +53,11 @@ export function PeoplePanel({ people, me, hosts, owner, hands, iAmHost, menuFor,
   );
 }
 
-export function ChatPanel({ chat, people, me, blocked, to, setTo, onClose }) {
+// files: { send, sending } when this person may send files
+export function ChatPanel({ title = 'Meeting chat', files, chat, people, me, blocked, to, setTo, onClose }) {
   const [text, setText] = useState('');
   const box = useRef(null);
+  const pick = useRef(null);
   useEffect(() => { if (box.current) box.current.scrollTop = box.current.scrollHeight; }, [chat.messages.length]);
   const others = people.filter((p) => p.identity !== me);
   const target = others.find((p) => p.identity === to);
@@ -67,15 +70,15 @@ export function ChatPanel({ chat, people, me, blocked, to, setTo, onClose }) {
   };
   return (
     <>
-      <Header title="Meeting chat" onClose={onClose} />
+      <Header title={title} onClose={onClose} />
       <div ref={box} className="flex-1 space-y-3 overflow-y-auto px-3 py-1" aria-live="polite">
-        {!chat.messages.length && <p className="pt-10 text-center text-sm text-slate-400">Messages from people in this meeting appear here.</p>}
+        {!chat.messages.length && <p className="pt-10 text-center text-sm text-slate-400">Messages from everyone here appear in this list.</p>}
         {chat.messages.map((m) => {
           const mine = m.from?.identity === me;
           return (
             <div key={m.id || m.timestamp} className={mine ? 'text-right' : ''}>
               <div className="mb-1 text-[11px] text-slate-400">{mine ? 'You' : nameOf(m.from)}{m.private && <b className="text-rose-300"> ({m.private}, private)</b>} · {timeOf(m.timestamp)}</div>
-              <div className={`inline-block max-w-[88%] whitespace-pre-wrap break-words rounded-xl px-3 py-2 text-left text-sm ${mine ? 'bg-[#0b5cff]' : 'bg-[#33383f]'}`}><Linked text={m.message} /></div>
+              <div className={`inline-block max-w-[88%] whitespace-pre-wrap break-words rounded-xl px-3 py-2 text-left text-sm ${mine ? 'bg-[#0b5cff]' : 'bg-[#33383f]'}`}>{m.file ? <FileBubble file={m.file} /> : <Linked text={m.message} />}</div>
             </div>
           );
         })}
@@ -91,6 +94,10 @@ export function ChatPanel({ chat, people, me, blocked, to, setTo, onClose }) {
           <div className="flex items-end gap-2">
             <textarea rows={2} value={text} maxLength={4000} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) submit(e); }}
               placeholder="Type a message" className="min-w-0 flex-1 resize-none rounded-lg bg-[#33383f] px-3 py-2 text-sm text-white outline-none placeholder:text-slate-400 focus:ring-2 focus:ring-[#0b5cff]" />
+            {files && <>
+              <input ref={pick} type="file" hidden accept={FILE_ACCEPT} onChange={(e) => { files.send(e.target.files?.[0], target); e.target.value = ''; }} />
+              <button type="button" onClick={() => pick.current?.click()} disabled={files.sending > 0} aria-label="Send a file" title="Send a file (up to 10 MB)" className="grid h-10 w-10 place-items-center rounded-lg bg-[#33383f] text-[11px] font-bold hover:bg-[#424850]">{files.sending ? `${files.sending}%` : <Paperclip className="h-4 w-4" />}</button>
+            </>}
             <button type="submit" disabled={!text.trim() || chat.isSending} aria-label="Send" className="grid h-10 w-10 place-items-center rounded-lg bg-[#0b5cff] disabled:opacity-40"><Send className="h-4 w-4" /></button>
           </div>
         </form>
@@ -105,6 +112,16 @@ function Header({ title, onClose }) {
       <h2 className="text-sm font-bold">{title}</h2>
       <button type="button" onClick={onClose} aria-label={`Close ${title}`} className="grid h-8 w-8 place-items-center rounded-lg hover:bg-white/10"><X className="h-4 w-4" /></button>
     </div>
+  );
+}
+
+function FileBubble({ file }) {
+  const size = file.size < 1048576 ? `${Math.max(1, Math.round(file.size / 1024))} KB` : `${(file.size / 1048576).toFixed(1)} MB`;
+  return (
+    <a href={file.url} download={file.name} className="block">
+      {file.picture && <img src={file.url} alt={file.name} className="mb-1.5 max-h-44 rounded-lg" />}
+      <span className="flex items-center gap-2 font-semibold"><FileDown className="h-4 w-4 shrink-0" /><span className="min-w-0 break-all">{file.name}</span><span className="shrink-0 text-[11px] opacity-80">{size}</span></span>
+    </a>
   );
 }
 

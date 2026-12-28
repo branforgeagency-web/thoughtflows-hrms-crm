@@ -111,13 +111,24 @@ export async function removeLivekitParticipant(room, identity) {
   return roomService('RemoveParticipant', { room, identity });
 }
 
+// Open a room before anyone joins. It stays open 10 minutes with nobody in it, so a class survives
+// the trainer's internet dropping, or the trainer visiting a group.
+export async function openLivekitRoom(room) {
+  try { await roomService('CreateRoom', { name: room, empty_timeout: 600, departure_timeout: 600 }); } catch (e) { console.warn('LiveKit CreateRoom:', e.message); }
+}
+
+// A small message from the server to everyone in the room (nobody there → nothing happens)
+export async function sendLivekitData(room, topic, msg) {
+  try { await roomService('SendData', { room, topic, kind: 'RELIABLE', data: Buffer.from(JSON.stringify(msg)).toString('base64') }); } catch (e) { console.warn('LiveKit SendData:', e.message); }
+}
+
 // Meeting state every screen reads (locked, what is allowed, who is host, spotlight).
 // It lives on the room itself, so people who join later get it too.
 export async function setLivekitRoomState(room, state) {
   const metadata = JSON.stringify(state || {});
   const r = await roomService('UpdateRoomMetadata', { room, metadata });
   // Nobody has joined yet: open the room with it
-  if (r && !r.ok) await roomService('CreateRoom', { name: room, metadata, empty_timeout: 600 });
+  if (r && !r.ok) await roomService('CreateRoom', { name: room, metadata, empty_timeout: 600, departure_timeout: 600 });
 }
 
 // What everyone in the room may do, after the host changed the rules or the hosts.
@@ -235,7 +246,7 @@ export function verifyLivekitToken(token) {
     if (!p?.video?.room) return null;
     let metadata = {};
     try { metadata = JSON.parse(p.metadata || '{}'); } catch (_) { /* ignore */ }
-    return { room: p.video.room, identity: p.sub, admin: Boolean(p.video.roomAdmin), metadata };
+    return { room: p.video.room, identity: p.sub, name: p.name || '', admin: Boolean(p.video.roomAdmin), metadata };
   } catch (_) { return null; }
 }
 

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import useFileToken from '../hooks/useFileToken';
 import LiveClassroom from './LiveClassroom';
+import { pageIsClosing } from './meeting/resumeMeeting';
 import {
   Home,
   CreditCard,
@@ -342,6 +343,17 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
   const serverLive = portal?.liveSession || null;
   if (serverLive) lastLiveRef.current = serverLive;
   const live = serverLive || (inLiveClass ? lastLiveRef.current : null);
+  // Page refreshed (or left with Back and opened again) during the class → straight back in
+  const classKey = 'tf_student_class';
+  const wasInClass = React.useRef(false);
+  useEffect(() => {
+    try {
+      if (inLiveClass && live?.sessionId) { wasInClass.current = true; sessionStorage.setItem(classKey, `${st?.studentId}|${live.sessionId}`); }
+      else if (pageIsClosing()) { /* the call hung up because the page is being refreshed, not because the student left */ }
+      else if (wasInClass.current) { wasInClass.current = false; sessionStorage.removeItem(classKey); }
+      else if (serverLive?.sessionId && sessionStorage.getItem(classKey) === `${st?.studentId}|${serverLive.sessionId}`) setInLiveClass(true);
+    } catch (_) { /* storage off */ }
+  }, [inLiveClass, live?.sessionId, serverLive?.sessionId, st?.studentId]);
   const attendance = portal?.attendance || [];
   const assessments = portal?.assessments || [];
   const materials = portal?.materials || [];
@@ -3609,183 +3621,176 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
       )}
 
       {/* ================= FULL VIEW LIVE CLASS FOR STUDENT (NO MODAL) ================= */}
+      {/* The call itself stays open while minimized (only hidden): taking it off the page would drop the student */}
       {inLiveClass && live && (
-        <div
-          className={
-            liveClassMin
-              ? 'fixed bottom-5 right-5 z-[100] bg-[#07151c] border-2 border-teal-500/60 rounded-2xl shadow-2xl p-4 flex items-center gap-3.5 text-white'
-              : 'fixed inset-0 z-[100] bg-[#030b0f] flex flex-col w-screen h-screen overflow-hidden'
-          }
-        >
-          {liveClassMin ? (
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-2">
-                <span className="w-3 h-3 rounded-full bg-emerald-400 animate-pulse" />
-                <div>
-                  <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                    <span>Live Class Active</span>
-                    <span className="text-[10px] text-teal-300 font-mono">({liveAttendedMins}m)</span>
+        <>
+          {liveClassMin && (
+            <div className="fixed bottom-20 right-3 z-[100] flex items-center gap-3.5 rounded-2xl border-2 border-teal-500/60 bg-[#07151c] p-4 text-white shadow-2xl sm:bottom-5 sm:right-5">
+              <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="w-3 h-3 rounded-full bg-emerald-400 animate-pulse" />
+                  <div>
+                    <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                      <span>Live Class Active</span>
+                      <span className="text-[10px] text-teal-300 font-mono">({liveAttendedMins}m)</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      {eligibleForPresent ? '✓ Eligible for Present' : `${Math.max(0, 105 - liveAttendedMins)}m to 1h 45m`}
+                    </div>
                   </div>
-                  <div className="text-[10px] text-slate-400">
-                    {eligibleForPresent ? '✓ Eligible for Present' : `${Math.max(0, 105 - liveAttendedMins)}m to 1h 45m`}
+                </div>
+                <div className="flex items-center gap-1.5 ml-2">
+                  <button
+                    onClick={() => setLiveClassMin(false)}
+                    className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1 cursor-pointer shadow-md transition-all"
+                    title="Expand to Full View"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                    <span>Full View</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setInLiveClass(false);
+                      showToast(`Left live class · ${liveAttendedMins} min attendance recorded`);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center gap-1 cursor-pointer shadow-md transition-all"
+                    title="Leave live class"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>Leave</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+          <div
+            aria-hidden={liveClassMin}
+            style={{ height: '100dvh' }}
+            className={`fixed inset-0 flex w-screen flex-col overflow-hidden bg-[#030b0f] ${liveClassMin ? 'pointer-events-none -z-10 opacity-0' : 'z-[100]'}`}
+          >
+            {/* Full View Header */}
+            <div className="px-2.5 sm:px-6 py-1.5 sm:py-2.5 bg-[#07151c] border-b border-[#1b3446] flex items-center justify-between gap-3 text-white flex-shrink-0 z-30 shadow-md">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="hidden sm:block bg-white rounded-lg px-2 py-1 shadow-sm shrink-0">
+                  <img src="/thoughtflows-logo.png" alt="Thoughtflows" className="h-5 w-auto object-contain" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-black uppercase tracking-wider hidden sm:flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
+                      LIVE CLASS
+                    </span>
+                    <h2 className="text-sm sm:text-base font-extrabold text-white truncate">
+                      {live.topic || d.batch}
+                    </h2>
+                    <span className="text-xs text-slate-300 font-medium hidden md:inline">
+                      · Faculty: <b className="text-teal-300">{live.trainerName}</b>
+                    </span>
                   </div>
                 </div>
               </div>
-              <div className="flex items-center gap-1.5 ml-2">
+              <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                {/* Attendance badge */}
+                <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#0b202c] border border-teal-500/30 text-xs shadow-inner">
+                  <div className={`w-2.5 h-2.5 rounded-full shrink-0 ${eligibleForPresent ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
+                  <div className="text-left">
+                    <span className="font-mono text-teal-300 font-extrabold">{liveAttendedMins} min</span>
+                    <span className="text-slate-400 text-[10px] ml-1 hidden lg:inline">
+                      {eligibleForPresent ? '(✓ Present Ready)' : `(${Math.max(0, 105 - liveAttendedMins)}m left)`}
+                    </span>
+                  </div>
+                </div>
                 <button
-                  onClick={() => setLiveClassMin(false)}
-                  className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1 cursor-pointer shadow-md transition-all"
-                  title="Expand to Full View"
+                  onClick={() => setShowClassNotes((v) => !v)}
+                  className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all border shadow-sm ${showClassNotes ? 'bg-amber-500 hover:bg-amber-400 text-slate-900 border-amber-400' : 'bg-slate-800 hover:bg-slate-700 text-white border-slate-700'}`}
+                  title="Take your own notes while the class goes on"
                 >
-                  <Maximize2 className="w-3.5 h-3.5" />
-                  <span>Full View</span>
+                  <span>📝</span>
+                  <span className="hidden sm:inline">{showClassNotes ? 'Hide Notes' : 'Notes'}</span>
+                </button>
+                <button
+                  onClick={() => setLiveClassMin(true)}
+                  className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all border border-slate-700 shadow-sm"
+                  title="Minimize to portal (keeps audio & attendance active)"
+                >
+                  <Minimize2 className="w-3.5 h-3.5 text-slate-300" />
+                  <span className="hidden sm:inline">Minimize</span>
                 </button>
                 <button
                   onClick={() => {
                     setInLiveClass(false);
-                    showToast(`Left live class · ${liveAttendedMins} min attendance recorded`);
+                    showToast(`Left live class · ${liveAttendedMins} min attendance recorded · you can rate the trainer once the class ends`);
                   }}
-                  className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center gap-1 cursor-pointer shadow-md transition-all"
+                  className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all shadow-md"
                   title="Leave live class"
                 >
                   <X className="w-3.5 h-3.5" />
-                  <span>Leave</span>
+                  <span>Leave Class</span>
                 </button>
               </div>
             </div>
-          ) : (
-            <>
-              {/* Full View Header */}
-              <div className="px-4 sm:px-6 py-2.5 bg-[#07151c] border-b border-[#1b3446] flex items-center justify-between gap-3 text-white flex-shrink-0 z-30 shadow-md">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="hidden sm:block bg-white rounded-lg px-2 py-1 shadow-sm shrink-0">
-                    <img src="/thoughtflows-logo.png" alt="Thoughtflows" className="h-5 w-auto object-contain" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-                        LIVE CLASS
-                      </span>
-                      <h2 className="text-sm sm:text-base font-extrabold text-white truncate">
-                        {live.topic || d.batch}
-                      </h2>
-                      <span className="text-xs text-slate-300 font-medium hidden md:inline">
-                        · Faculty: <b className="text-teal-300">{live.trainerName}</b>
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-                  {/* Attendance badge */}
-                  <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#0b202c] border border-teal-500/30 text-xs shadow-inner">
-                    <div className={`w-2.5 h-2.5 rounded-full shrink-0 ${eligibleForPresent ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
-                    <div className="text-left">
-                      <span className="font-mono text-teal-300 font-extrabold">{liveAttendedMins} min</span>
-                      <span className="text-slate-400 text-[10px] ml-1 hidden lg:inline">
-                        {eligibleForPresent ? '(✓ Present Ready)' : `(${Math.max(0, 105 - liveAttendedMins)}m left)`}
-                      </span>
-                    </div>
-                  </div>
-
-                  <button
-                    onClick={() => setShowClassNotes((v) => !v)}
-                    className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all border shadow-sm ${showClassNotes ? 'bg-amber-500 hover:bg-amber-400 text-slate-900 border-amber-400' : 'bg-slate-800 hover:bg-slate-700 text-white border-slate-700'}`}
-                    title="Take your own notes while the class goes on"
-                  >
-                    <span>📝</span>
-                    <span className="hidden sm:inline">{showClassNotes ? 'Hide Notes' : 'Notes'}</span>
-                  </button>
-
-                  <button
-                    onClick={() => setLiveClassMin(true)}
-                    className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all border border-slate-700 shadow-sm"
-                    title="Minimize to portal (keeps audio & attendance active)"
-                  >
-                    <Minimize2 className="w-3.5 h-3.5 text-slate-300" />
-                    <span className="hidden sm:inline">Minimize</span>
-                  </button>
-
-                  <button
-                    onClick={() => {
-                      setInLiveClass(false);
-                      showToast(`Left live class · ${liveAttendedMins} min attendance recorded · you can rate the trainer once the class ends`);
-                    }}
-                    className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all shadow-md"
-                    title="Leave live class"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                    <span>Leave Class</span>
-                  </button>
-                </div>
+            {/* Full View Live Classroom + My Notes panel */}
+            <div className="flex-1 w-full h-full relative bg-[#030b0f] overflow-hidden flex flex-row min-h-0">
+              <div className="flex-1 min-w-0 h-full relative flex flex-col">
+                <LiveClassroom
+                  key={live.sessionId}
+                  getJoinDetails={() => joinStudentLiveClass({ studentId: st.studentId, email: st.email, batch: d.batch })}
+                  isHost={false}
+                  height="100%"
+                  onLeft={(reason) => {
+                    setInLiveClass(false);
+                    showToast(`Left live class · ${liveAttendedMins} min attendance recorded`);
+                    // 5 = room closed: the trainer ended the class → ask for the trainer rating
+                    if (reason === 5) promptFeedbackAfterClass(live || lastLiveRef.current);
+                  }}
+                />
               </div>
-
-              {/* Full View Live Classroom + My Notes panel */}
-              <div className="flex-1 w-full h-full relative bg-[#030b0f] overflow-hidden flex flex-row min-h-0">
-                <div className="flex-1 min-w-0 h-full relative flex flex-col">
-                  <LiveClassroom
-                    key={live.sessionId}
-                    getJoinDetails={() => joinStudentLiveClass({ studentId: st.studentId, email: st.email, batch: d.batch })}
-                    isHost={false}
-                    height="100%"
-                    onLeft={(reason) => {
-                      setInLiveClass(false);
-                      showToast(`Left live class · ${liveAttendedMins} min attendance recorded`);
-                      // 5 = room closed: the trainer ended the class → ask for the trainer rating
-                      if (reason === 5) promptFeedbackAfterClass(live || lastLiveRef.current);
-                    }}
+              {showClassNotes && (
+                // Side panel on wide screens; slides over the video on phones
+                <div className="absolute inset-y-0 right-0 w-full sm:w-[360px] lg:static lg:w-[340px] z-20 shadow-2xl lg:shadow-none">
+                  <LiveClassNotesPanel
+                    key={`notes-${live.sessionId}`}
+                    sessionId={live.sessionId}
+                    batch={live.batch || d.batch}
+                    topic={live.topic}
+                    trainerName={live.trainerName}
+                    startedAt={live.startedAt}
+                    onClose={() => setShowClassNotes(false)}
                   />
                 </div>
-                {showClassNotes && (
-                  // Side panel on wide screens; slides over the video on phones
-                  <div className="absolute inset-y-0 right-0 w-full sm:w-[360px] lg:static lg:w-[340px] z-20 shadow-2xl lg:shadow-none">
-                    <LiveClassNotesPanel
-                      key={`notes-${live.sessionId}`}
-                      sessionId={live.sessionId}
-                      batch={live.batch || d.batch}
-                      topic={live.topic}
-                      trainerName={live.trainerName}
-                      startedAt={live.startedAt}
-                      onClose={() => setShowClassNotes(false)}
-                    />
-                  </div>
-                )}
+              )}
+            </div>
+            {/* Attendance Tracker Footer Strip */}
+            <div className="px-4 sm:px-6 py-2 bg-[#07151c] border-t border-[#1b3446] hidden sm:flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-300 flex-shrink-0 z-20">
+              <div className="flex items-center gap-2">
+                <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${eligibleForPresent ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
+                <span className="text-[11px] sm:text-xs">
+                  {eligibleForPresent
+                    ? '✓ 1 hour and 45 minutes attendance requirement reached. Trainer can mark your attendance as Present.'
+                    : `⏱ 1 hour and 45 minutes (105 mins) required for Present attendance. Active: ${liveAttendedMins}m (${Math.max(0, 105 - liveAttendedMins)} mins remaining)`}
+                </span>
               </div>
-
-              {/* Attendance Tracker Footer Strip */}
-              <div className="px-4 sm:px-6 py-2 bg-[#07151c] border-t border-[#1b3446] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-300 flex-shrink-0 z-20">
-                <div className="flex items-center gap-2">
-                  <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${eligibleForPresent ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
-                  <span className="text-[11px] sm:text-xs">
-                    {eligibleForPresent
-                      ? '✓ 1 hour and 45 minutes attendance requirement reached. Trainer can mark your attendance as Present.'
-                      : `⏱ 1 hour and 45 minutes (105 mins) required for Present attendance. Active: ${liveAttendedMins}m (${Math.max(0, 105 - liveAttendedMins)} mins remaining)`}
-                  </span>
+              <div className="flex items-center gap-3 shrink-0">
+                <div className="w-28 sm:w-44 bg-slate-800 rounded-full h-2 overflow-hidden border border-slate-700">
+                  <div
+                    className={`h-full transition-all duration-500 ${eligibleForPresent ? 'bg-emerald-500' : 'bg-amber-500'}`}
+                    style={{ width: `${Math.min(100, Math.round((liveAttendedMins / 105) * 100))}%` }}
+                  />
                 </div>
-
-                <div className="flex items-center gap-3 shrink-0">
-                  <div className="w-28 sm:w-44 bg-slate-800 rounded-full h-2 overflow-hidden border border-slate-700">
-                    <div
-                      className={`h-full transition-all duration-500 ${eligibleForPresent ? 'bg-emerald-500' : 'bg-amber-500'}`}
-                      style={{ width: `${Math.min(100, Math.round((liveAttendedMins / 105) * 100))}%` }}
-                    />
-                  </div>
-                  <span className="font-mono text-xs font-bold text-teal-300">
-                    {Math.min(100, Math.round((liveAttendedMins / 105) * 100))}%
-                  </span>
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                    eligibleForPresent
-                      ? 'bg-emerald-950/80 text-emerald-300 border-emerald-500/40'
-                      : 'bg-amber-950/80 text-amber-300 border-amber-500/40'
-                  }`}>
-                    {eligibleForPresent ? '✓ Present Ready' : `${liveAttendedMins}m / 105m`}
-                  </span>
-                </div>
+                <span className="font-mono text-xs font-bold text-teal-300">
+                  {Math.min(100, Math.round((liveAttendedMins / 105) * 100))}%
+                </span>
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                  eligibleForPresent
+                    ? 'bg-emerald-950/80 text-emerald-300 border-emerald-500/40'
+                    : 'bg-amber-950/80 text-amber-300 border-amber-500/40'
+                }`}>
+                  {eligibleForPresent ? '✓ Present Ready' : `${liveAttendedMins}m / 105m`}
+                </span>
               </div>
-            </>
-          )}
-        </div>
+            </div>
+          </div>
+        </>
       )}
 
       {renderModal()}

@@ -6,6 +6,8 @@ const KEY = 'tf_meeting_resume';
 const MAX_AWAY_MS = 2 * 60 * 1000;
 let unloading = false; // the video library also disconnects on unload; that must not count as leaving
 
+export const pageIsClosing = () => unloading;
+
 const read = () => { try { return JSON.parse(sessionStorage.getItem(KEY) || 'null'); } catch (_) { return null; } };
 const write = (v) => { try { sessionStorage.setItem(KEY, JSON.stringify(v)); } catch (_) { /* storage off */ } };
 

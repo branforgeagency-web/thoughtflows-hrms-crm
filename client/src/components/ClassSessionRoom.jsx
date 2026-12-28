@@ -3,6 +3,7 @@ import useFileToken from '../hooks/useFileToken';
 import { localDateKey } from '../utils/dateUtils';
 import { Play, Clock, CheckSquare, Users, MessageSquare, Send, Copy, X, RefreshCw, ExternalLink, Maximize2, Minimize2, BookOpen, MonitorUp } from 'lucide-react';
 import LiveClassroom from './LiveClassroom';
+import EngagementReport from './EngagementReport';
 import ClassRecordButton from './ClassRecordButton';
 import ClassroomRecorder from './ClassroomRecorder';
 import LmsMaterialViewer from './LmsMaterialViewer';
@@ -653,14 +654,6 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div className="lg:col-span-8 space-y-4">
               <div className="relative">
-                <button
-                  onClick={() => setIsFullView(true)}
-                  className="absolute top-3 left-3 z-20 px-3 py-1.5 rounded-xl bg-teal-600/90 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-lg backdrop-blur-sm transition-all"
-                  title="Expand to Full View"
-                >
-                  <Maximize2 className="w-3.5 h-3.5" />
-                  <span>Full View</span>
-                </button>
                 <div
                   className={isFullView ? 'bg-[#030b0f]' : 'relative w-full'}
                   style={isFullView && fullRect
@@ -857,6 +850,10 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches = [],
                 );
               })}
             </div>
+            <details className="mt-5 rounded-xl border border-slate-200 p-3">
+              <summary className="cursor-pointer text-sm font-bold text-slate-900">Engagement of each student</summary>
+              <EngagementReport sessionId={endReview.session.sessionId || endReview.session._id} />
+            </details>
             <div className="mt-5 pt-4 border-t border-slate-200">
               <h4 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">📝 Your remarks for this session</h4>
               <p className="text-[11px] text-slate-500 mb-3">Seen by you, the Trainer Manager and Trainer Head. You can edit them later from Batch Desk → Past classes.</p>

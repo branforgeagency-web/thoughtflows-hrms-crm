@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useChat, useRoomContext } from '@livekit/components-react';
-import { RoomEvent } from 'livekit-client';
+import { RoomEvent, VideoPreset } from 'livekit-client';
+
+// How a shared screen is sent. The library's own small copy is 960x540, which made slide text
+// blurry on phones and laptops; here the small copy is 1280x720 at 5 pictures a second
+// (slides don't move), and the full copy keeps its full size when the internet is slow.
+export const SHARE_PUBLISH = {
+  screenShareEncoding: { maxBitrate: 2_500_000, maxFramerate: 15 },
+  screenShareSimulcastLayers: [new VideoPreset(1280, 720, 700_000, 5)],
+  degradationPreference: 'maintain-resolution'
+};
 
 export const nameOf = (p) => p?.name || p?.identity || 'Guest';
 export const initialsOf = (p) => nameOf(p).trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase() || '?';
@@ -8,6 +17,8 @@ const TONES = ['#0e7490', '#7c3aed', '#be185d', '#b45309', '#15803d', '#1d4ed8',
 export const toneOf = (p) => TONES[[...String(p?.identity || '')].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % TONES.length];
 export const timeOf = (ts) => { try { return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch (_) { return ''; } };
 export const parseJson = (s) => { try { return JSON.parse(s || '{}') || {}; } catch (_) { return {}; } };
+// Classes, demos and interviews have no host list on the room; the server names their host's identity
+export const isClassHost = (identity) => /^(trainer|interviewer)-/.test(String(identity || ''));
 export const isStaff = (identity) => String(identity || '').startsWith('staff-');
 
 // A camera tile really has a picture (camera on, not only a name)
@@ -57,6 +68,8 @@ export function useMeetingChat() {
   }, [room, sendAll]);
   return { messages, send, isSending };
 }
+
+export const DRAW = 'tf-draw'; // lines students write on the trainer's board
 
 // Largest 16:9 tiles that fit n people in the space
 export function fitGrid(n, w, h, gap = 8) {

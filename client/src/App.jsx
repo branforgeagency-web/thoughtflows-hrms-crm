@@ -10,6 +10,7 @@ import LoginModal from './components/LoginModal';
 import CourseCatalogWidget from './components/CourseCatalogWidget';
 import StudentRegistrationPage from './components/StudentRegistrationPage';
 import ScreenGuard from './components/ScreenGuard';
+import useBackGuard from './utils/backGuard';
 import HrTopperPopup from './components/HrTopperPopup';
 import GlobalApiLoader from './components/GlobalApiLoader';
 import { Eye, ArrowLeft } from 'lucide-react';
@@ -137,6 +138,15 @@ export default function App() {
       return false;
     }
   });
+
+  // Back button on a dashboard: stay, and leave only when pressed twice (like phone apps)
+  const [backHint, setBackHint] = useState(false);
+  useBackGuard(isDashboardOpen, () => { setBackHint(true); return false; });
+  useEffect(() => {
+    if (!backHint) return undefined;
+    const t = setTimeout(() => setBackHint(false), 3000);
+    return () => clearTimeout(t);
+  }, [backHint]);
 
   // Admin "View Dashboards": which dashboard / desk Admin is viewing (null = not viewing).
   // Kept in memory only — a refresh returns Admin to the Admin & Management dashboard.
@@ -462,6 +472,10 @@ export default function App() {
             ✕
           </button>
         </div>
+      )}
+
+      {backHint && isDashboardOpen && (
+        <div role="status" className="fixed bottom-24 left-1/2 z-[300] w-max max-w-[90vw] -translate-x-1/2 rounded-full bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-2xl">Press Back again to leave ThoughtFlows</div>
       )}
 
       {/* Modals */}
