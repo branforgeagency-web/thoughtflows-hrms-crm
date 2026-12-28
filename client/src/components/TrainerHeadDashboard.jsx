@@ -2,19 +2,11 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import DemoTimeChoice from './DemoTimeChoice';
 import { demoTimeForTrainer, demoTimeOpen, demoTimeText } from '../utils/demoTimes';
 import { demoLinkOf } from '../utils/demoMeeting';
-import HeadSidebarNav from './HeadSidebarNav';
+import HeadSidebarNav, { NAV_ICONS, navIdsOf } from './HeadSidebarNav';
 import { handedOverOnly } from '../utils/handover';
 import StudentLoginDetails from './StudentLoginDetails';
 import CopyStudentLogins, { StudentLoginSelectBar } from './CopyStudentLogins';
 import { weakStatusOf, WEAK_PASS } from '../utils/weakStudents';
-import {
-  LayoutDashboard as MenuOverviewIcon, PlayCircle as MenuLiveIcon, CalendarRange as MenuCalendarIcon,
-  UserPlus as MenuHandoverIcon, CalendarX as MenuLeaveIcon, Presentation as MenuDemoIcon, MessageCircleQuestion as MenuDoubtIcon,
-  Laptop as MenuAvailIcon, Link2 as MenuLinkIcon, UserCheck as MenuOneIcon, Clock as MenuShiftIcon,
-  Network as MenuMappingIcon, ClipboardCheck as MenuAttendanceIcon, Gauge as MenuUtilIcon, Briefcase as MenuManagersIcon,
-  Building2 as MenuBranchIcon, Layers as MenuBatchIcon, AlertTriangle as MenuWeakIcon, ListChecks as MenuSyllabusIcon, BookOpen as MenuLmsIcon,
-  FileQuestion as MenuSeriesIcon, Trophy as MenuHoursIcon
-} from 'lucide-react';
 import TrainerHoursScorecard from './TrainerHoursScorecard';
 import TrainerPerformanceRanking from './TrainerPerformanceRanking';
 import SchedulingCalendar from './scheduling/SchedulingCalendar';
@@ -135,7 +127,6 @@ import NationalCalendarPanel from './trainer360/NationalCalendarPanel';
 import { TrainingModulesHome, TrainerMasterPanel, StudentMasterPanel, StudentAttendancePanel, MasteryLabPanel, AcademicAnalyticsPanel, DemoRegionsCard } from './trainer360/TrainingModules';
 import TrainerCodiviaPanel from './trainer360/TrainerCodiviaPanel';
 import BrandforgeSharePanel from './BrandforgeSharePanel';
-import { Share2 as BfShareIcon } from 'lucide-react';
 import MyLearning from './trainer360/MyLearning';
 import MaterialApprovalQueue from './trainer360/MaterialApprovalQueue';
 import { getMaterialApprovals } from '../services/api';
@@ -150,18 +141,12 @@ import PolicyConfig from './trainer360/PolicyConfig';
 import TrainerDocuments from './trainer360/TrainerDocuments';
 import { getTrainer360Policy } from '../services/api';
 import { setWeakPass } from '../utils/weakStudents';
-import { UserCircle2 } from 'lucide-react';
 import TrainerHomeOverview from './trainer360/TrainerHomeOverview';
 import TodayBatchesCard from './TodayBatchesCard';
 import BulkTrainerAllocationModal from './BulkTrainerAllocationModal';
 import HrTimingMatch from './HrTimingMatch';
 import { hrTimingText, hrTimingClock, slotKey, batchesForStudent, clearBatchFor } from '../utils/hrBatchTiming';
 import { Upload as SheetUploadIcon } from 'lucide-react';
-import {
-  Hourglass as AcLifecycleIcon, BadgeCheck as AcCompletionIcon, CalendarPlus as AcRequestIcon, Repeat as AcRepeatIcon,
-  Library as AcMaterialsIcon, FileCheck2 as AcMockIcon, ClipboardCheck as AcPracticeIcon, Medal as AcCertIcon,
-  ScrollText as AcAuditIcon, Gauge as AcScoreIcon, Trophy as AcLifetimeIcon
-} from 'lucide-react';
 import StudentLifecyclePanel from './trainer360/academics/StudentLifecyclePanel';
 import TrainingCompletionPanel from './trainer360/academics/TrainingCompletionPanel';
 import ClassRequestsPanel from './trainer360/academics/ClassRequestsPanel';
@@ -177,6 +162,7 @@ import { fmtShortDate as fmtDeadline, useCourseDurations, courseDaysFrom, batchE
 import { TrainerGlobalSearch, TopClock, BranchPill, ChatButton, InboxButton, QuickActions, DarkToggle, AvatarMenu, useTrainerDarkMode } from './trainer360/TrainerTopBar';
 import { countStudentsByMode, isClassroomStudent } from '../constants/studentMode';
 const MyProfileModal = React.lazy(() => import('./staffdesk/MyProfileModal'));
+const MyPayslips = React.lazy(() => import('./staffdesk/MyPayslips'));
 
 // Trainer-dashboard section ids (quick actions, My Home cards) → the same pages here
 const TRAINER_TO_HEAD_NAV = {
@@ -391,7 +377,9 @@ export default function TrainerHeadDashboard({
   });
 
   // Close mobile navigation drawer on tab switch
-  useEffect(() => { setNavOpen(false); }, [activeTab]);
+  // On a phone the menu closes after a page is picked, but stays open when a section is opened
+  const keepNavOpen = useRef(false);
+  useEffect(() => { if (keepNavOpen.current) keepNavOpen.current = false; else setNavOpen(false); }, [activeTab]);
 
   // Reset selected branch filter when active leader changes
   useEffect(() => { setSelectedBranch('all'); }, [activeLeaderId, roleType]);
@@ -401,13 +389,18 @@ export default function TrainerHeadDashboard({
   // used to hold the whole dashboard behind the slowest of ten requests.
   // Wave 1 is everything the first screen needs; wave 2 fills in behind it.
   // parts: 'lists' = students, batches, trainers · 'panels' = attendance, demos, doubts, materials, team
+  // Student list: { status: 'loading' | 'ok' | 'error', message }. A failed load used to look like "0 students".
+  const [studentsLoad, setStudentsLoad] = useState({ status: 'loading', message: '' });
+  const studentsRetry = useRef({ timer: null, tries: 0 });
+  const loadAgain = useRef(null);
   const loadDashboardData = useCallback((parts) => {
     const lists = parts !== 'panels';
     const panels = parts !== 'lists';
     // --- Wave 1: trainers, batches, branches, students -> first paint ---
+    let studentsError = '';
     if (lists) Promise.all([
       // null = failed: what is on screen stays (an empty list closed a running class)
-      getStudents({ scope: 'training' }).catch(() => null),
+      getStudents({ scope: 'training' }).catch((e) => { studentsError = e?.response?.data?.error || e?.response?.data?.message || (e?.response ? `Server error ${e.response.status}` : 'The server did not answer'); return null; }),
       getBatches().catch(() => null),
       getBranches().catch(() => null),
       getTrainerSettings().catch(() => null)
@@ -438,7 +431,17 @@ export default function TrainerHeadDashboard({
         });
 
         // Only students HR has handed over to training (or already allocated)
-        if (stData) setStudents(handedOverOnly(stData));
+        clearTimeout(studentsRetry.current.timer);
+        if (stData) {
+          setStudents(handedOverOnly(stData));
+          studentsRetry.current.tries = 0;
+          setStudentsLoad({ status: 'ok', message: '' });
+        } else {
+          setStudentsLoad({ status: 'error', message: studentsError });
+          // Try again by itself after 5, 15 and 30 seconds (server restarting, slow internet)
+          const waitMs = [5000, 15000, 30000][studentsRetry.current.tries];
+          if (waitMs) { studentsRetry.current.tries += 1; studentsRetry.current.timer = setTimeout(() => loadAgain.current('lists'), waitMs); }
+        }
         if (Array.isArray(bData)) setBatches(bData);
         if (Array.isArray(brData)) setBranches(brData);
         if (trData) setTrainers(realTrainers);
@@ -472,10 +475,11 @@ export default function TrainerHeadDashboard({
     }, 400);
   }, [loadDashboardData]);
 
+  loadAgain.current = loadDashboardData;
   useEffect(() => {
     loadDashboardData();
     const unsub = onDataUpdate(reloadSoon);
-    return () => { unsub(); clearTimeout(reload.current.timer); };
+    return () => { unsub(); clearTimeout(reload.current.timer); clearTimeout(studentsRetry.current.timer); };
   }, [loadDashboardData]);
 
   // ================= HEAD OF TRAINER: TEAM STRUCTURE ASSIGNMENT =================
@@ -2012,77 +2016,67 @@ export default function TrainerHeadDashboard({
   };
 
   // Nav Title Helper
-  // Sidebar (merged 2026-12-16): one item per area, extra sections open as tabs at the top.
-  // Removed from the menu: Training Modules hub, Trainer Master, Student Master,
-  // Student Participation and Academic Analytics. tabs: [id, label, hidden?]
+  // Sidebar (2026-12-28): the same five sections as the trainer dashboard (HeadSidebarNav), with
+  // the leaders' own pages placed under the section they belong to. tabs: [id, label, hidden?]
   const [darkMode, setDarkMode] = useTrainerDarkMode();
   const headNavSections = [
-    // Same 20 sections as the trainer dashboard (team-wide data for leaders)…
-    { id: 'workspace', title: 'Workspace', items: [
-      // One Home, same as the trainer dashboard (no Team Overview / My Home sub-tabs)
-      { id: 'overview', label: 'Home', icon: MenuOverviewIcon, hint: 'My home' },
-      { id: 'national_calendar', label: currentUser?.franchise ? 'Classes & Calendar' : 'All India Classes & Calendar', icon: MenuCalendarIcon, hint: 'Every class across India · scheduling', tabs: [['national_calendar', 'All India Classes'], ['sched_calendar', 'Scheduling Calendar', !isHeadRole]] },
-      { id: 'utilization', label: 'Work Plan & Utilization', icon: MenuUtilIcon, hint: "Today's plan · tomorrow's plan · EOD", tabs: [['utilization', "Today's Plan"], ['plan_tomorrow', "Tomorrow's Plan"], ['trainer_eod', 'Trainer EOD']] },
-      { id: 'session_room', label: 'Class Session Room', icon: MenuLiveIcon, hint: "Today's classes · observe live · recordings · topic classes", tabs: [['session_room', 'Live Classes'], ['class_recordings', 'Class Recordings'], ['topic_allocation', 'Topic Allocation']] },
-      { id: 'batches', label: 'Student Allocation & Batches', icon: MenuBatchIcon, alert: canMapTrainers ? pendingAllocationStudents.length : 0, count: scopedBatches.length, hint: 'Batches · students · handover', tabs: [['batches', 'Batches'], ['branches', 'Students by Branch'], ['allocation', 'Student Handover', !canMapTrainers]] },
-      { id: 'syllabus_map', label: 'Student Syllabus Map', icon: MenuSyllabusIcon, hint: 'Each student × each module' },
-      { id: 'course_syllabus', label: 'Course Syllabus', icon: MenuLmsIcon, hint: 'Make and publish the syllabus of every course · batch progress', tabs: [['course_syllabus', canManageSyllabus ? 'Create & Publish' : 'Published Syllabi'], ['syllabus', `Batch Progress · ${syllabusReport.completionRate}%`]] },
-      { id: 'trainer_attendance', label: 'Attendance', icon: MenuAttendanceIcon, hint: 'Trainer attendance · shifts & week-offs', tabs: [['trainer_attendance', 'Trainer Attendance'], ['shift_availability', 'Shifts & Week-offs']] },
-      { id: 'lms_library', label: 'LMS – PPT & Materials', icon: MenuLmsIcon, alert: pendingPptCount, count: materials.length, hint: 'Materials · PPT approvals', tabs: [['lms_library', 'Materials'], ['ppt_approval', 'PPT Approvals']] },
+    { key: 'home', label: 'Home', icon: NAV_ICONS.home, items: [{ id: 'overview', label: 'Home', icon: NAV_ICONS.home }] },
+    { key: 'classes', label: 'Classes', icon: NAV_ICONS.classes, items: [
+      { id: 'session_room', label: 'Live classes', icon: NAV_ICONS.myClasses, tabs: [['session_room', 'Live Classes'], ['class_requests', 'Class Requests'], ['topic_allocation', 'Topic Allocation'], ['repeat_classes', 'Repeated Classes'], ['class_recordings', 'Recordings']] },
+      { id: 'batches', label: 'Batches and allocation', icon: NAV_ICONS.allocation, alert: canMapTrainers ? pendingAllocationStudents.length : 0, tabs: [['batches', 'Batches'], ['allocation', 'Student Handover', !canMapTrainers]] },
+      { id: 'national_calendar', label: 'Calendar', icon: NAV_ICONS.calendar, tabs: [['national_calendar', currentUser?.franchise ? 'Classes' : 'All India'], ['sched_calendar', 'Scheduling Calendar', !isHeadRole]] },
+      { id: 'trainer_attendance', label: 'Attendance', icon: NAV_ICONS.attendance, tabs: [['trainer_attendance', 'Trainer Attendance'], ['shift_availability', 'Shifts & Week-offs']] },
+      { id: 'demos', label: 'Demos', icon: NAV_ICONS.demos, alert: unassignedDemos.length }
+    ] },
+    { key: 'students', label: 'Students', icon: NAV_ICONS.students, items: [
+      { id: 'branches', label: 'Results', icon: NAV_ICONS.results, tabs: [['branches', 'Students by Branch'], ['practice_exams', 'Practice Exams'], ['mock_exams', 'Mock Exams'], ['mastery_lab', 'TF Mastery Lab']] },
+      { id: 'syllabus_map', label: 'Progress and exams', icon: NAV_ICONS.progress, tabs: [['syllabus_map', 'Topics Covered'], ['student_lifecycle', 'Deadlines'], ['training_completion', 'Completion'], ['certification', 'Certification']] },
+      { id: 'doubts', label: 'Doubts and chat', icon: NAV_ICONS.doubts, alert: doubtsReport.pending.length, tabs: [['doubts', 'Student Doubts'], ['tf_connect', 'TF Connect']] },
+      { id: 'revision', label: 'Revision and interviews', icon: NAV_ICONS.revision, tabs: [['revision', 'Revision & Recovery'], ['mock_interviews', 'Mock Interviews']] },
+      { id: 'codivia', label: 'Codivia and success', icon: NAV_ICONS.success, tabs: [['codivia', 'Codivia'], ['brandforge_share', 'Share with BrandForge']] }
+    ] },
+    { key: 'teaching', label: 'Teaching', icon: NAV_ICONS.teaching, items: [
+      { id: 'course_syllabus', label: 'Syllabus', icon: NAV_ICONS.syllabus, tabs: [['course_syllabus', canManageSyllabus ? 'Create & Publish' : 'Published Syllabi'], ['syllabus', `Batch Progress · ${syllabusReport.completionRate}%`]] },
+      { id: 'lms_library', label: 'PPTs and materials', icon: NAV_ICONS.materials, alert: pendingPptCount, tabs: [['lms_library', 'Materials'], ['ppt_approval', 'PPT Approvals'], ['study_materials', 'Given to Batches']] },
       // The Question Bank is a tab inside Test Series; Team Leads have no Test Series, so they open it here
       roleType === 'tl'
-        ? { id: 'question_bank', label: 'Assessments & Question Bank', icon: MenuSeriesIcon, hint: 'Question bank · question approvals', tabs: [['question_bank', 'Question Bank'], ['question_approval', 'Question Approvals']] }
-        : { id: 'test_series', label: 'Assessments & Question Bank', icon: MenuSeriesIcon, hint: 'Test series · question bank · packages · question approvals', tabs: [['test_series', 'Test Series'], ['question_approval', 'Question Approvals']] },
-      { id: 'mastery_lab', label: 'Student Performance', icon: MenuWeakIcon, hint: 'TF Mastery Lab · practice and assessment progress' },
-      { id: 'tf_connect', label: 'TF Connect & Doubts', icon: MenuDoubtIcon, alert: doubtsReport.pending.length, hint: 'Groups · doubt box', tabs: [['tf_connect', 'TF Connect'], ['doubts', 'Student Doubts']] },
-      { id: 'revision', label: 'Revision & Interview Excellence', icon: MenuWeakIcon, hint: 'Recovery plans · missed-topic classes' },
-      { id: 'mock_interviews', label: 'Mock Interviews', icon: Users, hint: 'Cross-trainer mock interviews' },
-      { id: 'demos', label: 'Demo Desk', icon: MenuDemoIcon, alert: unassignedDemos.length, count: scopedDemos.length, hint: 'Demo details · amber = awaiting a trainer' },
-      { id: 'codivia', label: 'Codivia', icon: MenuSyllabusIcon, hint: 'Assigned charts · accuracy · audit feedback' },
-      { id: 'brandforge_share', label: 'Share with BrandForge', icon: BfShareIcon, hint: 'CPC cleared & placed students with photos → BrandForge' },
-      { id: 'my_learning', label: 'My Learning', icon: MenuHoursIcon, hint: 'Learning & development · documents · pods · experts', tabs: [['my_learning', 'Learning & Development'], ['trainer_docs', 'Trainer Documents'], ['pods', 'Subject Pods'], ['experts', 'Expert Network']] },
-      { id: 'performance_ranking', label: 'Scorecard & Rankings', icon: MenuHoursIcon, hint: 'Performance score & ranking of trainers' },
-      { id: 'hours_scorecard', label: 'Hours & Incentives', icon: MenuShiftIcon, hint: 'Class hours vs target · incentive payouts', tabs: [['hours_scorecard', 'Hours Scorecard'], ['incentives', 'Incentive Payouts']] },
-      { id: 'meetings', label: 'Meetings & Announcements', icon: Users, hint: 'My meetings · team meetings · announcements', tabs: [['meetings', 'My Meetings'], ['team_meetings', 'Team Meetings'], ['announcements', 'Announcements']] },
-      { id: 'leave_requests', label: 'Requests & Leave', icon: MenuLeaveIcon, alert: pendingLeaveCount, alertTone: 'rose', hint: 'Leave · trainer requests · availability', tabs: [['leave_requests', 'Leave Requests'], ['trainer_requests', 'Trainer Requests'], ['sched_availability', 'Availability', !isHeadRole]] },
-      { id: 'my_profile', label: 'My Profile', icon: UserCircle2, hidden: !hasSignedInUser, hint: 'Your profile' }
+        ? { id: 'question_bank', label: 'Tests', icon: NAV_ICONS.tests, tabs: [['question_bank', 'Question Bank'], ['question_approval', 'Question Approvals']] }
+        : { id: 'test_series', label: 'Tests', icon: NAV_ICONS.tests, tabs: [['test_series', 'Test Series'], ['question_approval', 'Question Approvals']] },
+      // Only leaders have these
+      { id: 'mapping', label: 'Trainer team', icon: NAV_ICONS.team, tabs: [['mapping', 'Trainer Mapping'], ['trainer_team', 'Trainers per Student'], ['trainer_docs', 'Trainer Documents'], ['pods', 'Subject Pods'], ['experts', 'Expert Network']] },
+      { id: 'managers_tls', label: 'Managers and TLs', icon: NAV_ICONS.managers, hidden: !isHeadRole }
     ] },
-    // Student success & academics — team-wide for leaders (components/trainer360/academics)
-    { id: 'academics', title: 'Student Success & Academics', items: [
-      { id: 'student_lifecycle', label: 'Student Lifecycle & Deadlines', icon: AcLifecycleIcon, hint: 'Deadlines · forecast · priority plan' },
-      { id: 'training_completion', label: 'Training Completion', icon: AcCompletionIcon, hint: '5 requirements · verify completion' },
-      { id: 'class_requests', label: 'Additional Class Requests', icon: AcRequestIcon, hint: 'Requests to join another batch' },
-      { id: 'repeat_classes', label: 'Repeated Classes', icon: AcRepeatIcon, hint: 'Repeat / remedial sessions · pre → post score' },
-      { id: 'study_materials', label: 'Study Materials', icon: AcMaterialsIcon, hint: 'Materials per batch & module' },
-      { id: 'mock_exams', label: 'Mock Examination', icon: AcMockIcon, hint: 'Full-length mock exams' },
-      { id: 'practice_exams', label: 'Practice Examination', icon: AcPracticeIcon, hint: 'Level 1 · 2 · 3 and practice tests' },
-      { id: 'certification', label: 'Certification Excellence', icon: AcCertIcon, hint: 'Quota · pipeline · results' },
-      { id: 'session_audit', label: 'Academic Audit', icon: AcAuditIcon, hint: 'Session audit of every class' }
-    ] },
-    { id: 'achievements', title: 'My Achievements', items: [
-      { id: 'my_scorecard', label: 'My ScoreCard', icon: AcScoreIcon, hint: 'Targets · score · rank · hours' },
-      { id: 'lifetime_achievement', label: 'Lifetime Achievement', icon: AcLifetimeIcon, hint: 'Lifetime totals · badges' }
-    ] },
-    // …plus what only leaders do (same access rules as before)
-    { id: 'leadership', title: 'Leadership', items: [
-      { id: 'mapping', label: 'Trainer Mapping', icon: MenuMappingIcon, count: scopedTrainers.length, hint: 'Trainer & batch mapping · trainer team', tabs: [['mapping', 'Trainer Mapping'], ['trainer_team', 'Trainer Team']] },
-      { id: 'managers_tls', label: 'Managers & TLs', icon: MenuManagersIcon, hidden: !isHeadRole, count: `${trainerManagersList.length} · ${trainerTLsList.length}`, hint: `${trainerManagersList.length} managers · ${trainerTLsList.length} team leads` },
-      { id: 'policy', label: 'Policy Configuration', icon: MenuUtilIcon, hidden: !isHeadRole, hint: 'Hours target · scorecard weights · pass marks · trainer targets' }
+    { key: 'me', label: 'Me', icon: NAV_ICONS.me, items: [
+      // My Profile opens as a window over the page
+      { id: 'payslips', label: 'Profile and pay', icon: NAV_ICONS.pay, hidden: !hasSignedInUser, tabs: [['payslips', 'Payslips'], ['my_profile', 'My Profile']] },
+      { id: 'leave_requests', label: 'Leave and requests', icon: NAV_ICONS.leave, alert: pendingLeaveCount, tabs: [['leave_requests', 'Leave Requests'], ['trainer_requests', 'Trainer Requests'], ['sched_availability', 'Availability', !isHeadRole]] },
+      { id: 'utilization', label: 'Work plan', icon: NAV_ICONS.plan, tabs: [['utilization', "Today's Plan"], ['plan_tomorrow', "Tomorrow's Plan"], ['trainer_eod', 'Trainer EOD']] },
+      { id: 'my_learning', label: 'My growth', icon: NAV_ICONS.growth, tabs: [['my_learning', 'Learning & Development'], ['my_scorecard', 'My ScoreCard'], ['performance_ranking', 'Rankings'], ['hours_scorecard', 'Class Hours'], ['incentives', 'Incentive Payouts'], ['session_audit', 'Class Audit'], ['lifetime_achievement', 'Achievements']] },
+      { id: 'meetings', label: 'Meetings and notices', icon: NAV_ICONS.meetings, tabs: [['meetings', 'My Meetings'], ['team_meetings', 'Team Meetings'], ['announcements', 'Announcements']] },
+      { id: 'policy', label: 'Policy settings', icon: NAV_ICONS.policy, hidden: !isHeadRole }
     ] }
   ];
-  const headNavIds = (it) => [it.id, ...(it.tabs || []).map(([id]) => id)];
-  const headNavItem = headNavSections.flatMap((sec) => sec.items).find((it) => headNavIds(it).includes(activeTab)) || null;
-  const headNavPrimary = headNavItem ? headNavItem.id : activeTab;
+  const headNavItem = headNavSections.flatMap((sec) => sec.items).find((it) => navIdsOf(it).includes(activeTab)) || null;
   const headNavTabs = (headNavItem?.tabs || []).filter(([, , hidden]) => !hidden);
+  const openHeadNav = (id) => (id === 'my_profile' ? setProfileOpen(true) : setActiveTab(id));
   // Screens the top-bar search can open
-  const headSearchScreens = headNavSections.flatMap((sec) => sec.items.filter((it) => !it.hidden)).flatMap((it) => [
-    { id: it.id, label: it.label },
-    ...(it.tabs || []).filter(([id, , hidden]) => id !== it.id && !hidden).map(([id, label]) => ({ id, label: `${label} · ${it.label}` }))
-  ]);
+  const headSearchScreens = headNavSections.flatMap((sec) => sec.items.filter((it) => !it.hidden).flatMap((it) => [
+    { id: it.id, label: sec.items.length > 1 ? `${it.label} · ${sec.label}` : it.label },
+    ...(it.tabs || []).filter(([, , hidden]) => !hidden).map(([id, label]) => ({ id, label: `${label} · ${it.label}` }))
+  ]));
 
   const getNavTitle = () => {
     switch (activeTab) {
       case 'overview': return 'Home';
+      case 'session_room': return 'Live Classes';
+      case 'sched_calendar': return 'Scheduling Calendar';
+      case 'shift_availability': return 'Shifts & Week-offs';
+      case 'brandforge_share': return 'Share with BrandForge';
+      case 'managers_tls': return 'Managers & Team Leads';
+      case 'payslips': return 'My Payslips';
+      case 'leave_requests': return 'Leave Requests';
+      case 'sched_availability': return 'Availability';
+      case 'hours_scorecard': return 'Class Hours Scorecard';
       case 'allocation': return 'Student Handover & Trainer Allocation Desk';
       case 'branches': return 'Branch-Wise Student Details';
       case 'batches': return 'Batch-Wise Details & Performance';
@@ -2126,8 +2120,8 @@ export default function TrainerHeadDashboard({
       case 'class_recordings': return 'Class Recordings · All Trainers';
       case 'test_series': return 'Test Series · Mock & Practice Tests';
       case 'question_bank': return 'Question Bank · Question List';
-      case 'utilization': return "Today's Plan · Work Plan & Utilization";
-      case 'plan_tomorrow': return "Tomorrow's Plan · Work Plan & Utilization";
+      case 'utilization': return "Today's Plan · Work plan";
+      case 'plan_tomorrow': return "Tomorrow's Plan · Work plan";
       case 'my_home': return 'Home';
       case 'student_lifecycle': return 'Student Lifecycle & Deadlines';
       case 'training_completion': return 'Training Completion';
@@ -2257,11 +2251,10 @@ export default function TrainerHeadDashboard({
           </div>
         </div>
 
-        {/* Grouped, collapsible menu (HeadSidebarNav) */}
         <HeadSidebarNav
-          activeTab={headNavPrimary}
-          onSelect={(id) => (id === 'my_profile' ? setProfileOpen(true) : setActiveTab(id))}
           sections={headNavSections}
+          current={headNavItem?.id || ''}
+          onSelect={(id, { section }) => { if (section && id !== activeTab) keepNavOpen.current = true; setActiveTab(id); }}
         />
 
         {/* Logout Bottom Action */}
@@ -2288,7 +2281,7 @@ export default function TrainerHeadDashboard({
             batches={formattedBatchesForSessionRoom}
             materials={materials}
             screens={headSearchScreens}
-            onOpen={(id) => (id === 'my_profile' ? setProfileOpen(true) : setActiveTab(id))}
+            onOpen={openHeadNav}
           />
           <div className="flex items-center gap-2 ml-auto">
             <TopClock />
@@ -2350,11 +2343,22 @@ export default function TrainerHeadDashboard({
         {headNavTabs.length > 1 && (
           <div className="px-4 sm:px-6 pt-4 flex flex-wrap gap-2">
             {headNavTabs.map(([id, label]) => (
-              <button key={id} type="button" onClick={() => setActiveTab(id)}
+              <button key={id} type="button" onClick={() => openHeadNav(id)}
                 className={`px-4 py-2 rounded-full text-xs font-bold border transition cursor-pointer ${
                   activeTab === id ? 'bg-[#0f242d] text-white border-[#0f242d]' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
                 }`}>{label}</button>
             ))}
+          </div>
+        )}
+
+        {/* Until the student list is here, the numbers on the page are not real */}
+        {studentsLoad.status === 'loading' && activeTab === 'allocation' && (
+          <div role="status" className="mx-4 sm:mx-6 mt-4 p-3 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-xs font-semibold flex items-center gap-2"><RefreshCw className="w-4 h-4 animate-spin" />Loading students… The numbers appear when it finishes.</div>
+        )}
+        {studentsLoad.status === 'error' && (
+          <div role="alert" className="mx-4 sm:mx-6 mt-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex flex-wrap items-center gap-x-3 gap-y-2">
+            <span>{students.length ? 'The student list could not be refreshed, so it may be out of date.' : 'The student list could not be loaded, so the student numbers show 0. No student data is lost.'} Reason: {studentsLoad.message}</span>
+            <button type="button" onClick={() => { studentsRetry.current.tries = 0; setStudentsLoad({ status: 'loading', message: '' }); loadDashboardData('lists'); }} className="px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-bold cursor-pointer">Try again</button>
           </div>
         )}
 
@@ -5642,6 +5646,7 @@ export default function TrainerHeadDashboard({
           {activeTab === 'experts' && <ExpertNetwork />}
           {activeTab === 'trainer_docs' && <TrainerDocuments isLeader />}
           {activeTab === 'policy' && <PolicyConfig />}
+          {activeTab === 'payslips' && <React.Suspense fallback={<div className="py-10 text-center text-xs text-slate-500">Loading payslips…</div>}><MyPayslips /></React.Suspense>}
           {activeTab === 'ppt_approval' && <MaterialApprovalQueue currentUser={{ name: currentLeader?.name, branch: currentUser?.branch || '' }} />}
           {/* ================= SECTION: LMS PPT & MATERIAL LIBRARY ================= */}
           {activeTab === 'lms_library' && (

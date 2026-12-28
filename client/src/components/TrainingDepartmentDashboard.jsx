@@ -7,12 +7,6 @@ import StudentLoginDetails from './StudentLoginDetails';
 import { StudentLoginSelectBar } from './CopyStudentLogins';
 import { weakStatusOf, WEAK_PASS } from '../utils/weakStudents';
 import SchedulingCalendar from './scheduling/SchedulingCalendar';
-import { CalendarRange as MyCalendarIcon } from 'lucide-react';
-import {
-  Hourglass as AcLifecycleIcon, BadgeCheck as AcCompletionIcon, CalendarPlus as AcRequestIcon, Repeat as AcRepeatIcon,
-  Library as AcMaterialsIcon, FileCheck2 as AcMockIcon, ClipboardCheck as AcPracticeIcon, Medal as AcCertIcon,
-  ScrollText as AcAuditIcon, Gauge as AcScoreIcon, Trophy as AcLifetimeIcon
-} from 'lucide-react';
 import StudentLifecyclePanel from './trainer360/academics/StudentLifecyclePanel';
 import TrainingCompletionPanel from './trainer360/academics/TrainingCompletionPanel';
 import ClassRequestsPanel from './trainer360/academics/ClassRequestsPanel';
@@ -25,55 +19,42 @@ import MyScorecardPanel from './trainer360/academics/MyScorecardPanel';
 import LifetimeAchievementPanel from './trainer360/academics/LifetimeAchievementPanel';
 import TrainerHoursScorecard from './TrainerHoursScorecard';
 import TrainerPerformanceRanking from './TrainerPerformanceRanking';
-import { 
-  Home, 
-  PlayCircle, 
-  CheckSquare, 
-  AtSign, 
-  MessageSquare, 
-  Star, 
-  List, 
-  LayoutGrid, 
-  Users, 
-  AlertTriangle, 
-  FileCheck, 
-  BookOpen, 
-  Send, 
-  User, 
-  Layers, 
-  Clock, 
-  ChevronRight, 
-  Play, 
-  Target, 
-  CheckCircle2, 
-  X, 
-  Search, 
-  Video, 
-  Mic, 
-  MicOff, 
-  VideoOff, 
-  MonitorUp, 
-  Share2, 
-  Sparkles, 
-  HelpCircle, 
-  Award, 
-  TrendingUp, 
-  Download, 
-  Calendar, 
-  DollarSign, 
-  PhoneCall, 
-  GraduationCap,
+import {
+  Home,
+  AtSign,
+  List,
+  Users,
+  AlertTriangle,
+  FileCheck,
+  Send,
+  ChevronRight,
+  Play,
+  Target,
+  CheckCircle2,
+  X,
+  Search,
+  Video,
+  MicOff,
+  VideoOff,
+  MonitorUp,
+  Share2,
+  Sparkles,
+  HelpCircle,
+  Award,
+  Download,
+  Calendar,
+  PhoneCall,
   Bell,
   ExternalLink,
   ChevronDown,
   LogOut,
-  ListChecks,
   Menu,
   UserPlus,
   Check,
   Building2,
   ArrowLeft
 } from 'lucide-react';
+import HeadSidebarNav, { NAV_ICONS, navIdsOf } from './HeadSidebarNav';
 import TrainerBatchDesk from './TrainerBatchDesk';
 import CourseSyllabusBoard from './CourseSyllabusBoard';
 import OnlineTestBuilder from './OnlineTestBuilder';
@@ -158,7 +139,6 @@ const TRAINER_MODULE_ROUTES = {
 };
 import TrainerCodiviaPanel from './trainer360/TrainerCodiviaPanel';
 import BrandforgeSharePanel from './BrandforgeSharePanel';
-import { Share2 as BfShareIcon } from 'lucide-react';
 import MyLearning from './trainer360/MyLearning';
 import MaterialApprovalQueue from './trainer360/MaterialApprovalQueue';
 import TrainerRequestsDesk from './trainer360/TrainerRequestsDesk';
@@ -216,60 +196,46 @@ const T360_NAV = [
   { id: 'lifetime_achievement', label: 'Lifetime Achievement', title: 'Lifetime Achievement', sub: 'Everything you have achieved since you started · milestone badges' }
 ];
 
-// Trainer sidebar (2026-12-16): Home + the 20 agreed sections, in this order.
-// Sections that used to be separate open as tabs inside their section (tabs: [id, label, chiefOnly?]).
-// Removed from the menu: Training Modules hub, Trainer Master, Student Master,
-// Student Participation and Academic Analytics.
-const TRAINER_NAV_GROUPS = [
-  { group: '', items: [
-    { id: 'home', label: 'Home', icon: Home },
-    { id: 'my_calendar', label: 'All India Classes & Calendar', icon: MyCalendarIcon, tabs: [['my_calendar', 'My Calendar'], ['national_calendar', 'All India Classes']] },
-    { id: 'utilization', label: 'Work Plan & Utilization', icon: Clock, tabs: [['utilization', "Today's Plan"], ['plan_tomorrow', "Tomorrow's Plan"], ['trainer_eod', 'Daily EOD']] },
-    { id: 'session_room', label: 'Class Session Room', icon: PlayCircle, tabs: [['session_room', "Today's Classes"], ['topic_classes', 'Topic Classes'], ['class_recordings', 'Class Recordings']] },
-    { id: 'batches', label: 'Student Allocation & Batches', icon: LayoutGrid, tabs: [['batches', 'My Batches'], ['students', 'My Students'], ['allocation', 'Student Allocation', true], ['trainer_team', 'Trainer Team']] },
-    { id: 'batch_desk', label: 'Syllabus', icon: BookOpen, tabs: [['batch_desk', 'My Batch Syllabus'], ['course_syllabus', 'My Course Syllabus']] },
-    { id: 'syllabus_map', label: 'Student Syllabus Map', icon: Layers },
-    { id: 'attendance', label: 'Attendance', icon: CheckSquare },
-    { id: 'library', label: 'LMS – PPT & Materials', icon: BookOpen, tabs: [['library', 'Materials'], ['ppt_approval', 'Submit PPT for Approval']] },
-    { id: 'assessments', label: 'Assessments & Question Bank', icon: ListChecks, tabs: [['assessments', 'Assessments'], ['test_series', 'Test Series'], ['question_submit', 'Propose Questions']] },
-    { id: 'placement', label: 'Student Performance', icon: TrendingUp, tabs: [['placement', 'Job-Ready Status'], ['mastery_lab', 'TF Mastery Lab'], ['student_desk', 'Submissions & Requests']] },
-    { id: 'tf_connect', label: 'TF Connect & Doubts', icon: MessageSquare, tabs: [['tf_connect', 'TF Connect'], ['doubts', 'Doubt Box']] },
-    { id: 'revision', label: 'Revision & Interview Excellence', icon: GraduationCap },
-    { id: 'mock_interviews', label: 'Mock Interviews', icon: Mic },
-    { id: 'demos', label: 'Demo Desk', icon: Star },
-    { id: 'codivia', label: 'Codivia', icon: Sparkles },
-    { id: 'brandforge_share', label: 'Share with BrandForge', icon: BfShareIcon },
-    { id: 'my_learning', label: 'My Learning', icon: Award, tabs: [['my_learning', 'My Learning'], ['skills', 'Skills & Courses'], ['my_pod', 'Subject Pod'], ['experts', 'Expert Network']] },
-    { id: 'scorecard', label: 'Scorecard & Rankings', icon: Target },
-    { id: 'incentives', label: 'Hours & Incentives', icon: DollarSign },
-    { id: 'meetings', label: 'Meetings & Announcements', icon: Users, tabs: [['meetings', 'Meetings'], ['announcements', 'Announcements']] },
-    { id: 'trainer_requests', label: 'Requests & Leave', icon: Send, tabs: [['trainer_requests', 'My Requests'], ['shift', 'Leave & Shift']] },
-    { id: 'profile', label: 'My Profile', icon: User, tabs: [['profile', 'Profile'], ['my_documents', 'My Documents']] }
+// Trainer sidebar (2026-12-28, from the trainer portal prototype): Home, Classes, Students,
+// Teaching, Me. A section shows its pages below it while it is open. A page that joins several
+// screens shows them as tabs on top (tabs: [id, label, chiefOnly?]); the first tab opens first.
+const TRAINER_NAV = [
+  { key: 'home', label: 'Home', icon: NAV_ICONS.home, items: [{ id: 'home', label: 'Home' }] },
+  { key: 'classes', label: 'Classes', icon: NAV_ICONS.classes, items: [
+    { id: 'session_room', label: 'My classes', icon: NAV_ICONS.myClasses, tabs: [['session_room', "Today's Classes"], ['batches', 'My Batches'], ['class_requests', 'Class Requests'], ['topic_classes', 'Topic Classes'], ['repeat_classes', 'Repeated Classes'], ['class_recordings', 'Recordings'], ['allocation', 'Student Allocation', true]] },
+    { id: 'my_calendar', label: 'Calendar', icon: NAV_ICONS.calendar, tabs: [['my_calendar', 'My Calendar'], ['national_calendar', 'All India']] },
+    { id: 'attendance', label: 'Attendance', icon: NAV_ICONS.attendance },
+    { id: 'demos', label: 'Demos', icon: NAV_ICONS.demos }
   ] },
-  { group: 'Student Success & Academics', items: [
-    { id: 'student_lifecycle', label: 'Student Lifecycle & Deadlines', icon: AcLifecycleIcon },
-    { id: 'training_completion', label: 'Training Completion', icon: AcCompletionIcon },
-    { id: 'class_requests', label: 'Additional Class Requests', icon: AcRequestIcon },
-    { id: 'repeat_classes', label: 'Repeated Classes', icon: AcRepeatIcon },
-    { id: 'study_materials', label: 'Study Materials', icon: AcMaterialsIcon },
-    { id: 'mock_exams', label: 'Mock Examination', icon: AcMockIcon },
-    { id: 'practice_exams', label: 'Practice Examination', icon: AcPracticeIcon },
-    { id: 'certification', label: 'Certification Excellence', icon: AcCertIcon },
-    { id: 'session_audit', label: 'Academic Audit', icon: AcAuditIcon }
+  { key: 'students', label: 'Students', icon: NAV_ICONS.students, items: [
+    { id: 'students', label: 'Results', icon: NAV_ICONS.results, tabs: [['students', 'My Students'], ['practice_exams', 'Practice Exams'], ['mock_exams', 'Mock Exams'], ['mastery_lab', 'TF Mastery Lab'], ['placement', 'Job-Ready Status'], ['student_desk', 'Submissions & Requests'], ['trainer_team', 'Trainer Team']] },
+    { id: 'syllabus_map', label: 'Progress and exams', icon: NAV_ICONS.progress, tabs: [['syllabus_map', 'Topics Covered'], ['student_lifecycle', 'Deadlines'], ['training_completion', 'Completion'], ['certification', 'Certification']] },
+    { id: 'doubts', label: 'Doubts and chat', icon: NAV_ICONS.doubts, tabs: [['doubts', 'Doubt Box'], ['tf_connect', 'TF Connect']] },
+    { id: 'revision', label: 'Revision and interviews', icon: NAV_ICONS.revision, tabs: [['revision', 'Revision & Recovery'], ['mock_interviews', 'Mock Interviews']] },
+    { id: 'codivia', label: 'Codivia and success', icon: NAV_ICONS.success, tabs: [['codivia', 'Codivia'], ['brandforge_share', 'Share with BrandForge']] }
   ] },
-  { group: 'My Achievements', items: [
-    { id: 'my_scorecard', label: 'My ScoreCard', icon: AcScoreIcon },
-    { id: 'lifetime_achievement', label: 'Lifetime Achievement', icon: AcLifetimeIcon }
+  { key: 'teaching', label: 'Teaching', icon: NAV_ICONS.teaching, items: [
+    { id: 'batch_desk', label: 'Syllabus', icon: NAV_ICONS.syllabus, tabs: [['batch_desk', 'My Batch Syllabus'], ['course_syllabus', 'My Course Syllabus']] },
+    { id: 'library', label: 'PPTs and materials', icon: NAV_ICONS.materials, tabs: [['library', 'Materials'], ['ppt_approval', 'Submit PPT for Approval'], ['study_materials', 'Given to Batches']] },
+    { id: 'assessments', label: 'Tests', icon: NAV_ICONS.tests, tabs: [['assessments', 'Assessments'], ['test_series', 'Test Series'], ['question_submit', 'Propose Questions']] }
+  ] },
+  { key: 'me', label: 'Me', icon: NAV_ICONS.me, items: [
+    { id: 'profile', label: 'Profile and pay', icon: NAV_ICONS.pay, tabs: [['profile', 'Profile'], ['payslips', 'Payslips'], ['my_documents', 'My Documents']] },
+    { id: 'trainer_requests', label: 'Leave and requests', icon: NAV_ICONS.leave, tabs: [['trainer_requests', 'My Requests'], ['shift', 'Leave & Shift']] },
+    { id: 'utilization', label: 'Work plan', icon: NAV_ICONS.plan, tabs: [['utilization', "Today's Plan"], ['plan_tomorrow', "Tomorrow's Plan"], ['trainer_eod', 'Daily EOD']] },
+    { id: 'my_learning', label: 'My growth', icon: NAV_ICONS.growth, tabs: [['my_learning', 'My Learning'], ['my_scorecard', 'My ScoreCard'], ['scorecard', 'Rankings'], ['incentives', 'Hours & Incentives'], ['skills', 'Skills & Courses'], ['session_audit', 'Class Audit'], ['my_pod', 'Subject Pod'], ['experts', 'Expert Network'], ['lifetime_achievement', 'Achievements']] },
+    { id: 'meetings', label: 'Meetings and notices', icon: NAV_ICONS.meetings, tabs: [['meetings', 'Meetings'], ['announcements', 'Announcements']] }
   ] }
 ];
-const navIdsOf = (it) => [it.id, ...(it.tabs || []).map(([id]) => id), ...(it.also || [])];
-// Screens the top-bar search can open (sidebar sections + their tabs)
-const TRAINER_SEARCH_SCREENS = TRAINER_NAV_GROUPS.flatMap((g) => g.items).flatMap((it) => [
-  { id: it.id, label: it.label },
-  ...(it.tabs || []).filter(([id, , chiefOnly]) => id !== it.id && !chiefOnly).map(([id, label]) => ({ id, label: `${label} · ${it.label}` }))
-]);
+const TRAINER_NAV_ITEMS = TRAINER_NAV.flatMap((g) => g.items);
+// Screens the top-bar search can open (menu pages + their tabs)
+const TRAINER_SEARCH_SCREENS = TRAINER_NAV.flatMap((g) => g.items.flatMap((it) => [
+  { id: it.id, label: g.items.length > 1 ? `${it.label} · ${g.label}` : it.label },
+  ...(it.tabs || []).filter(([, , chiefOnly]) => !chiefOnly).map(([id, label]) => ({ id, label: `${label} · ${it.label}` }))
+]));
 import { countStudentsByMode, isClassroomStudent } from '../constants/studentMode';
 const MyProfileModal = React.lazy(() => import('./staffdesk/MyProfileModal'));
+const MyPayslips = React.lazy(() => import('./staffdesk/MyPayslips'));
 
 export default function TrainingDepartmentDashboard({
   onClose,
@@ -399,10 +365,10 @@ export default function TrainingDepartmentDashboard({
       return 'home';
     }
   });
-  // Sidebar → one item per area; merged sections open as tabs (TRAINER_NAV_GROUPS)
+  // Sidebar → sections with their pages; joined screens open as tabs (TRAINER_NAV)
   const [darkMode, setDarkMode] = useTrainerDarkMode();
   const openNav = (id) => { setActiveNav(id); if (id === 'scorecard') { setGrowthTab('all'); setScorecardTab('ranking'); } if (id === 'incentives') setScorecardTab('hours'); };
-  const currentNavItem = TRAINER_NAV_GROUPS.flatMap((g) => g.items).find((it) => navIdsOf(it).includes(activeNav)) || null;
+  const currentNavItem = TRAINER_NAV_ITEMS.find((it) => navIdsOf(it).includes(activeNav)) || null;
 
   // Corner popups (meeting invites) ask to open Meetings
   useEffect(() => {
@@ -422,7 +388,9 @@ export default function TrainingDepartmentDashboard({
   // Weak-student pass mark from Trainer 360 → Policy configuration
   useEffect(() => { getTrainer360Policy().then((p) => setWeakPass(p?.academic?.weakPassMark)).catch(() => {}); }, []);
   const [onlineTestFor, setOnlineTestFor] = useState(null); // test opened in the online-test builder
-  useEffect(() => { setNavOpen(false); }, [activeNav]);
+  // On a phone the menu closes after a page is picked, but stays open when a section is opened
+  const keepNavOpen = React.useRef(false);
+  useEffect(() => { if (keepNavOpen.current) keepNavOpen.current = false; else setNavOpen(false); }, [activeNav]);
   // Restored after a page refresh so the trainer is put straight back into the demo (a refresh always drops the call)
   const [demoRoom, setDemoRoom] = useState(() => {
     try { return JSON.parse(sessionStorage.getItem('tf_demo_room') || 'null'); } catch (_) { return null; }
@@ -1883,36 +1851,11 @@ export default function TrainingDepartmentDashboard({
           </div>
 
           {/* Navigation Items */}
-          <nav className="px-3 py-2 space-y-4 text-xs">
-            {TRAINER_NAV_GROUPS.map((group) => {
-              const items = group.items.filter((it) => !it.chiefOnly || isChiefFaculty);
-              if (!items.length) return null;
-              return (
-                <div key={group.group}>
-                  {group.group && <div className="px-3 pb-1 text-[10px] font-bold tracking-wider uppercase text-[#476b74]">{group.group}</div>}
-                  <div className="space-y-1">
-                    {items.map((it) => {
-                      const Icon = it.icon;
-                      const active = navIdsOf(it).includes(activeNav);
-                      const badge = it.id === 'allocation' ? pendingAllocationStudents.length : 0;
-                      return (
-                        <button
-                          key={it.id}
-                          onClick={() => openNav(it.id)}
-                          className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl font-semibold transition-all ${
-                            active ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30' : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
-                          }`}
-                        >
-                          <span className="flex items-center gap-3 min-w-0"><Icon className="w-4 h-4 shrink-0" /><span className="truncate">{it.label}</span></span>
-                          {badge > 0 && <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500 text-slate-900">{badge}</span>}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
-          </nav>
+          <HeadSidebarNav
+            sections={TRAINER_NAV}
+            current={currentNavItem?.id || ''}
+            onSelect={(id, { section }) => { if (section && id !== activeNav) keepNavOpen.current = true; openNav(id); }}
+          />
         </div>
 
         {/* Logout Bottom Action */}
@@ -2012,10 +1955,10 @@ export default function TrainingDepartmentDashboard({
         <div className="px-3 sm:px-6 pt-4 flex">
           <div className="min-w-0 flex-1">
             <h1 className="text-xl font-extrabold text-[#0f242d] tracking-tight">
-              {activeNav === 'utilization' && "Today's Plan · Work Plan & Utilization"}
-              {activeNav === 'plan_tomorrow' && "Tomorrow's Plan · Work Plan & Utilization"}
+              {activeNav === 'utilization' && "Today's Plan · Work plan"}
+              {activeNav === 'plan_tomorrow' && "Tomorrow's Plan · Work plan"}
               {activeNav === 'allocation' && 'Student Handover & Trainer Allocation Desk'}
-              {activeNav === 'session_room' && 'Class Session Room'}
+              {activeNav === 'session_room' && 'My classes'}
               {activeNav === 'my_calendar' && 'My Calendar'}
               {activeNav === 'meetings' && 'Meetings'}
               {activeNav === 'mock_interviews' && 'Mock Interviews'}
@@ -2034,6 +1977,7 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'student_desk' && 'Student Submissions & Requests'}
               {activeNav === 'placement' && 'Student Job-Ready Status & Placement Desk'}
               {activeNav === 'profile' && 'My Profile'}
+              {activeNav === 'payslips' && 'My Payslips'}
               {activeNav === 'skills' && 'Skill & Course Mapping'}
               {activeNav === 'shift' && "Today's Load & Shift Availability"}
               {T360_NAV.find((n) => n.id === activeNav)?.title}
@@ -2059,9 +2003,10 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'student_desk' && 'Assignments, resumes, video intros · mock interview & 1-on-1 requests'}
               {activeNav === 'placement' && "Evaluate 4-pillar readiness: Technical, Assessments, Communication, and Interview Prep · CCCP sync"}
               {activeNav === 'profile' && `${trainerName} · ${trainerId} · ${trainerRole} · ${trainerBranch}`}
+              {activeNav === 'payslips' && 'Your payslips. Only you and Payroll can see them'}
               {activeNav === 'skills' && 'L1 Assistant · L2 Regular · L3 Senior · L4 Lead. You can be allocated to a subject only at L2 or above.'}
               {activeNav === 'shift' && `${trainerShift} · Max load protection`}
-              {activeNav !== 'home' && activeNav !== 'attendance' && activeNav !== 'allocation' && activeNav !== 'session_room' && activeNav !== 'batch_desk' && activeNav !== 'demos' && activeNav !== 'doubts' && activeNav !== 'scorecard' && activeNav !== 'incentives' && activeNav !== 'batches' && activeNav !== 'students' && activeNav !== 'assessments' && activeNav !== 'library' && activeNav !== 'placement' && activeNav !== 'profile' && activeNav !== 'skills' && activeNav !== 'shift' && !T360_NAV.some((n) => n.id === activeNav) && `Thoughtflows Medical Coding Academy · ${trainerBranch}`}
+              {activeNav !== 'home' && activeNav !== 'attendance' && activeNav !== 'allocation' && activeNav !== 'session_room' && activeNav !== 'batch_desk' && activeNav !== 'demos' && activeNav !== 'doubts' && activeNav !== 'scorecard' && activeNav !== 'incentives' && activeNav !== 'batches' && activeNav !== 'students' && activeNav !== 'assessments' && activeNav !== 'library' && activeNav !== 'placement' && activeNav !== 'profile' && activeNav !== 'payslips' && activeNav !== 'skills' && activeNav !== 'shift' && !['class_recordings', 'my_calendar', 'meetings', 'mock_interviews', 'course_syllabus', 'test_series', 'student_desk'].includes(activeNav) && !T360_NAV.some((n) => n.id === activeNav) && `Thoughtflows Medical Coding Academy · ${trainerBranch}`}
               {T360_NAV.find((n) => n.id === activeNav)?.sub}
             </p>
           </div>
@@ -4606,6 +4551,8 @@ export default function TrainingDepartmentDashboard({
             </div>
           )}
 
+          {activeNav === 'payslips' && <React.Suspense fallback={<div className="py-10 text-center text-xs text-slate-500">Loading payslips…</div>}><MyPayslips /></React.Suspense>}
+
           {/* ================= TAB 12: SKILLS & COURSES ================= */}
           {activeNav === 'skills' && (
             <TrainingSkillsCourses trainer={trainerProfile} />
@@ -5461,7 +5408,7 @@ export default function TrainingDepartmentDashboard({
         trainers={trainerId ? [{ trainerId, trainerName, branchName: trainerBranch }] : []}
         students={myStudents}
         branches={trainerBranch ? [trainerBranch] : []}
-        onCreated={() => { setBatchToast('✓ Batch created — it now shows in My Batches, Class Session Room and Batch Desk'); setTimeout(() => setBatchToast(''), 5000); }}
+        onCreated={() => { setBatchToast('✓ Batch created — it now shows in My Batches, My classes and Syllabus'); setTimeout(() => setBatchToast(''), 5000); }}
         flashToast={(m) => { setBatchToast(m); setTimeout(() => setBatchToast(''), 5000); }}
       />
       {addStudentsBatch && (() => {

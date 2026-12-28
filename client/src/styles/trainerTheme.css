@@ -144,3 +144,6 @@
 
 /* ---------- Cards: white on light blue with a soft blue edge ---------- */
 .trainer-theme main .bg-white { border-color: var(--tt-border); }
+
+/* Open page inside a sidebar section (trainer menu) */
+.trainer-theme aside .trainer-subnav-on { background-color: var(--tt-primary-soft); color: var(--tt-primary-dark); }

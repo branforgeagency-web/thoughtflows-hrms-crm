@@ -1,104 +1,69 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, Search, X } from 'lucide-react';
+import React from 'react';
+import {
+  Home, PlayCircle, Users, BookOpen, User, Presentation, CalendarDays, ClipboardCheck, Star, UserPlus, BarChart3, GraduationCap,
+  MessageSquare, Mic, Trophy, ListChecks, FolderOpen, FileQuestion, Network, Briefcase, Wallet, Send, Clock, TrendingUp, Megaphone, Settings
+} from 'lucide-react';
 
-// Grouped, collapsible sidebar menu for the Head / Manager / TL dashboard.
-// sections: [{ id, title, items: [{ id, label, icon, count?, alert?, hidden? }] }]
-//   count → small grey total;  alert → coloured "needs action" badge (only when > 0)
-const STORE_KEY = 'tf_head_nav_collapsed';
+// Sidebar menu of every trainer dashboard (Trainer, Part-time, Team Lead, Manager, Head):
+// Home, Classes, Students, Teaching, Me. The open section shows its pages below it.
+export const NAV_ICONS = {
+  home: Home, classes: PlayCircle, students: Users, teaching: BookOpen, me: User,
+  myClasses: Presentation, allocation: UserPlus, calendar: CalendarDays, attendance: ClipboardCheck, demos: Star,
+  results: BarChart3, progress: GraduationCap, doubts: MessageSquare, revision: Mic, success: Trophy,
+  syllabus: ListChecks, materials: FolderOpen, tests: FileQuestion, team: Network, managers: Briefcase,
+  pay: Wallet, leave: Send, plan: Clock, growth: TrendingUp, meetings: Megaphone, policy: Settings
+};
 
-export default function HeadSidebarNav({ sections, activeTab, onSelect }) {
-  const [collapsed, setCollapsed] = useState(() => {
-    try { return JSON.parse(localStorage.getItem(STORE_KEY) || '{}'); } catch (_) { return {}; }
-  });
-  const [q, setQ] = useState('');
+export const navIdsOf = (it) => [it.id, ...(it.tabs || []).map(([id]) => id)];
 
-  useEffect(() => {
-    try { localStorage.setItem(STORE_KEY, JSON.stringify(collapsed)); } catch (_) {}
-  }, [collapsed]);
+const Badge = ({ n, on }) => (n > 0
+  ? <span className={`ml-auto min-w-[20px] h-5 px-1.5 rounded-full text-[10.5px] font-black flex items-center justify-center ${on ? 'bg-white text-[#00695c]' : 'bg-amber-500 text-slate-900'}`}>{n}</span>
+  : null);
 
-  const visible = useMemo(() => sections
-    .map((s) => ({ ...s, items: s.items.filter((i) => !i.hidden) }))
-    .filter((s) => s.items.length), [sections]);
-
-  const ql = q.trim().toLowerCase();
-  const results = ql ? visible.flatMap((s) => s.items.filter((i) => i.label.toLowerCase().includes(ql) || s.title.toLowerCase().includes(ql))) : null;
-
+// sections: [{ key, label, icon, items: [{ id, label, icon, alert?, hidden?, tabs? }] }]
+//   alert = things waiting for action, shown on the page and, while closed, on its section
+// current: id of the open item · onSelect(id, { section: true }) when a section was opened
+export default function HeadSidebarNav({ sections, current, onSelect }) {
   return (
-    <div className="flex-1 overflow-y-auto px-3 py-2 text-[13px] scrollbar-thin scrollbar-thumb-slate-800">
-      <div className="relative mb-3">
-        <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[#5d7d85]" />
-        <input
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="Search menu"
-          className="w-full pl-8 pr-7 py-2 rounded-lg bg-[#0b1b24] border border-[#1b3446] text-[12px] text-slate-200 placeholder-[#5d7d85] focus:outline-none focus:border-[#00897b]"
-        />
-        {q && (
-          <button type="button" onClick={() => setQ('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-[#5d7d85] hover:text-white cursor-pointer" aria-label="Clear search">
-            <X className="w-3.5 h-3.5" />
-          </button>
-        )}
-      </div>
-
-      {results ? (
-        <div className="space-y-0.5">
-          {results.length === 0 && <div className="px-3 py-4 text-[12px] text-[#5d7d85]">No menu item matches “{q}”.</div>}
-          {results.map((item) => <Item key={item.id} item={item} active={activeTab === item.id} onClick={() => { onSelect(item.id); setQ(''); }} />)}
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {visible.map((s) => {
-            const hasActive = s.items.some((i) => i.id === activeTab);
-            const isOpen = hasActive || !collapsed[s.id];
-            const pending = s.items.reduce((n, i) => n + (Number(i.alert) > 0 ? Number(i.alert) : 0), 0);
-            return (
-              <div key={s.id}>
-                <button
-                  type="button"
-                  onClick={() => !hasActive && setCollapsed((c) => ({ ...c, [s.id]: !c[s.id] }))}
-                  className={`w-full flex items-center justify-between px-3 py-1 text-[10.5px] font-bold tracking-[0.08em] uppercase ${hasActive ? 'text-[#7fb3ba] cursor-default' : 'text-[#5d7d85] hover:text-[#9fc3c8] cursor-pointer'}`}
-                  title={hasActive ? undefined : isOpen ? 'Collapse' : 'Expand'}
-                >
-                  <span>{s.title}</span>
-                  <span className="flex items-center gap-1.5">
-                    {!isOpen && pending > 0 && <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-slate-900 text-[10px] font-black flex items-center justify-center normal-case tracking-normal">{pending}</span>}
-                    {!hasActive && <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isOpen ? '' : '-rotate-90'}`} />}
-                  </span>
-                </button>
-                {isOpen && (
-                  <div className="mt-1 space-y-0.5">
-                    {s.items.map((item) => <Item key={item.id} item={item} active={activeTab === item.id} onClick={() => onSelect(item.id)} />)}
-                  </div>
-                )}
+    <nav aria-label="Trainer menu" className="flex-1 overflow-y-auto px-3 py-2 space-y-1 text-[13.5px]">
+      {sections.map((sec) => {
+        const items = sec.items.filter((it) => !it.hidden);
+        if (!items.length) return null;
+        const Icon = sec.icon;
+        const open = items.some((it) => it.id === current);
+        const single = items.length === 1;
+        const waiting = items.reduce((n, it) => n + (Number(it.alert) || 0), 0);
+        return (
+          <div key={sec.key}>
+            <button
+              type="button"
+              aria-current={open && single ? 'page' : undefined}
+              aria-expanded={single ? undefined : open}
+              onClick={() => onSelect(items[0].id, { section: !single })}
+              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl font-semibold text-left transition-colors cursor-pointer ${
+                open ? 'bg-[#00897b] text-white shadow-md shadow-[#00897b]/30' : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'
+              }`}
+            >
+              <Icon className="w-[18px] h-[18px] shrink-0" aria-hidden="true" /><span className="truncate">{sec.label}</span>
+              {(!open || single) && <Badge n={waiting} on={open} />}
+            </button>
+            {open && !single && (
+              <div className="mt-1 mb-2 space-y-0.5">
+                {items.map((it) => {
+                  const active = it.id === current;
+                  const ItemIcon = it.icon;
+                  return (
+                    <button key={it.id} type="button" aria-current={active ? 'page' : undefined} onClick={() => onSelect(it.id, {})}
+                      className={`w-full flex items-center gap-2.5 pl-7 pr-3 py-2 rounded-xl font-semibold text-left transition-colors cursor-pointer ${active ? 'trainer-subnav-on' : 'text-[#92afb4] hover:text-white hover:bg-[#152a36]'}`}>
+                      <ItemIcon className="w-4 h-4 shrink-0" aria-hidden="true" /><span className="truncate">{it.label}</span><Badge n={Number(it.alert) || 0} />
+                    </button>
+                  );
+                })}
               </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function Item({ item, active, onClick }) {
-  const Icon = item.icon;
-  const alert = Number(item.alert) > 0 ? Number(item.alert) : 0;
-  const tone = item.alertTone === 'rose' ? 'bg-rose-500 text-white' : 'bg-amber-500 text-slate-900';
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      title={item.hint || item.label}
-      className={`group w-full flex items-center gap-3 pl-3 pr-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer ${
-        active ? 'bg-[#00897b] text-white shadow-sm shadow-[#00897b]/30' : 'text-[#a9c4c9] hover:text-white hover:bg-[#152a36]'
-      }`}
-    >
-      {Icon && <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-[#6f959c] group-hover:text-[#b9d6da]'}`} />}
-      <span className="flex-1 min-w-0 truncate font-medium">{item.label}</span>
-      {alert > 0 ? (
-        <span className={`min-w-[20px] h-5 px-1.5 rounded-full text-[10.5px] font-black flex items-center justify-center ${active ? 'bg-white text-[#00695c]' : tone}`}>{alert}</span>
-      ) : item.count !== undefined && item.count !== null && item.count !== '' ? (
-        <span className={`text-[11px] font-semibold tabular-nums ${active ? 'text-white/80' : 'text-[#5d7d85]'}`}>{item.count}</span>
-      ) : null}
-    </button>
+            )}
+          </div>
+        );
+      })}
+    </nav>
   );
 }

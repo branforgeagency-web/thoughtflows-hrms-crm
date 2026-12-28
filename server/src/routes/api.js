@@ -22694,7 +22694,7 @@ router.post('/trainer/live-class/remind', async (req, res) => {
     await pushNotification({
       audience: 'trainer', recipientId: trainerId, recipientName: t?.trainerName || '', type: 'live',
       title: `⏰ ${batch} has not started`,
-      message: `${by}: your class ${batch}${req.body?.time ? ` (${req.body.time})` : ''} is due — please start it from Class Session Room.`,
+      message: `${by}: your class ${batch}${req.body?.time ? ` (${req.body.time})` : ''} is due — please start it from Classes → My classes.`,
       createdBy: by
     });
     res.json({ ok: true });
