@@ -22,6 +22,7 @@ import {
 import { getDailyClosures, reviewDailyClosure, getEodAuto, onDataUpdate } from '../services/api';
 import { HrEodSheetView, withTotals } from './HrEodSheet';
 import HrEodDashboardView from './HrEodDashboardView';
+import { FeelingTag, feelingOf } from './EmojiRating';
 
 export default function HrEodReportSection({
   currentUser,
@@ -45,7 +46,8 @@ export default function HrEodReportSection({
   onSubmitEod = null,
   onStartWorkClick = null,
   onCloseWorkClick = null,
-  isElevatedUser = false,
+  isElevatedUser = false, // may see the EODs of their team / branch
+  canReview = false, // may mark them reviewed
   isBranchHead = false, // Branch Head / Business Lead: their EOD is the whole branch's report
   showToast = () => {}
 }) {
@@ -116,27 +118,30 @@ export default function HrEodReportSection({
   const [elevatedTab, setElevatedTab] = useState('my-eod'); // 'my-eod' | 'history' | 'team-submissions' (heads only)
   const [teamClosures, setTeamClosures] = useState([]);
   const [loadingTeam, setLoadingTeam] = useState(false);
+  const [teamDate, setTeamDate] = useState('');
+  const [teamError, setTeamError] = useState('');
+  const teamDay = teamDate || todayKey;
 
   const loadTeamClosures = async () => {
     if (!isElevatedUser) return;
     setLoadingTeam(true);
     try {
-      const data = await getDailyClosures({ date: todayKey });
-      if (Array.isArray(data)) {
-        setTeamClosures(data);
-      }
+      const data = await getDailyClosures({ date: teamDay });
+      const me = String(userName || '').trim().toLowerCase();
+      if (Array.isArray(data)) setTeamClosures(data.filter((c) => String(c.counselorName || '').trim().toLowerCase() !== me));
+      setTeamError('');
     } catch (err) {
       console.warn('Failed to load team closures:', err);
+      setTeamError(err?.response?.data?.error || 'Could not load the EODs. Press Refresh.');
     } finally {
       setLoadingTeam(false);
     }
   };
 
   useEffect(() => {
-    if (isElevatedUser && elevatedTab === 'team-submissions') {
-      loadTeamClosures();
-    }
-  }, [isElevatedUser, elevatedTab, todayKey]);
+    if (isElevatedUser && teamDay) loadTeamClosures();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isElevatedUser, elevatedTab, teamDay]);
 
   const handleReviewTeamClosure = async (closureId) => {
     try {
@@ -291,9 +296,11 @@ export default function HrEodReportSection({
                 HR Team EOD Submissions
               </h3>
               <p className="text-xs text-slate-500">
-                Live End-of-Day reports submitted by HR counsellors and executives to the Head of HR
+                End-of-Day reports of the HRs in your team or branch
               </p>
             </div>
+            <div className="flex items-center gap-2">
+            <input type="date" aria-label="EOD date" value={teamDay} max={todayKey} onChange={(e) => setTeamDate(e.target.value)} className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700" />
             <button
               onClick={loadTeamClosures}
               disabled={loadingTeam}
@@ -302,14 +309,16 @@ export default function HrEodReportSection({
               <RefreshCw className={`w-3.5 h-3.5 ${loadingTeam ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
             </button>
+            </div>
           </div>
+          {teamError && <div role="alert" className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-2.5 text-xs font-semibold text-rose-700">{teamError}</div>}
 
           {teamClosures.length === 0 ? (
             <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-10 text-center space-y-2">
               <FileText className="w-10 h-10 text-slate-300 mx-auto" />
-              <h4 className="text-sm font-bold text-slate-700">No EOD Reports Submitted Yet Today</h4>
+              <h4 className="text-sm font-bold text-slate-700">{teamDay === todayKey ? 'No EOD reports submitted yet today' : 'No EOD reports for this day'}</h4>
               <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                When HR team members click &ldquo;Submit EOD to HR Head&rdquo;, their reports and work session info will appear here.
+                When your HRs submit their EOD, it appears here.
               </p>
             </div>
           ) : (
@@ -332,8 +341,8 @@ export default function HrEodReportSection({
                           {(c.counselorName || 'HR')[0]}
                         </div>
                         <div>
-                          <div className="text-base font-extrabold text-slate-900 leading-tight">
-                            {c.counselorName || 'HR Executive'}
+                          <div className="text-base font-extrabold text-slate-900 leading-tight flex items-center gap-2 flex-wrap">
+                            {c.counselorName || 'HR Executive'} <FeelingTag feeling={feelingOf(c.mood)} prefix="Today: " />
                           </div>
                           <div className="text-xs text-slate-400 font-mono mt-0.5">
                             {c.branch || 'Branch not set'} &middot; Submitted at {timeLabel} &middot; Date: {c.date}
@@ -347,7 +356,7 @@ export default function HrEodReportSection({
                             <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
                             Reviewed{c.reviewedBy ? ` by ${c.reviewedBy}` : ''}
                           </span>
-                        ) : (
+                        ) : canReview && (
                           <button
                             onClick={() => handleReviewTeamClosure(c._id)}
                             className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-4 py-1.5 rounded-full shadow-2xs transition-all active:scale-95 cursor-pointer flex items-center gap-1.5"
@@ -478,6 +487,7 @@ export default function HrEodReportSection({
                           </span>
                         </div>
                         <div className="flex items-center gap-2 text-[11px] font-bold">
+                          <FeelingTag feeling={feelingOf(c.mood)} />
                           {c.workingHoursText && <span className="text-indigo-700">{c.workingHoursText}</span>}
                           {c.reviewedAt
                             ? <span className="text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">Reviewed{c.reviewedBy ? ` · ${c.reviewedBy}` : ''}</span>
@@ -640,7 +650,7 @@ export default function HrEodReportSection({
                 <p className="text-xs text-slate-300 leading-relaxed">
                   {closureSubmitted
                     ? `Sent at ${closureSubmittedAt}. Re-submit before closing work to send the latest numbers.`
-                    : `Your EOD${isBranchHead ? '' : ' and shift timings'} go to the ${isBranchHead ? 'HR Head' : 'HR Head and your Branch Head'} for review.`}
+                    : `Your EOD${isBranchHead ? '' : ' and shift timings'} go to the ${isBranchHead ? 'HR Head' : 'HR Head, your Branch Head and your Team Lead'}.`}
                 </p>
                 {needsRecordings && (
                   <p className="text-[11px] font-bold text-rose-300">Upload today&apos;s call recordings to unlock Submit EOD.</p>

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ListChecks, Megaphone, Video, RefreshCw, ExternalLink, Lock, Trash2 } from 'lucide-react';
+import { ListChecks, Megaphone, Video, RefreshCw, ExternalLink, Lock, Trash2, ChevronDown, Check } from 'lucide-react';
 import {
   getBatchSyllabus,
   saveBatchSyllabus,
@@ -102,6 +102,7 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
   const [remarkEdit, setRemarkEdit] = useState(null); // { sessionId, value }
   const [savingRemark, setSavingRemark] = useState(false);
   const [markingIdx, setMarkingIdx] = useState(-1);
+  const [openTopics, setOpenTopics] = useState({});
 
   if (!batch) {
     return (
@@ -144,6 +145,27 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
         : done ? `✓ "${m.name}" marked done today — ${batch.students.length} students updated` : `"${m.name}" unmarked`, 4500);
     } catch (e) {
       flash(`⚠ ${errOf(e, 'Could not save')}`, 5000);
+    } finally { setMarkingIdx(-1); }
+  };
+
+  const toggleTopicDone = async (modIdx, topicName) => {
+    const m = modules[modIdx];
+    if (!m || m.lockedForMe) return;
+    setMarkingIdx(modIdx);
+    try {
+      const cur = (m.completedTopics || []).map((t) => String(t?.name || t || '').trim()).filter(Boolean);
+      const exists = cur.some((t) => t.toLowerCase() === topicName.trim().toLowerCase());
+      const nextCompleted = exists ? cur.filter((t) => t.toLowerCase() !== topicName.trim().toLowerCase()) : [...cur, topicName.trim()];
+      const allTopicsDone = Array.isArray(m.topics) && m.topics.length > 0 && m.topics.every((tp) => nextCompleted.some((c) => c.toLowerCase() === tp.trim().toLowerCase()));
+      const next = modules.map((x, k) => k === modIdx
+        ? { name: x.name, done: allTopicsDone ? true : x.done, completedTopics: nextCompleted }
+        : { name: x.name, done: x.done });
+      const doc = await saveBatchSyllabus({ batch: batch.name, course: batch.course, modules: next });
+      applySyllabus(doc);
+      setDirty(false);
+      flash(exists ? `Unmarked topic "${topicName}"` : `✓ Topic "${topicName}" marked completed`);
+    } catch (e) {
+      flash(`⚠ ${errOf(e, 'Could not update topic')}`, 4500);
     } finally { setMarkingIdx(-1); }
   };
 
@@ -251,7 +273,7 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* ---------------- Syllabus tracker (view-only list; Head of Trainer manages modules) ---------------- */}
-        <div className={`${card} lg:col-span-7 space-y-4`}>
+        <div className={`${card} lg:col-span-7 space-y-4 font-montserrat`}>
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <ListChecks className="w-4 h-4 text-[#00897b]" />
@@ -287,21 +309,61 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
                 renderItem={(x) => {
                   const m = modules[x.index];
                   const i = x.index;
+                  const topics = Array.isArray(m.topics) ? m.topics : [];
+                  const doneTopicSet = new Set((m.completedTopics || []).map((t) => String(t?.name || t || '').trim().toLowerCase()));
+                  const topicsOpen = Boolean(openTopics[m.name]);
                   return (
-                    <div className="flex items-center gap-3 py-2.5 text-sm">
-                      {m.lockedForMe
-                        ? <Lock className="w-5 h-5 p-0.5 text-slate-400 shrink-0" aria-label="Assigned to another trainer" />
-                        : <span className={`w-5 h-5 rounded-full shrink-0 grid place-items-center text-[11px] font-black ${m.done ? 'bg-teal-600 text-white' : 'border-2 border-slate-300 text-transparent'}`}>✓</span>}
-                      <div className="flex-1 min-w-0">
-                        <div className={`font-semibold leading-snug ${m.done || m.lockedForMe ? 'text-slate-600' : 'text-slate-900'}`}>{i + 1}. {x.title}</div>
-                        {m.done && m.doneAt && <div className="text-xs text-emerald-700 mt-0.5">Taught {fmtDate(m.doneAt)}{m.doneBy ? ` by ${m.doneBy}` : ''}{m.doneBranch ? ` (${m.doneBranch})` : ''}{m.sessionCount ? `, ${m.sessionCount} session${m.sessionCount > 1 ? 's' : ''}` : ''}</div>}
-                        {m.assignedTrainerId && !m.done && <div className="text-xs text-amber-800 mt-0.5">{m.assignedTrainerId === sylMeta?.viewer?.trainerId ? 'Assigned to you' : `Assigned to ${m.assignedTrainerName}`}{m.assignedBranch ? ` (${m.assignedBranch})` : ''}</div>}
+                    <div className="py-2.5 text-sm">
+                      <div className="flex items-center gap-3">
+                        {m.lockedForMe
+                          ? <Lock className="w-5 h-5 p-0.5 text-slate-400 shrink-0" aria-label="Assigned to another trainer" />
+                          : <span className={`w-5 h-5 rounded-full shrink-0 grid place-items-center text-[11px] font-black ${m.done ? 'bg-teal-600 text-white' : 'border-2 border-slate-300 text-transparent'}`}>✓</span>}
+                        <div className="flex-1 min-w-0">
+                          <div className={`font-semibold leading-snug ${m.done || m.lockedForMe ? 'text-slate-600' : 'text-slate-900'}`}>{i + 1}. {x.title}</div>
+                          {m.done && m.doneAt && <div className="text-xs text-emerald-700 mt-0.5">Taught {fmtDate(m.doneAt)}{m.doneBy ? ` by ${m.doneBy}` : ''}{m.doneBranch ? ` (${m.doneBranch})` : ''}{m.sessionCount ? `, ${m.sessionCount} session${m.sessionCount > 1 ? 's' : ''}` : ''}</div>}
+                          {m.assignedTrainerId && !m.done && <div className="text-xs text-amber-800 mt-0.5">{m.assignedTrainerId === sylMeta?.viewer?.trainerId ? 'Assigned to you' : `Assigned to ${m.assignedTrainerName}`}{m.assignedBranch ? ` (${m.assignedBranch})` : ''}</div>}
+                          {topics.length > 0 && (
+                            <div className="mt-1.5">
+                              <button
+                                type="button"
+                                aria-expanded={topicsOpen}
+                                onClick={() => setOpenTopics((p) => ({ ...p, [m.name]: !p[m.name] }))}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-teal-50 border border-slate-200 hover:border-teal-200 text-xs font-semibold text-slate-700 hover:text-teal-800 cursor-pointer transition-colors"
+                              >
+                                <span>{topics.filter((tp) => m.done || doneTopicSet.has(tp.trim().toLowerCase())).length}/{topics.length} topics</span>
+                                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${topicsOpen ? 'rotate-180' : ''}`} />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                        {!m.lockedForMe && (m.done ? (
+                          <button type="button" disabled={markingIdx >= 0} onClick={() => markModule(i, false)} className="shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:text-rose-700 hover:bg-rose-50 cursor-pointer disabled:opacity-50">{markingIdx === i ? '…' : 'Undo'}</button>
+                        ) : (
+                          <button type="button" disabled={markingIdx >= 0} onClick={() => markModule(i, true)} className="shrink-0 px-3 py-1.5 rounded-lg border border-teal-300 bg-white hover:bg-teal-50 text-teal-800 text-xs font-bold cursor-pointer disabled:opacity-50">{markingIdx === i ? 'Saving…' : 'Done today'}</button>
+                        ))}
                       </div>
-                      {!m.lockedForMe && (m.done ? (
-                        <button type="button" disabled={markingIdx >= 0} onClick={() => markModule(i, false)} className="shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:text-rose-700 hover:bg-rose-50 cursor-pointer disabled:opacity-50">{markingIdx === i ? '…' : 'Undo'}</button>
-                      ) : (
-                        <button type="button" disabled={markingIdx >= 0} onClick={() => markModule(i, true)} className="shrink-0 px-3 py-1.5 rounded-lg border border-teal-300 bg-white hover:bg-teal-50 text-teal-800 text-xs font-bold cursor-pointer disabled:opacity-50">{markingIdx === i ? 'Saving…' : 'Done today'}</button>
-                      ))}
+                      {topicsOpen && topics.length > 0 && (
+                        <ul className="mt-2 ml-8 pl-3 border-l-2 border-teal-200 space-y-1">
+                          {topics.map((tp, ti) => {
+                            const tpDone = m.done || doneTopicSet.has(String(tp).trim().toLowerCase());
+                            return (
+                              <li key={ti}>
+                                <button
+                                  type="button"
+                                  disabled={m.lockedForMe || markingIdx >= 0}
+                                  onClick={() => toggleTopicDone(i, tp)}
+                                  className="w-full flex items-center gap-2 py-1 text-left text-xs rounded hover:bg-slate-50 px-1.5 cursor-pointer disabled:cursor-default"
+                                >
+                                  <span className={`w-4 h-4 rounded shrink-0 flex items-center justify-center ${tpDone ? 'bg-emerald-600 text-white' : 'border border-slate-300 bg-white'}`}>
+                                    {tpDone && <Check className="w-3 h-3" strokeWidth={3} />}
+                                  </span>
+                                  <span className={tpDone ? 'text-slate-700 font-semibold' : 'text-slate-600'}>{tp}</span>
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
                     </div>
                   );
                 }}

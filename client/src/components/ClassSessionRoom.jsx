@@ -9,6 +9,7 @@ import ClassroomRecorder from './ClassroomRecorder';
 import LmsMaterialViewer from './LmsMaterialViewer';
 import ClassroomProjectorMode, { isClassroomBatch } from './ClassroomProjectorMode';
 import SessionRemarksForm, { emptyRemarks, hasRemarks } from './SessionRemarksForm';
+import CompletedTopicsPicker from './syllabus/CompletedTopicsPicker';
 import {
   getLiveClasses,
   getBatchRosters,
@@ -20,6 +21,7 @@ import {
   markLiveClassAttendanceSaved,
   saveLiveClassRemarks,
   recordTrainerAttendance,
+  completeBatchTopics,
   onDataUpdate
 } from '../services/api';
 
@@ -73,6 +75,7 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches: give
   const [elapsed, setElapsed] = useState(0);
   const [noteText, setNoteText] = useState('');
   const [endReview, setEndReview] = useState(null); // { session, batch, marks }
+  const [selectedTopics, setSelectedTopics] = useState([]);
   const [savingAtt, setSavingAtt] = useState(false);
   const [isFullView, setIsFullView] = useState(false);
   // Classroom (offline) batches: projector view for marking Present / Absent in class
@@ -237,6 +240,7 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches: give
         marks[studentKeyOf(s)] = !own ? 'Absent' : own.direct ? own.status : dur >= 105 ? 'Present' : 'Late';
       });
       setLive(null);
+      setSelectedTopics([]);
       setEndReview({ session: ended, batch: b, marks, remarks: emptyRemarks() });
     } catch (e) {
       flash(`⚠ ${e?.response?.data?.error || e.message}`, 5000);
@@ -252,18 +256,29 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches: give
   };
   const skipEndReview = async () => {
     const review = endReview;
-    if (hasRemarks(review?.remarks)) {
+    if (hasRemarks(review?.remarks) || selectedTopics.length > 0) {
       setSavingAtt(true);
       try {
-        await saveEndRemarks(review);
-        flash('✓ Session remarks saved · attendance can be confirmed later from the batch');
+        if (hasRemarks(review?.remarks)) await saveEndRemarks(review);
+        if (selectedTopics.length > 0 && review?.batch?.name) {
+          await completeBatchTopics({
+            batch: review.batch.name,
+            course: review.batch.course || '',
+            sessionId: review.session?.sessionId || review.session?._id || '',
+            items: selectedTopics
+          });
+        }
+        flash(selectedTopics.length > 0
+          ? `✓ ${selectedTopics.length} completed topic${selectedTopics.length === 1 ? '' : 's'} marked for ${review.batch?.name}`
+          : '✓ Session remarks saved · attendance can be confirmed later from the batch');
       } catch (e) {
-        flash(`⚠ Could not save remarks: ${e?.response?.data?.error || e.message}`, 5000);
+        flash(`⚠ Could not save: ${e?.response?.data?.error || e.message}`, 5000);
         setSavingAtt(false);
         return;
       }
       setSavingAtt(false);
     }
+    setSelectedTopics([]);
     setEndReview(null);
   };
 
@@ -283,15 +298,25 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches: give
         sessionId: endReview.session.sessionId || endReview.session._id
       });
       await markLiveClassAttendanceSaved(endReview.session.sessionId).catch(() => {});
+      if (selectedTopics.length > 0) {
+        await completeBatchTopics({
+          batch: endReview.batch.name,
+          course: endReview.batch.course || '',
+          sessionId: endReview.session.sessionId || endReview.session._id || '',
+          items: selectedTopics
+        }).catch(() => {});
+      }
       let remarkMsg = '';
       try {
         if (await saveEndRemarks(endReview)) remarkMsg = ' · Session remarks saved';
       } catch (re) {
         remarkMsg = ` · ⚠ Remarks not saved (${re?.response?.data?.error || re.message}) — add them from Batch Desk`;
       }
+      const topicCountMsg = selectedTopics.length > 0 ? ` · ${selectedTopics.length} topic${selectedTopics.length === 1 ? '' : 's'} marked completed` : '';
+      setSelectedTopics([]);
       setEndReview(null);
       const sylMsg = topic ? ` · Syllabus tracker marked & updated for "${topic}"` : '';
-      flash(`✓ Attendance saved${sylMsg}${remarkMsg} — student, HR and Leadership dashboards updated`, remarkMsg.includes('⚠') ? 7000 : 3500);
+      flash(`✓ Attendance saved${sylMsg}${topicCountMsg}${remarkMsg} — student, HR and Leadership dashboards updated`, remarkMsg.includes('⚠') ? 7000 : 3500);
       onAttendanceSaved?.();
     } catch (e) {
       flash(`⚠ Could not save attendance: ${e?.response?.data?.error || e.message}`, 5000);
@@ -909,8 +934,15 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches: give
                 onChange={(remarks) => setEndReview((r) => ({ ...r, remarks }))}
               />
             </div>
+            <CompletedTopicsPicker
+              batchName={endReview.batch?.name}
+              course={endReview.batch?.course || ''}
+              sessionTopic={endReview.session?.topic || ''}
+              selected={selectedTopics}
+              onChange={setSelectedTopics}
+            />
             <div className="flex justify-end gap-2 mt-5">
-              <button onClick={skipEndReview} disabled={savingAtt} className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50">{hasRemarks(endReview.remarks) ? 'Save remarks only' : 'Skip for now'}</button>
+              <button onClick={skipEndReview} disabled={savingAtt} className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50">{hasRemarks(endReview.remarks) || selectedTopics.length > 0 ? 'Save without attendance' : 'Skip for now'}</button>
               <button onClick={saveReviewedAttendance} disabled={savingAtt} className="px-5 py-2.5 rounded-xl text-xs font-bold bg-[#009688] hover:bg-[#00897b] text-white disabled:opacity-50">{savingAtt ? 'Saving…' : hasRemarks(endReview.remarks) ? 'Save attendance & remarks' : 'Save attendance & update syllabus'}</button>
             </div>
           </div>

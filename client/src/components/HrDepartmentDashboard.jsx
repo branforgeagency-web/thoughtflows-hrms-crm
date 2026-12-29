@@ -43,6 +43,7 @@ import {
 } from 'lucide-react';
 import MeetingsPanel from './MeetingsPanel';
 import HrEodReportSection from './HrEodReportSection';
+import { HowWasTodayModal } from './EmojiRating';
 import { StartWorkConfirmationModal, CloseWorkConfirmationModal } from './WorkSessionModals';
 import HrPipelineView from './HrPipelineView';
 import HrKpiDrilldownModal from './HrKpiDrilldownModal';
@@ -436,7 +437,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
       const summaryToSave = summaryOverride || eodSummaryText;
       if (summaryToSave.trim() || closureSubmitted) {
         try {
-          await handleEodReportSubmit(summaryToSave, res);
+          await handleEodReportSubmit(summaryToSave, res, { closingWork: true });
         } catch (_) {}
       }
 
@@ -628,6 +629,9 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
 
   const [scopeMode, setScopeMode] = useState('mine'); // 'mine' | 'all'
   const isBranchHeadUser = /branch\s*(head|manager)|branch\s*hr\s*head|business\s*(lead|head)|\bbm\b/i.test(currentUser?.role || '');
+  // EODs of others: Admin, Leadership, HR Department Head, Branch Head / Business Lead, HR Team Lead
+  // (the server sends each of them only their own team / branch)
+  const canSeeTeamEods = isElevatedUser || isBranchHeadUser || /\btl\b|team\s*lead|\bhead\b|\bhod\b/i.test(currentUser?.role || '');
   const scopeKind = viewScope?.mode || (isBranchHeadUser && currentUser?.branch ? 'branch' : null); // 'team' | 'branch' | 'all' | null (own desk)
   const teamNamesKey = (viewScope?.names || []).join('|');
   const teamNames = useMemo(
@@ -665,6 +669,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
     // A draft EOD sheet (saved during the day) is not a submitted EOD
     if (closureRes && closureRes.status !== 'draft') {
       setClosureSubmitted(true);
+      if (closureRes.mood) moodToday.current = { day: dKey, mood: closureRes.mood };
       if (closureRes.submittedAt) {
         setClosureSubmittedAt(new Date(closureRes.submittedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }));
       }
@@ -1505,7 +1510,19 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
 
   // 3. Submit EOD Report to HR Head (saves report with HR user details, date, submission time, work session info, and CRM metrics)
   // extra.eodSheet: the HR Executive EOD sheet (calls list, chats, demo / walk-in, leads by branch, fees …)
+  // "How was today?" is asked once a day, before the EOD goes out
+  const [moodAsk, setMoodAsk] = useState(null); // { canSkip, answer } while the question is open
+  const moodToday = React.useRef({ day: '', mood: '' }); // by day: a tab left open overnight asks again
+  const askHowWasToday = (canSkip) => new Promise((resolve) => {
+    setMoodAsk({ canSkip, answer: (v) => { setMoodAsk(null); resolve(v); } });
+  });
   const handleEodReportSubmit = async (customSummary = null, attendanceOverride = null, extra = null) => {
+    const answered = moodToday.current;
+    if (!answered.mood || answered.day !== todayKey) {
+      const answer = await askHowWasToday(Boolean(extra?.closingWork));
+      if (answer === null && !extra?.closingWork) return null; // closed the question: nothing is submitted
+      moodToday.current = { day: todayKey, mood: answer || '' };
+    }
     setEodSubmitting(true);
     try {
       const summaryToSave = customSummary !== null ? customSummary : eodSummaryText;
@@ -1535,6 +1552,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
         feesCollected: closureMetrics.rawFeesCollected,
         pendingFus: closureMetrics.pendingFus,
         status: 'submitted',
+        ...(moodToday.current.mood ? { mood: moodToday.current.mood } : {}),
         ...(extra && extra.otherWork !== undefined ? { otherWork: extra.otherWork } : {}),
         // What the system counted — managers see which numbers were hand-corrected
         systemMetrics: {
@@ -2586,7 +2604,8 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             onSubmitEod={handleEodReportSubmit}
             onStartWorkClick={() => setShowStartWorkModal(true)}
             onCloseWorkClick={() => setShowCloseWorkModal(true)}
-            isElevatedUser={isElevatedUser}
+            isElevatedUser={canSeeTeamEods}
+            canReview={isElevatedUser}
             showToast={showToast}
           />
         ) : (activeTab === 'IJP / Increments' || activeTab === 'Grievance') ? (
@@ -3608,6 +3627,9 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
       />
 
       {/* 2. Close Work Confirmation Modal: "Are you sure you want to close today’s work?" */}
+      {moodAsk && (
+        <HowWasTodayModal name={userName} onPick={moodAsk.answer} onSkip={moodAsk.canSkip ? () => moodAsk.answer('') : undefined} onClose={() => moodAsk.answer(null)} />
+      )}
       <CloseWorkConfirmationModal
         isOpen={showCloseWorkModal && !isHrHeadDesk}
         onClose={handleCancelCloseWork}

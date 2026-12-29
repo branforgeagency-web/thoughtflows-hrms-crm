@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, CheckCircle2, Download, Edit3, LayoutGrid, Plus, RefreshCw, Search, Send, Table2, Trash2, AlertCircle, Clock } from 'lucide-react';
+import { ArrowDown, ArrowUp, CheckCircle2, ChevronDown, Download, Edit3, LayoutGrid, Plus, RefreshCw, Search, Send, Table2, Trash2, AlertCircle, Clock } from 'lucide-react';
 import { getAllCourseSyllabi, saveCourseSyllabus, publishCourseSyllabus, allocateCurrentSyllabi } from '../services/api';
 import { COURSE_CATEGORIES } from '../constants/courses';
 import SyllabusAllocation from './syllabus/SyllabusAllocation';
@@ -29,7 +29,8 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
   const [filter, setFilter] = useState('all'); // all | todo | published | none
   const [q, setQ] = useState('');
   const [view, setView] = useState('courses'); // courses | table
-  const [edit, setEdit] = useState(null); // module names while editing, else null
+  const [edit, setEdit] = useState(null); // [{ name, topics }] while editing, else null
+  const [openTopics, setOpenTopics] = useState({});
   const [newCourse, setNewCourse] = useState('');
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -47,18 +48,22 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
   const mine = useMemo(() => new Set(courseOptions.map(keyOf)), [courseOptions]);
 
   const rows = useMemo(() => {
+    const normMods = (arr) => (arr || []).filter((m) => m?.name).map((m) => ({ name: m.name, topics: Array.isArray(m.topics) ? m.topics : [] }));
+    const sig = (mods) => mods.map((m) => `${m.name}\t${(m.topics || []).join('|')}`).join('\n');
     const out = (list || []).map((c) => {
-      const published = (c.modules || []).map((m) => m.name).filter(Boolean);
-      const draft = canEdit && Array.isArray(c.draftModules) ? c.draftModules.map((m) => m.name).filter(Boolean) : published;
-      const same = draft.join('\n') === published.join('\n');
+      const publishedMods = normMods(c.modules);
+      const draftMods = canEdit && Array.isArray(c.draftModules) ? normMods(c.draftModules) : publishedMods;
+      const published = publishedMods.map((m) => m.name);
+      const draft = draftMods.map((m) => m.name);
+      const same = sig(draftMods) === sig(publishedMods);
       return {
-        key: c.courseKey || keyOf(c.course), course: c.course, published, draft, batches: c.batchCount || 0,
+        key: c.courseKey || keyOf(c.course), course: c.course, published, draft, publishedMods, draftMods, batches: c.batchCount || 0,
         status: published.length ? (same ? 'published' : 'changed') : draft.length ? 'draft' : 'none',
         at: c.publishedAt, by: c.publishedBy, trainers: c.allocatedTo || []
       };
     }).filter((r) => canEdit || r.published.length);
     if (canEdit && picked && !out.some((r) => r.key === keyOf(picked))) {
-      out.push({ key: keyOf(picked), course: picked, published: [], draft: [], batches: 0, status: 'none', trainers: [] });
+      out.push({ key: keyOf(picked), course: picked, published: [], draft: [], publishedMods: [], draftMods: [], batches: 0, status: 'none', trainers: [] });
     }
     // Courses with running batches first (for a trainer: the courses of their own batches)
     const first = (r) => (canEdit ? r.batches : mine.has(r.key) ? 1 : 0);
@@ -68,11 +73,13 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
   const inFilter = (r, f) => f === 'all' || (f === 'todo' ? ['draft', 'changed'].includes(r.status) : r.status === f);
   const needle = q.trim().toLowerCase();
   const hit = (s) => String(s).toLowerCase().includes(needle);
-  const shown = rows.filter((r) => inFilter(r, filter) && (!needle || hit(r.course) || r.draft.some(hit)));
+  const shown = rows.filter((r) => inFilter(r, filter) && (!needle || hit(r.course) || r.draftMods.some((m) => hit(m.name) || m.topics.some(hit))));
   const sel = rows.find((r) => r.key === keyOf(picked)) || shown[0] || null;
-  const names = edit || sel?.draft || [];
+  const modList = edit || sel?.draftMods || [];
+  const names = useMemo(() => modList.map((m) => m.name), [modList]);
   const groups = useMemo(() => groupModules(names), [names]);
-  const dirty = Boolean(edit && sel && edit.join('\n') !== sel.draft.join('\n'));
+  const sigMods = (mods) => (mods || []).map((m) => `${m.name}\t${(m.topics || []).join('|')}`).join('\n');
+  const dirty = Boolean(edit && sel && sigMods(edit) !== sigMods(sel.draftMods));
   const added = sel ? sel.draft.filter((n) => !sel.published.some((p) => p.toLowerCase() === n.toLowerCase())) : [];
   const removed = sel ? sel.published.filter((n) => !sel.draft.some((p) => p.toLowerCase() === n.toLowerCase())) : [];
   const matches = needle && !edit ? names.filter(hit) : [];
@@ -83,13 +90,13 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
   };
 
   // ---- editing (nothing is saved until "Save draft") ----
-  const change = (fn) => setEdit((prev) => fn([...prev]));
+  const change = (fn) => setEdit((prev) => fn(prev.map((m) => ({ ...m, topics: [...(m.topics || [])] }))));
   const taken = (name, except = -1) => names.some((n, i) => i !== except && n.trim().toLowerCase() === name.trim().toLowerCase());
   const rename = (item, section, title) => {
     if (!title.trim() || title.trim() === item.title) return;
     const name = moduleName(section, title).slice(0, 160);
     if (taken(name, item.index)) { flash('That module is already in this syllabus.', true); return; }
-    change((l) => { l[item.index] = name; return l; });
+    change((l) => { l[item.index].name = name; return l; });
   };
   const moveItem = (group, pos, dir) => change((l) => {
     const a = group.items[pos].index, b = group.items[pos + dir].index;
@@ -101,14 +108,39 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
     if (!title.trim()) return false;
     if (taken(name)) { flash('That module is already in this syllabus.', true); return false; }
     const at = group ? group.items[group.items.length - 1].index + 1 : names.length;
-    change((l) => { l.splice(at, 0, name); return l; });
+    change((l) => { l.splice(at, 0, { name, topics: [] }); return l; });
     return true;
   };
+  const addTopic = (modIdx, topicTitle) => {
+    const clean = String(topicTitle || '').trim().slice(0, 160);
+    if (!clean) return false;
+    const existing = modList[modIdx]?.topics || [];
+    if (existing.some((t) => t.trim().toLowerCase() === clean.toLowerCase())) {
+      flash('That topic is already in this module.', true);
+      return false;
+    }
+    change((l) => { l[modIdx].topics.push(clean); return l; });
+    return true;
+  };
+  const renameTopic = (modIdx, topicIdx, nextTitle) => {
+    const clean = String(nextTitle || '').trim().slice(0, 160);
+    const cur = modList[modIdx]?.topics?.[topicIdx];
+    if (!clean || clean === cur) return;
+    if ((modList[modIdx]?.topics || []).some((t, i) => i !== topicIdx && t.trim().toLowerCase() === clean.toLowerCase())) {
+      flash('That topic is already in this module.', true);
+      return;
+    }
+    change((l) => { l[modIdx].topics[topicIdx] = clean; return l; });
+  };
+  const removeTopic = (modIdx, topicIdx) => change((l) => {
+    l[modIdx].topics.splice(topicIdx, 1);
+    return l;
+  });
 
   const save = async () => {
     setBusy(true);
     try {
-      await saveCourseSyllabus({ course: sel.course, modules: edit.map((name) => ({ name })), userRole: roleType || undefined });
+      await saveCourseSyllabus({ course: sel.course, modules: edit.map((m) => ({ name: m.name, topics: m.topics || [] })), userRole: roleType || undefined });
       setPicked(sel.course); await load(); setEdit(null);
       flash('Draft saved. Trainers and students will see it after you publish.');
     } catch (e) { flash(errOf(e, 'Could not save the draft'), true); }
@@ -117,7 +149,7 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
   const publish = async () => {
     setBusy(true);
     try {
-      const doc = await publishCourseSyllabus({ course: sel.course, modules: sel.draft.map((name) => ({ name })) });
+      const doc = await publishCourseSyllabus({ course: sel.course, modules: sel.draftMods.map((m) => ({ name: m.name, topics: m.topics || [] })) });
       const a = doc?.applied || {};
       setPicked(sel.course); setConfirming(false); await load();
       flash(`${sel.course} is published to ${plural(a.batches || 0, 'batch', 'batches')} and ${plural(a.students || 0, 'student')}.`);
@@ -138,8 +170,8 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
 
   const download = () => {
     const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const lines = [['Course', 'Module No.', 'Module', 'Status', 'Last published', 'Published by']];
-    rows.forEach((r) => (r.draft.length ? r.draft : ['']).forEach((m, i) => lines.push([r.course, m ? i + 1 : '', m, STATUS[r.status].label, fmt(r.at), r.by || ''])));
+    const lines = [['Course', 'Module No.', 'Module', 'Topics', 'Status', 'Last published', 'Published by']];
+    rows.forEach((r) => (r.draftMods.length ? r.draftMods : [{ name: '', topics: [] }]).forEach((m, i) => lines.push([r.course, m.name ? i + 1 : '', m.name, (m.topics || []).join('; '), STATUS[r.status].label, fmt(r.at), r.by || ''])));
     const blob = new Blob(['\ufeff' + lines.map((l) => l.map(esc).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = 'Course_Syllabus_All_Courses.csv'; a.click();
@@ -152,7 +184,7 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
   const batchText = (r) => (r.batches ? plural(r.batches, 'running batch', 'running batches') : 'No running batches');
 
   return (
-    <div className="space-y-4 text-slate-900">
+    <div className="space-y-4 text-slate-900 font-montserrat">
       {toast && <div role="status" className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-[80] max-w-[92vw] px-4 py-3 rounded-xl text-sm font-semibold text-white shadow-lg ${toast.bad ? 'bg-rose-700' : 'bg-slate-900'}`}>{toast.text}</div>}
       {error && <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-800">{error}<button type="button" onClick={load} className="font-bold underline cursor-pointer">Try again</button></div>}
 
@@ -244,7 +276,7 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
                   <h3 className="text-lg font-extrabold leading-snug">{sel.course}</h3>
                   <p className="text-sm text-slate-600 mt-0.5">{plural(names.length, 'module')}{groups.length > 1 ? ` in ${groups.length} sections` : ''}{canEdit ? `. ${batchText(sel)}` : ''}</p>
                 </div>
-                {canEdit && !edit && <button type="button" onClick={() => setEdit([...sel.draft])} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-sm font-bold text-slate-800 hover:bg-slate-50 cursor-pointer"><Edit3 className="w-4 h-4" />Edit modules</button>}
+                {canEdit && !edit && <button type="button" onClick={() => setEdit(sel.draftMods.map((m) => ({ name: m.name, topics: [...(m.topics || [])] })))} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-sm font-bold text-slate-800 hover:bg-slate-50 cursor-pointer"><Edit3 className="w-4 h-4" />Edit modules</button>}
               </div>
 
               {canEdit && !edit && sel.status !== 'none' && (
@@ -282,14 +314,44 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
                     renderItem={(item, g) => {
                       const pos = g.items.indexOf(item);
                       const icon = 'p-1.5 rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-25 cursor-pointer disabled:cursor-default';
+                      const modObj = modList[item.index] || { name: item.name, topics: [] };
+                      const topics = modObj.topics || [];
+                      const tKey = `edit-${sel.key}-${item.index}`;
+                      const isTopicsOpen = Boolean(openTopics[tKey]);
                       return (
-                        <div className="flex items-center gap-2 py-1.5">
-                          <span className="w-7 text-right text-xs font-semibold text-slate-500 tabular-nums shrink-0">{item.index + 1}</span>
-                          <input key={item.name} defaultValue={item.title} aria-label={`Module ${item.index + 1}`} maxLength={150} onBlur={(e) => { rename(item, g.section, e.target.value); if (!e.target.value.trim()) e.target.value = item.title; }} onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }}
-                            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-md border border-transparent hover:border-slate-300 focus:border-teal-600 focus:outline-none text-sm bg-transparent focus:bg-white" />
-                          <button type="button" className={icon} disabled={pos === 0} onClick={() => moveItem(g, pos, -1)} aria-label="Move up" title="Move up"><ArrowUp className="w-4 h-4" /></button>
-                          <button type="button" className={icon} disabled={pos === g.items.length - 1} onClick={() => moveItem(g, pos, 1)} aria-label="Move down" title="Move down"><ArrowDown className="w-4 h-4" /></button>
-                          <button type="button" className={`${icon} hover:!text-rose-700 hover:!bg-rose-50`} onClick={() => change((l) => l.filter((_, i) => i !== item.index))} aria-label="Remove module" title="Remove module"><Trash2 className="w-4 h-4" /></button>
+                        <div className="py-1.5">
+                          <div className="flex items-center gap-2">
+                            <span className="w-7 text-right text-xs font-semibold text-slate-500 tabular-nums shrink-0">{item.index + 1}</span>
+                            <input key={item.name} defaultValue={item.title} aria-label={`Module ${item.index + 1}`} maxLength={150} onBlur={(e) => { rename(item, g.section, e.target.value); if (!e.target.value.trim()) e.target.value = item.title; }} onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }}
+                              className="flex-1 min-w-0 px-2.5 py-1.5 rounded-md border border-transparent hover:border-slate-300 focus:border-teal-600 focus:outline-none text-sm bg-transparent focus:bg-white" />
+                            <button type="button" onClick={() => setOpenTopics((p) => ({ ...p, [tKey]: !p[tKey] }))}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-teal-50 hover:border-teal-200 text-xs font-semibold text-slate-700 cursor-pointer shrink-0">
+                              <span>{topics.length} {topics.length === 1 ? 'topic' : 'topics'}</span>
+                              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isTopicsOpen ? 'rotate-180' : ''}`} />
+                            </button>
+                            <button type="button" className={icon} disabled={pos === 0} onClick={() => moveItem(g, pos, -1)} aria-label="Move up" title="Move up"><ArrowUp className="w-4 h-4" /></button>
+                            <button type="button" className={icon} disabled={pos === g.items.length - 1} onClick={() => moveItem(g, pos, 1)} aria-label="Move down" title="Move down"><ArrowDown className="w-4 h-4" /></button>
+                            <button type="button" className={`${icon} hover:!text-rose-700 hover:!bg-rose-50`} onClick={() => change((l) => l.filter((_, i) => i !== item.index))} aria-label="Remove module" title="Remove module"><Trash2 className="w-4 h-4" /></button>
+                          </div>
+                          {isTopicsOpen && (
+                            <div className="ml-9 mt-2 mb-1 pl-3 border-l-2 border-teal-200 space-y-1.5">
+                              {topics.map((tp, ti) => (
+                                <div key={`${ti}-${tp}`} className="flex items-center gap-1.5">
+                                  <span className="text-[11px] font-semibold text-slate-400 w-5 text-right tabular-nums">{ti + 1}.</span>
+                                  <input
+                                    defaultValue={tp}
+                                    aria-label={`Topic ${ti + 1}`}
+                                    maxLength={150}
+                                    onBlur={(e) => { renameTopic(item.index, ti, e.target.value); if (!e.target.value.trim()) e.target.value = tp; }}
+                                    onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }}
+                                    className="flex-1 min-w-0 px-2 py-1 rounded border border-transparent hover:border-slate-300 focus:border-teal-600 focus:outline-none text-xs bg-slate-50/70 focus:bg-white"
+                                  />
+                                  <button type="button" onClick={() => removeTopic(item.index, ti)} className="p-1 rounded text-slate-400 hover:text-rose-700 hover:bg-rose-50 cursor-pointer" title="Remove topic"><Trash2 className="w-3.5 h-3.5" /></button>
+                                </div>
+                              ))}
+                              <AddTopic onAdd={(t) => addTopic(item.index, t)} />
+                            </div>
+                          )}
                         </div>
                       );
                     }}
@@ -303,12 +365,42 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
                 </>
               ) : (
                 <SyllabusSections key={`view-${sel.key}`} groups={groups} columns
-                  renderItem={(item) => (
-                    <div className="flex gap-3 py-1.5 text-sm">
-                      <span className="w-7 text-right text-xs leading-5 font-semibold text-slate-500 tabular-nums shrink-0">{item.index + 1}</span>
-                      <span className="leading-5 text-slate-800">{item.title}</span>
-                    </div>
-                  )} />
+                  renderItem={(item) => {
+                    const modObj = modList[item.index] || { name: item.name, topics: [] };
+                    const topics = modObj.topics || [];
+                    const tKey = `view-${sel.key}-${item.index}`;
+                    const isTopicsOpen = Boolean(openTopics[tKey]);
+                    return (
+                      <div className="py-1.5 text-sm">
+                        <div className="flex items-start gap-3">
+                          <span className="w-7 text-right text-xs leading-5 font-semibold text-slate-500 tabular-nums shrink-0">{item.index + 1}</span>
+                          <div className="flex-1 min-w-0">
+                            <div className="leading-5 text-slate-800 font-medium">{item.title}</div>
+                            {topics.length > 0 && (
+                              <div className="mt-1">
+                                <button
+                                  type="button"
+                                  aria-expanded={isTopicsOpen}
+                                  onClick={() => setOpenTopics((p) => ({ ...p, [tKey]: !p[tKey] }))}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-50 hover:bg-teal-50 border border-slate-200 hover:border-teal-200 text-xs font-semibold text-slate-600 hover:text-teal-800 cursor-pointer transition-colors"
+                                >
+                                  <span>{topics.length} {topics.length === 1 ? 'topic' : 'topics'}</span>
+                                  <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isTopicsOpen ? 'rotate-180' : ''}`} />
+                                </button>
+                                {isTopicsOpen && (
+                                  <ul className="mt-1.5 pl-2.5 border-l-2 border-teal-200 space-y-1 text-xs text-slate-600">
+                                    {topics.map((tp, ti) => (
+                                      <li key={ti} className="leading-snug">{ti + 1}. {tp}</li>
+                                    ))}
+                                  </ul>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }} />
               )}
             </div>
           ) : <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center text-sm text-slate-600">Pick a course to see its syllabus.</div>}
@@ -332,6 +424,31 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function AddTopic({ onAdd }) {
+  const [v, setV] = useState('');
+  return (
+    <div className="flex gap-1.5 pt-1">
+      <input
+        value={v}
+        onChange={(e) => setV(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (onAdd(v)) setV(''); } }}
+        aria-label="Add topic"
+        placeholder="Add a topic under this module"
+        maxLength={150}
+        className="flex-1 min-w-0 px-2.5 py-1 rounded-md border border-slate-300 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-600 bg-white"
+      />
+      <button
+        type="button"
+        disabled={!v.trim()}
+        onClick={() => { if (onAdd(v)) setV(''); }}
+        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-teal-50 text-teal-800 border border-teal-200 text-xs font-bold disabled:opacity-40 cursor-pointer disabled:cursor-default"
+      >
+        <Plus className="w-3 h-3" />Add topic
+      </button>
     </div>
   );
 }

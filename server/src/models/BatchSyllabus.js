@@ -19,8 +19,20 @@ const moduleSessionSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const completedTopicSchema = new mongoose.Schema(
+  {
+    name: { type: String, default: '' },
+    doneAt: { type: Date, default: Date.now },
+    doneBy: { type: String, default: '' },
+    sessionId: { type: String, default: '' }
+  },
+  { _id: false }
+);
+
 const moduleSchema = new mongoose.Schema({
   name: String,
+  topics: { type: [String], default: [] },
+  completedTopics: { type: [completedTopicSchema], default: [] },
   done: { type: Boolean, default: false },
   doneAt: Date,
   doneBy: String,

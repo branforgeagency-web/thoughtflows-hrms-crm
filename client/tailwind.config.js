@@ -82,6 +82,7 @@ export default {
       fontFamily: {
         sans: ['"Plus Jakarta Sans"', 'Inter', 'system-ui', '-apple-system', 'sans-serif'],
         serifItalic: ['"Playfair Display"', 'Georgia', 'serif'],
+        montserrat: ['"Montserrat"', 'sans-serif'],
       }
     },
   },

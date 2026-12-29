@@ -36,7 +36,7 @@ export default function SyllabusSections({ groups, renderItem, isDone, openFirst
   const allOpen = groups.every((g) => isOpen(g.section));
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-2 font-montserrat">
       {groups.length > 1 && !forceOpen && (
         <div className="flex justify-end">
           <button type="button" onClick={() => setToggled(Object.fromEntries(groups.map((g) => [g.section, !allOpen])))}

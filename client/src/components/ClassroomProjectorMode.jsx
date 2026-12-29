@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, X, Users, Clock, Save, RefreshCw, Search, Maximize2, Minimize2, LogOut, UserCheck, UserX } from 'lucide-react';
 import { localDateKey } from '../utils/dateUtils';
-import { getTrainerAttendance, recordTrainerAttendance, getBatchDetail, onDataUpdate } from '../services/api';
+import { getTrainerAttendance, recordTrainerAttendance, getBatchDetail, completeBatchTopics, onDataUpdate } from '../services/api';
+import CompletedTopicsPicker from './syllabus/CompletedTopicsPicker';
 
 // Classroom (offline) batch → Projector View
 //   The trainer opens the dashboard on the classroom projector, starts the
@@ -79,6 +80,7 @@ export default function ClassroomProjectorMode({ trainerId, trainerName, batch, 
   const [savedMarks, setSavedMarks] = useState({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [selectedTopics, setSelectedTopics] = useState([]);
   const [toast, setToast] = useState(null); // { tone, text }
   const [query, setQuery] = useState('');
   const [now, setNow] = useState(Date.now());
@@ -198,8 +200,17 @@ export default function ClassroomProjectorMode({ trainerId, trainerName, batch, 
       });
       setMarks(records);
       setSavedMarks(records);
+      if (selectedTopics.length > 0) {
+        await completeBatchTopics({
+          batch: batch.name,
+          course: batch.course || '',
+          items: selectedTopics
+        }).catch(() => {});
+      }
       const syl = topic.trim() && res?.syllabus ? ` · syllabus updated for "${topic.trim()}"` : '';
-      flash('ok', `✓ Attendance saved — ${Object.values(records).filter((v) => v === 'Present' || v === 'Late').length} present, ${Object.values(records).filter((v) => v === 'Absent').length} absent${syl}`);
+      const topicMsg = selectedTopics.length > 0 ? ` · ${selectedTopics.length} topic${selectedTopics.length === 1 ? '' : 's'} marked completed` : '';
+      setSelectedTopics([]);
+      flash('ok', `✓ Attendance saved — ${Object.values(records).filter((v) => v === 'Present' || v === 'Late').length} present, ${Object.values(records).filter((v) => v === 'Absent').length} absent${syl}${topicMsg}`);
       onSaved?.(res);
     } catch (e) {
       flash('err', `⚠ Could not save attendance: ${e?.response?.data?.error || e.message}`, 6000);
@@ -285,7 +296,7 @@ export default function ClassroomProjectorMode({ trainerId, trainerName, batch, 
       </div>
 
       {/* Student grid */}
-      <div className="flex-1 overflow-y-auto px-6 lg:px-10 pb-28">
+      <div className="flex-1 overflow-y-auto px-6 lg:px-10 pb-28 space-y-5">
         {loading && <div className="text-sm text-slate-500 py-2 flex items-center gap-2"><RefreshCw className="w-4 h-4 animate-spin" /> Loading today's saved attendance…</div>}
         {students.length === 0 ? (
           <div className="py-20 text-center text-slate-500">No students are allocated to this batch yet.</div>
@@ -326,6 +337,13 @@ export default function ClassroomProjectorMode({ trainerId, trainerName, batch, 
             })}
           </div>
         )}
+        <CompletedTopicsPicker
+          batchName={batch?.name}
+          course={batch?.course || ''}
+          sessionTopic={topic}
+          selected={selectedTopics}
+          onChange={setSelectedTopics}
+        />
       </div>
 
       {/* Save bar */}

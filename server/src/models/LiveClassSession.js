@@ -11,6 +11,7 @@ const liveClassSessionSchema = new mongoose.Schema(
     batch: { type: String, required: true },
     course: { type: String, default: '' },
     topic: { type: String, default: '' },
+    completedTopics: { type: [String], default: [] },
     // Topic-based allocation: one combined class for several batches
     combinedBatches: { type: [String], default: [] },
     topicClassId: { type: String, default: '' },

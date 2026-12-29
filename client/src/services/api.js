@@ -2941,6 +2941,11 @@ export const saveBatchSyllabus = async (data) => {
   notifyDataUpdate('syllabus');
   return res.data;
 };
+export const completeBatchTopics = async (data) => {
+  const res = await api.post('/training/syllabus/complete-topics', data);
+  notifyDataUpdate('syllabus');
+  return res.data;
+};
 export const getCourseSyllabus = async (course) => {
   const res = await api.get('/training/course-syllabus', { params: { course } });
   return res.data;

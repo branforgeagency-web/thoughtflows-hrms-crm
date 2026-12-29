@@ -9,7 +9,7 @@ export default function SyllabusAllocation({ course, allocatedTo = [], canAlloca
   const [open, setOpen] = useState(false);
   const names = allocatedTo.map((a) => a.trainerName || a.trainerId);
   return (
-    <div className={`flex flex-wrap items-center gap-3 rounded-xl border px-4 py-3 ${names.length ? 'bg-white border-slate-200' : 'bg-amber-50 border-amber-200'}`}>
+    <div className={`flex flex-wrap items-center gap-3 rounded-xl border px-4 py-3 font-montserrat ${names.length ? 'bg-white border-slate-200' : 'bg-amber-50 border-amber-200'}`}>
       <Users className={`w-5 h-5 shrink-0 ${names.length ? 'text-teal-700' : 'text-amber-700'}`} />
       <div className="flex-1 min-w-[200px]">
         <div className="text-sm font-bold">{names.length ? `Allocated to ${names.length} trainer${names.length === 1 ? '' : 's'}` : 'Not allocated to any trainer'}</div>
@@ -48,7 +48,7 @@ function AllocateModal({ course, flash, onClose, onSaved }) {
     } catch (e) { setError(errOf(e, 'Could not save the allocation')); setBusy(false); }
   };
   return (
-    <div className="fixed inset-0 z-[70] bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="allocate-title">
+    <div className="fixed inset-0 z-[70] bg-slate-900/50 flex items-center justify-center p-4 font-montserrat" role="dialog" aria-modal="true" aria-labelledby="allocate-title">
       <div className="bg-white rounded-2xl p-6 w-full max-w-lg max-h-[90vh] flex flex-col shadow-xl">
         <h3 id="allocate-title" className="text-lg font-extrabold">Allocate {course}</h3>
         <p className="mt-1 text-sm text-slate-600">Ticked trainers can see this syllabus and mark its modules. Others cannot.</p>

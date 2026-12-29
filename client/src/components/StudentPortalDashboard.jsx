@@ -60,6 +60,7 @@ import BookNewDemoModal from './BookNewDemoModal';
 import StudentDemoNotice from './StudentDemoNotice';
 import { ExploreGrid, CourseStore, Rankings, Community, Convocation, GrowWithTf, RewardsStore, ClassesExtras, FeePolicy, FeeReminders, ProfileExtras, EmploymentHistory } from './StudentExplore';
 import StudentMessages from './StudentMessages';
+import { EmojiChoice, FeelingTag, feelingOfScore } from './EmojiRating';
 import StudentNetwork from './tfconnect/StudentNetwork';
 import { UpcomingEventsCard } from './events/EventsWidgets';
 import { getSocialMe } from '../services/api';
@@ -260,7 +261,6 @@ const SESSION_FEEDBACK_TAGS = {
   good: ['Clear explanation', 'Good examples', 'Doubts cleared', 'Right pace', 'Useful notes'],
   improve: ['Too fast', 'Too slow', 'Audio / screen issue', 'Need more practice', 'Doubts not cleared']
 };
-const RATING_WORDS = ['', 'Poor', 'Below average', 'Okay', 'Good', 'Excellent'];
 // What students rate the trainer on, per session (1–5 each)
 const TRAINER_CRITERIA = [
   { k: 'clarity', label: 'Explained clearly' },
@@ -524,9 +524,25 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
       rating: presetRating || sess.myRating || 0,
       tags: Array.isArray(sess.myTags) ? [...sess.myTags] : [],
       comment: sess.myComment || '',
-      criteria: { ...(sess.myCriteria || {}) }
+      criteria: { ...(sess.myCriteria || {}) },
+      more: Boolean(sess.myComment || (sess.myTags || []).length)
     });
   };
+  // Left before the end, or closed the page: ask once, the next time the portal is open, for a
+  // class attended in the last 24 hours that is over and not rated yet
+  useEffect(() => {
+    if (inLiveClass || modal || !st?.studentId) return;
+    const c = rateableClasses.find((x) => x.attended && !x.myRating && x.endedAt && Date.now() - new Date(x.endedAt).getTime() < 864e5);
+    if (!c || feedbackPromptedRef.current.has(c.id)) return;
+    feedbackPromptedRef.current.add(c.id);
+    try {
+      const key = `tf_class_rating_asked_${c.id}`;
+      if (localStorage.getItem(key)) return;
+      localStorage.setItem(key, '1');
+    } catch (_) { /* no storage: asked once per visit */ }
+    openSessionFeedback({ ...c, justLeft: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rateableClasses, inLiveClass, modal, st?.studentId]);
   // Ask once for feedback right after the student leaves a live class
   const promptFeedbackAfterClass = (liveSess) => {
     const id = liveSess?.sessionId;
@@ -1434,9 +1450,9 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                     <div className="text-[11px] text-slate-400">{fmtDate(c.date)}{c.trainerName ? ` · ${c.trainerName}` : ''}{c.attended ? ' · You attended' : ''}</div>
                   </div>
                   <div className="flex items-center gap-3 shrink-0">
-                    <Stars value={c.myRating || 0} onRate={(n) => openSessionFeedback(c, n)} />
+                    <FeelingTag feeling={feelingOfScore(c.myRating)} />
                     <Btn tone={c.myRating ? 'light' : 'indigo'} className="!px-3 !py-1.5" onClick={() => openSessionFeedback(c)}>
-                      {c.myRating ? 'Edit' : 'Add feedback'}
+                      {c.myRating ? 'Edit' : 'Rate this class'}
                     </Btn>
                   </div>
                 </div>
@@ -2799,12 +2815,13 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
             onClose={closeModal}
           >
             <div className="space-y-4">
-              <div className="text-center">
-                <div className="flex justify-center"><Stars value={rating} size="text-4xl" onRate={(n) => setForm((f) => ({ ...f, rating: n }))} /></div>
-                <div className={`text-xs font-bold mt-1 ${rating ? (rating <= 2 ? 'text-rose-600' : rating === 3 ? 'text-amber-600' : 'text-emerald-600') : 'text-slate-400'}`}>
-                  {rating ? RATING_WORDS[rating] : `Tap a star — overall, how was ${sess.trainerName || 'your trainer'} in this session?`}
-                </div>
+              <div>
+                <div className="text-sm font-bold text-slate-800 mb-2">How was the class?</div>
+                <EmojiChoice label="How was the class?" value={feelingOfScore(rating)?.key || ''} onChange={(x) => setForm((f) => ({ ...f, rating: x.score }))} />
               </div>
+              {!form.more ? (
+                <button type="button" onClick={() => setForm((f) => ({ ...f, more: true }))} className="text-xs font-bold text-indigo-700 underline cursor-pointer">Tell us more (optional)</button>
+              ) : (<>
               <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-1.5">
                 <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">About {sess.trainerName || 'the trainer'} (optional)</div>
                 {TRAINER_CRITERIA.map(({ k, label }) => (
@@ -2827,6 +2844,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                   placeholder="What did you like? Anything you didn't understand or want covered again?" className={inputCls} />
                 <div className="text-[10px] text-slate-400 text-right mt-0.5">{(form.comment || '').length}/1000</div>
               </Field>
+              </>)}
               <p className="text-[11px] text-slate-500">Your trainer and the training team see this. Classmates don't.</p>
             </div>
             {footer(sess.myRating ? 'Update feedback' : 'Submit feedback', () => run(() => submitStudentFeedback(st.studentId, {

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BookOpen, Check, Clock, X } from 'lucide-react';
+import { BookOpen, Check, ChevronDown, Clock, X } from 'lucide-react';
 import { getMySyllabusMap, onDataUpdate } from '../../services/api';
 import SyllabusSections, { groupModules } from './SyllabusSections';
 
@@ -17,6 +17,7 @@ const day = (d) => { if (!d) return ''; const x = new Date(d); return Number.isN
 export default function MySyllabus({ modules = [], pct = 0, course = '', batch = '', trainerName = '', go }) {
   const [map, setMap] = useState(null);
   const [filter, setFilter] = useState('all');
+  const [openTopics, setOpenTopics] = useState({});
   useEffect(() => {
     let alive = true;
     const load = () => getMySyllabusMap().then((d) => { if (alive) setMap(d); }).catch(() => {});
@@ -46,7 +47,7 @@ export default function MySyllabus({ modules = [], pct = 0, course = '', batch =
 
   if (!modules.length) {
     return (
-      <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center max-w-2xl">
+      <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center max-w-2xl font-montserrat">
         <BookOpen className="w-8 h-8 text-teal-600 mx-auto" />
         <h3 className="text-base font-bold text-slate-900 mt-3">Your syllabus is not published yet</h3>
         <p className="text-sm text-slate-600 mt-1">{course ? `It will appear here as soon as the training team publishes the ${course} syllabus.` : 'It will appear here as soon as the training team publishes it for your course.'}</p>
@@ -62,7 +63,7 @@ export default function MySyllabus({ modules = [], pct = 0, course = '', batch =
   const nextSection = next ? all.find((g) => g.items.some((i) => i.name === next.name))?.section : '';
 
   return (
-    <div className="space-y-5 pb-12 max-w-5xl">
+    <div className="space-y-5 pb-12 max-w-5xl font-montserrat">
       <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
@@ -103,13 +104,46 @@ export default function MySyllabus({ modules = [], pct = 0, course = '', batch =
         renderItem={(item) => {
           const r = rows[item.index];
           const s = STATUS[r.status];
+          const topics = Array.isArray(r.topics) ? r.topics : [];
+          const doneTopicSet = new Set((r.completedTopics || []).map((t) => String(t?.name || t || '').trim().toLowerCase()));
+          const topicsOpen = Boolean(openTopics[r.name]);
           return (
-            <div className="flex items-start gap-3 py-2.5">
-              <span className={`mt-0.5 w-5 h-5 rounded-full shrink-0 flex items-center justify-center ${s.mark}`}>{s.Icon && <s.Icon className="w-3 h-3" strokeWidth={3} />}</span>
-              <div className="min-w-0">
-                <div className="text-sm font-semibold text-slate-900 leading-snug">{item.title}</div>
-                <div className={`text-xs mt-0.5 ${s.text}`}>{s.label}{r.note ? (r.status === 'covered' ? ` on ${r.note}` : `. ${r.note}`) : ''}</div>
-                {r.revise && <div className="text-xs mt-0.5 text-amber-700">Revise this topic: your test score was low</div>}
+            <div className="py-2.5">
+              <div className="flex items-start gap-3">
+                <span className={`mt-0.5 w-5 h-5 rounded-full shrink-0 flex items-center justify-center ${s.mark}`}>{s.Icon && <s.Icon className="w-3 h-3" strokeWidth={3} />}</span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-semibold text-slate-900 leading-snug">{item.title}</div>
+                  <div className={`text-xs mt-0.5 ${s.text}`}>{s.label}{r.note ? (r.status === 'covered' ? ` on ${r.note}` : `. ${r.note}`) : ''}</div>
+                  {r.revise && <div className="text-xs mt-0.5 text-amber-700">Revise this topic: your test score was low</div>}
+                  {topics.length > 0 && (
+                    <div className="mt-1.5">
+                      <button
+                        type="button"
+                        aria-expanded={topicsOpen}
+                        onClick={() => setOpenTopics((prev) => ({ ...prev, [r.name]: !prev[r.name] }))}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-teal-50 border border-slate-200 hover:border-teal-200 text-xs font-semibold text-slate-700 hover:text-teal-800 cursor-pointer transition-colors"
+                      >
+                        <span>{topics.length} {topics.length === 1 ? 'topic' : 'topics'}</span>
+                        <ChevronDown className={`w-3.5 h-3.5 transition-transform ${topicsOpen ? 'rotate-180' : ''}`} />
+                      </button>
+                      {topicsOpen && (
+                        <ul className="mt-2 pl-2 border-l-2 border-teal-200 space-y-1">
+                          {topics.map((tp, ti) => {
+                            const tpDone = r.status === 'covered' || doneTopicSet.has(String(tp).trim().toLowerCase());
+                            return (
+                              <li key={ti} className="flex items-center gap-2 text-xs py-0.5">
+                                <span className={`w-3.5 h-3.5 rounded-full shrink-0 flex items-center justify-center ${tpDone ? 'bg-emerald-600 text-white' : 'border border-slate-300 bg-white'}`}>
+                                  {tpDone && <Check className="w-2.5 h-2.5" strokeWidth={3} />}
+                                </span>
+                                <span className={tpDone ? 'text-slate-700 font-medium' : 'text-slate-600'}>{tp}</span>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           );

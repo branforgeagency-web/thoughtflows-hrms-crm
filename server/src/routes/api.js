@@ -2581,6 +2581,8 @@ router.post('/closures', async (req, res) => {
                 .filter((k) => Number(sysMetrics[k] ?? 0) !== Number(finalBody[k] ?? 0))
             : [],
           submittedBy: req.user?.name || '',
+          // Not sent (Close Work without an answer) → what was answered earlier today stays
+          ...(['bad', 'average', 'good', 'excellent'].includes(req.body.mood) ? { mood: req.body.mood } : {}),
           eodSheet
         }
       },
@@ -2621,12 +2623,13 @@ router.get('/closures', async (req, res) => {
       return res.json(await refreshBranchEodStatus(await DailyClosure.find(query).sort({ date: -1 }).limit(62).lean()));
     }
     const counselor = isScopedHr(req) ? req.user?.name : req.query.counselor;
-    const closureBranch = !isScopedHr(req) ? requestBranchScope(req) : '';
-    if (closureBranch) {
-      // Branch Head: EOD reports of their own branch's HR staff only
-      const staff = await branchHrNames(closureBranch);
+    // Team Lead: their own team only. Branch Head: their own branch's HR staff only.
+    const closureTeam = !isScopedHr(req) && req.hrTeamNames ? req.hrTeamNames : null;
+    const closureBranch = !closureTeam && !isScopedHr(req) ? requestBranchScope(req) : '';
+    if (closureTeam || closureBranch) {
+      const staff = closureTeam || await branchHrNames(closureBranch);
       const names = staff.length ? pickTeamNames(staff, counselor) : [NO_MATCH_NAME];
-      const emails = (await User.find({ name: { $in: names.map((n) => exactNameRx(n)) }, branch: new RegExp(escapeRegex(closureBranch), 'i') }).select('email').lean())
+      const emails = (await User.find({ $and: [{ name: { $in: names.map((n) => exactNameRx(n)) } }, HR_STAFF, ...(closureBranch ? [{ branch: new RegExp(escapeRegex(closureBranch), 'i') }] : [])] }).select('email').lean())
         .map((u) => String(u.email || '').trim()).filter(Boolean);
       query.$or = [
         { counselorName: { $in: names.map((n) => exactNameRx(n)) } },
@@ -21307,6 +21310,7 @@ router.get('/student-portal/me', async (req, res) => {
         topic: sess.topic || '',
         trainerName: sess.trainerName || '',
         date: sess.startedAt,
+        endedAt: sess.endedAt || null,
         attended: (sess.joins || []).some((j) => j.studentId === st.studentId),
         myRating: fb?.rating || null,
         myComment: fb?.comment || '',
@@ -21375,6 +21379,8 @@ router.get('/student-portal/me', async (req, res) => {
         const indDone = Boolean(st.syllabusCompleted || ind?.done || completedSet.has(norm));
         return {
           name: m.name,
+          topics: Array.isArray(m.topics) ? m.topics : [],
+          completedTopics: Array.isArray(m.completedTopics) ? m.completedTopics : [],
           batchDone,
           done: corrections.has(norm) ? corrections.get(norm) !== 'missed' : hasIndividualTracking ? indDone : batchDone,
           doneAt: ind?.doneAt || (indDone ? m.doneAt : null) || null,
@@ -23664,18 +23670,27 @@ router.post('/training/course-syllabus/allocate-current', async (req, res) => {
 });
 
 const canEditCourseSyllabus = (req) => Boolean(isTrainerManagerUser(req) || isTrainerHeadUser(req) || isTrainerTLUser(req) || /admin|director|founder/i.test(req.user?.role || ''));
+const cleanTopicsList = (list) => {
+  const seen = new Set();
+  return (Array.isArray(list) ? list : [])
+    .map((t) => String((typeof t === 'string' ? t : t?.name) || '').trim().slice(0, 160))
+    .filter((n) => n && !seen.has(n.toLowerCase()) && seen.add(n.toLowerCase()))
+    .slice(0, 100);
+};
 const cleanModuleList = (list) => {
   const seen = new Set();
   return (Array.isArray(list) ? list : [])
-    .map((m) => String((typeof m === 'string' ? m : m?.name) || '').trim().slice(0, 160))
-    .filter((n) => n && !seen.has(n.toLowerCase()) && seen.add(n.toLowerCase()))
-    .slice(0, 200)
-    .map((name) => ({ name }));
+    .map((m) => ({
+      name: String((typeof m === 'string' ? m : m?.name) || '').trim().slice(0, 160),
+      topics: cleanTopicsList(typeof m === 'string' ? [] : m?.topics)
+    }))
+    .filter((m) => m.name && !seen.has(m.name.toLowerCase()) && seen.add(m.name.toLowerCase()))
+    .slice(0, 200);
 };
 function courseSyllabusView(doc, editor) {
-  const published = (doc.modules || []).map((m) => ({ name: m.name }));
-  const draft = Array.isArray(doc.draftModules) ? doc.draftModules.map((m) => ({ name: m.name })) : published;
-  const same = draft.length === published.length && draft.every((m, i) => m.name === published[i].name);
+  const published = (doc.modules || []).map((m) => ({ name: m.name, topics: Array.isArray(m.topics) ? m.topics : [] }));
+  const draft = Array.isArray(doc.draftModules) ? doc.draftModules.map((m) => ({ name: m.name, topics: Array.isArray(m.topics) ? m.topics : [] })) : published;
+  const same = draft.length === published.length && draft.every((m, i) => m.name === published[i].name && JSON.stringify(m.topics || []) === JSON.stringify(published[i].topics || []));
   return {
     _id: doc._id, course: doc.course, courseKey: doc.courseKey,
     modules: published,
@@ -23771,6 +23786,7 @@ router.post('/training/course-syllabus/publish', async (req, res) => {
 
     // Apply to every batch of the course: same order, progress kept for modules with the same name
     const names = modules.map((m) => m.name);
+    const topicsByMod = new Map(modules.map((m) => [m.name.toLowerCase(), m.topics || []]));
     const batches = await batchesOfCourse(course);
     let studentsUpdated = 0;
     const notified = new Set();
@@ -23778,7 +23794,11 @@ router.post('/training/course-syllabus/publish', async (req, res) => {
       const bKey = batchMatchKey(b.batch);
       const bs = (await BatchSyllabus.findOne({ batchKey: bKey })) || new BatchSyllabus({ batch: b.batch, batchKey: bKey, trainerId: b.trainerId || '', trainerName: b.trainerName || '' });
       const prev = new Map((bs.modules || []).map((m) => [String(m.name || '').trim().toLowerCase(), m.toObject ? m.toObject() : m]));
-      bs.modules = names.map((name) => prev.get(name.toLowerCase()) || { name, done: false, sessions: [] });
+      bs.modules = names.map((name) => {
+        const old = prev.get(name.toLowerCase());
+        const topics = topicsByMod.get(name.toLowerCase()) || [];
+        return old ? { ...old, topics } : { name, topics, done: false, sessions: [], completedTopics: [] };
+      });
       bs.course = course;
       bs.updatedBy = by;
       await bs.save();
@@ -23820,14 +23840,19 @@ async function batchSyllabusView(req, batch, doc, course) {
   const leader = canHandOverModules(req);
   const { ownerId, ownerName, ownerBranch } = await batchOwnerOf(batch, doc);
   const names = masterModules.length ? masterModules.map((m) => m.name) : (doc?.modules || []).map((m) => m.name);
+  const masterTopicsByMod = new Map(masterModules.map((m) => [String(m.name || '').trim().toLowerCase(), Array.isArray(m.topics) ? m.topics : []]));
   const guestHere = Boolean(me && ownerId && ownerId !== me);
   const modules = names.map((name) => {
     const prev = byName.get(String(name || '').trim().toLowerCase());
     const assignedTo = prev?.assignedTrainerId || '';
     const lockedForMe = !leader && Boolean(me) && ((assignedTo && assignedTo !== me) || (guestHere && assignedTo !== me));
+    const masterTopics = masterTopicsByMod.get(String(name || '').trim().toLowerCase());
+    const topics = Array.isArray(masterTopics) && masterTopics.length ? masterTopics : (Array.isArray(prev?.topics) ? prev.topics : []);
     return {
       _id: prev?._id,
       name,
+      topics,
+      completedTopics: Array.isArray(prev?.completedTopics) ? prev.completedTopics : [],
       done: Boolean(prev?.done),
       doneAt: prev?.doneAt || null,
       doneBy: prev?.doneBy || '',
@@ -24097,6 +24122,14 @@ router.put('/training/syllabus', async (req, res) => {
       } else if (!done) {
         Object.assign(base, { doneAt: null, doneBy: '', doneByTrainerId: '', doneBranch: '' });
       }
+      if (Array.isArray(m.completedTopics) && !locked) {
+        const prevMap = new Map((base.completedTopics || []).map((t) => [String(t.name || '').trim().toLowerCase(), t]));
+        const seenTopics = new Set();
+        base.completedTopics = m.completedTopics
+          .map((t) => String((typeof t === 'string' ? t : t?.name) || '').trim())
+          .filter((n) => n && !seenTopics.has(n.toLowerCase()) && seenTopics.add(n.toLowerCase()))
+          .map((topicName) => prevMap.get(topicName.toLowerCase()) || { name: topicName, doneAt: new Date(), doneBy: by, sessionId: '' });
+      }
       return { ...base, name, done };
     });
     // Keep modules the client didn't send (e.g. older list) so handover records are never lost
@@ -24144,6 +24177,83 @@ router.put('/training/syllabus', async (req, res) => {
     if (newlyDone.length) await batchStageHooks.afterSyllabusSaved(batch).catch((e) => console.warn('stage check:', e.message));
     const view = await batchSyllabusView(req, batch, doc, doc.course || course);
     res.json({ ...view, blocked });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+// Mark specific topics completed for a batch (typically right after a class ends)
+router.post('/training/syllabus/complete-topics', async (req, res) => {
+  try {
+    const batch = tidyBatchName(req.body?.batch || '');
+    if (!batch) return res.status(400).json({ error: 'batch is required' });
+    const course = tidyBatchName(req.body?.course || '');
+    const sessionId = String(req.body?.sessionId || '').trim();
+    const items = Array.isArray(req.body?.items) ? req.body.items : [];
+    const key = batchMatchKey(batch);
+    let doc = await BatchSyllabus.findOne({ batchKey: key });
+    if (!doc) doc = await ensureBatchSyllabusDoc(batch, course);
+    if (!doc) doc = new BatchSyllabus({ batch, batchKey: key, course });
+    if (!(await canSeeBatchSyllabus(req, batch, doc, course))) return res.status(403).json({ error: SYLLABUS_NOT_ALLOCATED });
+
+    const effectiveCourse = doc.course || course;
+    const published = effectiveCourse ? await publishedSyllabusFor(effectiveCourse) : { modules: [] };
+    if (published.modules?.length) {
+      const existingMap = new Map((doc.modules || []).map((m) => [String(m.name || '').trim().toLowerCase(), m]));
+      published.modules.forEach((pm) => {
+        const k = String(pm.name || '').trim().toLowerCase();
+        if (!existingMap.has(k)) {
+          doc.modules.push({ name: pm.name, topics: pm.topics || [], done: false, completedTopics: [], sessions: [] });
+        } else if (Array.isArray(pm.topics) && pm.topics.length) {
+          existingMap.get(k).topics = pm.topics;
+        }
+      });
+    }
+
+    const by = req.user?.name || '';
+    const me = isTrainerReq(req) ? myTrainerId(req) : '';
+    const myBranch = me ? await trainerBranchOf(me) : '';
+    const leader = canHandOverModules(req);
+    const completedNames = [];
+
+    items.forEach(({ moduleName, topicName }) => {
+      const mName = String(moduleName || '').trim();
+      const tName = String(topicName || '').trim();
+      if (!mName || !tName) return;
+      const mod = (doc.modules || []).find((m) => String(m.name || '').trim().toLowerCase() === mName.toLowerCase());
+      if (!mod) return;
+      const assignedTo = mod.assignedTrainerId || '';
+      if (!leader && me && assignedTo && assignedTo !== me) return;
+      if (!Array.isArray(mod.completedTopics)) mod.completedTopics = [];
+      if (!mod.completedTopics.some((t) => String(t.name || '').trim().toLowerCase() === tName.toLowerCase())) {
+        mod.completedTopics.push({ name: tName, doneAt: new Date(), doneBy: by, sessionId });
+      }
+      completedNames.push(tName);
+      // If all topics in this module are completed, mark the module done as well
+      if (Array.isArray(mod.topics) && mod.topics.length > 0) {
+        const doneSet = new Set(mod.completedTopics.map((t) => String(t.name || '').trim().toLowerCase()));
+        if (mod.topics.every((t) => doneSet.has(String(t || '').trim().toLowerCase())) && !mod.done) {
+          mod.done = true;
+          mod.doneAt = new Date();
+          mod.doneBy = by;
+          mod.doneByTrainerId = me || '';
+          mod.doneBranch = (assignedTo && assignedTo === me && mod.assignedBranch) || myBranch || '';
+        }
+      }
+    });
+
+    doc.updatedBy = by;
+    await doc.save();
+
+    if (sessionId && mongoose.isValidObjectId(sessionId) && completedNames.length) {
+      await LiveClassSession.updateOne(
+        { _id: sessionId },
+        { $addToSet: { completedTopics: { $each: completedNames } } }
+      ).catch(() => {});
+    }
+
+    const view = await batchSyllabusView(req, batch, doc, effectiveCourse);
+    res.json({ ...view, completedCount: completedNames.length });
   } catch (e) {
     res.status(400).json({ error: e.message });
   }

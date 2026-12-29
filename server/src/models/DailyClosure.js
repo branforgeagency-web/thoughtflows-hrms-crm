@@ -84,6 +84,12 @@ const dailyClosureSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
+  // "How was today?" asked when the EOD is submitted ('' = not answered)
+  mood: {
+    type: String,
+    enum: ['', 'bad', 'average', 'good', 'excellent'],
+    default: ''
+  },
   // HR Executive EOD sheet: calls list, chatting data, demo / walk-in, production
   // data by branch, fee collection, companies & colleges, placements, slot booking,
   // other work (see HrEodSheet.jsx for the layout)

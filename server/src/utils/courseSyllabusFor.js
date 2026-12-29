@@ -42,5 +42,9 @@ export async function batchModules(batchDoc, course) {
   const published = await publishedSyllabusFor(course);
   if (!published.modules.length || (own.length && !published.exact)) return own;
   const byName = new Map(own.map((m) => [String(m.name || '').trim().toLowerCase(), m]));
-  return published.modules.map((m) => byName.get(String(m.name || '').trim().toLowerCase()) || { name: m.name, done: false, doneAt: null, sessions: [] });
+  return published.modules.map((m) => {
+    const prev = byName.get(String(m.name || '').trim().toLowerCase());
+    const topics = Array.isArray(m.topics) && m.topics.length ? m.topics : (prev?.topics || []);
+    return prev ? { ...prev, topics } : { name: m.name, topics, done: false, doneAt: null, sessions: [], completedTopics: [] };
+  });
 }
