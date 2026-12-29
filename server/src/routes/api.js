@@ -93,6 +93,9 @@ import { packageHasTest, packageSections, packageRule, feePaidStudents, packages
 import BankQuestion from '../models/BankQuestion.js';
 import SharedQuestionSet from '../models/SharedQuestionSet.js';
 import { contactFilter, startContactKeyBackfill, phoneKey, emailKeyOf } from '../utils/contactKeys.js';
+import { closureFinder, withLiveSubmitted } from '../utils/eodStatus.js';
+import { planCallLead, callLeadChanges } from '../utils/callAllocateLead.js';
+import { createFollowUpReminders } from '../utils/followUpReminders.js';
 import { matchRow as misMatchRow, pickHr as misPickHr, courseFamily as misCourseFamily } from '../utils/misSheetMatch.js';
 import { daysInclude } from '../utils/trainerAvailability.js';
 import { rosterDay, loadRosterSchedules, setRosterDays, rosterKindForLeave, rosterNameKey, LONG_BREAK, isLongBreak, longBreakRanges } from '../utils/rosterDays.js';
@@ -118,6 +121,7 @@ import { registerOperationalWasteRoutes } from './operationalWaste.js';
 import { registerTopicAllocationRoutes, topicPlanForBatch, topicFmtClock } from './topicAllocation.js';
 import { mailInfo, sendMail } from '../utils/mailer.js';
 import { sendStudentLoginEmail } from '../utils/studentLoginEmail.js';
+import { newPasswordLink, registerStudentPasswordLinkRoutes } from '../utils/studentPasswordLink.js';
 import { HANDED_TO_TRAINING, TRAINING_FIELDS, trainingStudents, fits } from '../utils/trainingStudents.js';
 import { registerBulkAllocationUndoRoutes } from './bulkAllocationUndo.js';
 import { registerBatchStageRoutes, buildStages, syncActiveStageTrainer, batchStageHooks } from './batchStages.js';
@@ -247,7 +251,7 @@ router.use((req, res, next) => {
   if (req.method !== 'GET' && /^\/branches/i.test(req.path)) {
     res.on('finish', () => { if (res.statusCode < 400) swrCache.delete('branches-live'); });
   }
-  if (req.method !== 'GET' && /^\/(leads|students|demos|team|users|hr\/targets|closures|calls|branches|admin\/users)/i.test(req.path)) {
+  if (req.method !== 'GET' && /^\/(leads|students|demos|team|users|hr\/targets|hr\/call-allocate|closures|calls|branches|admin\/users)/i.test(req.path)) {
     res.on('finish', () => {
       if (res.statusCode >= 400) return;
       clearHrDashboardCache();
@@ -2369,7 +2373,7 @@ async function buildBranchEod(headName, branch, date) {
   // Branch employees = real, active HR staff accounts of this branch (no roster-only /
   // placeholder names), without the Branch Head and Department Heads
   const heads = await deptHeadNameSet();
-  const staff = (await User.find({ $and: [HR_STAFF, ACTIVE_USER, { branch: bRx }] }).select('name role').lean())
+  const staff = (await User.find({ $and: [HR_STAFF, ACTIVE_USER, { branch: bRx }] }).select('name role email').lean())
     .filter((u) => u.name && normName(u.name) !== normName(headName) && !heads.has(normName(u.name)) && !isDeptHeadRole(u.role) && !isBranchEodUser(u));
   const hrNames = [...new Map(staff.map((u) => [normName(u.name), u.name])).values()];
   // "Leads in offline / online / till date" on the Branch EOD = admitted students:
@@ -2383,21 +2387,26 @@ async function buildBranchEod(headName, branch, date) {
   const [own, reports, admittedMonth, admissions, trainers] = await Promise.all([
     buildAutoEod(headName, branch, date),
     // Each employee's own submitted EOD report for the day — the branch report adds these up
-    hrNames.length ? DailyClosure.find({ date, status: { $ne: 'draft' }, counselorName: { $in: hrNames.map(exactNameRx) } }).select('counselorName eodSheet submittedAt').lean() : [],
+    hrNames.length ? DailyClosure.find({ date, status: { $ne: 'draft' } }).select('counselorName counselorEmail submittedAt').lean() : [],
     Student.countDocuments(admittedIn({ $gte: monthStart, $lt: end })),
     Student.find(admittedIn(inDay)).select('name course branch mode hrName counselorName counselor').lean(),
     Trainer.find({ active: { $ne: false }, branchName: bRx }).select('trainerId trainerName').lean()
   ]);
-  const reportBy = new Map(reports.map((r) => [normName(r.counselorName), r]));
+  // Matched by login email first, then by name: the name in an HR's login can be spelled
+  // differently from their account (renamed, extra dot / space) and must still count
+  const reportOf = closureFinder(reports, staff);
   // Live: each employee's EOD is built from their work so far today — the branch
   // report no longer waits for them to submit (submitted / not is still shown)
   const liveSheets = await Promise.all(hrNames.map((name) => buildAutoEod(name, branch, date).catch(() => null)));
-  const empReports = hrNames.map((name, i) => {
-    const r = reportBy.get(normName(name));
-    const live = liveSheets[i];
-    const fallback = r?.eodSheet && r.eodSheet.kind !== 'branch' ? r.eodSheet : null;
-    return { name, s: live || fallback, submittedAt: r?.submittedAt || null, submitted: Boolean(r) };
-  });
+  const empReports = await Promise.all(hrNames.map(async (name, i) => {
+    const r = reportOf(name);
+    let s = liveSheets[i];
+    if (!s && r) {
+      const saved = await DailyClosure.findById(r._id).select('eodSheet').lean().catch(() => null);
+      s = saved?.eodSheet && saved.eodSheet.kind !== 'branch' ? saved.eodSheet : null;
+    }
+    return { name, s, submittedAt: r?.submittedAt || null, submitted: Boolean(r) };
+  }));
   const counted = empReports.filter((x) => x.s);
   const sum = (fn) => counted.reduce((t, x) => t + (Number(fn(x.s)) || 0), 0);
   const all = [{ name: headName, s: own }, ...counted];
@@ -2440,7 +2449,7 @@ async function buildBranchEod(headName, branch, date) {
       slotsCollected: sum((x) => x.calls?.slotPaymentCount) + ownN((x) => x.calls?.slotPaymentCount)
     },
     calls: own.calls,
-    reportsSubmitted: counted.length,
+    reportsSubmitted: empReports.filter((x) => x.submitted).length,
     reportsExpected: hrNames.length,
     employees: empReports.map((x) => ({
       name: x.name,
@@ -2463,6 +2472,21 @@ async function buildBranchEod(headName, branch, date) {
     trainers: trainerRows,
     untracked: ['Chats, placement calls & other calls', 'WhatsApp chats & bulk messages', 'Placements / results', 'Companies & colleges']
   };
+}
+
+// A Branch EOD is stored as it was when the Branch Head submitted it. An HR who submitted
+// after that stayed "Not submitted" in it for good, so the status is read again on opening.
+async function refreshBranchEodStatus(rows) {
+  const branchRows = rows.filter((r) => r.eodSheet?.kind === 'branch' && Array.isArray(r.eodSheet.employees) && r.eodSheet.employees.length);
+  if (!branchRows.length) return rows;
+  const names = [...new Set(branchRows.flatMap((r) => r.eodSheet.employees.map((e) => e.name)).filter(Boolean))];
+  const [closures, users] = await Promise.all([
+    DailyClosure.find({ date: { $in: [...new Set(branchRows.map((r) => r.date))] }, status: { $ne: 'draft' } }).select('date counselorName counselorEmail submittedAt').lean(),
+    User.find({ name: { $in: names.map(exactNameRx) } }).select('name email').lean()
+  ]);
+  return rows.map((r) => (branchRows.includes(r)
+    ? { ...r, eodSheet: withLiveSubmitted(r.eodSheet, closureFinder(closures.filter((c) => c.date === r.date), users)) }
+    : r));
 }
 
 // Live automatic EOD for the HR (or, for a manager, ?counselor=)
@@ -2591,7 +2615,7 @@ router.get('/closures', async (req, res) => {
       if (!req.user?.name) return res.json([]);
       query.counselorName = exactNameRx(req.user.name);
       if (/^\d{4}-\d{2}$/.test(String(req.query.month || ''))) query.date = { $gte: `${req.query.month}-01`, $lte: `${req.query.month}-31` };
-      return res.json(await DailyClosure.find(query).sort({ date: -1 }).limit(62).lean());
+      return res.json(await refreshBranchEodStatus(await DailyClosure.find(query).sort({ date: -1 }).limit(62).lean()));
     }
     const counselor = isScopedHr(req) ? req.user?.name : req.query.counselor;
     const closureBranch = !isScopedHr(req) ? requestBranchScope(req) : '';
@@ -2599,10 +2623,15 @@ router.get('/closures', async (req, res) => {
       // Branch Head: EOD reports of their own branch's HR staff only
       const staff = await branchHrNames(closureBranch);
       const names = staff.length ? pickTeamNames(staff, counselor) : [NO_MATCH_NAME];
-      query.counselorName = { $in: names.map((n) => exactNameRx(n)) };
+      const emails = (await User.find({ name: { $in: names.map((n) => exactNameRx(n)) }, branch: new RegExp(escapeRegex(closureBranch), 'i') }).select('email').lean())
+        .map((u) => String(u.email || '').trim()).filter(Boolean);
+      query.$or = [
+        { counselorName: { $in: names.map((n) => exactNameRx(n)) } },
+        ...(emails.length ? [{ counselorEmail: { $in: emails.map((e) => exactNameRx(e)) } }] : [])
+      ];
     } else if (counselor) query.counselorName = exactNameRx(counselor);
     const closures = await DailyClosure.find(query).sort({ date: -1, createdAt: -1 }).lean();
-    res.json(closures);
+    res.json(await refreshBranchEodStatus(closures));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -5615,6 +5644,9 @@ router.delete('/leadership/tasks/:id', async (req, res) => {
 function todayStr() {
   return new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
 }
+function tomorrowStr() {
+  return new Date(Date.now() + 330 * 60000 + 86400000).toISOString().slice(0, 10);
+}
 
 router.get('/leadership/attendance/branch/:branchName', async (req, res) => {
   try {
@@ -6705,6 +6737,22 @@ async function branchStudentQuery(branch, requestedHr) {
   return { $or: [ownedByBranch, branchFieldMatch] };
 }
 
+// "Offline Admissions only" on a branch desk (?offlineOwn=1): classroom students of this
+// branch who were admitted by this branch's own HR / Branch Head. The admitting HR is
+// hrName; the other owner fields count only when hrName is empty.
+async function branchOfflineOwnCond(branch) {
+  const owners = await branchStudentOwnerNames(branch);
+  const names = owners.length ? owners : [NO_MATCH_NAME];
+  return { $and: [
+    { mode: 'Classroom' },
+    { $or: [
+      ownerAnyQuery(names, ['hrName'], []),
+      { $and: [isEmptyCond('hrName'), ownerAnyQuery(names, STUDENT_BRANCH_OWNER_FIELDS.filter((f) => f !== 'hrName'), [])] }
+    ] },
+    await strictBranchStudentCond(branch)
+  ] };
+}
+
 // Branch Head / Business Lead desk:
 //   • leads allocated to this branch's HRs, plus
 //   • leads this branch's HRs put in for another branch (addedByBranch), plus
@@ -7233,6 +7281,7 @@ router.get('/students', async (req, res) => {
     }
     const strictBranch = req.query.branchOnly === 'true' ? (scope.userBranch || branchShort(req.query.branch || '')) : '';
     if (strictBranch && !/^all/i.test(strictBranch)) andConditions.push(await strictBranchStudentCond(strictBranch));
+    if (req.query.offlineOwn === '1' && scope.userBranch && !/^all/i.test(scope.userBranch)) andConditions.push(await branchOfflineOwnCond(scope.userBranch));
 
     if (search) {
       const sRx = { $regex: escapeRegex(String(search).trim()), $options: 'i' };
@@ -7589,6 +7638,7 @@ router.get('/registration-forms/stats', async (req, res) => {
 });
 
 // Before the /students/:id routes, so "login-emails" is not read as a student ID
+registerStudentPasswordLinkRoutes(router);
 registerStudentLoginEmailRoutes(router, { ensureStaffNamesLoaded, studentRoleScope, fastStudentScope, ownsStudent });
 
 router.get('/students/:id', async (req, res) => {
@@ -7920,11 +7970,14 @@ async function buildDuplicateInfo({ matchedStudent, matchedLead, digits, mail, f
     ? `Lastly contacted by HR: ${hrInfo.hrName}`
     : 'Assigned HR: Not Assigned';
 
+  // Whose list it is in now — not always the HR who spoke to them last
+  const ownerName = isStudent ? '' : leadOwner(existingDoc);
+  const ownerText = isStudent ? '' : (ownerName ? ` It is in ${ownerName}'s list: ${ownerName} can open it by searching the number in Pipeline & Follow-ups.` : ' It is not assigned to any HR, so it is in nobody\'s list: ask your Branch Head to assign it.');
   const branchText = existingDoc.branch || existingDoc.location || '';
   const where = `${memberName}${idText}${branchText ? ` · ${branchText} branch` : ''}`;
   const errorMessage = isStudent
     ? `Duplicate record: an admitted student already has this ${fieldReason} (${where}). ${hrText}.`
-    : `Duplicate record: this ${fieldReason} is already an enquiry / lead (${where}${existingDoc.status ? ` · ${existingDoc.status}` : ''}), not an admitted student. Open it from Leads and admit from there. ${hrText}.`;
+    : `Duplicate record: this ${fieldReason} is already an enquiry / lead (${where}${existingDoc.status ? ` · ${existingDoc.status}` : ''}), not an admitted student.${ownerText} ${hrText}.`;
 
   return {
     isDuplicate: true,
@@ -8400,16 +8453,18 @@ async function admitStudentRecordNow(req, rawBody, opts = {}) {
       }
     }
 
-    // Email the portal link + login to the student at once. Not for bulk uploads
-    // (old students in a sheet). An existing login keeps its password, so that
-    // email says to use it. If the mail fails, HR is told to share the login.
+    // Email the portal link to the student at once. Not for bulk uploads (old students in a
+    // sheet). A new login gets a one-time link to set a password; an existing login keeps its
+    // password, so that email says to use it. If the mail fails, HR is told to share the login.
     if (mailLogin && !bulk) {
+      const link = studentLogin.created ? newPasswordLink() : null;
+      if (link) await User.updateOne({ email }, { $set: link.fields });
       const mail = await sendStudentLoginEmail({
-        name: newStudent.name, email, password: studentLogin.password || '',
+        name: newStudent.name, email, setPasswordUrl: link?.url || '',
         studentId: newStudent.studentId, course: newStudent.course, admitted: staff
       });
       studentLogin.emailed = mail.sent;
-      if (mail.sent && studentLogin.password) await User.updateOne({ email }, { $set: { loginEmailedAt: new Date() } });
+      if (mail.sent && link) await User.updateOne({ email }, { $set: { loginEmailedAt: new Date() } });
       if (!mail.sent) {
         studentLogin.emailError = mail.reason;
         if (newStudent.hrName) {
@@ -8785,11 +8840,13 @@ router.post('/students/:id/reset-login', async (req, res) => {
       return res.status(400).json({ error: "Add the student's real email address first — it is their login ID." });
     }
     const password = generateStudentPassword();
-    let user = await User.findOne({ email });
+    let user = await User.findOne({ email }).select('+loginLinkHash +loginLinkExpires');
     if (user) {
       user.password = password;
       user.status = 'Active';
       user.loginEmailedAt = null;
+      user.loginLinkHash = undefined; // an emailed link must not replace this new password
+      user.loginLinkExpires = undefined;
       await user.save();
     } else {
       user = await User.create({
@@ -10133,8 +10190,7 @@ router.get('/hr/lead-counts', async (req, res) => {
     if (fSourceCond) matchConds.push(fSourceCond);
     if (fMonth && fMonth !== 'all') matchConds.push({ enquiryMonth: String(fMonth).trim() });
     if (fSearch) {
-      const searchRegex = { $regex: escapeRegex(String(fSearch).trim()), $options: 'i' };
-      matchConds.push({ $or: [{ fullName: searchRegex }, { phone: searchRegex }, { email: searchRegex }, { location: searchRegex }, { course: searchRegex }] });
+      matchConds.push(leadSearchCond(fSearch));
     }
     const fStageCond = stageFilterCond(fStage);
     if (fStageCond) matchConds.push(fStageCond);
@@ -10142,9 +10198,8 @@ router.get('/hr/lead-counts', async (req, res) => {
 
     const now = new Date();
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-    const tomorrowKey = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}`;
+    const todayKey = todayStr(); // India date, whatever the server's own clock is set to
+    const tomorrowKey = tomorrowStr();
 
     const studentMatchConds = [];
     if (req.hrTeamNames) {
@@ -10307,15 +10362,95 @@ router.get('/hr/lead-counts', async (req, res) => {
   }
 });
 
+// Lead search box: name, course, place, email and every number on the lead. A full number
+// (10+ digits) matches however it was saved ("+91 98765 43210", WhatsApp number …) — the
+// same match the duplicate check uses, so a "duplicate" can always be found by searching.
+function leadSearchCond(search) {
+  const text = String(search || '').trim();
+  const rx = { $regex: escapeRegex(text), $options: 'i' };
+  const digits = text.replace(/\D/g, '');
+  return { $or: [
+    ...(digits.length >= 10 ? [contactFilter(StudentLead, { phones: [digits] })] : []),
+    ...['fullName', 'phone', 'whatsappNumber', 'alternatePhone', 'additionalNumber', 'email', 'location', 'course'].map((f) => ({ [f]: rx }))
+  ] };
+}
+
+// Follow-up Board (?sort=followup): due today, then overdue (latest first), then the coming
+// dates, then open leads with no date, then finished ones. Only the sort keys are read for
+// the whole list; the full records are read for one page.
+async function followUpSortedLeads(query, skip, limit) {
+  const today = todayStr();
+  const date = { $ifNull: ['$followUpDate', ''] };
+  const low = (f) => ({ $toLower: { $ifNull: [f, ''] } });
+  const finished = { $or: [
+    { $in: [{ $ifNull: ['$stage', ''] }, ['admitted', 'done', 'closed']] },
+    { $ne: [{ $ifNull: ['$admittedStudentId', ''] }, ''] },
+    { $eq: [low('$status'), 'completed'] },
+    { $in: [low('$followUpStatus'), ['done', 'no_followup_needed', 'not_interested']] }
+  ] };
+  const rows = await StudentLead.aggregate([
+    { $match: query },
+    { $project: { createdAt: 1, d: date, r: { $switch: {
+      branches: [
+        { case: finished, then: 5 },
+        { case: { $eq: [date, today] }, then: 1 },
+        { case: { $eq: [date, ''] }, then: 4 },
+        { case: { $lt: [date, today] }, then: 2 }
+      ],
+      default: 3
+    } } } },
+    // Coming dates: nearest first; overdue: latest first
+    { $addFields: { soon: { $cond: [{ $eq: ['$r', 3] }, '$d', ''] } } },
+    { $sort: { r: 1, soon: 1, d: -1, createdAt: -1, _id: -1 } },
+    { $skip: skip }, { $limit: limit }, { $project: { _id: 1 } }
+  ]).allowDiskUse(true);
+  const docs = await StudentLead.find({ _id: { $in: rows.map((x) => x._id) } }).select('-whatsappMessages').lean();
+  const byId = new Map(docs.map((l) => [String(l._id), l]));
+  return rows.map((x) => byId.get(String(x._id))).filter(Boolean);
+}
+
+// Follow-ups still to be done: not admitted, not finished (same rule as the Follow-up Board)
+const openFollowUpCond = () => ({ $and: [
+  { stage: { $nin: ['admitted', 'done', 'closed'] } },
+  { admittedStudentId: { $in: [null, ''] } },
+  { status: { $not: /^completed$/i } },
+  { followUpStatus: { $not: /^(done|no_followup_needed|not_interested)$/i } },
+  { decisionStatus: { $not: /follow-up done|no follow|not interest/i } }
+] });
+// One HR's own follow-ups: when = 'today' | 'overdue'
+const followUpsDueCond = (name, branch, when) => ({ $and: [
+  leadOwnerQuery(name, branch), openFollowUpCond(),
+  { followUpDate: when === 'today' ? todayStr() : { $gt: '', $lt: todayStr() } }
+] });
+
+// HR Home → "Pending follow-ups": the signed-in person's own list
+router.get('/hr/followups-due', async (req, res) => {
+  try {
+    const name = String(req.user?.name || '').trim();
+    if (!name) return res.json({ today: [], overdue: [], todayCount: 0, overdueCount: 0 });
+    await ensureStaffNamesLoaded();
+    const cond = (when) => followUpsDueCond(name, req.user?.branch || '', when);
+    const [today, overdue, todayCount, overdueCount] = await Promise.all([
+      StudentLead.find(cond('today')).select('-whatsappMessages').limit(200).lean(),
+      StudentLead.find(cond('overdue')).select('-whatsappMessages').sort({ followUpDate: -1, createdAt: -1 }).limit(50).lean(),
+      StudentLead.countDocuments(cond('today')),
+      StudentLead.countDocuments(cond('overdue'))
+    ]);
+    const at = (l) => parseTimeToMinutes(l.followUpTime) ?? 9999; // no time → after the timed ones
+    today.sort((a, b) => at(a) - at(b) || new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+    res.json({ today, overdue, todayCount, overdueCount });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // Pipeline filter buttons (?due=overdue|today|tomorrow|demo|fee|done|admitted) —
 // exactly the same rules as the button counts in GET /hr/lead-counts.
 function leadDueFilterCond(due) {
   const key = String(due || '').trim().toLowerCase();
   if (!key || key === 'all') return null;
-  const now = new Date();
-  const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-  const tomorrowKey = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}`;
+  const todayKey = todayStr();
+  const tomorrowKey = tomorrowStr();
   const EMPTY = { $in: [null, ''] };
   const noStudent = [{ admittedStudentId: EMPTY }, { studentId: EMPTY }];
   switch (key) {
@@ -10374,16 +10509,7 @@ router.get('/leads', async (req, res) => {
       baseConditions.push({ enquiryMonth: String(enquiryMonth).trim() });
     }
     if (search) {
-      const searchRegex = { $regex: escapeRegex(String(search).trim()), $options: 'i' };
-      baseConditions.push({
-        $or: [
-          { fullName: searchRegex },
-          { phone: searchRegex },
-          { email: searchRegex },
-          { location: searchRegex },
-          { course: searchRegex }
-        ]
-      });
+      baseConditions.push(leadSearchCond(search));
     }
     const dueCond = leadDueFilterCond(req.query.due);
     if (dueCond) baseConditions.push(dueCond);
@@ -10451,7 +10577,9 @@ router.get('/leads', async (req, res) => {
 
     if (hasPagination) {
       const [leads, totalCount, stageCounts] = await Promise.all([
-        StudentLead.find(query).select('-whatsappMessages').sort({ createdAt: -1 }).skip(skip).limit(limitNum).lean(),
+        req.query.sort === 'followup'
+          ? followUpSortedLeads(query, skip, limitNum)
+          : StudentLead.find(query).select('-whatsappMessages').sort({ createdAt: -1 }).skip(skip).limit(limitNum).lean(),
         StudentLead.countDocuments(query),
         stageAggPromise
       ]);
@@ -18624,24 +18752,75 @@ router.post('/hr/payment-proof/read', async (req, res) => {
   }
 });
 
+// The allocated call as an enquiry in the HR's pipeline (utils/callAllocateLead.js)
+async function saveCallAllocateLead(req, { phone, name, branch, hr, language, notes }) {
+  const contact = contactFilter(StudentLead, { phones: [phone] });
+  const [students, leads] = await Promise.all([
+    Student.find(contactFilter(Student, { phones: [phone] })).select('name studentId hrName phone whatsappNumber alternatePhone additionalNumber').limit(20).lean(),
+    StudentLead.find({ $and: [contact, { admissionRemovedAt: null }] }).select('-whatsappMessages').sort({ createdAt: -1 }).limit(20).lean()
+  ]);
+  // (until the lookup keys are filled in, contactFilter is only an approximate match)
+  const same = (d) => ['phone', 'whatsappNumber', 'alternatePhone', 'additionalNumber'].some((f) => phoneKey(d[f]) === phoneKey(phone));
+  const student = students.find(same);
+  const mine = (l) => namesMatch(hr.name, leadOwner(l), hr.branch || '', l.branch || l.location || '');
+  const matches = leads.filter(same);
+  const lead = matches.find((l) => l.admittedStudentId) || matches.find((l) => leadOwner(l) && mine(l)) || matches[0];
+  const owner = lead ? leadOwner(lead) : '';
+  const outcome = planCallLead({ student, lead, owner, isMine: Boolean(owner) && mine(lead) });
+  const today = todayStr();
+  const note = [`Call allocated by ${req.user?.name || 'HR'} on ${today}`, language ? `Language: ${language}` : '', notes].filter(Boolean).join(' · ');
+
+  if (outcome === 'student') return { outcome, name: student?.name || lead?.fullName || '', studentId: student?.studentId || lead?.admittedStudentId || '', owner: student?.hrName || owner };
+  if (outcome === 'other') return { outcome, name: lead.fullName || '', owner };
+  if (outcome === 'create') {
+    const doc = await new StudentLead({
+      fullName: name || `Caller ${phone}`, phone, branch, stage: 'new', status: 'pending',
+      counselorAssigned: hr.name, allocatedTo: hr.name, sourceName: 'Call Allocate',
+      enquiryMonth: today.slice(0, 7), enquiryDate: today, followUpDate: today, followUpNote: note,
+      addedBy: req.user?.name || '', addedByBranch: leadAdderBranch(req), addedVia: 'single'
+    }).save();
+    return { outcome, leadId: String(doc._id), name: doc.fullName, stage: 'new' };
+  }
+  const updated = await StudentLead.findByIdAndUpdate(lead._id, { $set: callLeadChanges(lead, { hrName: hr.name, note, today, assign: outcome === 'assign' }) }, { new: true });
+  return { outcome, leadId: String(lead._id), name: lead.fullName || '', stage: updated?.stage || lead.stage };
+}
+
 router.post('/hr/call-allocate', async (req, res) => {
   try {
-    const { phone, branch, targetHrName, targetHrId, language, notes } = req.body || {};
-    const cleanPhone = String(phone || '').trim();
+    const { phone, name, branch, targetHrName, targetHrId, language, notes } = req.body || {};
+    const cleanPhone = normalizeMobile(phone) || String(phone || '').trim();
+    const cleanNote = String(notes || '').trim().slice(0, 200);
+    const cleanName = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 80);
     const cleanBranch = String(branch || '').trim();
     const cleanTarget = String(targetHrName || '').trim();
     if (!cleanPhone) return res.status(400).json({ error: 'Phone number is required' });
+    if (!phoneKey(cleanPhone)) return res.status(400).json({ error: 'Enter the full phone number (10 digits, or with its country code).' });
     if (!cleanTarget) return res.status(400).json({ error: 'Please select an available HR to allocate' });
 
     const targetUser = await User.findOne({ $and: [HR_STAFF, ACTIVE_USER, { name: exactNameRx(cleanTarget) }] })
       .select('_id name branch')
       .lean();
 
+    // Saved first: the popup tells the HR to look in their pipeline
+    const hr = { name: targetUser?.name || cleanTarget, branch: targetUser?.branch || cleanBranch };
+    const gate = await lmsGate(hr.name, '');
+    if (gate?.blocked) return res.status(403).json({ error: gate.message, code: 'LMS_NOT_CERTIFIED' });
+    const lead = await saveCallAllocateLead(req, { phone: cleanPhone, name: cleanName, branch: cleanBranch || hr.branch, hr, language: String(language || '').trim(), notes: cleanNote });
+    const where = {
+      create: 'In your pipeline: New',
+      assign: `In your pipeline: ${lead.name}`,
+      update: `Already in your pipeline: ${lead.name}`,
+      other: `Enquiry of ${lead.owner}: ${lead.name}`,
+      student: `Admitted student: ${[lead.name, lead.studentId].filter(Boolean).join(' ')}`
+    }[lead.outcome];
+
     const parts = [
+      cleanName ? `Name: ${cleanName}` : '',
       `Phone: ${cleanPhone}`,
       cleanBranch ? `Branch: ${cleanBranch}` : '',
       language ? `Language: ${String(language).trim()}` : '',
-      notes ? `Note: ${String(notes).trim().slice(0, 200)}` : ''
+      cleanNote ? `Note: ${cleanNote}` : '',
+      where
     ].filter(Boolean);
 
     const created = await pushNotification({
@@ -18654,8 +18833,8 @@ router.post('/hr/call-allocate', async (req, res) => {
       createdBy: req.user?.name || 'HR'
     });
 
-    if (!created) return res.status(500).json({ error: 'Could not send call allocation popup' });
-    res.status(201).json({ success: true, notification: created });
+    if (!created && !lead.leadId) return res.status(500).json({ error: 'Could not send call allocation popup' });
+    res.status(201).json({ success: true, notification: created, popupSent: Boolean(created), lead });
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
@@ -26092,6 +26271,14 @@ registerNationalCalendarRoutes(router, { trainerScope, batchMatchKey, isStrictTr
 registerStudentHubRoutes(router, { findPortalStudent, studentBatchOf, batchMatchKey, pushNotification, notifyStudent, canEditPolicies: (req) => isStrictTrainingHead(req) || ['hr'].includes(req.user?.department) && /admin|head|leader|manager/i.test(String(req.user?.role || '')) });
 // Course deadlines (allocation date + course length): alerts to trainers + morning summary to the Head
 startCourseDeadlineAlerts({ pushNotification, notifyTrainingLeaders });
+// Follow-ups due today: a daily list and a reminder at each follow-up's time, to the HR who owns it
+createFollowUpReminders({
+  User, StudentLead, Attendance, namesMatch, pushNotification, todayStr,
+  staffQuery: { $and: [ACTIVE_USER, { $or: [HR_STAFF, { role: /branch\s*(head|manager)|branch\s*hr\s*head|business\s*(lead|head)/i }] }] },
+  dueCond: followUpsDueCond, openCond: openFollowUpCond, ownerOf: leadOwner, nameKey: normName, parseTime: parseTimeToMinutes,
+  nowMin: () => { const x = new Date(Date.now() + 330 * 60000); return x.getUTCHours() * 60 + x.getUTCMinutes(); },
+  ready: ensureStaffNamesLoaded
+}).start();
 // Registration Form PDFs → S3: backfill every admitted student, refresh changed ones (every 5 min)
 startRegistrationFormSweeper();
 // Automatic alerts & decision rules (recommend only — never auto-cancel a class)

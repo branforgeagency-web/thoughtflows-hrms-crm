@@ -644,13 +644,60 @@ export default function HrPipelineView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chipDue, loadMoreKey, loadMorePageSize]);
   const chipActive = Boolean(chipDue) && Array.isArray(chipBoard.leads) && chipBoard.key === `${chipDue}|${loadMoreKey}`;
-  const baseLeads = chipActive ? chipBoard.leads : leads;
+  // Follow-up Board: its own list from the server, due first, with "Load more". It used to
+  // show only the newest leads of each stage, so an older candidate due today was missing.
+  const FOLLOW_UP_PAGE = 60;
+  const fuOn = viewMode === 'followup' && Boolean(loadMoreParams);
+  const fuKey = `${activeFilter}|${loadMoreKey}`;
+  const [fuBoard, setFuBoard] = useState({ key: '', leads: null, total: 0, loading: false, error: false });
+  const fuSeqRef = React.useRef(0);
+  const fuParams = (page, limit) => ({
+    ...loadMoreParams, ...(activeFilter !== 'all' ? { due: activeFilter } : {}), sort: 'followup', page, limit
+  });
+  const loadFollowUps = () => {
+    const seq = ++fuSeqRef.current;
+    // Refreshing after a save keeps as many rows as were open
+    const have = fuBoard.key === fuKey ? (fuBoard.leads || []).length : 0;
+    const limit = Math.min(500, Math.max(FOLLOW_UP_PAGE, Math.ceil(have / FOLLOW_UP_PAGE) * FOLLOW_UP_PAGE));
+    setFuBoard((b) => ({ ...b, loading: true, error: false }));
+    getLeads(fuParams(1, limit))
+      .then((res) => {
+        if (seq !== fuSeqRef.current) return;
+        const list = Array.isArray(res) ? res : (res?.leads || []);
+        setFuBoard({ key: fuKey, leads: list, total: Number(res?.totalCount) || list.length, loading: false, error: false });
+      })
+      .catch(() => { if (seq === fuSeqRef.current) setFuBoard((b) => ({ ...b, loading: false, error: true })); });
+  };
+  useEffect(() => {
+    if (fuOn) loadFollowUps();
+    // propLeads: the desk reloaded (a lead was saved) → read this list again too
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fuOn, fuKey, propLeads]);
+  const loadMoreFollowUps = () => {
+    const seq = ++fuSeqRef.current;
+    const have = (fuBoard.leads || []).length;
+    setFuBoard((b) => ({ ...b, loading: true, error: false }));
+    getLeads(fuParams(Math.floor(have / FOLLOW_UP_PAGE) + 1, FOLLOW_UP_PAGE))
+      .then((res) => {
+        if (seq !== fuSeqRef.current) return;
+        const list = Array.isArray(res) ? res : (res?.leads || []);
+        setFuBoard((b) => {
+          const seen = new Set((b.leads || []).map((l) => String(l._id)));
+          return { ...b, leads: [...(b.leads || []), ...list.filter((l) => !seen.has(String(l._id)))], total: Number(res?.totalCount) || b.total, loading: false };
+        });
+        setBoardRenderLimit((n) => Math.max(n, have + FOLLOW_UP_PAGE));
+      })
+      .catch(() => { if (seq === fuSeqRef.current) setFuBoard((b) => ({ ...b, loading: false, error: true })); });
+  };
+  const fuActive = fuOn && fuBoard.key === fuKey && Array.isArray(fuBoard.leads);
+  const fuLeft = fuActive ? Math.max(0, fuBoard.total - fuBoard.leads.length) : 0;
+  const baseLeads = fuActive ? fuBoard.leads : chipActive ? chipBoard.leads : leads;
   const activeStageTotals = chipActive ? chipBoard.totals : stageTotals;
   const mergedLeads = useMemo(() => {
-    if (!extraLeads.length) return baseLeads;
+    if (fuActive || !extraLeads.length) return baseLeads;
     const seen = new Set(baseLeads.map((l) => String(l._id || l.id)));
     return [...baseLeads, ...extraLeads.filter((l) => !seen.has(String(l._id || l.id)))];
-  }, [baseLeads, extraLeads]);
+  }, [baseLeads, extraLeads, fuActive]);
   const COLUMN_STAGE_KEYS = {
     new: ['new'], contacted: ['contacted'], pitched: ['demo_booked', 'demo_attended'],
     fees: ['fee_followup'], done: ['done'], admitted: ['admitted'], not_mentioned: ['not_mentioned']
@@ -718,9 +765,13 @@ export default function HrPipelineView({
       const stages = stageFilter.split(',');
       out = out.filter(l => stages.includes(l.stage || 'new'));
     }
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
+    // Once the server has answered this search, its result is final: it also finds the email,
+    // WhatsApp and other numbers, which the check below does not know and used to hide
+    if (searchQuery.trim() && !(loadMoreParams?.search && loadMoreParams.search === searchQuery.trim())) {
+      const q = searchQuery.trim().toLowerCase();
       out = out.filter(l => 
+        (l.email || '').toLowerCase().includes(q) ||
+        (l.whatsappNumber || '').toLowerCase().includes(q) ||
         (l.fullName || l.name || '').toLowerCase().includes(q) ||
         (l.phone || '').toLowerCase().includes(q) ||
         (l.course || '').toLowerCase().includes(q) ||
@@ -731,7 +782,7 @@ export default function HrPipelineView({
       );
     }
     return out;
-  }, [mergedLeads, searchQuery, monthFilter, counselorFilter, branchFilter, courseFilter, sourceFilter, stageFilter, onFilterChange]);
+  }, [mergedLeads, searchQuery, monthFilter, counselorFilter, branchFilter, courseFilter, sourceFilter, stageFilter, onFilterChange, loadMoreParams]);
 
   // Stage Pipeline columns
   const PIPELINE_COLUMNS = useMemo(() => {
@@ -1588,9 +1639,8 @@ export default function HrPipelineView({
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 pt-1">
           {filteredFollowUps.length === 0 ? (
             <div className="col-span-full bg-white rounded-2xl border border-slate-200/80 p-12 text-center text-slate-400 space-y-2">
-              <div className="text-3xl">📭</div>
-              <div className="font-bold text-sm text-slate-700">No follow-ups match this filter</div>
-              <p className="text-xs text-slate-400">Try changing the filter or search query above</p>
+              <div className="font-bold text-sm text-slate-700">{fuOn && fuBoard.loading ? 'Loading follow-ups…' : 'No follow-ups match this filter'}</div>
+              {!(fuOn && fuBoard.loading) && <p className="text-xs text-slate-400">Try changing the filter or search query above</p>}
             </div>
           ) : (
             <>
@@ -1916,6 +1966,19 @@ export default function HrPipelineView({
               </div>
             )}
             </>
+          )}
+          {fuOn && fuBoard.error && (
+            <div className="col-span-full text-center text-xs font-semibold text-rose-700">
+              Could not load the follow-ups. <button type="button" onClick={loadFollowUps} className="underline cursor-pointer">Try again</button>
+            </div>
+          )}
+          {fuLeft > 0 && filteredFollowUps.length <= boardRenderLimit && (
+            <div className="col-span-full flex justify-center pt-2">
+              <button type="button" disabled={fuBoard.loading} onClick={loadMoreFollowUps}
+                className="px-4 py-2 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-xs font-bold text-teal-800 transition cursor-pointer disabled:opacity-60">
+                {fuBoard.loading ? 'Loading…' : `Load more (${fuLeft} more)`}
+              </button>
+            </div>
           )}
         </div>
       )}

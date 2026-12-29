@@ -92,6 +92,8 @@ export const hashIfPlain = async (v) => (!v || isHashed(v) ? v : hashPassword(v)
 const PUBLIC_ROUTES = [
   ['GET', /^\/health$/],
   ['POST', /^\/auth\/login$/],
+  // One-time "set your password" link from the student login email (the link's code is checked in the route)
+  ['POST', /^\/auth\/student-link\/(check|set)$/],
   ['GET', /^\/auth\/departments$/],
   ['GET', /^\/auth\/trainer-credentials$/],
   ['GET', /^\/departments$/],

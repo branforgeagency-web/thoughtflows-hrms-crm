@@ -5,7 +5,10 @@
 //            which needs the permission ses:SendEmail. SES_REGION if it is not AWS_REGION.
 // There is no other service to fall back to: a missing setting is reported, never hidden by
 // sending from an old account.
-import { SESv2Client, SendEmailCommand } from '@aws-sdk/client-sesv2';
+// An address that bounced, or whose owner marked us as spam, is never emailed again (utils/emailBlocks.js).
+import { SendEmailCommand } from '@aws-sdk/client-sesv2';
+import { sesClient, sesRegion } from './sesClient.js';
+import { syncEmailBlocks, emailBlockReason } from './emailBlocks.js';
 
 const val = (k) => String(process.env[k] || '').trim();
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -20,13 +23,6 @@ export function mailInfo() {
 }
 
 // ---- Amazon SES ----
-const sesRegion = () => val('SES_REGION') || val('AWS_REGION') || val('AWS_DEFAULT_REGION') || 'ap-south-1';
-let ses = null; // { region, client }
-function sesClient() {
-  const region = sesRegion();
-  if (ses?.region !== region) ses = { region, client: new SESv2Client({ region, maxAttempts: 5 }) }; // retries when told to slow down
-  return ses.client;
-}
 const SES_GAP_MS = 100; // at most 10 a second (a new SES account may send 14)
 let sesNextAt = 0;
 async function sesTurn() {
@@ -76,6 +72,9 @@ export async function sendMail({ to, subject, text, html = '' }) {
   const info = mailInfo();
   if (!info.configured) return { sent: false, reason: `email is not set up on the server. ${info.setup}`, stop: true };
   try {
+    await syncEmailBlocks();
+    const blocked = await emailBlockReason(to);
+    if (blocked) return { sent: false, reason: blocked, stop: false };
     const out = await viaSes({ to, subject, text, html });
     if (!out.sent) console.warn(`[mail] ${info.provider}: ${out.reason}`);
     return out;

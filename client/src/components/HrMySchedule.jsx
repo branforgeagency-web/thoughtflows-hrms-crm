@@ -22,7 +22,7 @@ import { getCurrentWeekScheduleDays, getWeekRangeString, getMonthDays, localDate
 export default function HrMySchedule({
   isOnBreak,
   setIsOnBreak,
-  breakSeconds = 0,
+  breakStartTime = null,
   accumulatedBreak = 0,
   handleToggleBreak,
   currentUser
@@ -36,9 +36,19 @@ export default function HrMySchedule({
   // Local break state fallback if parent props not provided
   const [localBreak, setLocalBreak] = useState(false);
   const [localSecs, setLocalSecs] = useState(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const breakActive = isOnBreak !== undefined ? isOnBreak : localBreak;
-  const activeSecs = isOnBreak !== undefined ? breakSeconds : localSecs;
+  const activeSecs = isOnBreak !== undefined
+    ? (breakActive && breakStartTime ? Math.max(0, Math.floor((nowMs - breakStartTime) / 1000)) : 0)
+    : localSecs;
+
+  useEffect(() => {
+    if (!isOnBreak) return undefined;
+    setNowMs(Date.now());
+    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [isOnBreak]);
 
   useEffect(() => {
     if (isOnBreak !== undefined || !localBreak) return undefined;

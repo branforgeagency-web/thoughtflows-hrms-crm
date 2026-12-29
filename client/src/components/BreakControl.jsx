@@ -50,8 +50,17 @@ const BreakControl = forwardRef(function BreakControl({ branch, idleClassName = 
     onState?.({ onBreak, startedAt: startedMs, accumulatedSecs: closedMins * 60 });
   }, [onBreak, startedMs, closedMins, rec, onState]);
 
+  // Only the newest answer counts: a record asked for before "End Break" was pressed can
+  // arrive after it, and used to bring the break screen back
+  const seq = useRef(0);
+  const saving = useRef(false);
   const load = useCallback(async () => {
-    try { setRec(await getMyAttendance(branch)); } catch (_) { /* keep the last known state */ }
+    if (saving.current) return;
+    const mine = ++seq.current;
+    try {
+      const fresh = await getMyAttendance(branch);
+      if (mine === seq.current) setRec(fresh);
+    } catch (_) { /* keep the last known state */ }
   }, [branch]);
   useEffect(() => { load(); }, [load]);
   // Another tab / device / the day closing changed it → re-read the server's record
@@ -91,15 +100,31 @@ const BreakControl = forwardRef(function BreakControl({ branch, idleClassName = 
 
   const start = async (type, mins) => {
     setBusy(true); setErr('');
+    seq.current += 1; saving.current = true;
     try {
       try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch (_) {}
       setRec(await myBreakAction('break', branch, { breakType: type, plannedMins: mins }));
       setPicker(false);
-    } catch (e) { setErr(errOf(e)); } finally { setBusy(false); }
+    } catch (e) { setErr(errOf(e)); } finally { saving.current = false; setBusy(false); }
   };
   const resume = async () => {
+    if (saving.current) return;
     setBusy(true); setErr('');
-    try { setRec(await myBreakAction('resume', branch)); } catch (e) { setErr(errOf(e)); } finally { setBusy(false); }
+    seq.current += 1; saving.current = true;
+    // The dashboard opens at once; the save finishes behind it. If it fails, the break
+    // screen comes back with the reason (the break is still running on the server).
+    const before = rec;
+    const mins = before?.breakStartedAt ? Math.max(0, Math.round((Date.now() - new Date(before.breakStartedAt).getTime()) / 60000)) : 0;
+    setRec({ ...before, status: before?.workEndTime ? 'out' : 'in', breakStartedAt: null, breakMinutes: (before?.breakMinutes || 0) + mins });
+    try {
+      setRec(await myBreakAction('resume', branch));
+      saving.current = false;
+    } catch (e) {
+      saving.current = false;
+      setRec(before);
+      setErr(errOf(e));
+      load(); // the save may have reached the server even though the answer did not
+    } finally { setBusy(false); }
   };
   useImperativeHandle(ref, () => ({ toggle: () => (onBreak ? resume() : setPicker(true)) }));
 
@@ -148,7 +173,7 @@ const BreakControl = forwardRef(function BreakControl({ branch, idleClassName = 
 
       {/* On break: the dashboard is covered until they come back */}
       {onBreak && typeof document !== 'undefined' && createPortal(
-        <div className="fixed inset-0 z-[300] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[300] bg-slate-950/90 flex items-center justify-center p-4">
           <div className={`w-full max-w-md rounded-3xl shadow-2xl p-7 text-center ${overtime ? 'bg-rose-50' : 'bg-white'} text-slate-900`}>
             <div className={`mx-auto w-16 h-16 rounded-2xl flex items-center justify-center ${overtime ? 'bg-rose-600 text-white animate-pulse' : 'bg-amber-100 text-amber-700'}`}>
               {overtime ? <AlertTriangle className="w-8 h-8" /> : <Coffee className="w-8 h-8" />}

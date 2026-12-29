@@ -4,6 +4,7 @@ import App from './App.jsx';
 import DemoJoinPage from './components/DemoJoinPage.jsx';
 import MeetingJoinPage from './components/MeetingJoinPage.jsx';
 import PublicBookingPage from './components/PublicBookingPage.jsx';
+import SetPasswordPage from './components/SetPasswordPage.jsx';
 import './services/amplifyStorage';
 import './index.css';
 
@@ -38,12 +39,16 @@ const sessionJoinCode = (window.location.pathname.match(/^\/join\/session\/([A-Z
 const meetingJoinCode = (window.location.pathname.match(/^\/join\/meet\/([A-Za-z0-9]{6,32})\/?$/) || [])[1];
 const bookingSlug = (window.location.pathname.match(/^\/book\/([A-Za-z0-9]{6,32})\/?$/) || [])[1];
 
+// One-time link from the student login email: /?login=student#set-password=<code>
+const setPasswordCode = (window.location.hash.match(/^#set-password=([\w-]+)$/) || [])[1];
+
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     {demoJoinCode ? <DemoJoinPage code={demoJoinCode} />
       : sessionJoinCode ? <DemoJoinPage code={sessionJoinCode} kind="session" />
         : meetingJoinCode ? <MeetingJoinPage code={meetingJoinCode} />
         : bookingSlug ? <PublicBookingPage slug={bookingSlug} />
+        : setPasswordCode ? <SetPasswordPage token={setPasswordCode} />
           : <App />}
   </React.StrictMode>,
 );

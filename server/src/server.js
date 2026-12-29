@@ -10,6 +10,7 @@ import { connectDB } from './config/db.js';
 import apiRoutes from './routes/api.js';
 import { startCallAnalysisWorker } from './utils/callAnalysis.js';
 import { startFeeReminderWorker } from './utils/feeReminders.js';
+import { startEmailBlockWorker } from './utils/emailBlocks.js';
 import { startLogoutReminderWorker } from './utils/partTimeLogoutReminder.js';
 import { requireStaffToken } from './middleware/auth.js';
 import { compressResponses } from './middleware/compress.js';
@@ -43,6 +44,8 @@ connectDB();
 startCallAnalysisWorker();
 // Automatic fee reminders (7 / 3 / 1 day before, due date, overdue) on each student's chosen channels
 startFeeReminderWorker();
+// Bounced and complaining addresses, copied from Amazon SES every 30 minutes
+startEmailBlockWorker();
 // Part-time trainers: reminder 10 minutes before their hours for the day are over
 startLogoutReminderWorker();
 

@@ -13,7 +13,7 @@ const TYPE_ICON = {
   submission: '📤', request: '📨', ticket: '🎫', attendance: '⚠️', recommendation: '✅', feedback: '⭐', feedback_request: '⭐',
   demo: '🖥️', 'demo-assigned': '🖥️', 'demo-reassigned': '🖥️', demo_rescheduled: '🖥️', demo_missed: '⚠️', demand: '🏢', creative: '🎨',
   approval: '✔️', corporate: '🏭', campus: '🎓', exam: '📝', placement: '💼', meeting: '📅', reminder: '🔔', alert: '🚨',
-  class: '🏫', class_request: '🙋', topic_class: '🧩', schedule: '🗓️', break: '☕', fee: '💰', payslip: '🧾', logout_reminder: '⏰', leave: '🌴'
+  class: '🏫', class_request: '🙋', topic_class: '🧩', schedule: '🗓️', break: '☕', fee: '💰', payslip: '🧾', logout_reminder: '⏰', followup: '📞', leave: '🌴'
 };
 const SHOW_MS = 12000;
 const MAX_STACK = 4;
@@ -87,7 +87,7 @@ export default function NotificationPopups({ userKey = '', skipTypes = [] }) {
             <span className="w-9 h-9 rounded-xl bg-teal-50 flex items-center justify-center text-base shrink-0">{TYPE_ICON[n.type] || <Bell className="w-4 h-4 text-[#00897b]" />}</span>
             <div className="min-w-0 flex-1">
               <div className="text-[13px] font-extrabold text-slate-900 leading-snug">{n.title}</div>
-              {n.message && <div className="text-[11.5px] text-slate-600 mt-0.5 line-clamp-3">{n.message}</div>}
+              {n.message && <div className="text-[11.5px] text-slate-600 mt-0.5 whitespace-pre-line line-clamp-6">{n.message}</div>}
               <div className="flex items-center justify-between gap-2 mt-1.5">
                 <span className="text-[10px] text-slate-400 truncate">{n.from ? `From ${n.from}` : 'ThoughtFlows'}</span>
                 {n.type === 'logout_reminder' ? (
@@ -96,6 +96,9 @@ export default function NotificationPopups({ userKey = '', skipTypes = [] }) {
                 ) : n.type === 'meeting' ? (
                   <button type="button" onClick={() => { dismiss(n.id, true); window.dispatchEvent(new CustomEvent('tf-open-section', { detail: 'meetings' })); }}
                     className={`px-3 py-1 rounded-lg text-white text-[11px] font-bold cursor-pointer ${/live now|started/i.test(n.title) ? 'bg-rose-600 hover:bg-rose-700' : 'bg-[#00897b] hover:bg-[#00796b]'}`}>{/live now|started/i.test(n.title) ? 'Join now' : 'Open Meetings'}</button>
+                ) : n.type === 'followup' ? (
+                  <button type="button" onClick={() => { dismiss(n.id, true); window.dispatchEvent(new CustomEvent('tf-open-section', { detail: 'followups' })); }}
+                    className="px-3 py-1 rounded-lg bg-[#00897b] hover:bg-[#00796b] text-white text-[11px] font-bold cursor-pointer">Open follow-ups</button>
                 ) : (
                   <button type="button" onClick={() => dismiss(n.id, true)} className="text-[11px] font-bold text-[#00897b] hover:underline cursor-pointer">Mark as read</button>
                 )}

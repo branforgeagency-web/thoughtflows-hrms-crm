@@ -4,7 +4,6 @@ import { getAuthToken, getStudentLoginEmails, sendStudentLoginEmails, sendTestLo
 
 const PER_CALL = 10; // small groups, so Stop works quickly
 const SHOWN = 100;
-const GROUPS = [['in_course', 'In course'], ['on_hold', 'On hold'], ['placed', 'Placed']];
 const errOf = (e, fallback) => e?.response?.data?.error || fallback;
 // An older server does not know this page and answers 404 "Student not found"
 const loadErr = (e) => (e?.response?.status === 404
@@ -15,12 +14,12 @@ const when = (v) => new Date(v).toLocaleString('en-IN', { day: '2-digit', month:
 // The last list of this login, shown at once when the window is opened again, while the new one loads
 let lastList = { token: '', data: null };
 
-// Email every admitted student their dashboard link, login email and password.
-// Goes in small groups with a progress bar; Stop is safe, the rest stay "to send".
+// Email current students their dashboard link, with a one-time link to set a password.
+// Certified, placed and on-hold students are left out, and only a limited number goes out per
+// day (set on the server). Goes in small groups with a progress bar; Stop is safe, the rest stay "to send".
 export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = '' }) {
   const [data, setData] = useState(() => (lastList.data && lastList.token === getAuthToken() ? lastList.data : null));
   const [error, setError] = useState('');
-  const [groups, setGroups] = useState(GROUPS.map(([k]) => k));
   const [again, setAgain] = useState(false);
   const [tab, setTab] = useState('send');
   const [search, setSearch] = useState('');
@@ -40,24 +39,25 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
     return () => { alive.current = false; stopRef.current = true; };
   }, []);
 
-  const { toSend, sent, problems, counts } = useMemo(() => {
-    const all = data?.students || [];
-    const picked = all.filter((s) => groups.includes(s.group));
+  const { toSend, sent, problems } = useMemo(() => {
+    const picked = data?.students || [];
     return {
       toSend: picked.filter((s) => !s.problem && (again || !s.sentAt)),
       sent: picked.filter((s) => s.sentAt),
-      problems: picked.filter((s) => s.problem),
-      counts: Object.fromEntries(GROUPS.map(([k]) => [k, all.filter((s) => s.group === k).length]))
+      problems: picked.filter((s) => s.problem)
     };
-  }, [data, groups, again]);
+  }, [data, again]);
+  const leftToday = data?.leftToday || 0;
+  const now = toSend.slice(0, leftToday); // the ones that go out today
+  const leftOut = data?.leftOut || {};
+  const leftOutText = [['certified', 'certified'], ['placed', 'placed'], ['on_hold', 'on hold']].filter(([k]) => leftOut[k]).map(([k, l]) => `${leftOut[k]} ${l}`).join(', ');
 
   const lists = { send: toSend, sent, problems };
   // Why a list is empty, in words
   const all = data?.students?.length || 0;
   const emptyText = () => {
     if (search.trim()) return 'No student matches your search.';
-    if (!all) return 'The server found no admitted students for your login. HR staff see only their own students; Admin sees everyone.';
-    if (!groups.length || !(toSend.length + sent.length + problems.length)) return 'No students in the groups ticked above.';
+    if (!all) return 'The server found no current students for your login. HR staff see only their own students; Admin sees everyone.';
     if (tab === 'send') return [sent.length ? `${sent.length} already emailed` : '', problems.length ? `${problems.length} can't be emailed (open “Can't send” to see why)` : ''].filter(Boolean).join(', ') + '. Nobody is waiting for an email.';
     return tab === 'sent' ? 'Nobody has been emailed yet.' : 'No problems. Every student here can be emailed.';
   };
@@ -68,9 +68,9 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
   const start = async () => {
     setConfirming(false);
     stopRef.current = false;
-    const ids = toSend.map((s) => s.id);
+    const ids = now.map((s) => s.id);
     const againBefore = again ? new Date().toISOString() : '';
-    const names = new Map(toSend.map((s) => [s.id, s]));
+    const names = new Map(now.map((s) => [s.id, s]));
     const r = { total: ids.length, done: 0, sent: 0, failed: [], stopped: '', running: true };
     setRun({ ...r });
     for (let i = 0; i < ids.length; i += PER_CALL) {
@@ -82,7 +82,8 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
           else if (!x.already) r.failed.push({ ...names.get(x.id), reason: x.reason });
         });
         r.done += out.results.length;
-        if (out.stop) r.stopped = `The email service refused: ${String(out.stop).replace(/[.\s]+$/, '')}.`;
+        if (out.stop) r.stopped = `Sending stopped: ${String(out.stop).replace(/[.\s]+$/, '')}.`;
+        else if (out.limitReached) r.stopped = "Today's limit is reached. Continue tomorrow.";
       } catch (e) {
         r.stopped = errOf(e, 'The connection to the server was lost.');
       }
@@ -120,7 +121,7 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
             <Mail className="w-5 h-5 text-[#00897b] shrink-0" />
             <div>
               <h3 className="font-extrabold text-base">Email student logins</h3>
-              <p className="text-xs text-slate-500">Each student gets a welcome email with the dashboard link, their login email and password.</p>
+              <p className="text-xs text-slate-500">Current students get their dashboard link and a one-time link to set their own password.</p>
             </div>
           </div>
           <button type="button" onClick={onClose} disabled={running} aria-label="Close" className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer disabled:opacity-40"><X className="w-4 h-4" /></button>
@@ -136,6 +137,10 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
 
               {data.configured && data.provider === 'Amazon SES' && !freeSender && <div className="rounded-lg bg-slate-50 border border-slate-200 text-slate-700 px-3 py-2">Sent through <b>Amazon SES</b> from <b>{data.sender}</b>.</div>}
 
+              {data.bounceListError && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2">Nothing can be sent from here yet. {data.bounceListError}.</div>}
+              {/amplifyapp\.com/i.test(data.portalUrl || '') && <div className="rounded-lg bg-amber-50 border border-amber-200 text-amber-900 px-3 py-2">The link in the email opens an amplifyapp.com address, which can look like a fake email. Use your own domain: set STUDENT_PORTAL_URL on the server.</div>}
+              <div className="rounded-lg bg-slate-50 border border-slate-200 text-slate-700 px-3 py-2"><b>{leftToday}</b> of {data.dailyLimit} emails left today, for all HRs together. The limit keeps Amazon from pausing our emails.{leftOutText && ` Not in this list: ${leftOutText}.`}</div>
+
               <div className="grid sm:grid-cols-[1fr_auto] gap-2 items-end rounded-xl border border-slate-200 p-3">
                 <label className="block">
                   <span className="font-bold text-slate-700">See the email first: send a test to</span>
@@ -147,13 +152,6 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
               </div>
 
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                <span className="font-bold text-slate-700">Students:</span>
-                {GROUPS.map(([k, label]) => (
-                  <label key={k} className="flex items-center gap-1.5 cursor-pointer">
-                    <input type="checkbox" disabled={running} checked={groups.includes(k)} onChange={() => setGroups((g) => (g.includes(k) ? g.filter((x) => x !== k) : [...g, k]))} className="w-4 h-4 accent-teal-600" />
-                    {label} ({counts[k]})
-                  </label>
-                ))}
                 {(sent.length > 0 || again) && (
                   <label className="flex items-center gap-1.5 cursor-pointer">
                     <input type="checkbox" disabled={running} checked={again} onChange={(e) => setAgain(e.target.checked)} className="w-4 h-4 accent-teal-600" />
@@ -198,14 +196,14 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
             <button type="button" onClick={() => { stopRef.current = true; }} className="px-4 py-2 rounded-lg bg-rose-600 text-white font-bold cursor-pointer">Stop</button>
           ) : confirming ? (
             <>
-              <span className="mr-auto font-bold">Send login emails to {toSend.length} student{toSend.length === 1 ? '' : 's'} now?</span>
+              <span className="mr-auto font-bold">Send login emails to {now.length} student{now.length === 1 ? '' : 's'} now?{toSend.length > now.length ? ` ${toSend.length - now.length} stay for the next days.` : ''}</span>
               <button type="button" onClick={() => setConfirming(false)} className="px-4 py-2 rounded-lg border border-slate-300 font-bold cursor-pointer">Cancel</button>
               <button type="button" onClick={start} className="px-4 py-2 rounded-lg bg-[#00897b] text-white font-bold cursor-pointer">Yes, send</button>
             </>
           ) : (
             <>
               <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg border border-slate-300 font-bold cursor-pointer">Close</button>
-              <button type="button" onClick={() => setConfirming(true)} disabled={!data?.configured || !toSend.length} className="px-4 py-2 rounded-lg bg-[#00897b] hover:bg-[#00796b] text-white font-bold cursor-pointer disabled:opacity-50">{data ? `Send to ${toSend.length} student${toSend.length === 1 ? '' : 's'}` : 'Send'}</button>
+              <button type="button" onClick={() => setConfirming(true)} disabled={!data?.configured || Boolean(data?.bounceListError) || !now.length} className="px-4 py-2 rounded-lg bg-[#00897b] hover:bg-[#00796b] text-white font-bold cursor-pointer disabled:opacity-50">{data ? (toSend.length && !leftToday ? "Today's limit is reached" : `Send to ${now.length} student${now.length === 1 ? '' : 's'}`) : 'Send'}</button>
             </>
           )}
         </div>

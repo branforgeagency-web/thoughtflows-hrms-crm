@@ -116,6 +116,20 @@ const userSchema = new mongoose.Schema({
     type: Date,
     default: null
   },
+  // One-time "set your password" link in the login email (utils/studentPasswordLink.js)
+  loginLinkHash: {
+    type: String,
+    select: false
+  },
+  loginLinkExpires: {
+    type: Date,
+    select: false
+  },
+  // Day (YYYY-MM-DD) this HR last got their list of follow-ups due (utils/followUpReminders.js)
+  followUpDigestDate: {
+    type: String,
+    default: ''
+  },
   createdFrom: {
     type: String,
     default: ''
@@ -131,6 +145,7 @@ const userSchema = new mongoose.Schema({
 userSchema.index({ department: 1, active: 1, status: 1 });
 userSchema.index({ branch: 1, active: 1 });
 userSchema.index({ role: 1, active: 1 });
+userSchema.index({ loginLinkHash: 1 }, { sparse: true });
 userSchema.index({ createdAt: -1 }); // Admin → User Accounts list order
 
 // Bumped on every write to users, so cached user lists (Admin → User Accounts) know they are stale

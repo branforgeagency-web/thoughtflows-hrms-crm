@@ -2,10 +2,14 @@ import Student from '../models/Student.js';
 import User, { userDataVersion } from '../models/User.js';
 import { normalizeDept } from '../middleware/auth.js';
 import { mailInfo } from '../utils/mailer.js';
+import { syncEmailBlocks, emailBlocks } from '../utils/emailBlocks.js';
+import { loginEmailLimit, loginEmailsLeft, takeLoginEmail, giveBackLoginEmail } from '../utils/loginEmailLimit.js';
+import { newPasswordLink } from '../utils/studentPasswordLink.js';
 import { sendStudentLoginEmail, studentLoginUrl, isRealStudentEmail } from '../utils/studentLoginEmail.js';
 
-// HR → Admitted Students → "Email Logins": send every admitted student their Student
-// Portal link, email and password. The browser sends a few students per request, so a
+// HR → Admitted Students → "Email Logins": send current students (not certified, placed or on
+// hold) their Student Portal link, with a one-time link to set a password. Limited per day
+// (utils/loginEmailLimit.js), and never to an address that bounced (utils/emailBlocks.js). The browser sends a few students per request, so a
 // long list never times out and can be stopped and continued. User.loginEmailedAt marks
 // who already got it, so nobody is mailed twice.
 const MAX_PER_CALL = 20;
@@ -17,8 +21,8 @@ const LIST_TTL_MS = 60 * 1000;
 
 // Every student (only the fields above, newest first) and every login, read together and
 // shared by everyone who opens the window. Kept for a minute, and dropped as soon as any
-// login changes: a new admission, an email sent, Reset login. Passwords are not kept, only
-// whether there is a readable one. Sending never uses this; it reads each student again.
+// login changes: a new admission, an email sent, Reset login. Sending never uses this; it
+// reads each student again.
 let list = null; // { at, version, promise }
 function readList() {
   const version = userDataVersion();
@@ -27,31 +31,37 @@ function readList() {
   mine.promise = Promise.all([
     // answered from the index "login_email_list" alone, without opening the full records
     Student.find({}, LIST_FIELDS).sort({ createdAt: -1 }).lean(),
-    User.find({}).select('email password status active role department loginEmailedAt').lean()
-  ]).then(([students, users]) => ({
-    students,
-    byEmail: new Map(users.map(({ password, ...u }) => [String(u.email).toLowerCase(), { ...u, password: !password || isEncrypted(password) ? '' : 'yes' }]))
-  })).catch((e) => { if (list === mine) list = null; throw e; });
+    User.find({}).select('email status active role department loginEmailedAt').lean(),
+    Student.find({ certified: /^(?!.*non).*certified/i }).select('certified').lean()
+  ]).then(([students, users, certified]) => {
+    const done = new Map(certified.map((c) => [String(c._id), c.certified]));
+    return {
+      students: students.map((st) => ({ ...st, certified: done.get(String(st._id)) || '' })),
+      byEmail: new Map(users.map((u) => [String(u.email).toLowerCase(), u]))
+    };
+  }).catch((e) => { if (list === mine) list = null; throw e; });
   list = mine;
   return mine.promise;
 }
-const isEncrypted = (v) => /^\$2[aby]\$/.test(String(v || '')); // can't be read back
+const isCertified = (v) => /certified/i.test(String(v || '')) && !/non/i.test(String(v || ''));
+// '' = a current student, who may be mailed from here
+const notCurrent = (st) => (st.statusGroup === 'placed' ? 'placed' : st.statusGroup === 'on_hold' ? 'on_hold' : isCertified(st.certified) ? 'certified' : '');
 
 export function registerStudentLoginEmailRoutes(router, d) {
   const allowed = (req) => ['hr', 'admin', 'leadership'].includes(normalizeDept(req.user?.department, req.user?.role));
 
   // Why this student can't be mailed ('' = can)
-  const problemOf = (email, user) => {
+  const problemOf = (email, user, blocked) => {
     if (!isRealStudentEmail(email)) return email ? 'Email address is not valid' : 'No email address';
+    if (blocked.has(email)) return blocked.get(email);
     if (!user) return 'No login yet. Use Reset login on this student';
     if (normalizeDept(user.department, user.role) !== 'student') return 'This email belongs to a staff login';
     if (/inactive|disabled|suspended|relieved/i.test(user.status || '') || user.active === false) return 'Login is switched off';
-    if (!user.password || isEncrypted(user.password)) return "Password can't be read. Use Reset login on this student";
     return '';
   };
 
   // One row per email address, newest student first
-  function toRows(students, byEmail) {
+  function toRows(students, byEmail, blocked) {
     const seen = new Set();
     const rows = [];
     for (const st of students) {
@@ -59,7 +69,7 @@ export function registerStudentLoginEmailRoutes(router, d) {
       if (email && seen.has(email)) continue;
       if (email) seen.add(email);
       const user = byEmail.get(email);
-      rows.push({ st, email, user, problem: problemOf(email, user) });
+      rows.push({ st, email, user, problem: problemOf(email, user, blocked) });
     }
     return rows;
   }
@@ -70,7 +80,7 @@ export function registerStudentLoginEmailRoutes(router, d) {
 
   // The students this person may see and change, for the window
   async function listFor(req) {
-    const [and, { students, byEmail }] = await Promise.all([scopeOf(req), readList()]);
+    const [and, { students, byEmail }, blocked] = await Promise.all([scopeOf(req), readList(), syncEmailBlocks().then(() => emailBlocks())]);
     // An HR's / branch's scope is a list of ids; anything else is asked from the database
     const byIds = and.length === 1 && Array.isArray(and[0]?._id?.$in);
     let mine = students;
@@ -78,17 +88,20 @@ export function registerStudentLoginEmailRoutes(router, d) {
       const ids = new Set((byIds ? and[0]._id.$in : (await Student.find({ $and: and }).select('_id').lean()).map((x) => x._id)).map(String));
       mine = students.filter((st) => ids.has(String(st._id)));
     }
-    return toRows(mine.filter((st) => d.ownsStudent(req, st)), byEmail);
+    return toRows(mine.filter((st) => d.ownsStudent(req, st)), byEmail, blocked);
   }
 
   // The chosen students, read fresh for sending
   async function rowsFor(req, ids) {
     const and = [...(await scopeOf(req)), { _id: { $in: ids } }];
-    const students = (await Student.find({ $and: and }).select(FIELDS).sort({ createdAt: -1 }).lean())
+    const students = (await Student.find({ $and: and }).select(`${FIELDS} certified`).sort({ createdAt: -1 }).lean())
       .filter((st) => d.ownsStudent(req, st));
-    const users = await User.find({ email: { $in: [...new Set(students.map(mailOf).filter(Boolean))] } })
-      .select('email password status active role department loginEmailedAt').lean();
-    return toRows(students, new Map(users.map((u) => [String(u.email).toLowerCase(), u])));
+    const emails = [...new Set(students.map(mailOf).filter(Boolean))];
+    const [users, blocked] = await Promise.all([
+      User.find({ email: { $in: emails } }).select('email status active role department loginEmailedAt +loginLinkHash +loginLinkExpires').lean(),
+      emailBlocks(emails)
+    ]);
+    return toRows(students, new Map(users.map((u) => [String(u.email).toLowerCase(), u])), blocked);
   }
 
   router.get('/students/login-emails', async (req, res) => {
@@ -96,12 +109,18 @@ export function registerStudentLoginEmailRoutes(router, d) {
       res.set('Cache-Control', 'no-store');
       if (!allowed(req)) return res.status(403).json({ error: 'Only HR, Admin and Leadership can email student logins.' });
       const rows = await listFor(req);
+      const leftOut = { certified: 0, placed: 0, on_hold: 0 };
+      rows.forEach(({ st }) => { const g = notCurrent(st); if (g) leftOut[g] += 1; });
+      const bounces = await syncEmailBlocks(); // already fresh from listFor
       res.json({
         ...mailInfo(),
         portalUrl: studentLoginUrl(),
-        students: rows.map(({ st, email, user, problem }) => ({
+        dailyLimit: loginEmailLimit(),
+        leftToday: await loginEmailsLeft(),
+        bounceListError: bounces.ok ? '' : bounces.reason,
+        leftOut,
+        students: rows.filter(({ st }) => !notCurrent(st)).map(({ st, email, user, problem }) => ({
           id: String(st._id), name: st.name || '', studentId: st.studentId || '', email,
-          group: st.statusGroup === 'placed' || st.statusGroup === 'on_hold' ? st.statusGroup : 'in_course',
           problem, sentAt: (!problem && user.loginEmailedAt) || null
         }))
       });
@@ -116,7 +135,7 @@ export function registerStudentLoginEmailRoutes(router, d) {
       if (!allowed(req)) return res.status(403).json({ error: 'Only HR, Admin and Leadership can email student logins.' });
       const to = String(req.body?.to || '').trim().toLowerCase();
       if (!isRealStudentEmail(to)) return res.status(400).json({ error: 'Type a correct email address.' });
-      const r = await sendStudentLoginEmail({ name: 'Sample Student', email: to, password: 'SAMPLE-ONLY', studentId: 'SAMPLE', course: 'CPC', admitted: true });
+      const r = await sendStudentLoginEmail({ name: 'Sample Student', email: to, setPasswordUrl: `${studentLoginUrl()}#set-password=SAMPLE-ONLY`, welcome: false, studentId: 'SAMPLE', course: 'CPC', admitted: true });
       if (!r.sent) return res.status(502).json({ error: `Not sent: ${r.reason}` });
       const { provider, sender } = mailInfo();
       res.json({ sent: true, provider, sender, messageId: r.messageId || '' });
@@ -125,7 +144,7 @@ export function registerStudentLoginEmailRoutes(router, d) {
     }
   });
 
-  // body: { ids: [student _id], againBefore?: ISO time } → { results: [{ id, sent, reason }], stop }
+  // body: { ids: [student _id], againBefore?: ISO time } → { results: [{ id, sent, reason }], stop, limitReached }
   // againBefore: also mail students whose last email is older than this time (Send again)
   router.post('/students/login-emails', async (req, res) => {
     try {
@@ -136,29 +155,46 @@ export function registerStudentLoginEmailRoutes(router, d) {
       const again = req.body?.againBefore ? new Date(req.body.againBefore) : null;
       if (again && Number.isNaN(again.getTime())) return res.status(400).json({ error: 'Wrong time.' });
 
+      // Without the list of bounced addresses nothing goes out in bulk
+      const info = mailInfo();
+      if (!info.configured) return res.json({ results: [], stop: `email is not set up on the server. ${info.setup}` });
+      const bounces = await syncEmailBlocks();
+      if (!bounces.ok) return res.json({ results: [], stop: bounces.reason });
+
       const rows = await rowsFor(req, ids);
       const results = [];
       let stop = '';
+      let limitReached = false;
       const one = async ({ st, email, user, problem }) => {
         const id = String(st._id);
+        if (notCurrent(st)) return results.push({ id, sent: false, reason: 'Not a current student (certified, placed or on hold)' });
         if (problem) return results.push({ id, sent: false, reason: problem });
-        if (stop) return; // not tried: stays "to send"
+        if (stop || limitReached) return; // not tried: stays "to send"
+        const day = await takeLoginEmail();
+        if (!day) { limitReached = true; return; }
         // Claimed first, so two people pressing Send together can't mail a student twice
         const now = new Date();
+        const link = newPasswordLink();
         const claim = await User.updateOne(
-          { _id: user._id, password: user.password, $or: [{ loginEmailedAt: null }, ...(again ? [{ loginEmailedAt: { $lt: again } }] : [])] },
-          { $set: { loginEmailedAt: now } }
+          { _id: user._id, $or: [{ loginEmailedAt: null }, ...(again ? [{ loginEmailedAt: { $lt: again } }] : [])] },
+          { $set: { loginEmailedAt: now, ...link.fields } }
         );
+        if (!claim.modifiedCount) await giveBackLoginEmail(day);
         if (!claim.modifiedCount) return results.push({ id, sent: false, already: true, reason: 'Already emailed' });
-        const mail = await sendStudentLoginEmail({ name: st.name, email, password: user.password, studentId: st.studentId, course: st.course, admitted: true });
+        const mail = await sendStudentLoginEmail({ name: st.name, email, setPasswordUrl: link.url, studentId: st.studentId, course: st.course, admitted: true, welcome: false });
         if (mail.sent) return results.push({ id, sent: true, at: now });
-        await User.updateOne({ _id: user._id, loginEmailedAt: now }, { $set: { loginEmailedAt: user.loginEmailedAt || null } });
+        // Not sent: as if it was never tried, and a link emailed earlier works again
+        await giveBackLoginEmail(day);
+        await User.updateOne({ _id: user._id, loginLinkHash: link.fields.loginLinkHash }, {
+          $set: { loginEmailedAt: user.loginEmailedAt || null, ...(user.loginLinkHash ? { loginLinkHash: user.loginLinkHash, loginLinkExpires: user.loginLinkExpires } : {}) },
+          ...(user.loginLinkHash ? {} : { $unset: { loginLinkHash: '', loginLinkExpires: '' } })
+        });
         // Daily limit used up, wrong key, blocked sender: every next one would fail too
         if (mail.stop) stop = mail.reason;
         else results.push({ id, sent: false, reason: mail.reason });
       };
-      for (let i = 0; i < rows.length && !stop; i += AT_ONCE) await Promise.all(rows.slice(i, i + AT_ONCE).map(one));
-      res.json({ results, stop });
+      for (let i = 0; i < rows.length && !stop && !limitReached; i += AT_ONCE) await Promise.all(rows.slice(i, i + AT_ONCE).map(one));
+      res.json({ results, stop, limitReached });
     } catch (e) {
       res.status(500).json({ error: e.message });
     }

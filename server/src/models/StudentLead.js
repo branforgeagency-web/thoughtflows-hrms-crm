@@ -128,6 +128,11 @@ const studentLeadSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
+  // "date time" of the follow-up whose reminder was already sent (utils/followUpReminders.js)
+  followUpReminderKey: {
+    type: String,
+    default: ''
+  },
   followUpStatus: {
     type: String,
     default: ''

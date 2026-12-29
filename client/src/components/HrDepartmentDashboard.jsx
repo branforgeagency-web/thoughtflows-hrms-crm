@@ -85,9 +85,10 @@ import LeadCallModal from './LeadCallModal';
 import BookNewDemoModal from './BookNewDemoModal';
 import AddLeadModal from './AddLeadModal';
 import CallAllocateModal from './CallAllocateModal';
+import FollowUpsDueCard from './FollowUpsDueCard';
 import CompleteRegistrationModal from './CompleteRegistrationModal';
 import HrBranchWiseReport from './HrBranchWiseReport';
-import { getStudents, getLeads, getHrLeadCounts, createLead, updateLead, updateStudent, getDemos, createDemo, createStudent, getRecordings, getTodayClosure, saveDailyClosure, onDataUpdate, getNotifications, markNotificationRead, markNotificationsRead, getStudentRequests, getStudentTickets, getMyAttendance, setMyAttendance, startMyWork, closeMyWork, updateMyAttendanceLocation, logCall, getTodayCallLog, getHrTargets, setAdminViewAsTl, setAdminViewAsBranch, getHrMonthSummary, getMyProfile } from '../services/api';
+import { getStudents, getLeads, getHrLeadCounts, createLead, updateLead, updateStudent, getDemos, createDemo, createStudent, getRecordings, getTodayClosure, saveDailyClosure, onDataUpdate, notifyDataUpdate, getNotifications, markNotificationRead, markNotificationsRead, getStudentRequests, getStudentTickets, getMyAttendance, setMyAttendance, startMyWork, closeMyWork, updateMyAttendanceLocation, logCall, getTodayCallLog, getHrTargets, setAdminViewAsTl, setAdminViewAsBranch, getHrMonthSummary, getMyProfile } from '../services/api';
 import { fetchCurrentLocation } from '../utils/geolocation';
 import { redirectToWhatsAppWeb } from '../utils/whatsapp';
 import { useIncentivePolicy, progressiveIncentive } from '../utils/incentive';
@@ -163,6 +164,13 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
     }
   };
 
+  // "Open follow-ups" on a reminder popup
+  useEffect(() => {
+    const open = (e) => { if (e.detail === 'followups') handleTabChange('Follow-up Board'); };
+    window.addEventListener('tf-open-section', open);
+    return () => window.removeEventListener('tf-open-section', open);
+  }, []);
+
   const userName = currentUser?.name || currentUser?.userName || '';
   // Break timer is kept per counsellor so a shared browser never mixes two people's breaks
   const userKey = String(userName || 'anon').trim().toLowerCase().replace(/\s+/g, '_');
@@ -215,7 +223,6 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
       return saved ? parseInt(saved, 10) : null;
     } catch { return null; }
   });
-  const [breakSeconds, setBreakSeconds] = useState(0);
   const [accumulatedBreak, setAccumulatedBreak] = useState(() => {
     try {
       const today = localDateKey();
@@ -233,24 +240,13 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [todayKey]);
 
+  // No per-second state here: it redrew the whole dashboard every second of a break.
+  // <BreakControl> and My Schedule count their own seconds.
   useEffect(() => {
-    if (!isOnBreak) {
-      setBreakSeconds(0);
-      return undefined;
-    }
-    let start = breakStartTime;
-    if (!start) {
-      start = Date.now();
-      setBreakStartTime(start);
-      try { localStorage.setItem(breakStartKey, String(start)); } catch (_) {}
-    }
-    const tick = () => {
-      const elapsed = Math.max(0, Math.floor((Date.now() - start) / 1000));
-      setBreakSeconds(elapsed);
-    };
-    tick();
-    const timer = setInterval(tick, 1000);
-    return () => clearInterval(timer);
+    if (!isOnBreak || breakStartTime) return;
+    const start = Date.now();
+    setBreakStartTime(start);
+    try { localStorage.setItem(breakStartKey, String(start)); } catch (_) {}
   }, [isOnBreak, breakStartTime]);
 
   // Format timestamp helper
@@ -354,7 +350,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
         if (isNaN(startMs)) return;
         const nowMs = Date.now();
         const diffMins = Math.max(0, Math.floor((nowMs - startMs) / 60000));
-        const netMins = Math.max(0, diffMins - Math.floor(accumulatedBreak / 60) - (isOnBreak ? Math.floor(breakSeconds / 60) : 0));
+        const netMins = Math.max(0, diffMins - Math.floor(accumulatedBreak / 60) - (isOnBreak && breakStartTime ? Math.max(0, Math.floor((Date.now() - breakStartTime) / 60000)) : 0));
         setWorkingMinutes(netMins);
         const hours = Math.floor(netMins / 60);
         const mins = netMins % 60;
@@ -365,7 +361,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
     calcDuration();
     const interval = setInterval(calcDuration, 30000);
     return () => clearInterval(interval);
-  }, [sessionStatus, workStartTime, accumulatedBreak, isOnBreak, breakSeconds]);
+  }, [sessionStatus, workStartTime, accumulatedBreak, isOnBreak, breakStartTime]);
 
   // 1. Confirm Start Work: record official work login time and location
   const handleConfirmStartWork = async (passedLocation) => {
@@ -467,7 +463,6 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
   const onBreakState = React.useCallback(({ onBreak, startedAt, accumulatedSecs }) => {
     setIsOnBreak(onBreak);
     setBreakStartTime(onBreak ? startedAt : null);
-    if (!onBreak) setBreakSeconds(0);
     setAccumulatedBreak(accumulatedSecs || 0);
     try {
       if (onBreak && startedAt) localStorage.setItem(breakStartKey, String(startedAt));
@@ -601,7 +596,9 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
         setCallAlerts(prev => [...freshCalls, ...prev].slice(0, 4));
       }
       seenHrNotifIds.current = new Set(ids);
-      if (hasNew && reloadDataRef.current) reloadDataRef.current();
+      // A call allocated to this HR is a new enquiry: drop the saved lists so it shows at once
+      if (hasNew && freshCalls.length) notifyDataUpdate('leads');
+      else if (hasNew && reloadDataRef.current) reloadDataRef.current();
     } catch (_) {}
   };
   useEffect(() => {
@@ -663,7 +660,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
   // Applied when today's EOD closure arrives (or doesn't) — extracted so the
   // closure lookup can run alongside the lead/student tables instead of
   // holding them up.
-  const applyTodayClosure = (closureRes, dKey, counselorFilter) => {
+  const applyTodayClosure = (closureRes, dKey, counselorFilter, answered = false) => {
     // A draft EOD sheet (saved during the day) is not a submitted EOD
     if (closureRes && closureRes.status !== 'draft') {
       setClosureSubmitted(true);
@@ -683,7 +680,16 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
       });
       return;
     }
-    // Check localStorage for today's submission
+    // The server answered that nothing is submitted: that is what the Branch Head sees too,
+    // so an old "submitted" note kept in this browser must not say otherwise
+    if (answered) {
+      setClosureSubmitted(false);
+      setClosureSubmittedAt('');
+      setEodSummaryText('');
+      setCustomMetrics(null);
+      return;
+    }
+    // The server could not be reached: use this browser's note of today's submission
     try {
       const localSaved = localStorage.getItem(`thoughtflows_closure_${dKey}_${counselorFilter || ''}`);
       if (localSaved) {
@@ -845,8 +851,8 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
       }
 
       (counselorFilter ? getTodayClosure(counselorFilter, dKey) : Promise.resolve(null))
-        .catch(() => null)
-        .then((closureRes) => applyTodayClosure(closureRes, dKey, counselorFilter));
+        .then((closureRes) => ({ closureRes, answered: Boolean(counselorFilter) }), () => ({ closureRes: null, answered: false }))
+        .then(({ closureRes, answered }) => applyTodayClosure(closureRes, dKey, counselorFilter, answered));
 
       // Each list is applied on its own: one slow / failed request (students,
       // demos) must never leave the lead board empty. A failed lead read is
@@ -2090,14 +2096,15 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
                       try { await markNotificationRead(n._id); } catch (_) {}
                       setHrNotifications(prev => prev.map(x => x._id === n._id ? { ...x, read: true } : x));
                     }
-                    if (n.type === 'demo') handleTabChange('Demo Desk');
+                    if (n.type === 'followup') handleTabChange('Follow-up Board');
+                    else if (n.type === 'demo') handleTabChange('Demo Desk');
                     else if (n.studentId) handleTabChange('Handover');
                     setShowHrNotifs(false);
                   }}
                   className={`w-full text-left px-4 py-3 border-b border-slate-50 hover:bg-slate-50 ${n.read ? '' : 'bg-amber-50/60'}`}
                 >
                   <div className="text-xs font-bold text-slate-900">{n.title}</div>
-                  <div className="text-[11px] text-slate-600 mt-0.5">{n.message}</div>
+                  <div className="text-[11px] text-slate-600 mt-0.5 whitespace-pre-line">{n.message}</div>
                   <div className="text-[10px] text-slate-400 mt-1">{new Date(n.createdAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</div>
                 </button>
               ))}
@@ -2433,7 +2440,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
           <HrMySchedule 
             isOnBreak={isOnBreak} 
             setIsOnBreak={setIsOnBreak} 
-            breakSeconds={breakSeconds} 
+            breakStartTime={breakStartTime} 
             accumulatedBreak={accumulatedBreak} 
             handleToggleBreak={handleToggleBreak} 
             currentUser={currentUser} 
@@ -2629,6 +2636,9 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             </div>
           </div>
         </div>
+
+        {/* Follow-ups dated today that are still pending, and overdue ones */}
+        <FollowUpsDueCard hideWhenNone={isHrHeadDesk} onOpenLead={(l) => openCallFor(l)} onViewAll={() => handleTabChange('Follow-up Board')} />
 
         {/* Today's batches across the branch (Department Head: every branch) */}
         <TodayBatchesCard

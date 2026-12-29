@@ -51,7 +51,6 @@ export function useWorkSession({
       return saved ? parseInt(saved, 10) : null;
     } catch { return null; }
   });
-  const [breakSeconds, setBreakSeconds] = useState(0);
   const [accumulatedBreak, setAccumulatedBreak] = useState(() => {
     try {
       const saved = localStorage.getItem(`thoughtflows_break_acc_${userKey}_${localDateKey()}`);
@@ -68,23 +67,13 @@ export function useWorkSession({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [todayKey]);
 
+  // No per-second state here: it redrew the whole dashboard every second of a break.
+  // <BreakControl> and My Schedule count their own seconds.
   useEffect(() => {
-    if (!isOnBreak) {
-      setBreakSeconds(0);
-      return undefined;
-    }
-    let start = breakStartTime;
-    if (!start) {
-      start = Date.now();
-      setBreakStartTime(start);
-      try { localStorage.setItem(breakStartKey, String(start)); } catch (_) {}
-    }
-    const tick = () => {
-      setBreakSeconds(Math.max(0, Math.floor((Date.now() - start) / 1000)));
-    };
-    tick();
-    const timer = setInterval(tick, 1000);
-    return () => clearInterval(timer);
+    if (!isOnBreak || breakStartTime) return;
+    const start = Date.now();
+    setBreakStartTime(start);
+    try { localStorage.setItem(breakStartKey, String(start)); } catch (_) {}
   }, [isOnBreak, breakStartTime, breakStartKey]);
 
   // Official work session & attendance state
@@ -172,7 +161,7 @@ export function useWorkSession({
         const diffMins = Math.max(0, Math.floor((Date.now() - startMs) / 60000));
         const netMins = Math.max(
           0,
-          diffMins - Math.floor(accumulatedBreak / 60) - (isOnBreak ? Math.floor(breakSeconds / 60) : 0)
+          diffMins - Math.floor(accumulatedBreak / 60) - (isOnBreak && breakStartTime ? Math.max(0, Math.floor((Date.now() - breakStartTime) / 60000)) : 0)
         );
         setWorkingMinutes(netMins);
         const hours = Math.floor(netMins / 60);
@@ -183,7 +172,7 @@ export function useWorkSession({
     calcDuration();
     const interval = setInterval(calcDuration, 30000);
     return () => clearInterval(interval);
-  }, [sessionStatus, workStartTime, accumulatedBreak, isOnBreak, breakSeconds]);
+  }, [sessionStatus, workStartTime, accumulatedBreak, isOnBreak, breakStartTime]);
 
   const handleConfirmStartWork = async (passedLocation) => {
     setWorkModalLoading(true);
@@ -259,7 +248,6 @@ export function useWorkSession({
   const onBreakState = useCallback(({ onBreak, startedAt, accumulatedSecs }) => {
     setIsOnBreak(onBreak);
     setBreakStartTime(onBreak ? startedAt : null);
-    if (!onBreak) setBreakSeconds(0);
     setAccumulatedBreak(accumulatedSecs || 0);
     try {
       if (onBreak && startedAt) localStorage.setItem(breakStartKey, String(startedAt));

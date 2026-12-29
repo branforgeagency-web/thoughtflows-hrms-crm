@@ -6,6 +6,7 @@ const COMMON_LANGUAGES = ['Tamil', 'English', 'Malayalam', 'Telugu', 'Kannada', 
 
 export default function CallAllocateModal({ isOpen, onClose, defaultBranch = '', onAllocated }) {
   const [phone, setPhone] = useState('');
+  const [name, setName] = useState('');
   const [branch, setBranch] = useState(defaultBranch || '');
   const [branches, setBranches] = useState([]);
   const [needOtherLang, setNeedOtherLang] = useState(false);
@@ -84,23 +85,34 @@ export default function CallAllocateModal({ isOpen, onClose, defaultBranch = '',
     }
     setSubmitting(true);
     try {
-      await allocateHrCall({
+      const res = await allocateHrCall({
         phone: cleanPhone,
+        name: name.trim(),
         branch: selectedHr.branch || branch,
         targetHrName: selectedHr.name,
         targetHrId: selectedHr.id,
         language: needOtherLang ? language.trim() : '',
         notes: notes.trim()
       });
-      setSuccessMsg(`Call ${cleanPhone} allocated to ${selectedHr.name}. Popup sent to their dashboard.`);
+      const l = res?.lead || {};
+      const who = l.name || cleanPhone;
+      const where = {
+        create: `Added to ${selectedHr.name}'s pipeline (New).`,
+        assign: `${who} was not assigned to anyone and is now in ${selectedHr.name}'s pipeline.`,
+        update: `${who} is already in ${selectedHr.name}'s pipeline; the call was added to that enquiry.`,
+        other: `${who} is ${l.owner}'s enquiry, so it stays in ${l.owner}'s pipeline.`,
+        student: `${who} is already an admitted student${l.studentId ? ` (${l.studentId})` : ''}, so no new enquiry was made.`
+      }[l.outcome] || '';
+      setSuccessMsg(`${where} ${res?.popupSent === false ? 'The popup could not be sent, please tell them.' : `Popup sent to ${selectedHr.name}.`}`.trim());
       if (onAllocated) onAllocated({ phone: cleanPhone, hr: selectedHr });
       setTimeout(() => {
         setPhone('');
+        setName('');
         setNotes('');
         setSelectedHr(null);
         setSuccessMsg('');
         onClose();
-      }, 1100);
+      }, l.outcome === 'create' && res?.popupSent !== false ? 1800 : 5000);
     } catch (err) {
       setError(err?.response?.data?.error || err?.message || 'Failed to allocate call');
     } finally {
@@ -158,7 +170,7 @@ export default function CallAllocateModal({ isOpen, onClose, defaultBranch = '',
             </div>
             <div>
               <h3 className="text-sm font-extrabold text-slate-900">Call Allocate</h3>
-              <p className="text-[11px] text-slate-500">Assign a call to a present HR — sends an instant popup to their dashboard</p>
+              <p className="text-[11px] text-slate-500">Assign a call to a present HR. It goes to their pipeline (New) with a popup</p>
             </div>
           </div>
           <button
@@ -220,6 +232,20 @@ export default function CallAllocateModal({ isOpen, onClose, defaultBranch = '',
                 </select>
               </div>
             </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+              Candidate Name (Optional)
+            </label>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={80}
+              placeholder="Leave empty if not known"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0d9488]/25 focus:border-[#0d9488]"
+            />
           </div>
 
           {/* Other Language Toggle + Language Picker */}
@@ -350,7 +376,7 @@ export default function CallAllocateModal({ isOpen, onClose, defaultBranch = '',
             </button>
             <button
               type="submit"
-              disabled={submitting || !selectedHr || !phone.trim()}
+              disabled={submitting || Boolean(successMsg) || !selectedHr || !phone.trim()}
               className="px-5 py-2 rounded-xl bg-[#0d9488] hover:bg-[#0f766e] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-extrabold shadow-xs transition cursor-pointer flex items-center gap-1.5"
             >
               <PhoneCall className="w-3.5 h-3.5" />

@@ -2,7 +2,7 @@ import axios from 'axios';
 import { isAmplifyStorageConfigured, uploadRecordingFile, getStorageFileUrl, extractStorageKey, MAX_PRESIGN_SECONDS } from './amplifyStorage';
 
 const RAW_API_URL = import.meta.env.VITE_API_URL || '';
-const API_BASE = RAW_API_URL 
+export const API_BASE = RAW_API_URL 
   ? (RAW_API_URL.endsWith('/api') ? RAW_API_URL : `${RAW_API_URL}/api`)
   : '/api';
 
@@ -338,12 +338,20 @@ const clearApiGetCache = () => {
   getResponseCache.clear();
   inFlightGets.clear();
 };
+// Starting / ending a break changes only attendance. Dropping every cached answer for it made
+// each open dashboard load all its lists again, which is what made End Break slow.
+const clearAttendanceCache = () => {
+  [getResponseCache, inFlightGets].forEach((m) => [...m.keys()].forEach((k) => {
+    if (k.split('|')[0].toLowerCase().includes('attendance')) m.delete(k);
+  }));
+};
 
 // How long a cached response is served without re-asking the server.
 const getCacheTtlMs = (url, config) => {
   if (config?.responseType || config?.skipCache) return 0;
   const u = String(url || '').toLowerCase();
   if (u.startsWith('/auth/')) return 0;
+  if (u.startsWith('/attendance/me')) return 0; // small, and the break screen must never read an old one
   // Reference data that effectively never changes during a session
   if (['/branches', '/departments', '/settings', '/trainer/heads', '/courses', '/course-fee-rates', '/trainer/settings', '/trainer/credentials'].some((p) => u.startsWith(p))) {
     return 10 * 60 * 1000;
@@ -673,7 +681,9 @@ api.interceptors.response.use(
     trackRequestEnd(r?.config);
     try { fixLocalJoinLinks(r?.data); } catch (_) {}
     const method = String(r?.config?.method || 'get').toLowerCase();
-    if (!['get', 'head', 'options'].includes(method)) clearApiGetCache();
+    if (!['get', 'head', 'options'].includes(method)) {
+      if (r.config?.attendanceOnly) clearAttendanceCache(); else clearApiGetCache();
+    }
     return r;
   },
   (err) => {
@@ -716,8 +726,8 @@ axios.interceptors.response.use(
 );
 
 // Real-Time Cross-Dashboard Sync Event Bus (in-tab + multi-tab)
-export const notifyDataUpdate = (entity) => {
-  clearApiGetCache();
+export const notifyDataUpdate = (entity, { keepCache = false } = {}) => {
+  if (!keepCache) clearApiGetCache();
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('thoughtflows_data_updated', { detail: { entity } }));
     try {
@@ -837,9 +847,10 @@ export const getStudentLoginDetails = async (id) => (await api.get(`/students/${
 // Several students at once → { logins: [{ name, studentId, email, password }], skipped: [{ id, name, reason }] }
 export const getStudentLoginsBulk = async (ids) => (await api.post('/students/login-details', { ids })).data;
 
-// Email Logins: { configured, sender, portalUrl, students: [{ id, name, studentId, email, group, problem, sentAt }] }
+// Email Logins (current students only): { configured, sender, portalUrl, dailyLimit, leftToday, bounceListError,
+// leftOut: { certified, placed, on_hold }, students: [{ id, name, studentId, email, problem, sentAt }] }
 export const getStudentLoginEmails = async () => (await api.get('/students/login-emails', { skipCache: true, timeout: 60000 })).data;
-// Up to 20 students per call → { results: [{ id, sent, already, reason, at }], stop }
+// Up to 20 students per call → { results: [{ id, sent, already, reason, at }], stop, limitReached }
 export const sendStudentLoginEmails = async (ids, againBefore = '') => (await api.post('/students/login-emails', { ids, ...(againBefore ? { againBefore } : {}) }, { timeout: 90000 })).data;
 export const sendTestLoginEmail = async (to) => (await api.post('/students/login-emails/test', { to })).data;
 
@@ -1676,6 +1687,8 @@ export const markNotificationsRead = async (ids) => {
   return res.data;
 };
 
+export const getFollowUpsDue = async () => (await api.get('/hr/followups-due', { silentLoader: true })).data;
+
 export const getAvailableHrForCall = async (params = {}) => {
   const res = await api.get('/hr/call-allocate/available', { params, skipCache: true });
   return res.data;
@@ -1684,6 +1697,7 @@ export const getAvailableHrForCall = async (params = {}) => {
 export const allocateHrCall = async (payload) => {
   const res = await api.post('/hr/call-allocate', payload);
   notifyDataUpdate('notifications');
+  if (res.data?.lead?.leadId) notifyDataUpdate('leads');
   return res.data;
 };
 
@@ -2826,8 +2840,8 @@ export const setMyAttendance = async (action, branchName, location) => {
 
 // Breaks: action 'break' { breakType, plannedMins } · 'resume' · 'break_backdate' { from, breakType }
 export const myBreakAction = async (action, branchName, extra = {}) => {
-  const res = await api.post('/attendance/me', { action, ...(branchName ? { branchName } : {}), ...extra });
-  notifyDataUpdate('attendance');
+  const res = await api.post('/attendance/me', { action, ...(branchName ? { branchName } : {}), ...extra }, { attendanceOnly: true });
+  notifyDataUpdate('attendance', { keepCache: true });
   return res.data;
 };
 

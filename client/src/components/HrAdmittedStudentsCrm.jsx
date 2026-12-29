@@ -190,7 +190,7 @@ export default function HrAdmittedStudentsCrm({
   // cover every page, not just the rows currently loaded
   const EMPTY_FILTERS = {
     branch: '', hrName: '', course: '', mode: '', batchTiming: '', source: '',
-    feeFilter: '', certified: '', placementStatus: '', examStatus: '', admittedMonth: '', dateFrom: '', dateTo: ''
+    feeFilter: '', certified: '', placementStatus: '', examStatus: '', admittedMonth: '', dateFrom: '', dateTo: '', offlineOwn: ''
   };
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [filterOptions, setFilterOptions] = useState(null);
@@ -559,7 +559,7 @@ export default function HrAdmittedStudentsCrm({
 
           <button
             onClick={() => setShowEmailLogins(true)}
-            title="Email students their dashboard link, login email and password"
+            title="Email current students their dashboard link, to set their own password"
             className="flex items-center gap-1.5 bg-white hover:bg-teal-50 text-slate-900 font-bold text-xs px-3.5 py-2 rounded-xl transition-all shadow-xs cursor-pointer"
           >
             <Mail className="w-3.5 h-3.5 text-slate-700" />
@@ -802,6 +802,13 @@ export default function HrAdmittedStudentsCrm({
                   <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-[#00897b] text-white font-bold">{activeFilterCount} on</span>
                 )}
               </div>
+              {lockedBranch && (
+                <button type="button" aria-pressed={Boolean(filters.offlineOwn)} onClick={() => setFilter('offlineOwn', filters.offlineOwn ? '' : '1')}
+                  title={`Classroom students of ${lockedBranch} admitted by this branch's own HRs. Online admissions and other branches' HRs are left out.`}
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${filters.offlineOwn ? 'bg-[#00897b] border-[#00897b] text-white' : 'bg-white border-slate-300 text-slate-700 hover:border-[#00897b]'}`}>
+                  {filters.offlineOwn ? '✓ ' : ''}{lockedBranch} Offline Admissions only
+                </button>
+              )}
               {(activeFilterCount > 0 || searchQuery || activeTabFilter !== 'all') && (
                 <button type="button" onClick={clearAllFilters} className="flex items-center gap-1 text-[11px] font-bold text-rose-600 hover:text-rose-700 cursor-pointer">
                   <X className="w-3 h-3" /> Clear all
