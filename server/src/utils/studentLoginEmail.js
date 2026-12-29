@@ -4,14 +4,16 @@
 // Never throws: a mail problem must not undo a saved registration.
 import { sendMail } from './mailer.js';
 
-const DEFAULT_PORTAL_URL = 'https://main.d16vhnu5amcbsu.amplifyapp.com';
+const DEFAULT_PORTAL_URL = 'https://www.thoughtflowsportal.com';
+// The hosting address of the same site. It works, but looks like a fake link in an email
+export const isHostingUrl = (u) => /^https?:\/\/[^/]*\.amplifyapp\.com(\/|$)/i.test(String(u || ''));
 
 // Only from the server's own settings. The registration form is public, so the
 // request's Origin header must never decide the link in a login email.
 export function studentPortalUrl(env = process.env) {
   const urls = [env.STUDENT_PORTAL_URL, env.PUBLIC_APP_URL, ...String(env.CLIENT_URL || '').split(',')]
     .map((u) => String(u || '').trim().replace(/\/+$/, ''));
-  return urls.find((u) => /^https:\/\//i.test(u) && !/localhost|127\.0\.0\.1/i.test(u)) || DEFAULT_PORTAL_URL;
+  return urls.find((u) => /^https:\/\//i.test(u) && !/localhost|127\.0\.0\.1/i.test(u) && !isHostingUrl(u)) || DEFAULT_PORTAL_URL;
 }
 
 // The email opens the student sign-in window directly

@@ -118,7 +118,7 @@ import { registerTrainer360bRoutes } from './trainer360b.js';
 import { registerOperationalWasteRoutes } from './operationalWaste.js';
 import { registerTopicAllocationRoutes, topicPlanForBatch, topicFmtClock } from './topicAllocation.js';
 import { mailInfo, sendMail } from '../utils/mailer.js';
-import { sendStudentLoginEmail } from '../utils/studentLoginEmail.js';
+import { sendStudentLoginEmail, studentPortalUrl, isHostingUrl } from '../utils/studentLoginEmail.js';
 import { emailTypo } from '../utils/emailCheck.js';
 import { newPasswordLink, registerStudentPasswordLinkRoutes } from '../utils/studentPasswordLink.js';
 import { HANDED_TO_TRAINING, TRAINING_FIELDS, trainingStudents, fits } from '../utils/trainingStudents.js';
@@ -20576,8 +20576,13 @@ async function uniqueDemoJoinCode() {
   throw new Error('Could not generate a join link, please try again');
 }
 
-// Base URL of the web app for links sent to candidates
+// Base URL of the web app for links sent to candidates: our own domain, also when the person who
+// makes the link has the portal open at its amplifyapp.com address
 function publicAppBase(req) {
+  const base = publicAppBaseOf(req);
+  return isHostingUrl(base) ? studentPortalUrl() : base;
+}
+function publicAppBaseOf(req) {
   const clean = (u) => String(u || '').trim().replace(/\/+$/, '');
   if (process.env.PUBLIC_APP_URL) return clean(process.env.PUBLIC_APP_URL);
   const origin = clean(req.get('origin') || (() => { try { return new URL(req.get('referer')).origin; } catch (_) { return ''; } })());
