@@ -44,7 +44,7 @@ connectDB();
 startCallAnalysisWorker();
 // Automatic fee reminders (7 / 3 / 1 day before, due date, overdue) on each student's chosen channels
 startFeeReminderWorker();
-// Bounced and complaining addresses, copied from Amazon SES every 30 minutes
+// Bounced and complaining addresses, read from Amazon SES every 10 minutes and handled
 startEmailBlockWorker();
 // Part-time trainers: reminder 10 minutes before their hours for the day are over
 startLogoutReminderWorker();

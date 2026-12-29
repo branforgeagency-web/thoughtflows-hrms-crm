@@ -119,6 +119,7 @@ import { registerOperationalWasteRoutes } from './operationalWaste.js';
 import { registerTopicAllocationRoutes, topicPlanForBatch, topicFmtClock } from './topicAllocation.js';
 import { mailInfo, sendMail } from '../utils/mailer.js';
 import { sendStudentLoginEmail } from '../utils/studentLoginEmail.js';
+import { emailTypo } from '../utils/emailCheck.js';
 import { newPasswordLink, registerStudentPasswordLinkRoutes } from '../utils/studentPasswordLink.js';
 import { HANDED_TO_TRAINING, TRAINING_FIELDS, trainingStudents, fits } from '../utils/trainingStudents.js';
 import { registerBulkAllocationUndoRoutes } from './bulkAllocationUndo.js';
@@ -6984,6 +6985,7 @@ function validateStudentContact(payload, { requirePhone = false } = {}) {
   if ('email' in payload) {
     const e = String(payload.email || '').trim().toLowerCase();
     if (e && !EMAIL_RX.test(e)) return 'Enter a valid email address.';
+    if (emailTypo(e)) return emailTypo(e);
     payload.email = e;
   }
   return '';
@@ -11885,8 +11887,8 @@ async function createDemoRecord(rawData = {}, req = {}) {
     const bookedByName = rawData.bookedBy || rawData.counselor || req.user?.name || '';
     const demoBranch = rawData.branch || location || '';
 
-    // Demos are moved directly to Trainer Head / Trainer Manager to assign available trainers.
-    // If a trainer was explicitly passed (e.g. admin override), use it; otherwise leave unassigned.
+    // HR picks the trainer while booking, and the demo is that trainer's at once: no approval by
+    // the Trainer Head / Manager. Only when no trainer is free does it go to them to arrange one.
     const explicitTrainer = (rawData.trainer || rawData.faculty || '').trim();
     const explicitTrainerId = (rawData.trainerId || '').trim();
 
@@ -11913,7 +11915,6 @@ async function createDemoRecord(rawData = {}, req = {}) {
       isSpecialty,
       courseType: isSpecialty ? 'specialty' : 'fresher',
 
-      // Demo routing: moved to Trainer Head / Manager for trainer assignment
       isExperienced: false,
       shiftTiming: '',
       notificationSent: false,
@@ -11927,7 +11928,7 @@ async function createDemoRecord(rawData = {}, req = {}) {
       noEligibleTrainerReason: '',
       hasConflict: false,
       conflictReason: '',
-      priority: 'Standard - Moved to Trainer Head / Manager for Assignment',
+      priority: explicitTrainerId ? 'Standard - Booked with the trainer' : 'Standard - Moved to Trainer Head / Manager for Assignment',
 
       trainerMapping: explicitTrainer || 'Pending Trainer Head / Manager Assignment',
       status: String(rawData.status || 'booked').toLowerCase()
@@ -12044,7 +12045,7 @@ async function createDemoRecord(rawData = {}, req = {}) {
     } catch (e) { console.warn('demo leader notify failed:', e.message); }
 
     // Demo Requests Outside Fixed Timings — notify only the respective HR who booked it
-    if (newDemo.outsideFixedTiming && bookedByName) {
+    if (newDemo.outsideFixedTiming && bookedByName && !explicitTrainerId) {
       await pushNotification({
         audience: 'hr',
         recipientName: bookedByName,
@@ -12079,9 +12080,38 @@ async function createDemoRecord(rawData = {}, req = {}) {
     return newDemo;
 }
 
+// The trainer HR picked in the booking form. Checked again here: the name comes from the trainer's
+// own record, and the trainer must still be free at the (first) time.
+async function pickedDemoTrainer(body) {
+  const list = (v) => (Array.isArray(v) ? v : []).map((x) => String(x || '').trim()).filter(Boolean);
+  const slot = list(body.timeSlots)[0] || String(body.timeSlot || '').trim();
+  const match = await matchDemoTrainers({
+    date: body.preferredDate || todayStr(), slots: [slot], language: list(body.languages).join(', ') || body.language || '',
+    course: body.course || '', branch: body.branch || body.location || ''
+  });
+  const at = match.slots?.[slot] || {};
+  const id = String(body.trainerId);
+  const free = (at.available || []).find((t) => t.trainerId === id);
+  if (free) return free;
+  const busy = (at.busy || []).find((t) => t.trainerId === id);
+  throw Object.assign(new Error(busy
+    ? `${busy.trainerName} is not free on ${body.preferredDate} at ${slot} (${busy.reason}). Please choose another trainer or time.`
+    : 'This trainer cannot take the demo at this time. Please choose another trainer or time.'), { status: 409 });
+}
+
 router.post('/demos', async (req, res) => {
   try {
-    const newDemo = await createDemoRecord(req.body || {}, req);
+    const body = { ...(req.body || {}) };
+    const typo = emailTypo(body.email);
+    if (typo) return res.status(400).json({ error: typo });
+    const trainerId = String(body.trainerId || '').trim();
+    ['trainer', 'faculty', 'trainerId', 'trainerMapping', 'trainerRole', 'expertCourse'].forEach((k) => delete body[k]);
+    // Students book without a trainer; everyone else may pick one
+    if (trainerId && normalizeDept(req.user?.department, req.user?.role) !== 'student') {
+      const t = await pickedDemoTrainer({ ...body, trainerId });
+      Object.assign(body, { trainerId: t.trainerId, trainer: t.trainerName, expertCourse: t.expertCourse || '' });
+    }
+    const newDemo = await createDemoRecord(body, req);
     res.status(201).json(newDemo);
   } catch (err) {
     if (err.code === 11000) {
@@ -12155,11 +12185,30 @@ async function notifyHrOfDemo(demo, what) {
   });
 }
 
+// Moving a demo from one trainer to another: only the Trainer Manager, the Head of Training, and
+// Admin / Leadership. Read from the signed-in login alone, never from request headers or the body.
+const canTransferDemo = (req) => {
+  const u = req.user || {};
+  const role = String(u.role || '');
+  if (u.department === 'admin' || ['Admin', 'Super Admin'].includes(role)) return true;
+  if (u.department === 'leadership') return !/branch|business\s*lead/i.test(role);
+  if (u.department !== 'training') return false;
+  const email = String(u.email || '').toLowerCase().trim();
+  if (email && HEAD_OF_TRAINERS_MASTER.some((h) => String(h.email || '').toLowerCase() === email)) return true;
+  if (['head', 'manager', 'trainer_head', 'trainer_manager'].includes(String(u.trainerRole || '').toLowerCase())) return true;
+  return /\bmanager\b|\bhead\b|chief|director/i.test(role) && !/team\s*lead|\btl\b/i.test(role);
+};
+const NO_TRANSFER = { error: 'Only the Trainer Manager or the Head of Training can move a demo to another trainer.' };
+
 router.put('/demos/:id', async (req, res) => {
   try {
     const existing = await Demo.findById(req.params.id);
     if (!existing) return res.status(404).json({ error: 'Demo not found' });
     if (!ownsDemo(req, existing)) return res.status(403).json(NOT_YOURS);
+
+    // A demo that already has a trainer is moved only by the Manager / Head
+    const newTrainer = ['trainerId', 'trainer'].some((k) => existing[k] && existing[k] !== 'Unassigned' && req.body?.[k] !== undefined && String(req.body[k]) !== String(existing[k]));
+    if (newTrainer && !canTransferDemo(req)) return res.status(403).json(NO_TRANSFER);
 
     if (req.body && req.body.status) req.body.status = String(req.body.status).toLowerCase();
     const { updatedBy, ...demoUpdate } = req.body || {};
@@ -12214,7 +12263,7 @@ router.put('/demos/:id/acknowledge', async (req, res) => {
 
     const updated = await Demo.findByIdAndUpdate(
       req.params.id,
-      { $set: { notificationRead: true, status: 'confirmed', acknowledgedAt: new Date(), ...(req.body?.trainerId ? { trainerId: req.body.trainerId, trainer: req.body.trainerName || existing.trainer } : {}) } },
+      { $set: { notificationRead: true, status: 'confirmed', acknowledgedAt: new Date(), ...(req.body?.trainerId && !existing.trainerId ? { trainerId: req.body.trainerId, trainer: req.body.trainerName || existing.trainer } : {}) } },
       { new: true }
     );
     if (!updated) return res.status(404).json({ error: 'Demo not found' });
@@ -12339,6 +12388,7 @@ router.post('/demos/:id/assign', async (req, res) => {
     }
     const demo = await Demo.findById(req.params.id);
     if (!demo) return res.status(404).json({ error: 'Demo not found' });
+    if (demo.trainerId && !canTransferDemo(req)) return res.status(403).json(NO_TRANSFER);
     const { toTrainerId, reason = '', timeSlot = '' } = req.body || {};
     if (!toTrainerId) return res.status(400).json({ error: 'toTrainerId is required' });
     const updated = await reassignOneDemo(demo, { toTrainerId, reason, timeSlot, by: req.user?.name || (isTrainerManagerUser(req) ? 'Trainer Manager' : 'Trainer Head') });
@@ -12356,6 +12406,7 @@ router.post('/demos/:id/reassign', async (req, res) => {
     }
     const demo = await Demo.findById(req.params.id);
     if (!demo) return res.status(404).json({ error: 'Demo not found' });
+    if (demo.trainerId && !canTransferDemo(req)) return res.status(403).json(NO_TRANSFER);
     const { toTrainerId, reason = '', timeSlot = '' } = req.body || {};
     if (!toTrainerId) return res.status(400).json({ error: 'toTrainerId is required' });
     const updated = await reassignOneDemo(demo, { toTrainerId, reason, timeSlot, by: req.user?.name || (isTrainerManagerUser(req) ? 'Trainer Manager' : 'Trainer Head') });
@@ -12370,10 +12421,7 @@ router.post('/demos/:id/reassign', async (req, res) => {
 // it off to move every one of that trainer's not-yet-attended demos.
 router.post('/demos/bulk-reassign', async (req, res) => {
   try {
-    const privileged = await isHeadOfTrainerUser(req);
-    if (!privileged) {
-      return res.status(403).json({ error: 'Only the Trainer Head or Trainer Manager can move demos to another trainer.' });
-    }
+    if (!canTransferDemo(req)) return res.status(403).json(NO_TRANSFER);
     const { fromTrainerId, toTrainerId, date = '', reason = '' } = req.body || {};
     if (!fromTrainerId || !toTrainerId) {
       return res.status(400).json({ error: 'fromTrainerId and toTrainerId are required' });
@@ -12423,6 +12471,7 @@ router.post('/demos/:id/reschedule', async (req, res) => {
     const by = req.user?.name || 'Head of Trainer';
 
     if (toTrainerId && String(toTrainerId) !== String(demo.trainerId)) {
+      if (demo.trainerId && !canTransferDemo(req)) return res.status(403).json(NO_TRANSFER);
       await reassignOneDemo(demo, { toTrainerId, reason, by });
     }
 

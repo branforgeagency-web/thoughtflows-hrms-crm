@@ -1245,13 +1245,14 @@ export default function LeadCallModal({ isOpen, onClose, leadData, onSave, curre
           mode: 'Online'
         }}
         onConfirm={async (demo) => {
-          setSelectedOutcome('Demo Booked');
           try {
-            await createDemo(demo);
-            showToast(`✓ Demo booked for ${demo.studentName || demo.candidateName}! Moved to Trainer Head & Manager for trainer assignment.`);
+            const created = await createDemo(demo);
+            setSelectedOutcome('Demo Booked');
+            showToast(created.trainerId ? `✓ Demo booked for ${created.candidateName} with ${created.trainer}` : `✓ Demo booked for ${created.candidateName}. The Trainer Head / Manager will arrange a trainer.`);
+            return created;
           } catch (e) {
             console.warn('Failed to save demo in modal:', e);
-            showToast(`Could not save demo: ${e.message}`);
+            return { error: e?.response?.data?.error || `Could not save the demo: ${e.message}` };
           }
         }}
       />

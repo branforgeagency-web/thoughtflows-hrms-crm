@@ -217,6 +217,8 @@ export default function TrainerHeadDashboard({
   // Department Head and Trainer Manager both map trainers to Team Leads and
   // allocate handed-over students to trainers (a manager within their own scope)
   const canMapTrainers = isHeadRole || roleType === 'manager';
+  // Moving a demo from one trainer to another: Head and Manager only (the server checks too)
+  const canTransferDemos = isHeadRole || roleType === 'manager';
   const [syllabusSubTab, setSyllabusSubTab] = useState('progress'); // 'progress' | 'handover'
   const [navOpen, setNavOpen] = useState(false);
   // Weak-student pass mark from Trainer 360 → Policy configuration
@@ -5420,7 +5422,7 @@ export default function TrainerHeadDashboard({
                                     )}
 
                                     {/* Self-assign button if not already assigned to leader */}
-                                    {!isAssignedToMe && !isDemoClosed && (
+                                    {canTransferDemos && !isAssignedToMe && !isDemoClosed && (
                                       <button
                                         type="button"
                                         onClick={() => handleSelfAssignDemo(dm._id || dm.id)}
@@ -5448,7 +5450,7 @@ export default function TrainerHeadDashboard({
                                     </button>
 
                                     {/* Reassign button */}
-                                    {!isDemoClosed && (
+                                    {canTransferDemos && !isDemoClosed && (
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -5456,9 +5458,9 @@ export default function TrainerHeadDashboard({
                                         setReassignForm({ toTrainerId: '', reason: '' });
                                       }}
                                       className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-xs border border-blue-200 transition-all cursor-pointer"
-                                      title="Reassign to another faculty"
+                                      title="Move this demo to another trainer"
                                     >
-                                      Reassign
+                                      Transfer
                                     </button>
                                     )}
 

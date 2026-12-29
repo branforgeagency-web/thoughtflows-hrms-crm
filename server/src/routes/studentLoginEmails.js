@@ -2,14 +2,16 @@ import Student from '../models/Student.js';
 import User, { userDataVersion } from '../models/User.js';
 import { normalizeDept } from '../middleware/auth.js';
 import { mailInfo } from '../utils/mailer.js';
-import { syncEmailBlocks, emailBlocks } from '../utils/emailBlocks.js';
+import { syncEmailBlocks, emailBlocks, bounceStats } from '../utils/emailBlocks.js';
+import { failedChecks, emailTypo } from '../utils/emailCheck.js';
 import { loginEmailLimit, loginEmailsLeft, takeLoginEmail, giveBackLoginEmail } from '../utils/loginEmailLimit.js';
 import { newPasswordLink } from '../utils/studentPasswordLink.js';
 import { sendStudentLoginEmail, studentLoginUrl, isRealStudentEmail } from '../utils/studentLoginEmail.js';
 
 // HR → Admitted Students → "Email Logins": send current students (not certified, placed or on
 // hold) their Student Portal link, with a one-time link to set a password. Limited per day
-// (utils/loginEmailLimit.js), and never to an address that bounced (utils/emailBlocks.js). The browser sends a few students per request, so a
+// (utils/loginEmailLimit.js), never to an address that bounced or failed the address check, and
+// not at all while too many emails bounce (utils/emailBlocks.js, utils/emailCheck.js). The browser sends a few students per request, so a
 // long list never times out and can be stopped and continued. User.loginEmailedAt marks
 // who already got it, so nobody is mailed twice.
 const MAX_PER_CALL = 20;
@@ -47,6 +49,12 @@ const isCertified = (v) => /certified/i.test(String(v || '')) && !/non/i.test(St
 // '' = a current student, who may be mailed from here
 const notCurrent = (st) => (st.statusGroup === 'placed' ? 'placed' : st.statusGroup === 'on_hold' ? 'on_hold' : isCertified(st.certified) ? 'certified' : '');
 
+// Addresses that must not be mailed → why: bounced / marked as spam, or failed the address check
+const notMailable = async (emails) => {
+  const [failed, blocked] = await Promise.all([failedChecks(emails), emailBlocks(emails)]);
+  return new Map([...failed, ...blocked]);
+};
+
 export function registerStudentLoginEmailRoutes(router, d) {
   const allowed = (req) => ['hr', 'admin', 'leadership'].includes(normalizeDept(req.user?.department, req.user?.role));
 
@@ -54,6 +62,7 @@ export function registerStudentLoginEmailRoutes(router, d) {
   const problemOf = (email, user, blocked) => {
     if (!isRealStudentEmail(email)) return email ? 'Email address is not valid' : 'No email address';
     if (blocked.has(email)) return blocked.get(email);
+    if (emailTypo(email)) return emailTypo(email);
     if (!user) return 'No login yet. Use Reset login on this student';
     if (normalizeDept(user.department, user.role) !== 'student') return 'This email belongs to a staff login';
     if (/inactive|disabled|suspended|relieved/i.test(user.status || '') || user.active === false) return 'Login is switched off';
@@ -80,7 +89,7 @@ export function registerStudentLoginEmailRoutes(router, d) {
 
   // The students this person may see and change, for the window
   async function listFor(req) {
-    const [and, { students, byEmail }, blocked] = await Promise.all([scopeOf(req), readList(), syncEmailBlocks().then(() => emailBlocks())]);
+    const [and, { students, byEmail }, blocked] = await Promise.all([scopeOf(req), readList(), syncEmailBlocks().then(() => notMailable())]);
     // An HR's / branch's scope is a list of ids; anything else is asked from the database
     const byIds = and.length === 1 && Array.isArray(and[0]?._id?.$in);
     let mine = students;
@@ -99,7 +108,7 @@ export function registerStudentLoginEmailRoutes(router, d) {
     const emails = [...new Set(students.map(mailOf).filter(Boolean))];
     const [users, blocked] = await Promise.all([
       User.find({ email: { $in: emails } }).select('email status active role department loginEmailedAt +loginLinkHash +loginLinkExpires').lean(),
-      emailBlocks(emails)
+      notMailable(emails)
     ]);
     return toRows(students, new Map(users.map((u) => [String(u.email).toLowerCase(), u])), blocked);
   }
@@ -118,6 +127,7 @@ export function registerStudentLoginEmailRoutes(router, d) {
         dailyLimit: loginEmailLimit(),
         leftToday: await loginEmailsLeft(),
         bounceListError: bounces.ok ? '' : bounces.reason,
+        bounceStats: await bounceStats(),
         leftOut,
         students: rows.filter(({ st }) => !notCurrent(st)).map(({ st, email, user, problem }) => ({
           id: String(st._id), name: st.name || '', studentId: st.studentId || '', email,
@@ -160,6 +170,8 @@ export function registerStudentLoginEmailRoutes(router, d) {
       if (!info.configured) return res.json({ results: [], stop: `email is not set up on the server. ${info.setup}` });
       const bounces = await syncEmailBlocks();
       if (!bounces.ok) return res.json({ results: [], stop: bounces.reason });
+      const { stop: tooMany } = await bounceStats();
+      if (tooMany) return res.json({ results: [], stop: tooMany });
 
       const rows = await rowsFor(req, ids);
       const results = [];

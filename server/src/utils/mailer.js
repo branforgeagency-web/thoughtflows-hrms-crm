@@ -6,9 +6,12 @@
 // There is no other service to fall back to: a missing setting is reported, never hidden by
 // sending from an old account.
 // An address that bounced, or whose owner marked us as spam, is never emailed again (utils/emailBlocks.js).
+// Every address is checked before it is mailed (utils/emailCheck.js).
 import { SendEmailCommand } from '@aws-sdk/client-sesv2';
 import { sesClient, sesRegion } from './sesClient.js';
 import { syncEmailBlocks, emailBlockReason } from './emailBlocks.js';
+import { checkEmail } from './emailCheck.js';
+import EmailSend from '../models/EmailSend.js';
 
 const val = (k) => String(process.env[k] || '').trim();
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -43,7 +46,7 @@ function sesProblem(e) {
   if (/AccessDenied|NotAuthorized/i.test(name) || /not authorized/i.test(msg)) return { stop: true, reason: "The server's AWS key may not send email. Add the permission ses:SendEmail to it in AWS IAM" };
   if (/UnrecognizedClient|InvalidClientTokenId|InvalidSignature|SignatureDoesNotMatch|CredentialsProvider|ExpiredToken/i.test(name)) return { stop: true, reason: 'The AWS key on the server is wrong or has expired' };
   if (/LimitExceeded|TooManyRequests|Throttling/i.test(name) || /quota|sending rate/i.test(msg)) return { stop: true, reason: 'The Amazon SES sending limit is reached' };
-  if (/Suspended|SendingPaused/i.test(name)) return { stop: true, reason: 'Amazon has paused email sending on this AWS account' };
+  if (/Suspended|SendingPaused/i.test(name) || /sending paused/i.test(msg)) return { stop: true, reason: 'Amazon has paused email sending on this AWS account' };
   if (/BadRequest|InvalidParameter/i.test(name)) return { stop: false, reason: msg || 'The email address is not valid' };
   if (e?.$metadata?.httpStatusCode >= 400 && e.$metadata.httpStatusCode < 500) return { stop: true, reason: msg || name };
   return { stop: false, reason: 'Amazon SES did not respond' };
@@ -75,8 +78,11 @@ export async function sendMail({ to, subject, text, html = '' }) {
     await syncEmailBlocks();
     const blocked = await emailBlockReason(to);
     if (blocked) return { sent: false, reason: blocked, stop: false };
+    const check = await checkEmail(to);
+    if (!check.ok) return { sent: false, reason: check.reason, stop: Boolean(check.unchecked) };
     const out = await viaSes({ to, subject, text, html });
     if (!out.sent) console.warn(`[mail] ${info.provider}: ${out.reason}`);
+    else await EmailSend.create({ email: to, subject: String(subject || '').slice(0, 200), messageId: out.messageId || '', at: new Date() }).catch((e) => console.warn('[mail] log:', e.message));
     return out;
   } catch (e) {
     console.warn('[mail]', e.message);

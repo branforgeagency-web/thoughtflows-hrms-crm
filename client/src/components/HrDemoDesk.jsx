@@ -36,8 +36,8 @@ import { redirectToWhatsAppWeb } from '../utils/whatsapp';
 
 /**
  * Stages of a Demo in its complete lifecycle:
- * 1. Pending Trainer Assignment (Booked by HR, moved to Trainer Head / Manager)
- * 2. Trainer Assigned (Assigned by Trainer Leadership, awaiting link / confirmation)
+ * 1. Pending Trainer Assignment (No trainer was free, so the Trainer Head / Manager arranges one)
+ * 2. Trainer Assigned (chosen by HR at booking, or by the Trainer Head / Manager; awaiting link / confirmation)
  * 3. Confirmed & Meeting Ready (join link created / active, ready to share with candidate)
  * 4. Demo Attended (Conducted by trainer, feedback & notes logged)
  * 5. Moved to Fee Talk / Enrolled (HR counseling for fee and admission closure)
@@ -123,12 +123,12 @@ export function getDemoStage(demo) {
       badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',
       stepClass: 'bg-blue-600 text-white',
       cardBorder: 'border-l-blue-500',
-      description: `Trainer ${demo.trainer} allocated by Trainer Head/Manager. Ready to confirm & generate session link.`,
+      description: `${demo.reassigned ? 'Moved to' : 'Booked with'} ${demo.trainer}. Ready to confirm & generate session link.`,
       nextAction: 'Confirm & Link'
     };
   }
 
-  // Stage 1: Just booked by HR, pending assignment by Trainer Head / Manager
+  // Stage 1: booked without a trainer, the Trainer Head / Manager arranges one
   return {
     step: 1,
     key: 'pending_assignment',
@@ -138,7 +138,7 @@ export function getDemoStage(demo) {
     badgeClass: 'bg-amber-50 text-amber-800 border-amber-300',
     stepClass: 'bg-amber-500 text-white',
     cardBorder: 'border-l-amber-500',
-    description: 'Demo booked by HR. Moved to Trainer Head & Trainer Manager to assign an available faculty.',
+    description: 'No trainer yet. The Trainer Head / Manager will arrange one.',
     nextAction: 'Awaiting Trainer Assignment'
   };
 }
@@ -1075,10 +1075,11 @@ export default function HrDemoDesk({ demos: propDemos, onRefreshDemos, onBookDem
             });
             setDemos(prev => [created, ...prev]);
             if (onRefreshDemos) onRefreshDemos();
-            showToast(`✓ Booked Demo for ${created.candidateName}! Moved to Trainer Head & Manager for trainer assignment.`);
+            showToast(created.trainerId ? `✓ Demo booked for ${created.candidateName} with ${created.trainer}` : `✓ Demo booked for ${created.candidateName}. The Trainer Head / Manager will arrange a trainer.`);
+            return created;
           } catch (err) {
             console.error('Failed to book demo:', err);
-            showToast(err?.response?.data?.error || 'Error saving demo to database');
+            return { error: err?.response?.data?.error || 'The demo could not be saved. Please try again.' };
           }
         }}
       />

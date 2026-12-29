@@ -139,7 +139,8 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
 
               {data.bounceListError && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2">Nothing can be sent from here yet. {data.bounceListError}.</div>}
               {/amplifyapp\.com/i.test(data.portalUrl || '') && <div className="rounded-lg bg-amber-50 border border-amber-200 text-amber-900 px-3 py-2">The link in the email opens an amplifyapp.com address, which can look like a fake email. Use your own domain: set STUDENT_PORTAL_URL on the server.</div>}
-              <div className="rounded-lg bg-slate-50 border border-slate-200 text-slate-700 px-3 py-2"><b>{leftToday}</b> of {data.dailyLimit} emails left today, for all HRs together. The limit keeps Amazon from pausing our emails.{leftOutText && ` Not in this list: ${leftOutText}.`}</div>
+              <div className="rounded-lg bg-slate-50 border border-slate-200 text-slate-700 px-3 py-2"><b>{leftToday}</b> of {data.dailyLimit} emails left today, for all HRs together. The limit keeps Amazon from pausing our emails.{leftOutText && ` Not in this list: ${leftOutText}.`}{data.bounceStats?.sent > 0 && ` Last ${data.bounceStats.days} days, all emails: ${data.bounceStats.sent} sent, ${data.bounceStats.bounced} bounced (${data.bounceStats.bouncePct}%).`}</div>
+              {data.bounceStats?.stop && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2">Sending is stopped. {data.bounceStats.stop}.</div>}
 
               <div className="grid sm:grid-cols-[1fr_auto] gap-2 items-end rounded-xl border border-slate-200 p-3">
                 <label className="block">
@@ -203,7 +204,7 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
           ) : (
             <>
               <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg border border-slate-300 font-bold cursor-pointer">Close</button>
-              <button type="button" onClick={() => setConfirming(true)} disabled={!data?.configured || Boolean(data?.bounceListError) || !now.length} className="px-4 py-2 rounded-lg bg-[#00897b] hover:bg-[#00796b] text-white font-bold cursor-pointer disabled:opacity-50">{data ? (toSend.length && !leftToday ? "Today's limit is reached" : `Send to ${now.length} student${now.length === 1 ? '' : 's'}`) : 'Send'}</button>
+              <button type="button" onClick={() => setConfirming(true)} disabled={!data?.configured || Boolean(data?.bounceListError || data?.bounceStats?.stop) || !now.length} className="px-4 py-2 rounded-lg bg-[#00897b] hover:bg-[#00796b] text-white font-bold cursor-pointer disabled:opacity-50">{data ? (toSend.length && !leftToday ? "Today's limit is reached" : `Send to ${now.length} student${now.length === 1 ? '' : 's'}`) : 'Send'}</button>
             </>
           )}
         </div>

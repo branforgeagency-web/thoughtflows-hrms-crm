@@ -80,12 +80,15 @@ function normalizeCourse(value) {
   return '';
 }
 
+// HR picks a free trainer and the demo is that trainer's at once. When no trainer is free it goes to
+// the Trainer Head / Manager to arrange one. pickTrainer={false} (students): always goes to them.
+// onConfirm may return { error } to keep the form open and show why it was not booked.
 export default function BookNewDemoModal(props) {
   if (!props.isOpen) return null;
   return <BookNewDemoModalContent {...props} />;
 }
 
-function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, currentUser }) {
+function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, currentUser, pickTrainer = true }) {
 
   const userBranchClean = currentUser?.branch
     ? String(currentUser.branch).replace(/\s*(branch|\(.*\)|hq)\b/gi, '').trim()
@@ -118,7 +121,10 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
   const [avail, setAvail] = useState(null);
   const [availLoading, setAvailLoading] = useState(false);
   const [availError, setAvailError] = useState('');
-  const [suggestedTrainerId, setSuggestedTrainerId] = useState('');
+  const [picked, setPicked] = useState(null); // { trainerId, slot }
+  const [saving, setSaving] = useState(false);
+  const [bookError, setBookError] = useState('');
+  const [checkAgain, setCheckAgain] = useState(0);
   const [showBusy, setShowBusy] = useState(false);
   const customSlot = outsideFixedTiming ? customTimeRequested.trim() : '';
   useEffect(() => {
@@ -139,7 +145,7 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
         .finally(() => { if (!cancelled) setAvailLoading(false); });
     }, 350);
     return () => { cancelled = true; clearTimeout(t); };
-  }, [preferredDate, language, course, location, customSlot]);
+  }, [preferredDate, language, course, location, customSlot, checkAgain]);
 
   const chosenSlots = [...timeSlots, ...(customSlot && !timeSlots.includes(customSlot) ? [customSlot] : [])];
   const slotsKey = chosenSlots.join('|');
@@ -148,7 +154,10 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
   const freeList = chosenSlots.flatMap(freeAt); // the same trainer can be free at several times
   const busyCount = chosenSlots.reduce((n, s) => n + (avail?.slots?.[s]?.busy?.length || 0), 0);
   const checking = availLoading && chosenSlots.some((s) => !avail?.slots?.[s]);
-  useEffect(() => { setSuggestedTrainerId(''); setShowBusy(false); }, [slotsKey, preferredDate, language]);
+  useEffect(() => { setPicked(null); setBookError(''); setShowBusy(false); }, [slotsKey, preferredDate, language]);
+  // The picked trainer, as long as they are still free at that time
+  const chosen = (picked && freeAt(picked.slot).find((t) => t.trainerId === picked.trainerId)) || null;
+  const mustPick = pickTrainer && freeList.length > 0;
   const otherFreeSlots = TIME_SLOTS.filter((s) => !chosenSlots.includes(s) && (freeCount(s) || 0) > 0);
 
   useEffect(() => {
@@ -161,8 +170,10 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
     setTimeout(() => setToastMsg(null), 3500);
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    if (saving) return;
+    setBookError('');
     if (!studentName.trim()) {
       showToast('Please enter candidate / student name');
       return;
@@ -188,9 +199,20 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
       return;
     }
 
+    if (pickTrainer && availLoading) {
+      showToast('Checking which trainers are free. Please try again in a moment');
+      return;
+    }
+
+    if (mustPick && !chosen) {
+      setBookError('Please choose a trainer from the free list above.');
+      return;
+    }
+
     const courseLabel = COURSES.find((c) => c.key === course)?.label || course;
-    const timeText = chosenSlots.join(' or ');
-    const suggested = freeList.find((t) => t.trainerId === suggestedTrainerId) || null;
+    // With a trainer the demo has one fixed time; it goes first, the other possible times are kept
+    const slots = chosen ? [picked.slot, ...chosenSlots.filter((s) => s !== picked.slot)] : chosenSlots;
+    const timeText = chosen ? picked.slot : slots.join(' or ');
 
     const demoPayload = {
       email: email.trim().toLowerCase(),
@@ -202,8 +224,8 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
       mode,
       preferredDate,
       time: `${preferredDate} ${timeText}`,
-      timeSlot: chosenSlots[0],
-      timeSlots: chosenSlots,
+      timeSlot: slots[0],
+      timeSlots: slots,
       language,
       languages,
       location,
@@ -213,20 +235,24 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
       outsideFixedTiming,
       customTimeRequested: outsideFixedTiming ? customTimeRequested.trim() : '',
       status: 'booked',
-      // Optional preferred trainer from the free list — the server re-checks who is free
-      suggestedTrainerId: suggested ? suggested.trainerId : '',
-      suggestedTrainerName: suggested ? suggested.trainerName : ''
+      // The server checks again that this trainer is free
+      ...(chosen && pickTrainer ? { trainerId: chosen.trainerId } : {})
     };
 
     if (onConfirm) {
-      onConfirm(demoPayload);
+      setSaving(true);
+      const result = await onConfirm(demoPayload);
+      setSaving(false);
+      if (result?.error) {
+        setBookError(result.error);
+        setCheckAgain((n) => n + 1); // someone may have just taken this trainer
+        return;
+      }
     }
 
-    if (outsideFixedTiming) {
-      showToast(`✓ Demo booked for ${studentName} at ${timeText} (outside fixed timings). Flagged for Trainer Head & Manager to coordinate.`);
-    } else {
-      showToast(`✓ Demo booked for ${studentName}! Moved to Trainer Head & Manager for assignment.`);
-    }
+    showToast(chosen && pickTrainer
+      ? `✓ Demo booked for ${studentName} with ${chosen.trainerName} at ${picked.slot}`
+      : `✓ Demo booked for ${studentName}. The Trainer Head / Manager will arrange a trainer.`);
 
     setTimeout(() => {
       onClose();
@@ -254,7 +280,7 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
                 Book New Demo
               </h3>
               <p className="text-[10px] text-slate-500 font-medium">
-                Fill details and move demo to Trainer Head / Trainer Manager to assign available trainers
+                {pickTrainer ? 'Fill the details and choose a free trainer. The demo goes straight to that trainer.' : 'Fill the details. The academy will arrange a trainer for you.'}
               </p>
             </div>
           </div>
@@ -469,12 +495,12 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
                     : 'bg-white border-amber-300/80 text-amber-700 hover:border-amber-500'
                 }`}
               >
-                ⏰ Outside Fixed Timings — notify the respective Head to coordinate
+                ⏰ Outside Fixed Timings (type another time)
               </button>
             </div>
             {chosenSlots.length > 1 && (
               <p className="mt-2 text-[10.5px] font-semibold text-[#0e6977]">
-                First choice: {chosenSlots[0]}. Also possible: {chosenSlots.slice(1).join(', ')}. The Trainer Head fixes one time with the trainer, and you get a notification to tell the student.
+                First choice: {chosenSlots[0]}. Also possible: {chosenSlots.slice(1).join(', ')}. {pickTrainer ? 'The demo time is fixed when you choose a trainer below.' : 'The academy fixes one time and tells you.'}
               </p>
             )}
             {outsideFixedTiming && (
@@ -490,8 +516,7 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
                   className="w-full bg-white border border-amber-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 outline-none focus:border-amber-500 transition-all"
                 />
                 <p className="text-[10px] text-amber-700 mt-1.5">
-                  No trainer is auto-notified for a time outside the fixed slots. This booking is flagged for the
-                  respective Head to coordinate and handle manually.
+                  Type a time like 9:00 PM. If no trainer is free then, the demo goes to the Trainer Head / Manager to arrange one.
                 </p>
               </div>
             )}
@@ -504,7 +529,7 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
                 : freeList.length ? 'bg-emerald-50/70 border-emerald-200' : 'bg-amber-50 border-amber-300'
             }`}>
               {availError ? (
-                <p className="text-[11px] font-semibold text-rose-600">Could not check trainers: {availError}. The demo will still go to Trainer Head &amp; Manager.</p>
+                <p className="text-[11px] font-semibold text-rose-600">Could not check trainers: {availError}. You can still book. The Trainer Head / Manager will arrange a trainer.</p>
               ) : checking ? (
                 <p className="text-[11px] font-semibold text-slate-500">Checking which {languageText} trainers are free…</p>
               ) : freeList.length ? (
@@ -517,23 +542,25 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {list.map((t) => {
-                      const picked = suggestedTrainerId === t.trainerId;
+                      const on = pickTrainer && picked?.trainerId === t.trainerId && picked?.slot === slot;
                       return (
                         <button
                           key={t.trainerId}
                           type="button"
-                          onClick={() => setSuggestedTrainerId(picked ? '' : t.trainerId)}
-                          title={picked ? 'Preferred trainer — click to remove' : 'Mark as preferred trainer (optional)'}
+                          disabled={!pickTrainer}
+                          aria-pressed={on}
+                          onClick={() => { setBookError(''); setPicked(on ? null : { trainerId: t.trainerId, slot }); }}
+                          title={on ? 'Chosen. Click to remove' : `Book with ${t.trainerName} at ${slot}`}
                           className={`text-left px-2.5 py-1.5 rounded-xl border text-[11px] cursor-pointer transition-all ${
-                            picked ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs' : 'bg-white border-emerald-200 text-slate-800 hover:border-emerald-400'
+                            on ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs' : 'bg-white border-emerald-200 text-slate-800 hover:border-emerald-400'
                           }`}
                         >
-                          <span className="font-extrabold">{picked ? '★ ' : ''}{t.trainerName}</span>
-                          {t.branchName && <span className={picked ? 'text-emerald-100' : 'text-slate-400'}> · {t.branchName}</span>}
+                          <span className="font-extrabold">{on ? '✓ ' : ''}{t.trainerName}</span>
+                          {t.branchName && <span className={on ? 'text-emerald-100' : 'text-slate-400'}> · {t.branchName}</span>}
                           <span className="flex flex-wrap gap-1 mt-0.5">
-                            {t.courseMatch && <span className={`px-1 rounded text-[9px] font-bold ${picked ? 'bg-white/20' : 'bg-teal-50 text-teal-700'}`}>Teaches this course</span>}
-                            {t.sameBranch && <span className={`px-1 rounded text-[9px] font-bold ${picked ? 'bg-white/20' : 'bg-sky-50 text-sky-700'}`}>Same branch</span>}
-                            {t.joinsGroup && <span className={`px-1 rounded text-[9px] font-bold ${picked ? 'bg-white/20' : 'bg-violet-50 text-violet-700'}`}>Joins demo group</span>}
+                            {t.courseMatch && <span className={`px-1 rounded text-[9px] font-bold ${on ? 'bg-white/20' : 'bg-teal-50 text-teal-700'}`}>Teaches this course</span>}
+                            {t.sameBranch && <span className={`px-1 rounded text-[9px] font-bold ${on ? 'bg-white/20' : 'bg-sky-50 text-sky-700'}`}>Same branch</span>}
+                            {t.joinsGroup && <span className={`px-1 rounded text-[9px] font-bold ${on ? 'bg-white/20' : 'bg-violet-50 text-violet-700'}`}>Joins demo group</span>}
                           </span>
                         </button>
                       );
@@ -542,7 +569,7 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
                   </div>
                   ); })}
                   <p className="text-[10.5px] text-emerald-800">
-                    This list goes to Trainer Head &amp; Manager with the demo — they confirm the trainer. Tap a trainer to mark them as preferred (optional).
+                    {pickTrainer ? 'Tap a trainer to book the demo with them. They are told at once.' : 'The academy will choose the trainer.'}
                   </p>
                 </>
               ) : (
@@ -551,7 +578,7 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
                     ⚠ No {languageText} trainer is free on {preferredDate} at {chosenSlots.join(' or ')}
                   </div>
                   <p className="text-[10.5px] text-amber-800">
-                    You can still book — the demo goes to Trainer Head &amp; Manager to arrange a trainer.
+                    You can choose another time, or still book and the Trainer Head / Manager will arrange a trainer.
                     {avail?.languageTrainers === 0 && ` No active trainer has ${languageText} in their profile.`}
                     {avail?.trainersWithoutLanguage > 0 && ` (${avail.trainersWithoutLanguage} trainer${avail.trainersWithoutLanguage === 1 ? ' has' : 's have'} no languages set yet.)`}
                   </p>
@@ -588,11 +615,15 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
           <div className="rounded-xl p-3 bg-teal-50/70 border border-teal-200/90 text-teal-950 flex items-center gap-2.5">
             <span className="text-base shrink-0">📋</span>
             <span className="text-[11px] font-medium leading-relaxed">
-              {freeList.length
-                ? <>This demo and the list of free trainers{suggestedTrainerId ? ' (with your preferred trainer)' : ''} go to the <strong>Trainer Head</strong> and <strong>Trainer Manager</strong> to confirm the trainer.</>
-                : <>No trainer is free yet for these choices, so the <strong>Trainer Head</strong> and <strong>Trainer Manager</strong> will be alerted to arrange one.</>}
+              {pickTrainer && chosen
+                ? <>This demo will be booked with <strong>{chosen.trainerName}</strong> on {preferredDate} at <strong>{picked.slot}</strong>. No approval is needed.</>
+                : mustPick
+                  ? <>Choose a trainer from the free list above.</>
+                  : <>The <strong>Trainer Head</strong> / <strong>Trainer Manager</strong> will arrange a trainer for this demo.</>}
             </span>
           </div>
+
+          {bookError && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11.5px] font-semibold text-rose-700">{bookError}</p>}
 
           {/* Modal Footer Buttons */}
           <div className="pt-2 flex items-center justify-end gap-3 border-t border-slate-100">
@@ -606,9 +637,10 @@ function BookNewDemoModalContent({ isOpen, onClose, initialData, onConfirm, curr
 
             <button
               type="submit"
-              className="py-2.5 px-6 rounded-xl font-bold text-xs shadow-sm transition-all active:scale-95 cursor-pointer text-white bg-[#0e6977] hover:bg-[#0a4f5a]"
+              disabled={saving}
+              className="disabled:opacity-60 py-2.5 px-6 rounded-xl font-bold text-xs shadow-sm transition-all active:scale-95 cursor-pointer text-white bg-[#0e6977] hover:bg-[#0a4f5a]"
             >
-              Confirm &amp; Move Demo to Trainer Head / Manager
+              {saving ? 'Booking…' : pickTrainer && chosen ? `Book demo with ${chosen.trainerName}` : 'Book demo'}
             </button>
           </div>
         </form>

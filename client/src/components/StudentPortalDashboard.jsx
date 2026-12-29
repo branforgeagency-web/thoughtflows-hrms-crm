@@ -3802,6 +3802,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
       {testId && <StudentOnlineTest testId={testId} onClose={() => { setTestId(null); load(true); }} onFinished={() => load(true)} />}
 
       <BookNewDemoModal
+        pickTrainer={false}
         isOpen={showDemoModal}
         onClose={() => setShowDemoModal(false)}
         initialData={{ studentName: d.name, mobile: st.phone, email: st.email }}
@@ -3810,7 +3811,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
             await createDemo(demoData);
             showToast(`✓ Demo booked for ${demoData.course}`);
           } catch (e) {
-            showToast(`⚠ ${errMsg(e, 'Could not book the demo')}`, 5000);
+            return { error: errMsg(e, 'Could not book the demo') };
           }
         }}
       />

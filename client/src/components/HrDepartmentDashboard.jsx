@@ -966,10 +966,11 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
       setDemos(prev => [created, ...prev]);
       setShowBookDemoModal(false);
       setBookDemoInitialData(null);
-      showToast(`✓ Booked Demo for ${created.candidateName}! Moved to Trainer Head & Manager for trainer assignment.`);
+      showToast(created.trainerId ? `✓ Demo booked for ${created.candidateName} with ${created.trainer}` : `✓ Demo booked for ${created.candidateName}. The Trainer Head / Manager will arrange a trainer.`);
+      return created;
     } catch (err) {
       console.error('Failed to book demo:', err);
-      showToast('Error saving demo to database');
+      return { error: err?.response?.data?.error || 'The demo could not be saved. Please try again.' };
     }
   };
 
