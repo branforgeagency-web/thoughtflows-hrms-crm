@@ -70,10 +70,8 @@ import { registerSelfAttendanceRoutes } from './selfAttendance.js';
 import { registerLiveRoomRoutes, liveRoomGate, openHostRoom, engagementReport } from './liveRoom.js';
 import { registerTrainerHomeRoutes } from './trainerHome.js';
 import { registerTrainerAcademicsRoutes } from './trainerAcademics.js';
-import { registerCodiviaRoutes } from './codivia.js';
 import { registerBrandforgeShareRoutes } from './brandforgeShare.js';
 import ClassCover from '../models/ClassCover.js';
-import { syncStudentLogin } from '../utils/codiviaClient.js';
 import { courseDaysFor, batchEndFor, withDeadlines, clearCourseDurationCache, istDate as cdIstDate } from '../utils/courseDeadline.js';
 import { startCourseDeadlineAlerts } from '../utils/courseDeadlineAlerts.js';
 import { storeRegistrationForm, storeRegistrationFormSoon, startRegistrationFormSweeper, registrationFormUrl, registrationFormStats, formIsCurrent, FORM_SELECT } from '../utils/registrationFormStore.js';
@@ -265,6 +263,10 @@ router.use((req, res, next) => {
 Demo.collection?.dropIndex('trainerId_1_preferredDate_1_timeSlot_1').catch(() => {});
 
 // Every API call needs a valid login token (see middleware/auth.js for the few public routes)
+// Codivia was removed on 2026-12-29. Portal pages opened before that still ask for it, so they get
+// "not connected" instead of an error. This block can be deleted after a few days.
+router.all(/^\/codivia(\/|$)/, (req, res) => res.json({ connected: false, linked: false, results: {} }));
+
 router.use(requireAuth);
 
 // Fail fast when MongoDB isn't connected, instead of letting every query sit
@@ -13141,8 +13143,6 @@ router.post('/auth/login', async (req, res) => {
           // Returning students have several admissions on one email — use the latest
           const st = await Student.findOne(contactFilter(Student, { email: dbUser.email || normalizedEmail })).sort({ createdAt: -1 }).select('studentId name email phone');
           studentId = st?.studentId;
-          // Same email + password on Codivia (live chart coding); runs in the background
-          if (st) syncStudentLogin(st, dbUser.email || normalizedEmail, password);
         }
 
         let trainerRole = dbUser.trainerRole;
@@ -26315,8 +26315,6 @@ registerStudentExploreRoutes(router, {
   findPortalStudent, findStudentByAnyId, escapeRegex,
   perfIsCertified, perfIsPlaced, perfExamWritten
 });
-// Codivia live chart coding: one-click sign-in, scores, trainer chart access
-registerCodiviaRoutes(router, { findStudentByAnyId, trainerOwnsStudent, isTrainerLeader });
 // Share CPC cleared / placed students (with photos) with the BrandForge HRMS — routes/brandforgeShare.js
 registerBrandforgeShareRoutes(router, { trainerOwnsStudent, isTrainerLeader });
 // Student ⇄ student private messages (Student Portal → Messages)

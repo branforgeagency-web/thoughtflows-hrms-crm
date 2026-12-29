@@ -12,7 +12,6 @@ import {
   Users,
   Briefcase,
   Award,
-  FileText,
   HelpCircle,
   User,
   ChevronRight,
@@ -47,7 +46,7 @@ import StudentSchedule from './scheduling/StudentSchedule';
 import CourseCalendar from './CourseCalendar';
 import StudentMockInterviews from './StudentMockInterviews';
 import TfConnect from './trainer360/TfConnect';
-import { RevisionProgrammes, MockSlotBooking, CertificationCenter, CodiviaExtras, PlacementHub, StoreExtras, FeeExtras, ReferralExtras } from './StudentCareerHub';
+import { RevisionProgrammes, MockSlotBooking, CertificationCenter, PlacementHub, StoreExtras, FeeExtras, ReferralExtras } from './StudentCareerHub';
 import { StudentPolicies, NotificationSettings, ConnectedPortals } from './StudentPolicies';
 import { Bell as NotifyBellIcon, ShieldCheck as PolicyIcon } from 'lucide-react';
 import { TodayHub, AttendanceHub, ProgressHub, ExamsHub, ExtraTrainers, LEARNING_CATEGORIES, matchLearningCategory } from './StudentHub';
@@ -60,7 +59,6 @@ import SharedQuestionBankSets from './SharedQuestionBankSets';
 import BookNewDemoModal from './BookNewDemoModal';
 import StudentDemoNotice from './StudentDemoNotice';
 import { ExploreGrid, CourseStore, Rankings, Community, Convocation, GrowWithTf, RewardsStore, ClassesExtras, FeePolicy, FeeReminders, ProfileExtras, EmploymentHistory } from './StudentExplore';
-import CodiviaLiveCharts from './CodiviaLiveCharts';
 import StudentMessages from './StudentMessages';
 import StudentNetwork from './tfconnect/StudentNetwork';
 import { UpcomingEventsCard } from './events/EventsWidgets';
@@ -84,7 +82,6 @@ import {
   resolveDoubt,
   onDataUpdate,
   getStudentExplore,
-  fetchMyCodiviaProgress,
   getDmUnread
 } from '../services/api';
 import NotificationBell from './NotificationBell';
@@ -440,19 +437,8 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
     try { setExplore(await getStudentExplore()); } catch (_) { /* sections show their own empty state */ }
   }, []);
   useEffect(() => {
-    if (portal?.student?.studentId && ['dashboard', 'progress', 'store', 'rankings', 'community', 'convocation', 'grow', 'franchise', 'codivia', 'membership', 'classes', 'profile', 'payments'].includes(activeNav)) loadExplore();
+    if (portal?.student?.studentId && ['dashboard', 'progress', 'store', 'rankings', 'community', 'convocation', 'grow', 'franchise', 'membership', 'classes', 'profile', 'payments'].includes(activeNav)) loadExplore();
   }, [activeNav, portal?.student?.studentId, loadExplore]);
-
-  // Codivia live chart coding: real scores from Codivia (server to server)
-  const [codivia, setCodivia] = useState(null);
-  const [codiviaLoading, setCodiviaLoading] = useState(false);
-  const loadCodivia = useCallback(async (fresh = false) => {
-    setCodiviaLoading(true);
-    try { setCodivia(await fetchMyCodiviaProgress(fresh)); } catch (_) { /* panel shows its empty state */ } finally { setCodiviaLoading(false); }
-  }, []);
-  useEffect(() => {
-    if (portal?.student?.studentId && ['dashboard', 'progress', 'codivia'].includes(activeNav)) loadCodivia();
-  }, [activeNav, portal?.student?.studentId, loadCodivia]);
 
   // Messages: unread badge + chat to open (from TF Community "Message")
   const [dmUnread, setDmUnread] = useState(0);
@@ -806,9 +792,8 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
       { id: 'network', label: 'TF Connect', icon: MessageSquare, aliases: ['messages', 'connect'] },
       { id: 'trainers', label: 'My Trainers', icon: Users }
     ] },
-    { category: 'CAREER & CODIVIA', items: [
-      { id: 'certification', label: 'Career & Certification', icon: Award, aliases: ['placement-prep', 'mock-interviews'] },
-      { id: 'codivia', label: 'Codivia', icon: FileText }
+    { category: 'CAREER', items: [
+      { id: 'certification', label: 'Career & Certification', icon: Award, aliases: ['placement-prep', 'mock-interviews'] }
     ] },
     { category: 'COMMERCE & COMMUNITY', items: [
       { id: 'store', label: 'TF Course Store', icon: ShoppingCart },
@@ -1260,8 +1245,6 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
       'Launchpad', 'Anatomy', 'CPT', 'ICD', 'HCPCS',
       'Medical Billing and RCM', 'Live Chart Coding', 'Auditing and Quality Assurance', 'Interview Excellence'
     ];
-    const codSum = codivia?.summary || {};
-    const codAcc = codSum.totalWorked ? (codSum.overallAvg || 0) : null;
     const rank = explore?.rankings;
     const subjectStatus = (subj) => {
       // All modules of the subject: its own section first ("CPT – …"), else any module naming it
@@ -1276,7 +1259,6 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
       if (done) return { label: 'Attended', tone: 'green', pct: 60 };
       if (doneCount > 0) return { label: `${doneCount} of ${mods.length} attended`, tone: 'amber', pct: Math.max(5, Math.round((doneCount / mods.length) * 60)) };
       if (mods.some((m) => m.batchDone)) return { label: 'Delivered', tone: 'amber', pct: 35 };
-      if (subj === 'Live Chart Coding' && (codSum.totalWorked || 0) > 0) return { label: 'Practised', tone: 'indigo', pct: 75 };
       if (subj === 'Interview Excellence' && d.openMock) return { label: 'Scheduled', tone: 'amber', pct: 25 };
       return { label: 'Scheduled', tone: 'slate', pct: 0 };
     };
@@ -1378,7 +1360,6 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
               <Row label="Batch Rank" value={rank?.batch?.myRank ? `#${rank.batch.myRank} of ${rank.batch.total}` : 'Take a mock to rank'} />
               <Row label="Branch Rank" value={rank?.branch?.myRank ? `#${rank.branch.myRank} of ${rank.branch.total}` : 'Take a mock to rank'} />
               <Row label="All India Rank" value={rank?.all?.myRank ? `#${rank.all.myRank} of ${rank.all.total}` : 'Take a mock to rank'} />
-              <Row label="Codivia Chart Accuracy" value={codAcc !== null ? `${codAcc}% (${codSum.totalWorked} charts, ${codSum.audited || 0} audited)` : 'No Codivia charts yet'} />
               <Row label="Weekly Star Rating" value={Number(weeklyRating.stars || 0) > 0 ? `${Number(weeklyRating.stars).toFixed(1)} / 5.0 (${weeklyRating.tier})` : 'Pending evaluations'} />
             </div>
           </Card>
@@ -1604,7 +1585,6 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
               {c}{c !== 'All' ? ` (${allMats.filter((m) => matchLearningCategory(m, c)).length})` : ''}
             </button>
           ))}
-          {lmsCat === 'Live Chart Coding' && <button type="button" onClick={() => go('codivia')} className="px-3 py-1.5 rounded-full text-[11px] font-bold bg-indigo-600 text-white cursor-pointer">Open Codivia live charts →</button>}
           {lmsCat === 'Recorded classes' && <button type="button" onClick={() => go('classes')} className="px-3 py-1.5 rounded-full text-[11px] font-bold bg-indigo-600 text-white cursor-pointer">Open class recordings →</button>}
         </div>
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -1726,7 +1706,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
       ['Tertiary Trainer', st.tertiaryTrainerName || portal?.batchInfo?.tertiaryTrainerName || 'Regional Faculty Pool', 'Cross-batch cover', 'On schedule'],
       ['Responsible Trainer', st.responsibleTrainerName || trainer?.trainerName || 'Head of Training', 'Syllabus & progress sign-off', 'Weekly review'],
       ['Subject Trainer', st.subjectTrainerName || trainer?.trainerName || 'Course Faculty', trainer?.specialization || st.course, trainer?.workingDays || 'Mon–Sat'],
-      ['Practical Trainer', st.practicalTrainerName || trainer?.trainerName || 'Codivia & Lab Faculty', 'Live Chart Coding', 'Lab & Codivia'],
+      ['Practical Trainer', st.practicalTrainerName || trainer?.trainerName || 'Lab Faculty', 'Live Chart Coding', 'Lab'],
       ['Revision Trainer', st.revisionTrainerName || 'Revision Desk', 'CPC & Topic Recovery', 'Monthly & alternate'],
       ['Mock Interview Expert', st.mockExpertName || 'CCCP Interview Panel', 'Communication & Technical', 'Weekend calendar'],
       ['Career Coordinator', st.hrName || 'CCCP Career Team', 'Placement & Talentera', 'Mon–Sat']
@@ -3516,7 +3496,6 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
           {activeNav === 'convocation' && <Convocation explore={explore} st={st} requests={requests} sendRequest={sendExploreRequest} busy={busy} go={go} />}
           {activeNav === 'grow' && <GrowWithTf explore={explore} st={st} requests={requests} sendRequest={sendExploreRequest} busy={busy} />}
           {activeNav === 'franchise' && <GrowWithTf explore={explore} st={st} requests={requests} sendRequest={sendExploreRequest} busy={busy} />}
-          {activeNav === 'codivia' && (<><CodiviaLiveCharts codivia={codivia} loading={codiviaLoading} reload={loadCodivia} st={st} showToast={showToast} /><CodiviaExtras codivia={codivia} /></>)}
           {activeNav === 'progress' && (<>{renderProgress()}<div className="-mt-6"><AttendanceHub /></div></>)}
           {activeNav === 'schedule' && (
             <>

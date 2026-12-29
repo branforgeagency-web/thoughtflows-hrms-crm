@@ -41,7 +41,7 @@ export const PORTAL_SETTINGS_KEY = 'student_portal';
 export const PORTAL_MODULES = {
   classes: 'All India Classes', library: 'Learning Library', practice: 'Practice & Examinations', performance: 'Academic Performance',
   trainers: 'Trainer Management', connect: 'TF Connect', messages: 'Personal messages', career: 'Career Readiness',
-  certification: 'Career & Certification', codivia: 'Codivia Live Charts', payments: 'Fees & Payments', store: 'Course Store', membership: 'Membership & Referrals',
+  certification: 'Career & Certification', payments: 'Fees & Payments', store: 'Course Store', membership: 'Membership & Referrals',
   merit: 'Merit Rewards', rankings: 'Rankings & Success Wall', community: 'Alumni Community', convocation: 'Convocation',
   grow: 'Grow with ThoughtFlows', partners: 'Franchise & Partnerships', support: 'Student Support'
 };
@@ -394,8 +394,7 @@ export function registerStudentExploreRoutes(router, deps) {
         prefs: {
           privacy: privacyOf(st),
           feeReminders: { ...DEFAULT_REMINDERS, ...((st.portalPrefs || {}).feeReminders || {}) },
-          notebook: (st.portalPrefs || {}).notebook || '',
-          codivia: (st.portalPrefs || {}).codivia || { nda: false, charts: null }
+          notebook: (st.portalPrefs || {}).notebook || ''
         },
         feeReminders: {
           channels: reminderChannels(),
@@ -420,7 +419,7 @@ export function registerStudentExploreRoutes(router, deps) {
       const st = await findStudentByAnyId(req.params.id);
       if (!st) return res.status(404).json({ error: 'Student not found' });
       if (isStudent(req) && st.studentId !== req.user?.studentId) return res.status(403).json({ error: 'Not allowed' });
-      const { privacy, feeReminders, notebook, codivia } = req.body || {};
+      const { privacy, feeReminders, notebook } = req.body || {};
       const prefs = { ...(st.portalPrefs || {}) };
       if (privacy && typeof privacy === 'object') {
         prefs.privacy = { ...DEFAULT_PRIVACY, ...(prefs.privacy || {}) };
@@ -431,17 +430,10 @@ export function registerStudentExploreRoutes(router, deps) {
         REMINDER_KEYS.forEach((k) => { if (typeof feeReminders[k] === 'boolean') prefs.feeReminders[k] = feeReminders[k]; });
       }
       if (typeof notebook === 'string') prefs.notebook = notebook.slice(0, 20000);
-      if (codivia && typeof codivia === 'object') {
-        const cur = prefs.codivia || { nda: false, charts: null };
-        prefs.codivia = {
-          nda: typeof codivia.nda === 'boolean' ? codivia.nda : Boolean(cur.nda),
-          charts: Array.isArray(codivia.charts) ? codivia.charts.slice(0, 50) : cur.charts
-        };
-      }
       st.portalPrefs = prefs;
       st.markModified('portalPrefs');
       await st.save();
-      res.json({ privacy: privacyOf(st), feeReminders: { ...DEFAULT_REMINDERS, ...(prefs.feeReminders || {}) }, notebook: prefs.notebook || '', codivia: prefs.codivia || { nda: false, charts: null } });
+      res.json({ privacy: privacyOf(st), feeReminders: { ...DEFAULT_REMINDERS, ...(prefs.feeReminders || {}) }, notebook: prefs.notebook || '' });
     } catch (e) {
       res.status(400).json({ error: e.message });
     }

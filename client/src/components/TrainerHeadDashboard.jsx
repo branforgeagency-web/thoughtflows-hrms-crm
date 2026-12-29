@@ -126,7 +126,6 @@ import TopicAllocationPanel from './trainer360/TopicAllocationPanel';
 import TopicClassesPanel from './trainer360/TopicClassesPanel';
 import NationalCalendarPanel from './trainer360/NationalCalendarPanel';
 import { TrainingModulesHome, TrainerMasterPanel, StudentMasterPanel, StudentAttendancePanel, MasteryLabPanel, AcademicAnalyticsPanel, DemoRegionsCard } from './trainer360/TrainingModules';
-import TrainerCodiviaPanel from './trainer360/TrainerCodiviaPanel';
 import BrandforgeSharePanel from './BrandforgeSharePanel';
 import MyLearning from './trainer360/MyLearning';
 import MaterialApprovalQueue from './trainer360/MaterialApprovalQueue';
@@ -186,7 +185,7 @@ export default function TrainerHeadDashboard({
       const saved = sessionStorage.getItem(`thoughtflows_trainer_tab_${roleType}`) || 'overview';
       // removed sections open the Overview instead
       if (saved === 'my_home') return 'overview';
-      return ['sched_consultations', 'training_modules', 'trainer_master', 'student_master', 'student_attendance', 'academic_analytics', 'training_alerts', 'operational_waste'].includes(saved) ? 'overview' : saved;
+      return ['codivia', 'sched_consultations', 'training_modules', 'trainer_master', 'student_master', 'student_attendance', 'academic_analytics', 'training_alerts', 'operational_waste'].includes(saved) ? 'overview' : saved;
     } catch (_) {
       return 'overview';
     }
@@ -2042,7 +2041,7 @@ export default function TrainerHeadDashboard({
       { id: 'syllabus_map', label: 'Progress and exams', icon: NAV_ICONS.progress, tabs: [['syllabus_map', 'Topics Covered'], ['student_lifecycle', 'Deadlines'], ['training_completion', 'Completion'], ['certification', 'Certification']] },
       { id: 'doubts', label: 'Doubts and chat', icon: NAV_ICONS.doubts, alert: doubtsReport.pending.length, tabs: [['doubts', 'Student Doubts'], ['tf_connect', 'TF Connect']] },
       { id: 'revision', label: 'Revision and interviews', icon: NAV_ICONS.revision, tabs: [['revision', 'Revision & Recovery'], ['mock_interviews', 'Mock Interviews']] },
-      { id: 'codivia', label: 'Codivia and success', icon: NAV_ICONS.success, tabs: [['codivia', 'Codivia'], ['brandforge_share', 'Share with BrandForge']] }
+      { id: 'brandforge_share', label: 'Share with BrandForge', icon: NAV_ICONS.success }
     ] },
     { key: 'teaching', label: 'Teaching', icon: NAV_ICONS.teaching, items: [
       { id: 'course_syllabus', label: 'Syllabus', icon: NAV_ICONS.syllabus, tabs: [['course_syllabus', canManageSyllabus ? 'Create & Publish' : 'Published Syllabi'], ['syllabus', `Batch Progress · ${syllabusReport.completionRate}%`]] },
@@ -2097,7 +2096,6 @@ export default function TrainerHeadDashboard({
       case 'syllabus_map': return 'Student Syllabus Map';
       case 'tf_connect': return 'TF Connect · Batch & Study Groups';
       case 'revision': return 'Revision, Recovery & Interview Excellence';
-      case 'codivia': return 'Codivia · Live Chart Coding';
       case 'trainer_eod': return 'Trainer Daily EOD';
       case 'operational_waste': return 'Six Sigma · DMAIC';
       case 'topic_allocation': return 'Topic-based Allocation';
@@ -5615,7 +5613,6 @@ export default function TrainerHeadDashboard({
           {activeTab === 'syllabus_map' && <StudentSyllabusMap isLeader />}
           {activeTab === 'tf_connect' && <TfConnect isLeader myStudents={scopedStudents} />}
           {activeTab === 'revision' && <RevisionRecoveryDesk isLeader myStudents={scopedStudents} />}
-          {activeTab === 'codivia' && <TrainerCodiviaPanel isLeader myStudents={scopedStudents} />}
           {activeTab === 'brandforge_share' && <BrandforgeSharePanel team="trainer" />}
           {activeTab === 'trainer_eod' && <TrainerEodPanel isLeader />}
           {/* Six Sigma · DMAIC removed from the dashboard (2026-12-17) */}

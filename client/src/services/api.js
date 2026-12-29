@@ -3342,16 +3342,6 @@ export const uploadTrainerDocument = async (file, { docType, title }) => {
   return t360b('post', '/trainer360/documents', { docType, title, storageKey, fileName: file.name, mimeType: file.type, fileSize: file.size }, 'trainer_documents');
 };
 
-// ---- Codivia (live chart coding, linked server to server) ----
-export const openCodiviaSso = async () => (await api.post('/codivia/sso')).data; // { url }
-export const fetchMyCodiviaProgress = async (fresh = false) => (await api.get('/codivia/me/progress', { params: fresh ? { fresh: 1 } : {} })).data;
-export const fetchCodiviaBatchProgress = async (ids) => (await api.post('/codivia/students/progress', { ids })).data;
-export const fetchCodiviaStudentProgress = async (id, fresh = false) => (await api.get(`/codivia/students/${encodeURIComponent(id)}/progress`, { params: fresh ? { fresh: 1 } : {} })).data;
-export const fetchCodiviaAllocations = async (id) => (await api.get(`/codivia/students/${encodeURIComponent(id)}/allocations`)).data;
-export const saveCodiviaAllocations = async (id, depts) => (await api.put(`/codivia/students/${encodeURIComponent(id)}/allocations`, { depts })).data;
-export const fetchMyCodiviaAccount = async () => (await api.get('/codivia/me/account')).data; // { appUrl, embedId, email, codiviaId }
-export const setMyCodiviaPassword = async (password) => (await api.put('/codivia/me/password', { password })).data;
-
 // Share with BrandForge — CPC cleared / placed students with photos (server: routes/brandforgeShare.js)
 export const getBrandforgeStatus = async (check = false) => (await api.get('/brandforge/status', { params: check ? { check: 1 } : {}, skipCache: true })).data;
 export const searchBrandforgeStudents = async (q) => (await api.get('/brandforge/students', { params: { q }, skipCache: true })).data;

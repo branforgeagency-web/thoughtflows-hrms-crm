@@ -1,12 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Award, Briefcase, CalendarCheck, Copy, CreditCard, ExternalLink, Gift, GraduationCap, Repeat, Share2, ShoppingBag, Target, TrendingUp, Wallet } from 'lucide-react';
+import { Award, Briefcase, CalendarCheck, Copy, CreditCard, ExternalLink, Gift, GraduationCap, Repeat, Share2, ShoppingBag, TrendingUp, Wallet } from 'lucide-react';
 import { getRevisionProgrammes, registerRevisionProgramme, getStudentCareerHub } from '../services/api';
 
 // Student Portal — the items that were missing from sections 9–16.
 //   RevisionProgrammes  (9)  open CPC revision / Interview Excellence programmes, self-registration, participation tracking
 //   MockSlotBooking     (10) book a weekend mock interview slot
 //   CertificationCenter (11) AAPC info, counselling, eligibility, exam fee / voucher, reminders, results, certificate upload, re-attempt guidance
-//   CodiviaExtras       (12) pending chart assignments, coding error analysis, bonus / live chart status
 //   PlacementHub        (13) Talentera access, openings, applications, results, rejection feedback & retraining, offer & joining, career paths
 //   StoreExtras         (14) purchase history, all course enrolments under one TF ID
 //   FeeExtras           (15) discount received, instalment schedule & due dates, online payment options, extension request
@@ -145,41 +144,6 @@ export function CertificationCenter({ sendRequest, busy, go }) {
       <Box title="AAPC & other certifications" icon={GraduationCap}>
         <div className="space-y-1.5">{AAPC.map(([k, n, d]) => <div key={k} className="flex gap-2 text-[11.5px]"><Chip tone={String(c.course || '').toUpperCase().includes(k) ? 'teal' : 'slate'}>{k}</Chip><span><b className="text-slate-800">{n}</b><span className="text-slate-500"> — {d}</span></span></div>)}</div>
         <p className="text-[10.5px] text-slate-400 mt-3">Exam pattern, fees and rules are set by AAPC and change from time to time — confirm the current details with your trainer or HR before booking. Recommended next certifications are listed under Certification Renewal & Next Steps.</p>
-      </Box>
-    </div>
-  );
-}
-
-// ======================================================= 12
-export function CodiviaExtras({ codivia }) {
-  if (!codivia?.linked) return null;
-  const depts = codivia.departments || [];
-  const pending = depts.filter((d) => d.key && !d.worked);
-  const recent = codivia.recent || [];
-  const errs = new Map();
-  recent.forEach((c) => {
-    (c.wrong || []).forEach((x) => { const k = typeof x === 'string' ? x : x?.code || x?.label || JSON.stringify(x); const r = errs.get(k) || { code: k, wrong: 0, missed: 0 }; r.wrong += 1; errs.set(k, r); });
-    (c.missed || []).forEach((x) => { const k = typeof x === 'string' ? x : x?.code || x?.label || JSON.stringify(x); const r = errs.get(k) || { code: k, wrong: 0, missed: 0 }; r.missed += 1; errs.set(k, r); });
-  });
-  const top = [...errs.values()].sort((a, b) => (b.wrong + b.missed) - (a.wrong + a.missed)).slice(0, 10);
-  const gate = codivia.gate || {};
-  const high = recent.filter((c) => Number(c.accuracy) >= 95).length;
-  return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 mt-5">
-      <Box title="Pending chart assignments" icon={Target}>
-        {pending.length ? pending.map((d) => <div key={d.key} className="flex justify-between text-[11.5px] py-1 border-b border-slate-100"><b>{d.name}</b><Chip tone="amber">Not started</Chip></div>) : <None>No pending departments — all assigned departments are started.</None>}
-        <div className="text-[10.5px] text-slate-400 mt-2">{depts.filter((d) => d.worked).length} of {depts.length} assigned departments started · {gate.worked || 0} charts completed</div>
-      </Box>
-      <Box title="Coding error analysis" icon={TrendingUp}>
-        {top.length ? top.map((e) => <div key={e.code} className="flex justify-between text-[11.5px] py-1 border-b border-slate-100"><span className="font-mono font-bold text-slate-800 truncate">{e.code}</span><span className="shrink-0">{e.wrong ? <Chip tone="red">{e.wrong} wrong</Chip> : null} {e.missed ? <Chip tone="amber">{e.missed} missed</Chip> : null}</span></div>) : <None>No coding errors in your recent charts 👏</None>}
-        <div className="text-[10.5px] text-slate-400 mt-2">From your {recent.length} most recent charts — revise the guidelines for the codes that repeat.</div>
-      </Box>
-      <Box title="Bonus & live charts" icon={Gift}>
-        <div className="text-[11.5px] space-y-1.5">
-          <div className="flex justify-between"><span>Charts at 95%+ accuracy</span><b>{high}</b></div>
-          <div className="flex justify-between"><span>Live-chart unlock ({gate.charts || 50} charts · {gate.accuracy || 90}%+)</span><b className={gate.chartsOk && gate.accuracyOk ? 'text-emerald-700' : 'text-amber-700'}>{gate.chartsOk && gate.accuracyOk ? 'Unlocked' : 'Locked'}</b></div>
-        </div>
-        <p className="text-[10.5px] text-slate-400 mt-2">Once unlocked (with certification and NDA), live client charts — the earn-while-you-learn work — and any bonus charts your trainer assigns appear in Codivia.</p>
       </Box>
     </div>
   );

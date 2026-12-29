@@ -137,7 +137,6 @@ const TRAINER_MODULE_ROUTES = {
   batch_management: 'batches', smart_allocation: 'topic_classes', trainer_utilisation: 'utilization', attendance: 'student_attendance',
   mastery_lab: 'mastery_lab', pending_syllabus: 'revision', demo_management: 'demos', academic_analytics: 'academic_analytics'
 };
-import TrainerCodiviaPanel from './trainer360/TrainerCodiviaPanel';
 import BrandforgeSharePanel from './BrandforgeSharePanel';
 import MyLearning from './trainer360/MyLearning';
 import MaterialApprovalQueue from './trainer360/MaterialApprovalQueue';
@@ -169,7 +168,6 @@ const T360_NAV = [
   { id: 'syllabus_map', label: 'Student Syllabus Map', title: 'Student Syllabus Map', sub: 'Each student × each module · covered, missed, other trainer, revision' },
   { id: 'tf_connect', label: 'TF Connect', title: 'TF Connect · Batch & Study Groups', sub: 'Group chat · questions · verified answers · escalation' },
   { id: 'revision', label: 'Revision & Recovery', title: 'Revision, Recovery & Interview Excellence', sub: 'Weak students · missed-topic classes · recovery plans' },
-  { id: 'codivia', label: 'Codivia', title: 'Codivia · Live Chart Coding', sub: 'Assigned charts · accuracy · audit feedback · bonus charts · practical assignments' },
   { id: 'brandforge_share', label: 'Share with BrandForge', title: 'Share with BrandForge', sub: 'CPC cleared and placed students with photos · the BrandForge marketing team receives them' },
   { id: 'trainer_eod', label: 'Daily EOD', title: 'Daily EOD', sub: 'Counted automatically from your work today · you write only Other work' },
   { id: 'topic_classes', label: 'Topic Classes', title: 'Topic Classes', sub: 'Combined classes you teach for several batches at once' },
@@ -212,7 +210,7 @@ const TRAINER_NAV = [
     { id: 'syllabus_map', label: 'Progress and exams', icon: NAV_ICONS.progress, tabs: [['syllabus_map', 'Topics Covered'], ['student_lifecycle', 'Deadlines'], ['training_completion', 'Completion'], ['certification', 'Certification']] },
     { id: 'doubts', label: 'Doubts and chat', icon: NAV_ICONS.doubts, tabs: [['doubts', 'Doubt Box'], ['tf_connect', 'TF Connect']] },
     { id: 'revision', label: 'Revision and interviews', icon: NAV_ICONS.revision, tabs: [['revision', 'Revision & Recovery'], ['mock_interviews', 'Mock Interviews']] },
-    { id: 'codivia', label: 'Codivia and success', icon: NAV_ICONS.success, tabs: [['codivia', 'Codivia'], ['brandforge_share', 'Share with BrandForge']] }
+    { id: 'brandforge_share', label: 'Share with BrandForge', icon: NAV_ICONS.success }
   ] },
   { key: 'teaching', label: 'Teaching', icon: NAV_ICONS.teaching, items: [
     { id: 'batch_desk', label: 'Syllabus', icon: NAV_ICONS.syllabus, tabs: [['batch_desk', 'My Batch Syllabus'], ['course_syllabus', 'My Course Syllabus']] },
@@ -360,7 +358,7 @@ export default function TrainingDepartmentDashboard({
       if (saved === 'question_bank') return 'test_series'; // it is a tab inside Test Series
       // Sections removed from the menu open Home instead
       // Alerts now arrive as notifications; Six Sigma runs for the leaders only
-      return ['training_modules', 'trainer_master', 'student_master', 'student_attendance', 'academic_analytics', 'training_alerts', 'operational_waste'].includes(saved) ? 'home' : saved;
+      return ['codivia', 'training_modules', 'trainer_master', 'student_master', 'student_attendance', 'academic_analytics', 'training_alerts', 'operational_waste'].includes(saved) ? 'home' : saved;
     } catch (_) {
       return 'home';
     }
@@ -2260,7 +2258,6 @@ export default function TrainingDepartmentDashboard({
           {activeNav === 'syllabus_map' && <StudentSyllabusMap isLeader={false} />}
           {activeNav === 'tf_connect' && <TfConnect myStudents={myStudents} />}
           {activeNav === 'revision' && <RevisionRecoveryDesk myStudents={myStudents} />}
-          {activeNav === 'codivia' && <TrainerCodiviaPanel myStudents={myStudents} />}
           {activeNav === 'brandforge_share' && <BrandforgeSharePanel team="trainer" />}
           {activeNav === 'trainer_eod' && <TrainerEodPanel />}
           {activeNav === 'topic_classes' && <TopicClassesPanel />}

@@ -23,12 +23,12 @@ const ALWAYS_WRITE = any(['auth', 'voice/solution', 'attendance/me', `notificati
 
 const READ = {
   hr: any(['batch-timings', 'calls/log', 'closures', 'demos', 'feedback/summary', 'fees/rates', 'hr', 'leadership/(approvals|escalations|team)', 'leads', 'recordings', 'scheduling/leave-covers', 'settings', 'student-portal', 'students', 'trainer/(heads|leader-leaves|live-class|settings|team-attendance)', 'training/national-calendar']),
-  training: any(['batches', 'brandforge', 'codivia/students', 'demos', 'fees/rates', 'hr/staff-attendance', 'leadership/(approvals|escalations|team)', 'mock-interviews', 'question-bank', 'scheduling', 'student-portal/requests', 'student-portal/submissions', 'students', 'test-packages', 'test-series', 'trainer', 'trainer360', 'training']),
+  training: any(['batches', 'brandforge', 'demos', 'fees/rates', 'hr/staff-attendance', 'leadership/(approvals|escalations|team)', 'mock-interviews', 'question-bank', 'scheduling', 'student-portal/requests', 'student-portal/submissions', 'students', 'test-packages', 'test-series', 'trainer', 'trainer360', 'training']),
   cccp: any(['brandforge', `cccp/(billing|colleges|companies|followups|home|placements|students)`, 'cccp/tracker/(options|overview|students|openings|schedules|placed|certs)', 'fees/rates', 'leadership/(escalations|team)', 'student-portal', 'students', 'trainer/(leader-leaves|settings)'])
 };
 const WRITE = {
   hr: any(['calls/log', 'closures', 'demos', 'hr/toppers', 'hr/call-allocate', 'hr/daily-target/config/person', 'hr/payment-proof', 'hr/staff-leave', 'hr/students', 'hr/targets', 'leads', `leadership/approvals(/${id}/decision)?$`, `leadership/escalations(/${id}/status)?$`, `leadership/team/${id}/(long-break|shift)`, 'recordings', 'scheduling/leave-covers', 'trainer/staff-leave', `trainer/settings/${id}/leaves/${id}/decision`, 'student-portal/requests', `student-portal/${id}/documents`, 'students']),
-  training: any(['batches', 'demos', 'students', 'mock-interviews', 'codivia/students', 'question-bank/share', `test-packages/${id}/assign`, `test-series/tests/${id}/allocate`, `test-series/${id}/tests/${id}/notify`,
+  training: any(['batches', 'demos', 'students', 'mock-interviews', 'question-bank/share', `test-packages/${id}/assign`, `test-series/tests/${id}/allocate`, `test-series/${id}/tests/${id}/notify`,
     // taking classes: start / end / record / notes / attendance, doubts, tests, topic and one-to-one classes
     'trainer/(live-class|attendance|class-requests|doubts|assessments|utilization|topic-allocation/plans|topic-classes|academics|one-on-one|staff-leave)', `trainer/settings/${id}(/leaves.*)?$`, 'one-on-one', 'booking-links', 'scheduling',
     'trainer360/(syllabus-map|connect|revision|recovery|eod|requests|trainer-team|documents|learning/(certifications|goals))',
@@ -127,7 +127,7 @@ export function registerFranchiseRoutes(router, d) {
       const people = desk === 'training' ? p.withTaught : p.branchOnly;
 
       // One student or one lead named in the address must be this branch's
-      const st = path.match(/^\/(?:students|codivia\/students|student-portal)\/([^/]+)(?:\/|$)/);
+      const st = path.match(/^\/(?:students|student-portal)\/([^/]+)(?:\/|$)/);
       const key = st ? decodeURIComponent(st[1]) : '';
       const listPath = /^(check-duplicate|next-id|filter-options|stats|bulk|bulk-handover|login-details|login-emails|mis-extras|mis-match|progress|requests|submissions|community|dm|handover|summary)$/;
       if (key && !listPath.test(key) && !(people.studentCodes.includes(key) || people.studentIds.some((x) => String(x) === key))) {

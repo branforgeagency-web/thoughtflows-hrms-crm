@@ -217,8 +217,6 @@ const STAFF_RULES = [
   // Trainer 360 (Syllabus Map, TF Connect, Revision & Recovery, EOD, My Learning) — own-data checks are in the routes
   ['*', /^\/trainer360(\/|$)/, ['training']],
   ['*', /^\/training\/materials\/[^/]+\/(approval|submission)$/, ['training']],
-  // Codivia: trainers give chart access / read scores (own-student checks are in routes/codivia.js)
-  ['*', /^\/codivia(\/|$)/, ['training']],
   // Share with BrandForge: trainers and CCCP share cleared / placed students (own-share checks are in routes/brandforgeShare.js)
   ['*', /^\/brandforge(\/|$)/, ['training', 'cccp']],
   // Placement & marketing
@@ -362,10 +360,6 @@ const STUDENT_RULES = [
   ['POST', /^\/student-portal\/connect\/upload-url$/],
   ['PUT', /^\/student-portal\/connect\/messages\/[^/]+\/escalate$/],
   ['GET', /^\/student-portal\/(revision|syllabus-map)$/],
-  // Codivia live chart coding: own scores + one-click sign-in (routes pin them to the signed-in student)
-  ['GET', /^\/codivia\/(status|me\/progress|me\/account)$/],
-  ['PUT', /^\/codivia\/me\/password$/],
-  ['POST', /^\/codivia\/sso$/],
   ['POST', /^\/student-portal\/mock-interviews\/[^/]+\/join$/],
   ['POST', /^\/student-portal\/live-class\/join$/, (req, u) => { req.body = { ...(req.body || {}), studentId: u.studentId || req.body?.studentId, email: u.email || req.body?.email }; }],
   ['GET', /^\/wiseapp\/(questions|videos|packages|resources|feedback)$/],

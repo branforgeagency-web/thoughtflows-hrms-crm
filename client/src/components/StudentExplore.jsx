@@ -123,7 +123,6 @@ export function ExploreGrid({ explore, go, onBookDemo }) {
     ['store', '🛒', 'Course store', explore ? `${explore.courses.length} courses · add CPC, CCS, CPMA and more` : 'Add another certification'],
     ['rankings', '🏆', 'Rankings', r?.all?.myRank ? `You are #${r.all.myRank} of ${r.all.total} in ${r.course}` : 'Take a test to get ranked'],
     ['community', '🤝', 'TF Community', explore ? `${explore.batchmates.length} batchmates · ${explore.alumni.length} alumni` : 'Batchmates, alumni and events'],
-    ['codivia', '🩺', 'Codivia', 'Live chart coding and earn while you learn'],
     ['convocation', '🎓', 'Convocation', explore?.convocation?.next ? `Next ceremony ${fmtDate(explore.convocation.next.date)}` : 'Eligibility and registration'],
     ['grow', '🌱', 'Grow with TF', explore ? `${explore.opportunities.length} open opportunities` : 'Teach, mentor or partner with us']
   ];
