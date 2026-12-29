@@ -116,6 +116,7 @@ import TestSeriesManager from './TestSeriesManager';
 import TestQuestionBank from './TestQuestionBank';
 import '../styles/trainerTheme.css';
 import { CreateBatchModal, AutoGroupBatchModal, BatchDetailModal } from './BatchManagementModals';
+import { managerHasTrainer, isUnassignedPartTimer } from '../utils/leaderScope';
 import { rosterWeekOf, getWeekRangeString, localDateKey } from '../utils/dateUtils';
 import ClassRecordingsPanel from './ClassRecordingsPanel';
 import StudentSyllabusMap from './trainer360/StudentSyllabusMap';
@@ -571,14 +572,11 @@ export default function TrainerHeadDashboard({
 
     if (roleType === 'manager') {
       if (targetLeaderId || userBranches.length > 0) {
-        const filtered = list.filter((t) => {
-          if (targetLeaderId && (t.managerId === targetLeaderId || t.reportingManagerId === targetLeaderId)) return true;
-          if (userBranches.length > 0) {
-            const tb = String(t.branchName || t.branch || '').toLowerCase();
-            return userBranches.some((b) => tb.includes(b));
-          }
-          return false;
-        });
+        const isMyself = [currentUser?._id, currentUser?.id, currentUser?.leaderId].some((id) => id && String(id) === String(targetLeaderId));
+        const leader = (trainerCredentials?.managers || []).find((m) => String(m.id || m.leaderId) === String(targetLeaderId));
+        const manager = { id: targetLeaderId, name: leader?.name || (isMyself ? currentUser?.name : '') || '', branches: userBranches };
+        const teamLeads = (trainerCredentials?.teamLeads || []).map((tl) => ({ ...tl, id: tl.id || tl.leaderId }));
+        const filtered = list.filter((t) => managerHasTrainer(t, manager, teamLeads));
         if (filtered.length > 0) list = filtered;
       }
     } else if (roleType === 'tl') {
@@ -595,7 +593,7 @@ export default function TrainerHeadDashboard({
       }
     }
     return list;
-  }, [trainers, roleType, activeLeaderId, currentUser]);
+  }, [trainers, roleType, activeLeaderId, currentUser, trainerCredentials]);
 
   const scopedTrainerNames = useMemo(() => {
     return scopedTrainers.map((t) => t.trainerName || t.name).filter(Boolean);
@@ -723,7 +721,7 @@ export default function TrainerHeadDashboard({
     // Also include branches of faculty assigned to this leader
     scopedTrainers.forEach((t) => {
       const tb = t.branchName || t.branch;
-      if (tb) userBranches.add(tb);
+      if (tb && !(roleType === 'manager' && isUnassignedPartTimer(t))) userBranches.add(tb);
     });
 
     // If user has specific branch assignments, return only those that exist
@@ -958,6 +956,7 @@ export default function TrainerHeadDashboard({
         return (
           String(st.name || '').toLowerCase().includes(q) ||
           String(st.studentId || '').toLowerCase().includes(q) ||
+          String(st.email || '').toLowerCase().includes(q) ||
           String(st.phone || '').includes(q) ||
           String(st.course || '').toLowerCase().includes(q) ||
           String(st.trainerNote || st.handoverNote || '').toLowerCase().includes(q)

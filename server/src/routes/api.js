@@ -7434,7 +7434,7 @@ const HANDOVER_TABS = { PENDING: ['Pending Handover', '', null], READY: ['Ready'
 const BULK_HANDOVER_MAX = 500;
 const HANDOVER_CHECKLIST = ['course', 'branch', 'batchMode', 'paymentStatus', 'studentId', 'language', 'education', 'careerGoal', 'trainerNote', 'documents'];
 const HANDOVER_FEES = 'courseFee paidAmount pendingBalance';
-const HANDOVER_FIELDS = 'studentId name phone course branch location leadBranch hrName batchDate registeredAt createdAt mode batchTiming batchId batchName headOfTrainer headOfTrainerId trainerId trainerName trainerNote handoverStatus checklist allocatedByHead attendancePct assessmentScore readinessScore trainerRecommendation syllabusCompleted remedialActions preferredLanguages';
+const HANDOVER_FIELDS = 'studentId name phone email course branch location leadBranch hrName batchDate registeredAt createdAt mode batchTiming batchId batchName headOfTrainer headOfTrainerId trainerId trainerName trainerNote handoverStatus checklist allocatedByHead attendancePct assessmentScore readinessScore trainerRecommendation syllabusCompleted remedialActions preferredLanguages';
 async function handoverCounts(match) {
   const group = { $group: { _id: { $ifNull: ['$handoverStatus', ''] }, n: { $sum: 1 } } };
   // Every student: counted from the index alone, without opening the records
@@ -7467,7 +7467,7 @@ router.get('/students/handover', async (req, res) => {
     if (tab !== 'ALL') and.push({ handoverStatus: { $in: HANDOVER_TABS[tab] } });
     if (q) {
       const rx = { $regex: escapeRegex(q), $options: 'i' };
-      and.push({ $or: ['name', 'studentId', 'course', 'branch', 'trainerName', 'headOfTrainer', 'phone', 'hrName', 'batchName'].map((f) => ({ [f]: rx })) });
+      and.push({ $or: ['name', 'studentId', 'email', 'course', 'branch', 'trainerName', 'headOfTrainer', 'phone', 'hrName', 'batchName'].map((f) => ({ [f]: rx })) });
     }
     // ?select=1 → every student of this list still to be handed over ("Select all" for bulk handover)
     if (req.query.select === '1') {
