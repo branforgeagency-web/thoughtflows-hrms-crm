@@ -1,9 +1,11 @@
 // Which trainers a Trainer Manager looks after (Trainer Manager dashboard).
 const low = (v) => String(v || '').toLowerCase().trim();
 
-// A part-time trainer nobody is set for yet: shown to every manager, so they are never missed.
-// Their branch does not widen the manager's own branches (students, batches, demos).
-export const isUnassignedPartTimer = (t) => Boolean(t.partTime) && !t.managerId && !low(t.managerName) && !t.teamLeadId && !low(t.teamLeadName);
+// A trainer nobody is set for yet: a part-time trainer without a manager or Team Lead, or a trainer
+// who takes a running batch but is not on the trainer list under that id / spelling (unlisted).
+// Shown to every manager, so they and their batches are never missed. Their branch does not
+// widen the manager's own branches (students, batches, demos).
+export const isUnassignedTrainer = (t) => Boolean(t.partTime || t.unlisted) && !t.managerId && !low(t.managerName) && !t.teamLeadId && !low(t.teamLeadName);
 
 // manager: { id, name, branches: [lower case] } · teamLeads: [{ id, name, managerId, managerName }]
 export function managerHasTrainer(t, manager, teamLeads = []) {
@@ -16,5 +18,5 @@ export function managerHasTrainer(t, manager, teamLeads = []) {
   const branch = low(t.branchName || t.branch);
   if (branch && (manager.branches || []).some((b) => branch.includes(b))) return true;
   // As soon as a manager or Team Lead is set, only that manager sees them.
-  return isUnassignedPartTimer(t);
+  return isUnassignedTrainer(t);
 }

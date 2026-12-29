@@ -116,7 +116,7 @@ import TestSeriesManager from './TestSeriesManager';
 import TestQuestionBank from './TestQuestionBank';
 import '../styles/trainerTheme.css';
 import { CreateBatchModal, AutoGroupBatchModal, BatchDetailModal } from './BatchManagementModals';
-import { managerHasTrainer, isUnassignedPartTimer } from '../utils/leaderScope';
+import { managerHasTrainer, isUnassignedTrainer } from '../utils/leaderScope';
 import { rosterWeekOf, getWeekRangeString, localDateKey } from '../utils/dateUtils';
 import ClassRecordingsPanel from './ClassRecordingsPanel';
 import StudentSyllabusMap from './trainer360/StudentSyllabusMap';
@@ -445,7 +445,8 @@ export default function TrainerHeadDashboard({
               branchName: b.branch || '',
               courseKey: b.course || '',
               role: 'Faculty Trainer',
-              active: true
+              active: true,
+              unlisted: ['active', 'forming'].includes(String(b.status || 'Active').toLowerCase())
             });
           }
         });
@@ -721,7 +722,7 @@ export default function TrainerHeadDashboard({
     // Also include branches of faculty assigned to this leader
     scopedTrainers.forEach((t) => {
       const tb = t.branchName || t.branch;
-      if (tb && !(roleType === 'manager' && isUnassignedPartTimer(t))) userBranches.add(tb);
+      if (tb && !(roleType === 'manager' && isUnassignedTrainer(t))) userBranches.add(tb);
     });
 
     // If user has specific branch assignments, return only those that exist
