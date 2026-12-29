@@ -17,6 +17,10 @@ export function studentPortalUrl(env = process.env) {
 // The email opens the student sign-in window directly
 export const studentLoginUrl = (base = studentPortalUrl()) => `${base}/?login=student`;
 
+// The logo at the top of the email (client/public/thoughtflows-logo.png on the live site).
+// Mail apps load it from there, so it must be a public https link.
+export const emailLogoUrl = (base = studentPortalUrl()) => `${base}/thoughtflows-logo.png`;
+
 // A real address that mail can be sent to (not the made-up student.<number>@thoughtflows.in)
 export const isRealStudentEmail = (v) => /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(String(v || '')) && !/^student\.\d+@thoughtflows\.in$/i.test(String(v));
 
@@ -44,6 +48,7 @@ export function buildStudentLoginEmail({ name, email, password = '', studentId =
       'If you did not register with ThoughtFlows, please ignore this email.', '', 'ThoughtFlows Medical Coding Academy'
     ].join('\n'),
     htmlContent: `<div style="font-family:Arial,sans-serif;max-width:540px;margin:auto;color:#0f172a;font-size:15px;line-height:1.5">
+<p style="margin:0 0 20px"><img src="${esc(emailLogoUrl())}" alt="ThoughtFlows Medical Coding Academy" width="220" height="60" style="display:block;width:220px;height:60px;border:0;background:#ffffff;padding:6px 0;color:#00695c;font-weight:bold"></p>
 <h2 style="color:#00695c;font-size:20px">Welcome to ThoughtFlows</h2>
 <p>Hi ${esc(who)},</p>
 <p>${intro.html}</p>
