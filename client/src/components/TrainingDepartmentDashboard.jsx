@@ -140,6 +140,7 @@ const TRAINER_MODULE_ROUTES = {
 import BrandforgeSharePanel from './BrandforgeSharePanel';
 import MyLearning from './trainer360/MyLearning';
 import MaterialApprovalQueue from './trainer360/MaterialApprovalQueue';
+import { openTeamChat } from './staffchat/StaffChatWidget';
 import TrainerRequestsDesk from './trainer360/TrainerRequestsDesk';
 import TrainerTeamDesk from './trainer360/TrainerTeamDesk';
 import IncentivePayouts from './trainer360/IncentivePayouts';
@@ -3346,7 +3347,14 @@ export default function TrainingDepartmentDashboard({
                                   <div className="text-[11px] text-slate-500 font-medium space-y-0.5">
                                     <div>📞 <span className="font-mono text-slate-700">{lead.phone}</span></div>
                                     {lead.email && <div className="truncate">✉️ <span className="text-slate-700">{lead.email}</span></div>}
-                                    {lead.bookedBy && <div>👤 Booked by: {lead.bookedBy}</div>}
+                                    {lead.bookedBy && (
+                                      <div>👤 Booked by: {lead.bookedBy}
+                                        {!/^booking link/i.test(lead.bookedBy) && (
+                                          <button type="button" onClick={(e) => { e.stopPropagation(); openTeamChat({ name: lead.bookedBy, about: `Demo: ${lead.candidateName}, ${lead.preferredDate} ${lead.timeSlot || ''}`.trim() }); }}
+                                            className="ml-2 px-2 py-0.5 rounded-md bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 font-bold cursor-pointer">Message HR</button>
+                                        )}
+                                      </div>
+                                    )}
                                   </div>
 
                                   {/* Notification status — only relevant before the demo has an outcome */}

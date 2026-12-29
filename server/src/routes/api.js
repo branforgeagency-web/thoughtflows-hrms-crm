@@ -12112,7 +12112,10 @@ router.post('/demos', async (req, res) => {
       Object.assign(body, { trainerId: t.trainerId, trainer: t.trainerName, expertCourse: t.expertCourse || '' });
     }
     const newDemo = await createDemoRecord(body, req);
-    res.status(201).json(newDemo);
+    // The student gets the time and the join link by email. Waited for a few seconds, to tell HR how it went
+    const mailing = emailDemo(newDemo, req, 'booked');
+    const mailed = await Promise.race([mailing, new Promise((r) => { setTimeout(r, 6000, null); })]);
+    res.status(201).json(mailed || newDemo);
   } catch (err) {
     if (err.code === 11000) {
       return res.status(409).json({ error: `That trainer has reached maximum group capacity (${DEMO_GROUP_CAPACITY} students) at this date and time slot.` });
@@ -12241,6 +12244,7 @@ router.put('/demos/:id', async (req, res) => {
     // Only outcomes set from the trainer desk notify HR (HR's own clicks don't notify themselves),
     // and only when the status really changed (repeat clicks don't re-notify)
     if (updatedBy === 'trainer' && statusChanged) await notifyHrOfDemo(updated, req.body.status);
+    if (updated.trainerId && updated.trainerId !== existing.trainerId) emailDemo(updated, req, existing.trainerId ? 'trainer' : 'booked');
     res.json(updated);
   } catch (err) {
     if (err.code === 11000 || err.statusCode === 409) {
@@ -12341,6 +12345,11 @@ async function reassignOneDemo(demo, { toTrainerId, reason, by, timeSlot = '' })
   demo.expertCourse = toTrainer.expertCourse || toTrainer.specialization || demo.expertCourse;
   // The old meeting was created under the previous trainer's Zoom account —
   // clear it so the new trainer gets (or shares, if already scheduled) their own.
+  // The classroom too: the old one belongs to the old trainer's group. The student's own join link
+  // (joinCode) stays the same and opens the new room.
+  demo.demoRoom = '';
+  demo.classroomLiveAt = null;
+  demo.meetingProvider = '';
   demo.zoomMeetingId = '';
   demo.link = '';
   demo.zoomHostEmail = '';
@@ -12391,7 +12400,9 @@ router.post('/demos/:id/assign', async (req, res) => {
     if (demo.trainerId && !canTransferDemo(req)) return res.status(403).json(NO_TRANSFER);
     const { toTrainerId, reason = '', timeSlot = '' } = req.body || {};
     if (!toTrainerId) return res.status(400).json({ error: 'toTrainerId is required' });
+    const hadTrainer = Boolean(demo.trainerId);
     const updated = await reassignOneDemo(demo, { toTrainerId, reason, timeSlot, by: req.user?.name || (isTrainerManagerUser(req) ? 'Trainer Manager' : 'Trainer Head') });
+    emailDemo(updated, req, hadTrainer ? 'trainer' : 'booked');
     res.json(updated);
   } catch (err) {
     res.status(err.status || 400).json({ error: err.message });
@@ -12409,7 +12420,9 @@ router.post('/demos/:id/reassign', async (req, res) => {
     if (demo.trainerId && !canTransferDemo(req)) return res.status(403).json(NO_TRANSFER);
     const { toTrainerId, reason = '', timeSlot = '' } = req.body || {};
     if (!toTrainerId) return res.status(400).json({ error: 'toTrainerId is required' });
+    const hadTrainer = Boolean(demo.trainerId);
     const updated = await reassignOneDemo(demo, { toTrainerId, reason, timeSlot, by: req.user?.name || (isTrainerManagerUser(req) ? 'Trainer Manager' : 'Trainer Head') });
+    emailDemo(updated, req, hadTrainer ? 'trainer' : 'booked');
     res.json(updated);
   } catch (err) {
     res.status(err.status || 400).json({ error: err.message });
@@ -12445,6 +12458,7 @@ router.post('/demos/bulk-reassign', async (req, res) => {
         console.warn(`Bulk reassign skipped demo ${demo._id}:`, e.message);
       }
     }
+    (async () => { for (const d of results) await emailDemo(d, req, 'trainer'); })(); // one after the other, after the answer
     res.json({ reassigned: results.length, demos: results });
   } catch (err) {
     res.status(err.status || 400).json({ error: err.message });
@@ -12498,7 +12512,10 @@ router.post('/demos/:id/reschedule', async (req, res) => {
     demo.missedAt = null;
     demo.disabledForStart = false;
     demo.notificationRead = false;
-    // The old meeting (Zoom or a pasted Meet link) was for the old slot/trainer.
+    // The old meeting (Zoom or a pasted Meet link) and classroom were for the old slot/trainer.
+    demo.demoRoom = '';
+    demo.classroomLiveAt = null;
+    demo.meetingProvider = '';
     demo.zoomMeetingId = '';
     demo.link = '';
     demo.zoomHostEmail = '';
@@ -12512,6 +12529,7 @@ router.post('/demos/:id/reschedule', async (req, res) => {
         createdBy: by
       }).catch(() => {});
     }
+    emailDemo(demo, req, 'time');
 
     res.json(demo);
   } catch (err) {
@@ -16819,6 +16837,7 @@ router.post('/batches', async (req, res) => {
 });
 
 // PUT /batches/:id — Update batch details & keep all students in the batch linked to the same course, trainer, and scheduled time
+const MAX_BATCH_LIMIT = 500;
 router.put('/batches/:id', async (req, res) => {
   try {
     const authorized = await isHeadOfTrainerUser(req);
@@ -16830,6 +16849,21 @@ router.put('/batches/:id', async (req, res) => {
     }
     if (!batchDoc) return res.status(404).json({ error: 'Batch not found' });
     if (selfTrainer && req.body) delete req.body.trainerId; // trainers can't hand their batch to someone else
+
+    // Student limit (Roster & Progress → Edit limit). On its own it changes nothing else of the batch
+    if (req.body?.minStudents !== undefined || req.body?.maxStudents !== undefined) {
+      const min = Number(req.body.minStudents ?? batchDoc.minStudents ?? 10);
+      const max = Number(req.body.maxStudents ?? batchDoc.maxStudents ?? 15);
+      if (![min, max].every((n) => Number.isInteger(n) && n >= 1 && n <= MAX_BATCH_LIMIT)) return res.status(400).json({ error: `The student limit must be a whole number from 1 to ${MAX_BATCH_LIMIT}.` });
+      if (min > max) return res.status(400).json({ error: 'The minimum cannot be more than the maximum.' });
+      if (Object.keys(req.body).every((k) => ['minStudents', 'maxStudents'].includes(k))) {
+        batchDoc.minStudents = min;
+        batchDoc.maxStudents = max;
+        batchDoc.updatedBy = req.user?.name || 'Head of Trainer';
+        await batchDoc.save();
+        return res.json({ batch: batchDoc });
+      }
+    }
 
     const oldName = batchDoc.batchName;
     const oldKey = batchDoc.batchKey;
@@ -20736,36 +20770,87 @@ router.get('/demos/mine', async (req, res) => {
   }
 });
 
-// Email the demo's join link to the student (utils/mailer.js)
+// ---- Demo emails to the student ----
+// Sent by itself when a demo gets its trainer (at booking, or later by the Manager / Head), when it
+// moves to another trainer, and when its time changes. Online demos carry the join link, which stays
+// the same for the whole life of the demo; at a branch the email says where to come.
+const demoAtBranch = (demo) => !/online/i.test(demo.mode || '') && /classroom|campus/i.test(demo.mode || '');
+const DEMO_MAIL = {
+  booked: ['Your {c} demo class is booked', 'Your demo class is booked.'],
+  trainer: ['Your {c} demo class: new trainer', 'Your demo class has a new trainer.'],
+  time: ['Your {c} demo class: new time', 'The time of your demo class has changed.']
+};
+function buildDemoEmail(demo, kind) {
+  const esc = (t) => String(t || '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+  const plain = (t, max) => String(t || '').replace(/[\r\n\t]+/g, ' ').replace(/https?:\/\/\S*|www\.\S*/gi, '').trim().slice(0, max); // typed in a form: no links
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(demo.preferredDate || '') ? new Date(`${demo.preferredDate}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : demo.preferredDate;
+  const name = plain(demo.candidateName, 60) || 'Student';
+  const course = plain(demo.course, 100);
+  const branch = plain(demo.location || demo.branch, 60);
+  const atBranch = demoAtBranch(demo);
+  const [title, first] = DEMO_MAIL[kind] || DEMO_MAIL.booked;
+  const rows = [['Course', course], ['Date', day], ['Time', `${demo.timeSlot} (India time)`], ['Trainer', plain(demo.trainer, 60)], ...(atBranch && branch ? [['Place', `ThoughtFlows, ${branch} branch`]] : [])].filter(([, v]) => v);
+  const how = atBranch ? 'Please come 10 minutes early.' : 'Open the link at the class time, on a phone or computer. No app or login is needed. Please join 5 minutes early.';
+  const help = 'If you cannot attend, please tell your ThoughtFlows counsellor. If you did not ask for a demo, please ignore this email.';
+  return {
+    subject: title.replace('{c} ', course ? `${course} ` : '').slice(0, 180),
+    text: [`Hi ${name},`, '', first, '', ...rows.map(([k, v]) => `${k}: ${v}`), '', ...(atBranch ? [] : [`Join the demo class: ${demo.link}`, '']), how, '', help, '', 'ThoughtFlows Medical Coding Academy'].join('\n'),
+    html: `<div style="font-family:Arial,sans-serif;max-width:520px;margin:auto;color:#0f172a;font-size:15px;line-height:1.5">
+<p>Hi ${esc(name)},</p>
+<p>${esc(first)}</p>
+<table style="border-collapse:collapse;font-size:15px">${rows.map(([k, v]) => `<tr><td style="padding:5px 14px 5px 0;color:#475569">${k}</td><td style="padding:5px 0;font-weight:bold">${esc(v)}</td></tr>`).join('')}</table>
+${atBranch ? '' : `<p style="margin:22px 0"><a href="${esc(demo.link)}" style="background:#00897b;color:#ffffff;padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:bold">Join the demo class</a></p>
+<p style="font-size:13px;color:#475569;word-break:break-all">Or copy this link: ${esc(demo.link)}</p>`}
+<p>${how}</p>
+<p style="font-size:13px;color:#475569">${help}</p>
+<p style="font-size:13px;color:#475569">ThoughtFlows Medical Coding Academy</p></div>`
+  };
+}
+
+// → the demo, with mailedAt / mailError set. Never throws: an email problem must not undo a booking.
+async function emailDemo(input, req, kind = 'booked', { tellHr = true } = {}) {
+  let demo = input;
+  let error = '';
+  let mail = null;
+  try {
+    if (!demo.trainerId || !['booked', 'confirmed'].includes(String(demo.status || '').toLowerCase())) return demo;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(demo.preferredDate || '') && demo.preferredDate < todayStr()) return demo; // already over
+    if (!demoAtBranch(demo) && demo.meetingProvider !== 'google_meet' && livekitConfigured()) demo = await ensureDemoClassroom(demo, publicAppBase(req));
+    if (!demo.email) error = 'no email address on this demo';
+    else if (!demoAtBranch(demo) && !/^https?:\/\//i.test(demo.link || '')) error = 'the join link is not ready yet';
+    else {
+      mail = await sendMail({ to: demo.email, ...buildDemoEmail(demo, kind) });
+      if (!mail.sent) error = mail.reason || 'the email could not be sent';
+    }
+    const set = error ? { mailError: error } : { mailError: '', mailedAt: new Date() };
+    await Demo.updateOne({ _id: demo._id }, { $set: set });
+    Object.assign(demo, set);
+    const hr = String(demo.bookedBy || demo.counselor || '').trim();
+    if (error && tellHr && hr && !/^booking link/i.test(hr)) {
+      await pushNotification({
+        audience: 'hr', recipientName: hr, type: 'demo', demoId: String(demo._id), createdBy: 'System',
+        title: `Demo email not sent: ${demo.candidateName}`.slice(0, 180),
+        message: `${error}. Please send the ${demoAtBranch(demo) ? 'demo details' : 'join link'} to the student on WhatsApp (${demo.preferredDate} ${demo.timeSlot} with ${demo.trainer}).`.slice(0, 500)
+      });
+    }
+  } catch (e) {
+    console.warn('[demo email]', e.message);
+  }
+  return demo;
+}
+
+// Send it again by hand
 router.post('/demos/:id/send-link', async (req, res) => {
   try {
-    let demo = await Demo.findById(req.params.id);
+    const demo = await Demo.findById(req.params.id);
     if (!demo) return res.status(404).json({ error: 'Demo not found' });
     if (!demo.email) return res.status(400).json({ error: 'No student email on this demo' });
-    if (livekitConfigured() && demo.meetingProvider !== 'google_meet' && (demo.meetingProvider !== 'livekit' || !demo.joinCode)) {
-      demo = await ensureDemoClassroom(demo, publicAppBase(req));
-    }
-    if (!demo.link) return res.status(400).json({ error: 'Create the meeting link first' });
-
-    const mail = mailInfo();
-    if (!mail.configured) return res.status(501).json({ error: `Email is not set up. ${mail.setup}` });
-
-    const esc = (t) => String(t || '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
-    const when = demo.time || demo.timeSlot || 'the booked time';
-    const sent = await sendMail({
-      to: demo.email, name: demo.candidateName,
-      subject: `Your ${demo.course} demo class link – Thoughtflows Academy`,
-      text: `Hi ${demo.candidateName},\n\nYour ${demo.course} demo class with ${demo.trainer} is scheduled for ${when}.\n\nJoin here (works on mobile or computer, no app or login needed): ${demo.link}\n\nPlease join 5 minutes early.\n\nThoughtflows Medical Coding Academy`,
-      html: `<div style="font-family:Arial,sans-serif;max-width:520px;margin:auto;color:#0f172a">
-          <h2 style="color:#00897b;margin-bottom:4px">Your demo class is booked</h2>
-          <p>Hi ${esc(demo.candidateName)},</p>
-          <p>Your <b>${esc(demo.course)}</b> demo class with <b>${esc(demo.trainer)}</b> is scheduled for <b>${esc(when)}</b>.</p>
-          <p style="margin:24px 0"><a href="${esc(demo.link)}" style="background:#009688;color:#fff;padding:12px 22px;border-radius:10px;text-decoration:none;font-weight:bold">Join Demo Class</a></p>
-          <p style="font-size:12px;color:#64748b">Or open: ${esc(demo.link)}<br>Works on mobile or computer — no app or login needed. Please join 5 minutes early.</p>
-          <p style="font-size:12px;color:#64748b">Thoughtflows Medical Coding Academy</p></div>`
-    });
-    if (!sent.sent) return res.status(502).json({ error: sent.reason || 'The email could not be sent' });
-    res.json({ ok: true, sentTo: demo.email, messageId: sent.messageId });
+    if (!demo.trainerId) return res.status(400).json({ error: 'This demo has no trainer yet' });
+    const before = demo.mailedAt ? demo.mailedAt.getTime() : 0;
+    const done = await emailDemo(demo, req, 'booked', { tellHr: false });
+    if (done.mailError) return res.status(502).json({ error: `Not sent: ${done.mailError}` });
+    if (!done.mailedAt || new Date(done.mailedAt).getTime() === before) return res.status(400).json({ error: 'This demo is already over, so no email was sent' });
+    res.json({ ok: true, sentTo: done.email });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -26292,7 +26377,7 @@ router.post('/student-portal/doubts/:id/resolve', async (req, res) => {
 
 // Head of Trainer scheduling: Calendar, Availability, Consultations (booking links), 1:1 Sessions
 registerSchedulingRoutes(router, {
-  createDemoRecord, ensureDemoClassroom, publicAppBase, pushNotification,
+  createDemoRecord, ensureDemoClassroom, emailDemo, publicAppBase, pushNotification,
   sessionTrainerId, trainerOwnsRecord, isTrainerLeader, NOT_YOUR_RECORD,
   findPortalStudent, studentBatchOf
 });

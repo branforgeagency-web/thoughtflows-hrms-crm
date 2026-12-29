@@ -83,6 +83,7 @@ const HR_NAV_SECTION_OF = {
 };
 import LeadCallModal from './LeadCallModal';
 import BookNewDemoModal from './BookNewDemoModal';
+import { demoBookedText } from '../utils/demoTimes';
 import AddLeadModal from './AddLeadModal';
 import CallAllocateModal from './CallAllocateModal';
 import FollowUpsDueCard from './FollowUpsDueCard';
@@ -966,7 +967,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
       setDemos(prev => [created, ...prev]);
       setShowBookDemoModal(false);
       setBookDemoInitialData(null);
-      showToast(created.trainerId ? `✓ Demo booked for ${created.candidateName} with ${created.trainer}` : `✓ Demo booked for ${created.candidateName}. The Trainer Head / Manager will arrange a trainer.`);
+      showToast(demoBookedText(created));
       return created;
     } catch (err) {
       console.error('Failed to book demo:', err);

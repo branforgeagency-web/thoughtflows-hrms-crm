@@ -12,3 +12,10 @@ export const demoTimeForTrainer = (d, trainerId, picked) => {
   const free = (d?.availableTrainersAtBooking || []).find((t) => t.trainerId === trainerId)?.slots || [];
   return !free.length || free.includes(picked) ? picked : free[0];
 };
+
+// What HR sees after booking a demo
+export const demoBookedText = (d) => {
+  if (!d.trainerId) return `✓ Demo booked for ${d.candidateName}. The Trainer Head / Manager will arrange a trainer. The student gets the email then.`;
+  const mail = d.mailError ? `⚠ Email not sent: ${d.mailError}. Please share the join link on WhatsApp.` : d.mailedAt ? 'The student got the details by email.' : 'The email to the student is on its way.';
+  return `✓ Demo booked for ${d.candidateName} with ${d.trainer}. ${mail}`;
+};

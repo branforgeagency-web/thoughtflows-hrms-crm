@@ -28,7 +28,8 @@ import {
   Trash2
 } from 'lucide-react';
 import BookNewDemoModal from './BookNewDemoModal';
-import { demoTimeText } from '../utils/demoTimes';
+import { demoTimeText, demoBookedText } from '../utils/demoTimes';
+import { openTeamChat } from './staffchat/StaffChatWidget';
 
 import { getDemos, createDemo, updateDemo, deleteDemo } from '../services/api';
 import { isSpecialtyCourse } from '../constants/courses';
@@ -760,6 +761,8 @@ export default function HrDemoDesk({ demos: propDemos, onRefreshDemos, onBookDem
                           <span className="font-extrabold text-[#0e6977] flex items-center gap-1">
                             <span>{demo.trainer}</span>
                             {demo.trainerId && <span className="font-mono text-[9px] text-slate-400">({demo.trainerId})</span>}
+                            <button type="button" onClick={() => openTeamChat({ name: demo.trainer, about: `Demo: ${demo.candidateName}, ${demo.preferredDate} ${demo.timeSlot || ''}`.trim() })}
+                              className="ml-1 px-2 py-0.5 rounded-md bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 font-bold cursor-pointer">Message</button>
                           </span>
                         ) : (
                           <span className="px-2 py-0.5 rounded-md text-[9.5px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
@@ -826,6 +829,10 @@ export default function HrDemoDesk({ demos: propDemos, onRefreshDemos, onBookDem
                           : 'Meeting link will be created once Trainer Head / Manager assigns faculty'}
                       </div>
                     )}
+
+                    {demo.mailError
+                      ? <div className="text-[10.5px] font-semibold text-rose-700 px-1">Email not sent: {demo.mailError}</div>
+                      : demo.mailedAt && <div className="text-[10.5px] font-semibold text-emerald-700 px-1">✓ Details emailed to the student</div>}
 
                     {demo.note && (
                       <div className="text-[10.5px] text-slate-500 italic px-1">
@@ -1075,7 +1082,7 @@ export default function HrDemoDesk({ demos: propDemos, onRefreshDemos, onBookDem
             });
             setDemos(prev => [created, ...prev]);
             if (onRefreshDemos) onRefreshDemos();
-            showToast(created.trainerId ? `✓ Demo booked for ${created.candidateName} with ${created.trainer}` : `✓ Demo booked for ${created.candidateName}. The Trainer Head / Manager will arrange a trainer.`);
+            showToast(demoBookedText(created));
             return created;
           } catch (err) {
             console.error('Failed to book demo:', err);

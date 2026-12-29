@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 
 // One private message between two staff accounts (User _id strings) — Founder ⇄ employee
-// chat (Founders Hub → Team Chat, and the Messages button on every staff dashboard).
+// and HR ⇄ trainer chat (Founders Hub → Team Chat, and the Messages button on every staff dashboard).
 // threadKey = the two user ids sorted and joined with '|'.
 const staffDirectMessageSchema = new mongoose.Schema(
   {
@@ -10,6 +10,7 @@ const staffDirectMessageSchema = new mongoose.Schema(
     fromName: { type: String, default: '' },
     toId: { type: String, required: true },
     toName: { type: String, default: '' },
+    about: { type: String, default: '', maxlength: 160 }, // what it is about: a demo, a student, a topic (optional)
     text: { type: String, required: true, maxlength: 4000 },
     readAt: { type: Date, default: null }
   },

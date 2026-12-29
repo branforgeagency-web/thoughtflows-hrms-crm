@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 
 import BookNewDemoModal from './BookNewDemoModal';
+import { demoBookedText } from '../utils/demoTimes';
 import { createDemo, getRecordings, saveRecording, recordingUrl, downloadRecordingAudio } from '../services/api';
 import { isAmplifyStorageConfigured, uploadRecordingFile } from '../services/amplifyStorage';
 
@@ -1248,7 +1249,7 @@ export default function LeadCallModal({ isOpen, onClose, leadData, onSave, curre
           try {
             const created = await createDemo(demo);
             setSelectedOutcome('Demo Booked');
-            showToast(created.trainerId ? `✓ Demo booked for ${created.candidateName} with ${created.trainer}` : `✓ Demo booked for ${created.candidateName}. The Trainer Head / Manager will arrange a trainer.`);
+            showToast(demoBookedText(created));
             return created;
           } catch (e) {
             console.warn('Failed to save demo in modal:', e);

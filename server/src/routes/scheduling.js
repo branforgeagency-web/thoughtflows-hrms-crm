@@ -47,7 +47,7 @@ const TRAINER_FIELDS = 'trainerId trainerName branchName expertCourse courseKey 
 export let matchDemoTrainers = async () => ({ slots: {}, trainersWithoutLanguage: 0 });
 
 export function registerSchedulingRoutes(router, deps) {
-  const { createDemoRecord, ensureDemoClassroom, publicAppBase, pushNotification, sessionTrainerId, trainerOwnsRecord, isTrainerLeader, NOT_YOUR_RECORD, findPortalStudent, studentBatchOf } = deps;
+  const { createDemoRecord, ensureDemoClassroom, emailDemo, publicAppBase, pushNotification, sessionTrainerId, trainerOwnsRecord, isTrainerLeader, NOT_YOUR_RECORD, findPortalStudent, studentBatchOf } = deps;
   const requireLeader = (req) => { if (!isTrainerLeader(req)) throw httpErr(403, 'Only the Head of Trainer can do this.'); };
   const notify = (payload) => Promise.resolve().then(() => pushNotification(payload)).catch(() => {});
 
@@ -991,6 +991,7 @@ export function registerSchedulingRoutes(router, deps) {
         bookedBy: `Booking link · ${l.name}`, status: 'booked', source: 'booking_link', bookingLinkId: String(l._id)
       }, req);
       const withRoom = await ensureDemoClassroom(demo, publicAppBase(req));
+      emailDemo(withRoom, req, 'booked');
       res.status(201).json({ ok: true, joinLink: withRoom.link, date, timeSlot, trainerName: trainer.trainerName, course });
     } catch (e) { fail(res, e); }
   });

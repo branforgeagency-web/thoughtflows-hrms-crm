@@ -294,6 +294,9 @@ const demoSchema = new mongoose.Schema({
   bookingLinkId: { type: String, default: '' },
   source: { type: String, default: '' },
   joinCode: { type: String, default: '' },
+  // Email with the time and join link to the student: when it last went out, or why it did not
+  mailedAt: { type: Date, default: null },
+  mailError: { type: String, default: '' },
   classroomLiveAt: { type: Date, default: null },
   classroomJoinedAt: { type: Date, default: null },
   // History of date/time changes (and any trainer swap made at the same time)

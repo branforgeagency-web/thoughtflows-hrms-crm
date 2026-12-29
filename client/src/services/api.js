@@ -2525,7 +2525,7 @@ export const getStaffChatDirectory = async (q = '') => (await api.get('/staff-ch
 export const getStaffChatThreads = async () => (await api.get('/staff-chat/threads', { skipCache: true })).data;
 export const getStaffChatUnread = async () => (await api.get('/staff-chat/unread', { skipCache: true })).data;
 export const getStaffChat = async (userId) => (await api.get(`/staff-chat/with/${encodeURIComponent(userId)}`, { skipCache: true })).data;
-export const sendStaffChat = async (userId, text) => (await api.post(`/staff-chat/with/${encodeURIComponent(userId)}`, { text })).data;
+export const sendStaffChat = async (userId, text, about = '') => (await api.post(`/staff-chat/with/${encodeURIComponent(userId)}`, { text, ...(about ? { about } : {}) })).data;
 // ---- TF Connect social network (follow requests, followers / following, profile photo) ----
 const socialId = (id) => encodeURIComponent(id);
 export const getSocialMe = async () => (await api.get('/student-portal/social/me', { skipCache: true })).data;

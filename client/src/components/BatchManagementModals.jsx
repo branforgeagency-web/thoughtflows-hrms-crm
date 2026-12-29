@@ -384,7 +384,7 @@ export function CreateBatchModal({
               </div>
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Max Size</label>
-                <input type="number" min={1} max={50} value={maxStudents} onChange={(e) => setMaxStudents(e.target.value)} className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white font-semibold" />
+                <input type="number" min={1} max={500} value={maxStudents} onChange={(e) => setMaxStudents(e.target.value)} className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white font-semibold" />
               </div>
             </div>
           </div>
@@ -617,6 +617,69 @@ export function AutoGroupBatchModal({
   );
 }
 
+// How many students a batch may have: shown and changed in Roster & Progress
+function BatchLimit({ batch, canEdit, onSaved, flashToast }) {
+  const count = batch.enrolledCount || 0;
+  const [form, setForm] = useState(null); // { min, max } while editing
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const save = async (e) => {
+    e.preventDefault();
+    const min = Number(form.min);
+    const max = Number(form.max);
+    if (![min, max].every((n) => Number.isInteger(n) && n >= 1 && n <= 500)) return setError('Type whole numbers from 1 to 500.');
+    if (min > max) return setError('The minimum cannot be more than the maximum.');
+    setSaving(true);
+    setError('');
+    try {
+      await updateBatch(batch._id || batch.id, { minStudents: min, maxStudents: max });
+      flashToast?.(`✓ ${batch.batchName}: limit set to ${max} students`);
+      setForm(null);
+      await onSaved?.();
+    } catch (err) {
+      setError(err?.response?.data?.error || err.message || 'Could not save the limit');
+    }
+    setSaving(false);
+    return undefined;
+  };
+  const over = count > batch.maxStudents;
+  const left = batch.maxStudents - count;
+  const input = 'mt-1 w-24 px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold block';
+  return (
+    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="text-[10px] font-bold text-slate-500 uppercase">Student limit</span>
+        <b className={`text-sm ${over ? 'text-rose-700' : 'text-slate-900'}`}>{count} of {batch.maxStudents}</b>
+        <span className="text-slate-600">{over ? `${-left} over the limit` : left ? `${left} place${left === 1 ? '' : 's'} left` : 'Batch is full'} · minimum {batch.minStudents}</span>
+        {canEdit && !form && (
+          <button type="button" onClick={() => { setError(''); setForm({ min: String(batch.minStudents), max: String(batch.maxStudents) }); }}
+            className="ml-auto px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 font-bold text-slate-700 flex items-center gap-1.5 cursor-pointer"><Edit3 className="w-3.5 h-3.5" /> Edit limit</button>
+        )}
+      </div>
+      {form && (
+        <form onSubmit={save} className="mt-3 flex flex-wrap items-end gap-2.5">
+          <label className="text-[11px] font-bold text-slate-600">Minimum
+            <input type="number" min={1} max={500} value={form.min} onChange={(e) => setForm((p) => ({ ...p, min: e.target.value }))} className={input} />
+          </label>
+          <label className="text-[11px] font-bold text-slate-600">Maximum
+            <input type="number" min={1} max={500} value={form.max} onChange={(e) => setForm((p) => ({ ...p, max: e.target.value }))} className={input} />
+          </label>
+          {count > 0 && String(count) !== form.max && (
+            <button type="button" onClick={() => setForm((p) => ({ max: String(count), min: String(Math.min(Number(p.min) || 1, count)) }))}
+              className="px-3 py-2 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 font-bold cursor-pointer">Use current students ({count})</button>
+          )}
+          <div className="ml-auto flex gap-2">
+            <button type="button" onClick={() => setForm(null)} className="px-3 py-2 rounded-xl bg-white border border-slate-200 font-bold cursor-pointer">Cancel</button>
+            <button type="submit" disabled={saving} className="px-4 py-2 rounded-xl bg-teal-700 text-white font-bold cursor-pointer disabled:opacity-50">{saving ? 'Saving…' : 'Save limit'}</button>
+          </div>
+          {Number(form.max) > 0 && Number(form.max) < count && <p className="w-full text-[11px] font-semibold text-amber-800">This batch already has {count} students. They stay in the batch, and it will show as over the limit.</p>}
+          {error && <p role="alert" className="w-full text-[11px] font-semibold text-rose-700">{error}</p>}
+        </form>
+      )}
+    </div>
+  );
+}
+
 export function BatchDetailModal({
   batchIdOrName,
   isOpen,
@@ -790,6 +853,8 @@ export function BatchDetailModal({
                   <div className="font-extrabold text-indigo-700 mt-0.5">{b.avgProgress ?? 0}%</div>
                 </div>
               </div>
+
+              <BatchLimit key={b._id || b.batchName} batch={b} canEdit={canManage && Boolean(b.batchCode)} flashToast={flashToast} onSaved={async () => { await load(); onUpdated?.(); }} />
 
               {canManage && (
                 <div className="flex flex-wrap items-center gap-2">
