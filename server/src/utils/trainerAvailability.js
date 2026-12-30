@@ -30,11 +30,20 @@ export function dateRange(from, to, max = 62) {
   return out;
 }
 
-// { date: 'YYYY-MM-DD', min } of a JS Date in the academy's time zone
+// { date: 'YYYY-MM-DD', min } of a JS Date in the academy's time zone. Called for every person and
+// day of an attendance sheet: India has one fixed offset, so it is plain arithmetic there. Any
+// other time zone shares one formatter (making one takes far longer than using it).
+const IST_MS = 330 * 60000;
+let zoneFormat;
 export function zonedParts(when = new Date()) {
-  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+  if (/^Asia\/(Kolkata|Calcutta)$/.test(APP_TZ)) {
+    const s = new Date(+when + IST_MS).toISOString();
+    return { date: s.slice(0, 10), min: Number(s.slice(11, 13)) * 60 + Number(s.slice(14, 16)) };
+  }
+  zoneFormat = zoneFormat || new Intl.DateTimeFormat('en-CA', {
     timeZone: APP_TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
-  }).formatToParts(when).map((x) => [x.type, x.value]));
+  });
+  const p = Object.fromEntries(zoneFormat.formatToParts(when).map((x) => [x.type, x.value]));
   return { date: `${p.year}-${p.month}-${p.day}`, min: Number(p.hour) * 60 + Number(p.minute) };
 }
 

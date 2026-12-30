@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowDown, ArrowUp, BookOpen, ChevronDown, ChevronRight, Download, Eye, EyeOff, FileQuestion, FileText, Pencil, Play, Plus, Search, Trash2, Upload, Users } from 'lucide-react';
+import { ArrowLeft, ArrowDown, ArrowUp, BookOpen, ChevronDown, ChevronRight, Clock, Download, Eye, EyeOff, FileQuestion, FileText, Pencil, Play, Plus, Search, Trash2, Upload, Users } from 'lucide-react';
 import {
   getBuilderCourses, createBuilderCourse, createCoursesFromPortal, getBuilderCourse, importTrainingSyllabus, addBuilderModules, addBuilderTopics,
   updateBuilderItem, deleteBuilderItem, orderBuilderItems
 } from '../../services/api';
-import { Btn, IconBtn, Loading, Modal, Note, Tabs, errOf, field, plural } from './ui';
+import { Btn, IconBtn, Loading, Modal, Note, TIME_MODES, Tabs, errOf, field, plural, resolveDurationMin, testTimeLabel, timeStateOf } from './ui';
 import TopicWindow from './TopicWindow';
 import CourseStudents from './CourseStudents';
 import CourseReports from './CourseReports';
@@ -249,12 +249,13 @@ function CourseEditor({ id, canEdit, onBack }) {
                     <li key={t.id} className="flex flex-wrap items-center gap-1 pl-9 pr-3 py-2">
                       <div className="flex-1 min-w-[160px]">
                         <div className={`text-sm font-semibold break-words ${t.published ? 'text-slate-900' : 'text-slate-500'}`}>{t.name}</div>
-                        <div className="text-xs text-slate-600">{t.published ? '' : 'Topic hidden · '}{t.test?.published ? '' : 'Test hidden · '}{t.test?.questions ? `${t.test.minutes} min · pass ${t.test.passPct}%` : <span className="text-amber-800 font-semibold">Test has no questions yet</span>}</div>
+                        <div className="text-xs text-slate-600">{t.published ? '' : 'Topic hidden · '}{t.test?.published ? '' : 'Test hidden · '}{t.test?.questions ? `${testTimeLabel(t.test)} · pass ${t.test.passPct}%` : <><span className="text-amber-800 font-semibold">Test has no questions yet</span>{t.test && t.test.durationMin !== 0 ? ` · ${testTimeLabel(t.test)}` : ''}</>}</div>
                       </div>
                       <div className="flex flex-wrap gap-1">
                         <Btn aria-label={`Study materials of ${t.name}`} onClick={() => setBox({ type: 'topic', topic: t, start: 'pdf' })}><FileText className="w-4 h-4" />{plural(t.pdfs, 'PDF')}</Btn>
                         <Btn aria-label={`Videos of ${t.name}`} onClick={() => setBox({ type: 'topic', topic: t, start: 'video' })}><Play className="w-4 h-4" />{plural(t.videos, 'video')}</Btn>
                         <Btn aria-label={`Test of ${t.name}`} onClick={() => setBox({ type: 'topic', topic: t, start: 'test' })} disabled={!t.test || (!canEdit && !t.test.questions)}><FileQuestion className="w-4 h-4" />{t.test?.questions ? plural(t.test.questions, 'question') : canEdit ? 'Add questions' : 'No questions'}</Btn>
+                        {canEdit && t.test && <Btn aria-label={`Set time for ${t.name}`} onClick={() => setBox({ type: 'time', topic: t })}><Clock className="w-4 h-4" />Set time</Btn>}
                         {canEdit && t.test && <Btn aria-label={`Bulk upload questions to ${t.name}`} onClick={() => setBox({ type: 'topic', topic: t, start: 'test', upload: true })}><Upload className="w-4 h-4" />Bulk upload</Btn>}
                       </div>
                       {tools('topics', 'modules', m.id, m.topics, k, t)}
@@ -273,6 +274,7 @@ function CourseEditor({ id, canEdit, onBack }) {
       {box?.type === 'course' && <CourseForm course={c} onClose={() => setBox(null)} onDone={() => saved()} />}
       {box?.type === 'preview' && <Preview course={c} onClose={() => setBox(null)} />}
       {box?.type === 'students' && <CourseStudents course={c} onClose={() => setBox(null)} />}
+      {box?.type === 'time' && <TestTimeModal topic={box.topic} onClose={() => setBox(null)} onDone={() => saved('Test time updated.')} />}
       {box?.type === 'topic' && <TopicWindow topic={box.topic} start={box.start} upload={box.upload} canEdit={canEdit} onClose={() => (canEdit ? saved() : setBox(null))} />}
     </div>
   );
@@ -326,11 +328,41 @@ function Preview({ course, onClose }) {
         <div key={m.id}>
           <h4 className="text-sm font-extrabold text-slate-900">{m.name}</h4>
           <ul className="mt-1 border border-slate-200 rounded-xl divide-y divide-slate-100">
-            {m.topics.map((t) => <li key={t.id} className="flex justify-between gap-3 px-3 py-2 text-sm"><span className="break-words min-w-0">{t.name}</span><span className="text-xs text-slate-600 shrink-0">{[t.pdfs ? plural(t.pdfs, 'PDF') : '', t.videos ? plural(t.videos, 'video') : '', t.test?.published && t.test.questions ? `Test: ${plural(t.test.questions, 'question')}, ${t.test.minutes} min` : 'Test not open yet'].filter(Boolean).join(' · ')}</span></li>)}
+            {m.topics.map((t) => <li key={t.id} className="flex justify-between gap-3 px-3 py-2 text-sm"><span className="break-words min-w-0">{t.name}</span><span className="text-xs text-slate-600 shrink-0">{[t.pdfs ? plural(t.pdfs, 'PDF') : '', t.videos ? plural(t.videos, 'video') : '', t.test?.published && t.test.questions ? `Test: ${plural(t.test.questions, 'question')}, ${testTimeLabel(t.test)}` : 'Test not open yet'].filter(Boolean).join(' · ')}</span></li>)}
             {!m.topics.length && <li className="px-3 py-2 text-xs text-slate-600">No topics</li>}
           </ul>
         </div>
       ))}
+    </Modal>
+  );
+}
+
+function TestTimeModal({ topic, onClose, onDone }) {
+  const [f, setF] = useState(() => timeStateOf(topic.test?.durationMin || 0));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const save = async () => {
+    const durationMin = resolveDurationMin(f.timeMode, f.durationMin);
+    if (durationMin === null) { setError('Enter a time between 1 and 300 minutes.'); return; }
+    setBusy(true); setError('');
+    try { await updateBuilderItem('tests', topic.test.id, { durationMin }); onDone(); } catch (e) { setError(errOf(e)); setBusy(false); }
+  };
+  return (
+    <Modal title={`Set test time · ${topic.name}`} onClose={onClose} busy={busy} footer={<><Btn onClick={onClose} disabled={busy}>Cancel</Btn><Btn tone="main" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</Btn></>}>
+      <Note>{error}</Note>
+      <div className="space-y-2">
+        {TIME_MODES.map(([k, label]) => (
+          <label key={k} className={`flex items-center gap-2.5 p-3 rounded-xl border cursor-pointer text-sm font-semibold ${f.timeMode === k ? 'border-teal-600 bg-teal-50/50 text-slate-900' : 'border-slate-200 text-slate-700 hover:bg-slate-50'}`}>
+            <input type="radio" name="timeMode" value={k} checked={f.timeMode === k} onChange={() => setF({ ...f, timeMode: k })} className="w-4 h-4 accent-teal-700" />
+            <span>{label}</span>
+          </label>
+        ))}
+      </div>
+      {f.timeMode === 'custom' && (
+        <label className="block text-xs font-bold text-slate-700">Minutes (1 to 300)
+          <input type="number" autoFocus min="1" max="300" value={f.durationMin} placeholder="For example: 30" onChange={(e) => setF({ ...f, durationMin: e.target.value })} className={`${field} mt-1 !w-40`} />
+        </label>
+      )}
     </Modal>
   );
 }

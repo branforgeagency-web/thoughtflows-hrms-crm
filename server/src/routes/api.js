@@ -146,6 +146,7 @@ import { listLivekitParticipants, verifyLivekitToken, muteLivekitTracks, removeL
 import { livekitConfigured, livekitUrl, livekitToken, classRoomName, endLivekitRoom, LIVEKIT_NOT_CONFIGURED, classRecordingEnabled, startRoomRecording, stopRoomRecording, getRoomRecording } from '../utils/livekit.js';
 import { randomInt as cryptoRandomInt } from 'crypto';
 import { NEW_YEAR_2027_OFFER, isOfferActive } from '../constants/feeOffers.js';
+import { reportCache } from '../middleware/reportCache.js';
 
 const router = express.Router();
 
@@ -244,6 +245,12 @@ const phoneLookup = (Model, digits, extra) => {
   return d.length === 10 ? { $and: [contactFilter(Model, { phones: [d] }), extra] } : extra;
 };
 
+// ?fields=name,branch,stage — a page that counts or lists a few columns of every record gets only
+// those columns, instead of tens of MB of full records. `never` are the ones the full list
+// leaves out too. '' = no such request (send as before).
+const askedFields = (req, never = []) => String(req.query.fields || '').split(',').map((f) => f.trim())
+  .filter((f) => /^[A-Za-z]\w*$/.test(f) && !never.includes(f)).slice(0, 40).join(' ');
+
 async function groupedRows(Model, keys, match = {}) {
   const spec = Array.isArray(keys) ? Object.fromEntries(keys.map((f) => [f, `$${f}`])) : keys;
   const rows = await Model.aggregate([
@@ -337,6 +344,9 @@ router.use(async (req, res, next) => {
   } catch (_) { /* keep the token's values */ }
   next();
 });
+
+// Finished answers of the heavy report pages, kept for a minute or until anything is saved
+router.use(reportCache);
 
 // A Branch Head / Business Lead account with no branch set must not fall through to "all branches"
 const isBranchHeadWithoutBranch = (req) => /branch\s*(manager|head)|business\s*(lead|head)/i.test(req.user?.role || '')
@@ -4228,6 +4238,8 @@ async function syncTeamFromUsers(force = false) {
   const staff = users.filter(isStaffUser);
   const byName = new Map(members.map((m) => [normName(m.name), m]));
   const keep = new Set();
+  const added = [];
+  const changed = [];
   for (const u of staff) {
     const key = normName(u.name);
     if (!key || keep.has(key)) continue;
@@ -4237,11 +4249,14 @@ async function syncTeamFromUsers(force = false) {
     const role = u.role || 'Staff';
     const m = byName.get(key);
     if (!m) {
-      await TeamMember.create({ name: u.name, role, departmentCode, branchName });
+      added.push({ name: u.name, role, departmentCode, branchName });
     } else if (m.role !== role || m.departmentCode !== departmentCode || m.branchName !== branchName) {
-      await TeamMember.updateOne({ _id: m._id }, { $set: { role, departmentCode, branchName } });
+      changed.push([m._id, { role, departmentCode, branchName }]);
     }
   }
+  // 20 at a time: one after another kept the first Team page of the day waiting
+  for (let i = 0; i < added.length; i += 20) await Promise.all(added.slice(i, i + 20).map((x) => TeamMember.create(x)));
+  for (let i = 0; i < changed.length; i += 20) await Promise.all(changed.slice(i, i + 20).map(([_id, set]) => TeamMember.updateOne({ _id }, { $set: set })));
 
   // Purge any mock/hardcoded trainer staff rows that do not belong to real User accounts
   const KNOWN_MOCK_NAMES = [
@@ -7376,11 +7391,13 @@ router.get('/students', async (req, res) => {
           ? CCCP_STUDENT_FIELDS
           : req.query.scope === 'owner' && req.user?.department !== 'training'
             ? OWNER_SCOPE_FIELDS
-            : '-documents -feeReminderLog -portalPrefs -practiceStats -socialBio -batchHistory';
+            // One trainer's list is matched on more fields than a page asks for (formatStudentsForUser)
+            : (!isIndividualTrainerUser(req) && askedFields(req, ['documents', 'feeReminderLog', 'portalPrefs', 'practiceStats', 'socialBio', 'batchHistory']))
+              || '-documents -feeReminderLog -portalPrefs -practiceStats -socialBio -batchHistory';
 
     // The plain training list (no filter or search): from the copy in memory
     let kept = null;
-    if (trainingScope && hasPagination && !franchiseTag() && !byDatabaseScope(req) && Object.keys(req.query).every((k) => ['scope', 'page', 'limit'].includes(k))) {
+    if (trainingScope && hasPagination && !franchiseTag() && !byDatabaseScope(req) && Object.keys(req.query).every((k) => ['scope', 'page', 'limit', 'fields'].includes(k))) {
       const conds = await fastStudentScope(req, scope);
       const all = await trainingStudents({ check: pageNum === 1 });
       if (!conds.length) kept = all;
@@ -7444,6 +7461,8 @@ router.get('/students', async (req, res) => {
     let resultList = await formatStudentsForUser(students);
     // Trainer dashboards: each student's course deadline (allocation date + course days)
     if (trainingScope || req.query.withDeadlines === 'true') resultList = await withDeadlines(resultList);
+    const columns = trainingScope ? askedFields(req).split(' ').filter(Boolean) : [];
+    if (columns.length) resultList = resultList.map((s) => Object.fromEntries(['_id', ...columns].filter((k) => s[k] !== undefined).map((k) => [k, s[k]])));
     if (hasPagination) {
       // Totals for the overview cards over ALL matching students, not just this page
       const stats = req.query.withStats === 'true' ? await studentOverviewStats(statsQuery) : undefined;
@@ -10640,8 +10659,13 @@ router.get('/leads', async (req, res) => {
       });
     }
 
+    // ?counts=branch — how many leads each branch has in each stage, counted by the database
+    if (req.query.counts === 'branch') {
+      const [counts, totalCount] = await Promise.all([groupedRows(StudentLead, ['branch', 'stage'], query), StudentLead.countDocuments(query), stageAggPromise]);
+      return res.json({ counts, totalCount });
+    }
     const [leads, stageCounts] = await Promise.all([
-      StudentLead.find(query).select('-whatsappMessages').sort({ createdAt: -1 }).lean(),
+      StudentLead.find(query).select(askedFields(req, ['whatsappMessages']) || '-whatsappMessages').sort({ createdAt: -1 }).lean(),
       stageAggPromise
     ]);
     stageCounts.forEach((row) => {
@@ -11883,7 +11907,7 @@ router.get('/demos', async (req, res) => {
 
     const query = andConditions.length > 0 ? { $and: andConditions } : {};
     const limitNum = req.query.limit ? Math.min(1000, Math.max(1, parseInt(req.query.limit, 10) || 200)) : 0;
-    let q = Demo.find(query).sort({ createdAt: -1 });
+    let q = Demo.find(query).select(askedFields(req)).sort({ createdAt: -1 });
     if (limitNum) q = q.limit(limitNum);
     let demos = await q.lean();
     res.json(demos);
@@ -14515,10 +14539,10 @@ router.get('/trainer/attendance', async (req, res) => {
     if (batch) query.batch = batch;
     if (date) query.date = date;
     if (from) query.date = { $gte: from };
-    const list = await ClassAttendance.find(query).sort({ date: -1 });
+    const list = await ClassAttendance.find(query).sort({ date: -1 }).lean();
     res.json(
       list.map((a) => {
-        const obj = a.toObject();
+        const obj = { trainerId: '', trainerName: '', topic: '', ...a };
         let records = obj.records || {};
         if (records instanceof Map) {
           records = Object.fromEntries(records);
@@ -20347,16 +20371,23 @@ async function demandViews(demands) {
       : [],
     branchList()
   ]);
+  // Each branch / course spelling is worked out once, not again for every lead of every request
+  const once = (fn) => { const seen = new Map(); return (v) => { if (!seen.has(v)) seen.set(v, fn(v)); return seen.get(v); }; };
+  const branchIdOf = once((b) => { const m = matchBranch(b, branches); return m ? String(m._id) : ''; });
+  const courseOf = once(courseKeyOf);
+  const lower = once((b) => String(b || '').toLowerCase());
+  const rows = leads.map((l) => ({ at: new Date(l.createdAt).getTime(), campaign: l.campaignCode, branch: l.branch, branchId: branchIdOf(l.branch), course: courseOf(l.course) }));
   return demands.map((d) => {
     const o = typeof d.toObject === 'function' ? d.toObject() : d;
-    const target = matchBranch(o.branch, branches);
-    const since = new Date(o.createdAt || 0);
-    const delivered = leads.filter((l) => {
-      if (new Date(l.createdAt) < since) return false;
-      if (o.campaignCode && l.campaignCode === o.campaignCode) return true;
-      const lb = matchBranch(l.branch, branches);
-      const sameBranch = target ? lb && String(lb._id) === String(target._id) : String(l.branch || '').toLowerCase().includes(String(o.branch || '').toLowerCase());
-      return sameBranch && (!o.course || courseKeyOf(l.course) === courseKeyOf(o.course));
+    const target = branchIdOf(o.branch);
+    const since = new Date(o.createdAt || 0).getTime();
+    const course = o.course ? courseOf(o.course) : '';
+    const wanted = String(o.branch || '').toLowerCase();
+    const delivered = rows.filter((l) => {
+      if (l.at < since) return false;
+      if (o.campaignCode && l.campaign === o.campaignCode) return true;
+      const sameBranch = target ? l.branchId === target : lower(l.branch).includes(wanted);
+      return sameBranch && (!o.course || l.course === course);
     }).length;
     return { ...o, id: String(o._id), deliveredLeads: delivered, gap: Math.max(0, (o.targetLeads || 0) - delivered) };
   });
@@ -25509,9 +25540,13 @@ let bankMigration = null;
 function ensureBankMigrated() {
   if (!bankMigration) {
     bankMigration = (async () => {
-      const tests = await TrainerAssessment.find({ seriesId: { $nin: ['', null] }, 'questions.0': { $exists: true } }).select('_id').lean();
+      const [tests, inBank] = await Promise.all([
+        TrainerAssessment.find({ seriesId: { $nin: ['', null] }, 'questions.0': { $exists: true } }).select('_id').lean(),
+        BankQuestion.distinct('testId')
+      ]);
+      const have = new Set(inBank);
       for (const t of tests) {
-        if (await BankQuestion.exists({ testId: t._id.toString() })) continue;
+        if (have.has(t._id.toString())) continue;
         const full = await TrainerAssessment.findById(t._id);
         if (full) await mirrorTestToBank(full);
       }

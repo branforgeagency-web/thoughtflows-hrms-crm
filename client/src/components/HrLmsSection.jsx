@@ -75,7 +75,7 @@ export default function HrLmsSection({ currentUser }) {
   useEffect(() => {
     loadLms();
     if (!userName) return;
-    getLeads({ counselor: userName })
+    getLeads({ counselor: userName, fields: 'createdAt,followUpDate,stage,callCount,course' })
       .then((r) => setMyLeads(Array.isArray(r?.leads) ? r.leads : (Array.isArray(r) ? r : [])))
       .catch(() => {});
     getTeam()

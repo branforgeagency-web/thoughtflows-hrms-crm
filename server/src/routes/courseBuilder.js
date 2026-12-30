@@ -265,7 +265,7 @@ export function registerCourseBuilderRoutes(router, d) {
 
   // ---------------------------------------------------------------- reading a course
   const countBy = async (Model, match, field) => new Map((await Model.aggregate([{ $match: match }, { $group: { _id: `$${field}`, n: { $sum: 1 } } }])).map((r) => [String(r._id), r.n]));
-  const minutesFor = (test, count) => test.durationMin || Math.max(1, count);
+  const minutesFor = (test, count) => (test.durationMin < 0 ? null : test.durationMin || Math.max(1, count));
 
   async function courseTree(course) {
     await ensureTests({ courseId: course._id });
@@ -430,8 +430,8 @@ export function registerCourseBuilderRoutes(router, d) {
     const b = req.body || {};
     if (typeof b.published === 'boolean') test.published = b.published;
     if ('durationMin' in b) {
-      const n = Number(b.durationMin || 0);
-      if (!Number.isInteger(n) || n < 0 || n > 300) throw httpErr(400, 'Time must be 1 to 300 minutes, or empty for one minute per question.');
+      const n = Number(b.durationMin ?? 0);
+      if (!Number.isInteger(n) || n < -1 || n > 300) throw httpErr(400, 'Time must be 1 to 300 minutes, 0 for one minute per question, or -1 for no time limit.');
       test.durationMin = n;
     }
     if ('passPct' in b) {

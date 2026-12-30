@@ -24,7 +24,17 @@ const istYmd = (d = new Date()) => new Date(new Date(d).getTime() + IST * 60000)
 const istMin = (d) => { const x = new Date(new Date(d).getTime() + IST * 60000); return x.getUTCHours() * 60 + x.getUTCMinutes(); };
 const isYmd = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
 const norm = (s = '') => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
-const normName = (s = '') => String(s).toLowerCase().replace(/\s+/g, ' ').trim();
+// The same names come back thousands of times in one report: each is cleaned once
+const nameSeen = new Map();
+const normName = (s = '') => {
+  let v = nameSeen.get(s);
+  if (v === undefined) {
+    v = String(s).toLowerCase().replace(/\s+/g, ' ').trim();
+    if (nameSeen.size > 20000) nameSeen.clear();
+    nameSeen.set(s, v);
+  }
+  return v;
+};
 const fmtClock = (min) => { const h = Math.floor(min / 60) % 24, m = min % 60; return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`; };
 const daysBetween = (a, b) => Math.round((new Date(`${b}T00:00:00Z`) - new Date(`${a}T00:00:00Z`)) / 864e5);
 const shiftYmd = (ymd, days) => new Date(new Date(`${ymd}T00:00:00Z`).getTime() + days * 864e5).toISOString().slice(0, 10);

@@ -26,7 +26,17 @@ const istNowMin = () => { const x = new Date(Date.now() + IST * 60000); return x
 const shiftYmd = (ymd, days) => new Date(new Date(`${ymd}T00:00:00Z`).getTime() + days * 864e5).toISOString().slice(0, 10);
 const isYmd = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
 const norm = (s = '') => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
-const normName = (s = '') => String(s).toLowerCase().replace(/\s+/g, ' ').trim();
+// The same names come back thousands of times in one report: each is cleaned once
+const nameSeen = new Map();
+const normName = (s = '') => {
+  let v = nameSeen.get(s);
+  if (v === undefined) {
+    v = String(s).toLowerCase().replace(/\s+/g, ' ').trim();
+    if (nameSeen.size > 20000) nameSeen.clear();
+    nameSeen.set(s, v);
+  }
+  return v;
+};
 const fmtClock = (min) => { const h = Math.floor(min / 60) % 24, m = min % 60; return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`; };
 const familyOf = (course = '') => norm(String(course).replace(/\b(beginner|intermediate|advanced|basic|foundation|online|classroom|offline)\b/ig, ''));
 const levelOf = (course = '') => (String(course).match(/\b(beginner|intermediate|advanced|basic|foundation)\b/i)?.[1] || '').toLowerCase();
@@ -59,10 +69,25 @@ export function registerTrainingAlertRoutes(router, { trainerScope, batchMatchKe
     return { role: scope.role, all, inScope: (id, name) => all || (id && ids.has(id)) || (name && names.has(normName(name))) };
   }
 
+  // Batches and syllabuses of these students, in two reads instead of two for each student
+  async function batchesOf(students) {
+    const names = [...new Set(students.map((s) => s.batchName).filter(Boolean))];
+    if (!names.length) return { batchFor: () => null, syllabusFor: () => null };
+    const keys = [...new Set(names.map(batchMatchKey))];
+    const [batches, syllabuses] = await Promise.all([
+      Batch.find({ $or: [{ batchName: { $in: names } }, { batchKey: { $in: keys } }] }).lean(), BatchSyllabus.find({ batchKey: { $in: keys } }).lean()
+    ]);
+    const first = (list, field) => { const m = new Map(); list.forEach((x) => { if (!m.has(x[field])) m.set(x[field], x); }); return m; };
+    const byName = first(batches, 'batchName'), byKey = first(batches, 'batchKey'), sylBy = first(syllabuses, 'batchKey');
+    return { batchFor: (n) => byName.get(n) || byKey.get(batchMatchKey(n)) || null, syllabusFor: (n) => sylBy.get(batchMatchKey(n)) || null };
+  }
+
   // Personalised learning schedule for one student
-  async function learningSchedule(st) {
-    const batch = st.batchName ? await Batch.findOne({ $or: [{ batchName: st.batchName }, { batchKey: batchMatchKey(st.batchName) }] }).lean() : null;
-    const syl = st.batchName ? await BatchSyllabus.findOne({ batchKey: batchMatchKey(st.batchName) }).lean() : null;
+  // loaded: { batchFor, syllabusFor } of many students read together (batchesOf); otherwise read here
+  async function learningSchedule(st, loaded = null) {
+    const { batchFor, syllabusFor } = loaded || await batchesOf([st]);
+    const batch = st.batchName ? batchFor(st.batchName) : null;
+    const syl = st.batchName ? syllabusFor(st.batchName) : null;
     const mine = new Set((st.studentModuleProgress || []).filter((m) => m.done).map((m) => norm(m.moduleName)));
     const modules = syl?.modules || [];
     const catchUp = modules.filter((m) => m.done && !mine.has(norm(m.name))).map((m) => m.name);
@@ -256,8 +281,10 @@ export function registerTrainingAlertRoutes(router, { trainerScope, batchMatchKe
     // 9. New student joins → personalised learning schedule
     const newbies = await Student.find({ $or: [{ registeredAt: { $gte: new Date(`${shiftYmd(today, -7)}T00:00:00+05:30`) } }, { registeredAt: null, createdAt: { $gte: new Date(`${shiftYmd(today, -7)}T00:00:00+05:30`) } }], batchName: { $nin: ['', null] } })
       .select('studentId name course mode batchName batchTiming trainerId trainerName registeredAt createdAt studentModuleProgress').limit(300).lean();
-    for (const s of newbies.filter((x) => S.inScope(x.trainerId, x.trainerName))) {
-      const sch = await learningSchedule(s);
+    const mineNew = newbies.filter((x) => S.inScope(x.trainerId, x.trainerName));
+    const loaded = await batchesOf(mineNew);
+    for (const s of mineNew) {
+      const sch = await learningSchedule(s, loaded);
       out.new_student.push({
         title: `${s.name} joined ${s.batchName} on ${istYmd(s.registeredAt || s.createdAt)}`,
         detail: sch.noSyllabus ? 'No syllabus set for this batch yet — set it so a schedule can be made'

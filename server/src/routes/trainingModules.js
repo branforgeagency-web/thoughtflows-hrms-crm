@@ -32,7 +32,17 @@ const shiftYmd = (ymd, days) => new Date(new Date(`${ymd}T00:00:00Z`).getTime() 
 const atStart = (ymd) => new Date(`${ymd}T00:00:00+05:30`);
 const atEnd = (ymd) => new Date(atStart(ymd).getTime() + 864e5);
 const norm = (s = '') => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
-const normName = (s = '') => String(s).toLowerCase().replace(/\s+/g, ' ').trim();
+// The same names come back thousands of times in one report: each is cleaned once
+const nameSeen = new Map();
+const normName = (s = '') => {
+  let v = nameSeen.get(s);
+  if (v === undefined) {
+    v = String(s).toLowerCase().replace(/\s+/g, ' ').trim();
+    if (nameSeen.size > 20000) nameSeen.clear();
+    nameSeen.set(s, v);
+  }
+  return v;
+};
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : null);
 const avg = (arr) => { const v = arr.filter((x) => typeof x === 'number' && Number.isFinite(x)); return v.length ? Math.round((v.reduce((a, b) => a + b, 0) / v.length) * 10) / 10 : null; };
 const fmtClock = (min) => { const h = Math.floor(min / 60) % 24, m = min % 60; return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`; };

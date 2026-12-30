@@ -5,11 +5,11 @@ import {
 } from '../../services/api';
 import RichText, { htmlToText } from '../RichText';
 import SolutionVoice from '../SolutionVoice';
-import { Btn, IconBtn, LETTERS, Loading, Modal, Note, errOf, field, plural } from './ui';
+import { Btn, IconBtn, LETTERS, Loading, Modal, Note, TIME_MODES, errOf, field, plural, resolveDurationMin, testTimeLabel, timeStateOf } from './ui';
 
 const RELEASE = [['answers', 'Score and answers after every attempt'], ['passed', 'Score. Answers after passing or the last attempt'], ['score', 'Score only'], ['hidden', 'Nothing for now']];
-const settingsOf = (d) => ({ durationMin: d.durationMin ? String(d.durationMin) : '', passPct: String(d.passPct), maxAttempts: d.maxAttempts ? String(d.maxAttempts) : '', release: d.release, shuffle: d.shuffle, instructions: d.instructions });
-const BLANK_SET = { durationMin: '', passPct: '', maxAttempts: '', release: 'answers', shuffle: false, instructions: '' };
+const settingsOf = (d) => ({ ...timeStateOf(d.durationMin), passPct: String(d.passPct), maxAttempts: d.maxAttempts ? String(d.maxAttempts) : '', release: d.release, shuffle: d.shuffle, instructions: d.instructions });
+const BLANK_SET = { timeMode: 'auto', durationMin: '', passPct: '', maxAttempts: '', release: 'answers', shuffle: false, instructions: '' };
 
 // One topic's test: settings and questions (add, edit, order, delete, import, copy from the question bank)
 export default function TestQuestions({ testId, title, head, startUpload = false, canEdit = true, onCount, onClose }) {
@@ -36,7 +36,12 @@ export default function TestQuestions({ testId, title, head, startUpload = false
   };
   const remove = (ids) => { if (window.confirm(`Delete ${plural(ids.length, 'question')}? Results of students who already took the test do not change.`)) run(() => deleteBuilderQuestions(testId, ids), (r) => `${plural(r.deleted, 'question')} deleted.`); };
   const settingsChanged = t && JSON.stringify(set) !== JSON.stringify(settingsOf(t));
-  const saveSettings = () => run(() => updateBuilderItem('tests', testId, { ...set, durationMin: Number(set.durationMin || 0), passPct: Number(set.passPct), maxAttempts: Number(set.maxAttempts || 0) }), 'Test settings saved.');
+  const saveSettings = () => {
+    const durationMin = resolveDurationMin(set.timeMode, set.durationMin);
+    if (durationMin === null) { setError('Enter a time between 1 and 300 minutes.'); return; }
+    const { timeMode: _tm, ...rest } = set;
+    run(() => updateBuilderItem('tests', testId, { ...rest, durationMin, passPct: Number(set.passPct), maxAttempts: Number(set.maxAttempts || 0) }), 'Test settings saved.');
+  };
   const move = (i, by) => { const ids = t.questions.map((q) => q.id); [ids[i], ids[i + by]] = [ids[i + by], ids[i]]; run(() => orderBuilderItems('tests', testId, ids)); };
   const close = () => { if (!settingsChanged || window.confirm('Close without saving the test settings?')) onClose(); };
 
@@ -52,9 +57,10 @@ export default function TestQuestions({ testId, title, head, startUpload = false
       {!t && !error && <Loading />}
       {t && (
         <>
-          <div><h4 className="text-sm font-extrabold text-slate-900">{t.name}</h4><p className="text-xs text-slate-600 mt-0.5">{plural(t.questions.length, 'question')} · {plural(t.totalMarks, 'mark')} · {t.minutes} min · pass {t.passPct}%{t.published ? '' : ' · closed to students'}</p></div>
+          <div><h4 className="text-sm font-extrabold text-slate-900">{t.name}</h4><p className="text-xs text-slate-600 mt-0.5">{plural(t.questions.length, 'question')} · {plural(t.totalMarks, 'mark')} · {testTimeLabel(t)} · pass {t.passPct}%{t.published ? '' : ' · closed to students'}</p></div>
           {canEdit && <div className="flex flex-wrap items-end gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3">
-            <label className="text-xs font-bold text-slate-700">Time (minutes)<input type="number" min="1" max="300" value={set.durationMin} placeholder="1 per question" onChange={(e) => setSet({ ...set, durationMin: e.target.value })} className={`${field} mt-1 !w-36`} /></label>
+            <label className="text-xs font-bold text-slate-700">Time duration<select value={set.timeMode} onChange={(e) => setSet({ ...set, timeMode: e.target.value })} className={`${field} mt-1`}>{TIME_MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+            {set.timeMode === 'custom' && <label className="text-xs font-bold text-slate-700">Minutes<input type="number" min="1" max="300" value={set.durationMin} placeholder="1–300" onChange={(e) => setSet({ ...set, durationMin: e.target.value })} className={`${field} mt-1 !w-28`} /></label>}
             <label className="text-xs font-bold text-slate-700">Pass mark (%)<input type="number" min="1" max="100" value={set.passPct} onChange={(e) => setSet({ ...set, passPct: e.target.value })} className={`${field} mt-1 !w-28`} /></label>
             <label className="text-xs font-bold text-slate-700">Attempts allowed<input type="number" min="1" max="50" value={set.maxAttempts} placeholder="No limit" onChange={(e) => setSet({ ...set, maxAttempts: e.target.value })} className={`${field} mt-1 !w-32`} /></label>
             <label className="text-xs font-bold text-slate-700">Students see after the test<select value={set.release} onChange={(e) => setSet({ ...set, release: e.target.value })} className={`${field} mt-1`}>{RELEASE.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>

@@ -8,7 +8,7 @@ const topicTestSchema = new mongoose.Schema(
     topicId: { type: mongoose.Schema.Types.ObjectId, ref: 'SyllabusTopic', required: true },
     name: { type: String, required: true },
     published: { type: Boolean, default: true },
-    durationMin: { type: Number, default: 0 }, // 0 = one minute for each question
+    durationMin: { type: Number, default: 0 }, // 0 = one minute for each question, -1 = no time limit, 1..300 = fixed minutes
     passPct: { type: Number, default: 70 },
     instructions: { type: String, default: '' },
     shuffle: { type: Boolean, default: false }, // another question order in every attempt

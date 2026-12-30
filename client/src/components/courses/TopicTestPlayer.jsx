@@ -62,8 +62,12 @@ export default function TopicTestPlayer({ testId, attemptId, title, info, runnin
   const submitRef = useRef(submit);
   submitRef.current = submit;
   const taking = a?.status === 'in_progress';
+  const timed = Boolean(a?.endsAt);
   useEffect(() => {
     if (!taking) return undefined;
+    const warn = (e) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    if (!timed) return () => { window.removeEventListener('beforeunload', warn); };
     const tick = () => {
       const ms = new Date(a.endsAt).getTime() - (Date.now() + skew.current);
       setLeft(ms);
@@ -71,10 +75,8 @@ export default function TopicTestPlayer({ testId, attemptId, title, info, runnin
     };
     tick();
     const t = setInterval(tick, 1000);
-    const warn = (e) => { e.preventDefault(); e.returnValue = ''; };
-    window.addEventListener('beforeunload', warn);
     return () => { clearInterval(t); window.removeEventListener('beforeunload', warn); };
-  }, [taking, a?.endsAt]);
+  }, [taking, timed, a?.endsAt]);
 
   const choose = (id, k) => {
     const next = { ...answers, [id]: k };
@@ -85,7 +87,8 @@ export default function TopicTestPlayer({ testId, attemptId, title, info, runnin
   const close = () => {
     if (busy) return;
     if (taking) {
-      if (!window.confirm('Leave the test? The time keeps running. You can continue before it ends.')) return;
+      const msg = timed ? 'Leave the test? The time keeps running. You can continue before it ends.' : 'Leave the test? Your answers are saved and you can continue later.';
+      if (!window.confirm(msg)) return;
       clearTimeout(timer.current);
       saveTopicAnswers(a.id, answers).catch(() => {});
     }
@@ -100,7 +103,8 @@ export default function TopicTestPlayer({ testId, attemptId, title, info, runnin
         <div className="px-4 sm:px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
           <h3 className="text-base font-bold break-words min-w-0">{a?.name || title || 'Test'}{a && <span className="block text-xs font-normal text-slate-600">Attempt {a.number}</span>}</h3>
           <div className="flex items-center gap-2 shrink-0">
-            {taking && left !== null && <span role="timer" className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-mono font-bold text-sm ${left < 60000 ? 'bg-rose-50 text-rose-700' : 'bg-slate-100'}`}><Timer className="w-4 h-4" />{clock(left)}</span>}
+            {taking && timed && left !== null && <span role="timer" className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-mono font-bold text-sm ${left < 60000 ? 'bg-rose-50 text-rose-700' : 'bg-slate-100'}`}><Timer className="w-4 h-4" />{clock(left)}</span>}
+            {taking && !timed && <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold text-xs bg-slate-100 text-slate-700"><Timer className="w-4 h-4" />No time limit</span>}
             <IconBtn label="Close" onClick={close} disabled={busy}><X className="w-5 h-5" /></IconBtn>
           </div>
         </div>
@@ -112,10 +116,10 @@ export default function TopicTestPlayer({ testId, attemptId, title, info, runnin
               {info.instructions && <div><h4 className="text-sm font-bold">Instructions</h4><p className="text-sm text-slate-700 mt-1 whitespace-pre-line">{info.instructions}</p></div>}
               <ul className="text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded-xl py-4 pr-4 pl-8 space-y-1.5 list-disc">
                 <li>{plural(info.questions, 'multiple-choice question')}, {plural(info.totalMarks, 'mark')} in total</li>
-                <li>{plural(info.minutes, 'minute')}. The time runs from when you press Start and does not stop.</li>
+                <li>{info.minutes ? `${plural(info.minutes, 'minute')}. The time runs from when you press Start and does not stop.` : 'No time limit. Take as much time as you need.'}</li>
                 <li>Pass mark {info.passPct}%</li>
                 {info.attemptsLeft !== null && !running && <li>{info.attemptsLeft === 1 ? 'This is your last attempt' : `${info.attemptsLeft} attempts left`}</li>}
-                <li>Answers are saved as you choose. The test is submitted when the time is over.</li>
+                <li>{info.minutes ? 'Answers are saved as you choose. The test is submitted when the time is over.' : 'Answers are saved as you choose.'}</li>
               </ul>
               <Btn tone="main" className="w-full !py-3 !text-sm" disabled={busy} onClick={begin}>{busy ? 'Starting…' : running ? 'Continue test' : 'Start test'}</Btn>
             </div>

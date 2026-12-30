@@ -146,9 +146,10 @@ export default function BranchManagerDashboard({
         getTeam({ branch: branchName }),
         getBranchAttendance(branchName),
         getApprovals({ branch: branchName }),
-        getDemos({ branch: branchName }),
-        getLeads({ branch: branchName }),
-        getStudents({ branch: branchName }),
+        // Only the columns this page counts or shows
+        getDemos({ branch: branchName, fields: 'studentName,student,candidateName,course,trainerName,trainer,dateTime,preferredDate,timeSlot,counselorName,bookedBy,source,status' }),
+        getLeads({ branch: branchName, fields: 'fullName,name,phone,counselorAssigned,stage,status,sourceName,source,notes,followUpNote,createdAt' }),
+        getStudents({ branch: branchName, fields: 'studentId,name,course,phone,paidAmount,courseFee,totalFee,receipts,pendingBalance,nextDueDate,feeStatus,attendancePct,statusGroup' }),
         getEscalations({ branch: branchName }),
         getLmsCertifications()
       ]);

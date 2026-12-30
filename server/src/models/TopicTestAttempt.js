@@ -12,7 +12,7 @@ const topicTestAttemptSchema = new mongoose.Schema(
     number: { type: Number, default: 1 },
     status: { type: String, enum: ['in_progress', 'submitted'], default: 'in_progress' },
     startedAt: { type: Date, required: true },
-    endsAt: { type: Date, required: true },
+    endsAt: { type: Date, default: null },
     submittedAt: { type: Date, default: null },
     autoSubmitted: { type: Boolean, default: false },
     total: { type: Number, default: 0 },

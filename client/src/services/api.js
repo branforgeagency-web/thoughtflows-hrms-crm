@@ -399,27 +399,21 @@ const entityForUrl = (url) => {
   return hit ? hit[1] : '';
 };
 
-// Cheap change-detector. JSON.stringify on a multi-MB student list would block
-// the main thread, so large arrays are fingerprinted by length plus the first
-// and last records' id/timestamp instead of being serialised in full.
-const payloadSignature = (data) => {
-  if (data === null || data === undefined) return 'nil';
-  if (Array.isArray(data)) {
-    if (data.length > 40) {
-      const mark = (row) => (row && typeof row === 'object'
-        ? `${row._id || row.id || ''}:${row.updatedAt || row.createdAt || ''}`
-        : String(row));
-      return `arr:${data.length}:${mark(data[0])}:${mark(data[data.length - 1])}`;
+// Change-detector for background refreshes: a fingerprint of the whole answer, taken from its
+// text as it arrives. (Comparing only the length and the first and last record of a long list
+// missed every edit in the middle of it, so the old value stayed on screen.)
+api.defaults.transformResponse = [
+  function fingerprint(data) {
+    if (typeof data === 'string') {
+      let h = 2166136261;
+      for (let i = 0; i < data.length; i += 1) h = Math.imul(h ^ data.charCodeAt(i), 16777619);
+      this.fingerprint = `${data.length}:${h >>> 0}`;
     }
-    try { return `arr:${data.length}:${JSON.stringify(data)}`; } catch (_) { return `arr:${data.length}`; }
-  }
-  try {
-    const str = JSON.stringify(data);
-    return str.length > 20000 ? `obj:${str.length}` : `obj:${str}`;
-  } catch (_) {
-    return 'obj';
-  }
-};
+    return data;
+  },
+  ...[].concat(api.defaults.transformResponse || [])
+];
+const fingerprintOf = (res) => res?.config?.fingerprint || '';
 
 // A write to any entity clears the cache, so staleness never outlives an edit.
 
@@ -562,7 +556,7 @@ api.get = (url, config = {}) => {
         .then((fresh) => {
           // Only nudge a re-render when the payload actually changed; the
           // cache is fresh by now, so the reload reads it without a request.
-          const changed = payloadSignature(fresh?.data) !== payloadSignature(cached.res?.data);
+          const changed = fingerprintOf(fresh) !== fingerprintOf(cached.res);
           const entity = entityForUrl(url);
           if (changed && entity && typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('thoughtflows_data_updated', { detail: { entity } }));
@@ -774,8 +768,9 @@ export const getStudents = async (params) => {
 // Every student of the Training department, in parts of 500 (utils/trainingStudents.js on the
 // server keeps the list ready). One request for all of them was too slow on the live server.
 const TRAINING_PART = 500;
-export const getTrainingStudents = async () => {
-  const part = (page) => getStudents({ scope: 'training', page, limit: TRAINING_PART });
+// fields: only these columns, for a page that just counts them
+export const getTrainingStudents = async (fields) => {
+  const part = (page) => getStudents({ scope: 'training', page, limit: TRAINING_PART, ...(fields ? { fields } : {}) });
   const first = await part(1);
   if (Array.isArray(first)) return first;
   const parts = [first.students || []];
@@ -889,6 +884,12 @@ export const deleteStudent = async (id) => {
 export const getLeads = async (params) => {
   const res = await api.get('/leads', { params });
   return res.data;
+};
+// How many leads each branch has in each stage: { counts: [{ branch, stage, n }], totalCount }.
+// For pages that only count leads — the lead list itself is many MB.
+export const getLeadCounts = async () => {
+  const res = await api.get('/leads', { params: { counts: 'branch' } });
+  return { counts: res.data?.counts || [], totalCount: res.data?.totalCount || 0 };
 };
 
 export const getLeadFilterOptions = async (params) => {
@@ -2515,7 +2516,7 @@ export const respondStudentRequest = async (id, data) => {
   return res.data;
 };
 
-export const studentRequestDocumentUrl = (id) => `${apiBase}/api/student-portal/requests/${id}/document`;
+export const studentRequestDocumentUrl = (id) => withAuthToken(`${API_BASE}/student-portal/requests/${id}/document`);
 
 // ---- Student Portal Explore: course store, rankings, community, convocation, Grow with TF ----
 export const getStudentExplore = async (params) => {

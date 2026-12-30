@@ -267,9 +267,9 @@ export default function TrainersDepartmentHub({
   const loadHubStats = useCallback(() => {
     getTrainerSettings().then((d) => setTrainers(Array.isArray(d) ? d : [])).catch(() => {});
     getBatches().then((d) => setBatches(Array.isArray(d) ? d : [])).catch(() => {});
-    getDemos().then((d) => setDemos(Array.isArray(d) ? d : [])).catch(() => {});
+    getDemos({ fields: 'status' }).then((d) => setDemos(Array.isArray(d) ? d : [])).catch(() => {});
     getBranches().then((d) => setBranches(Array.isArray(d) ? d : [])).catch(() => {});
-    getTrainingStudents()
+    getTrainingStudents('trainerId,trainerName,allocatedTrainerAt,headOfTrainer,handoverStatus') // only counted here
       .then((d) => setStudents(handedOverOnly(d)))
       .catch(() => {})
       .finally(() => setLoading(false));

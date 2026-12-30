@@ -60,7 +60,7 @@ export default function DepartmentTargetsBoard({
           })
           .catch(() => {}),
         getStudents({ scope: 'owner' }).then((d) => { if (Array.isArray(d)) setStudents(d); }).catch(() => {}),
-        getDemos().then((d) => { if (Array.isArray(d)) setDemos(d); }).catch(() => {}),
+        getDemos({ fields: 'createdAt' }).then((d) => { if (Array.isArray(d)) setDemos(d); }).catch(() => {}),
         getDailyClosures().then((d) => { if (Array.isArray(d)) setClosures(d); }).catch(() => {})
       ]);
     } catch (e) {

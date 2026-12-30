@@ -75,6 +75,7 @@ import {
   clockOut,
   setAttendanceBreak,
   getLeads,
+  getLeadCounts,
   getDemos,
   reassignDemo,
   bulkReassignDemos,
@@ -91,6 +92,7 @@ import {
   sendStaffReminder,
   onDataUpdate, onDataUpdateSoon
 } from '../services/api';
+import { useMoreRows } from '../utils/moreRows';
 
 // Downloaded when first opened (and in the background once the page is idle)
 const FoundersHubView = lazyPart(() => import('./FoundersHubView'));
@@ -1013,12 +1015,14 @@ const STAGE_COLORS = {
   closed: '#94a3b8'
 };
 
+const LEAD_PANEL_FIELDS = 'fullName,branch,course,stage,sourceName,counselorAssigned,followUpDate';
+
 function LeadsPanel({ branchName, accent }) {
   const a = accent || ACCENTS.operational;
   const [data, setData] = useState(null);
 
   const load = useCallback(() => {
-    getLeads()
+    getLeads({ fields: LEAD_PANEL_FIELDS })
       .then((d) => setData(d && Array.isArray(d.leads) ? d : { leads: [], stages: [], totalCount: 0 }))
       .catch(() => setData({ leads: [], stages: [], totalCount: 0 }));
   }, []);
@@ -1031,9 +1035,14 @@ function LeadsPanel({ branchName, accent }) {
     return () => unsub();
   }, [load]);
 
+  const leads = useMemo(() => {
+    const all = data?.leads || [];
+    return branchName ? all.filter((l) => l.branch === branchName) : all;
+  }, [data, branchName]);
+  const { shown, more } = useMoreRows(leads, { columns: branchName ? 6 : 7 });
+
   if (!data) return <div className="py-8 text-center text-slate-500 text-xs">Loading leads…</div>;
 
-  const leads = branchName ? data.leads.filter((l) => l.branch === branchName) : data.leads;
   const counts = {};
   leads.forEach((l) => { counts[l.stage] = (counts[l.stage] || 0) + 1; });
   const stages = (data.stages.length ? data.stages : Object.keys(STAGE_COLORS).map((k) => ({ key: k, label: k }))).map((s) => ({
@@ -1072,7 +1081,7 @@ function LeadsPanel({ branchName, accent }) {
               </tr>
             </thead>
             <tbody>
-              {leads.map((l) => (
+              {shown.map((l) => (
                 <tr key={l._id} className="border-t border-slate-100">
                   <td className="py-2 font-semibold text-slate-900">{l.fullName}</td>
                   {!branchName && <td className="py-2 text-slate-500">{l.branch}</td>}
@@ -1090,6 +1099,7 @@ function LeadsPanel({ branchName, accent }) {
                   <td className="py-2 text-slate-500">{l.followUpDate || '—'}</td>
                 </tr>
               ))}
+              {more}
             </tbody>
           </table>
         </div>
@@ -1172,10 +1182,11 @@ function DemosPanel() {
 const AT_RISK_THRESHOLD = 80;
 
 function StudentMovementSection({ students }) {
-  if (students === null) return <div className="py-8 text-center text-slate-500 text-xs">Loading student records…</div>;
-  const atRisk = students
+  const atRisk = (students || [])
     .filter((s) => typeof s.attendancePct === 'number' && s.attendancePct < AT_RISK_THRESHOLD)
     .sort((a, b) => a.attendancePct - b.attendancePct);
+  const { shown, more } = useMoreRows(atRisk);
+  if (students === null) return <div className="py-8 text-center text-slate-500 text-xs">Loading student records…</div>;
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -1187,7 +1198,7 @@ function StudentMovementSection({ students }) {
           <div className="text-[11px] text-slate-400 py-3 text-center">No students below the attendance threshold — good.</div>
         ) : (
           <div className="space-y-2">
-            {atRisk.map((s) => (
+            {shown.map((s) => (
               <div key={s._id} className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-rose-50 border border-rose-200">
                 <div className="min-w-0">
                   <div className="text-xs font-semibold text-slate-900">{s.name} <span className="text-slate-400 font-normal">· {s.studentId}</span></div>
@@ -1196,6 +1207,7 @@ function StudentMovementSection({ students }) {
                 <span className="text-xs font-extrabold text-rose-600 flex-shrink-0">{s.attendancePct}%</span>
               </div>
             ))}
+            {more}
           </div>
         )}
       </SectionCard>
@@ -1272,6 +1284,7 @@ function HandoverSection({ students, escalations = [], onChanged }) {
         };
       });
   }, [students]);
+  const { shown, more } = useMoreRows(handoverList, { step: 40 });
 
   const handlePush = async (item) => {
     setPushedMap((prev) => {
@@ -1353,7 +1366,7 @@ function HandoverSection({ students, escalations = [], onChanged }) {
         </div>
       ) : (
         <div className="space-y-3">
-          {handoverList.map((item) => {
+          {shown.map((item) => {
             const isPushed = Boolean(pushedMap[item.id] || pushedMap[item.studentId]);
             const isEscalated = Boolean(
               escalatedMap[item.id] ||
@@ -1437,6 +1450,7 @@ function HandoverSection({ students, escalations = [], onChanged }) {
               </div>
             );
           })}
+          {more}
         </div>
       )}
     </div>
@@ -1444,8 +1458,9 @@ function HandoverSection({ students, escalations = [], onChanged }) {
 }
 
 function FeeRiskSection({ students }) {
+  const feeRisk = (students || []).filter((s) => s.feeStatus && s.feeStatus !== 'Fully Paid');
+  const { shown, more } = useMoreRows(feeRisk);
   if (students === null) return <div className="py-8 text-center text-slate-500 text-xs">Loading student records…</div>;
-  const feeRisk = students.filter((s) => s.feeStatus && s.feeStatus !== 'Fully Paid');
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -1457,7 +1472,7 @@ function FeeRiskSection({ students }) {
           <div className="text-[11px] text-slate-400 py-3 text-center">All students fully paid — good.</div>
         ) : (
           <div className="space-y-2">
-            {feeRisk.map((s) => (
+            {shown.map((s) => (
               <div key={s._id} className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-amber-50 border border-amber-200">
                 <div className="min-w-0">
                   <div className="text-xs font-semibold text-slate-900">{s.name} <span className="text-slate-400 font-normal">· {s.studentId}</span></div>
@@ -1469,6 +1484,7 @@ function FeeRiskSection({ students }) {
                 </div>
               </div>
             ))}
+            {more}
           </div>
         )}
       </SectionCard>
@@ -1477,10 +1493,11 @@ function FeeRiskSection({ students }) {
 }
 
 function PlacementReadinessSection({ students }) {
-  if (students === null) return <div className="py-8 text-center text-slate-500 text-xs">Loading student records…</div>;
-  const placementWatch = students
+  const placementWatch = (students || [])
     .filter((s) => s.statusGroup !== 'placed' && typeof s.readinessScore === 'number')
     .sort((a, b) => a.readinessScore - b.readinessScore);
+  const { shown, more } = useMoreRows(placementWatch);
+  if (students === null) return <div className="py-8 text-center text-slate-500 text-xs">Loading student records…</div>;
   const placed = students.filter((s) => s.statusGroup === 'placed');
   return (
     <div className="space-y-4">
@@ -1493,7 +1510,7 @@ function PlacementReadinessSection({ students }) {
           <div className="text-[11px] text-slate-400 py-3 text-center">Nothing flagged for placement follow-up.</div>
         ) : (
           <div className="space-y-2">
-            {placementWatch.map((s) => (
+            {shown.map((s) => (
               <div key={s._id} className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-blue-50 border border-blue-200">
                 <div className="min-w-0">
                   <div className="text-xs font-semibold text-slate-900">{s.name}</div>
@@ -1502,6 +1519,7 @@ function PlacementReadinessSection({ students }) {
                 <span className="text-xs font-extrabold text-blue-600 flex-shrink-0">{s.readinessScore}%</span>
               </div>
             ))}
+            {more}
           </div>
         )}
       </SectionCard>
@@ -1575,7 +1593,7 @@ function BranchOpsGrid({ branches, onSelect }) {
   const [attendanceRows, setAttendanceRows] = useState(null);
 
   useEffect(() => {
-    getLeads().then((d) => setLeadsData(d && Array.isArray(d.leads) ? d.leads : [])).catch(() => setLeadsData([]));
+    getLeadCounts().then((d) => setLeadsData(d.counts)).catch(() => setLeadsData([])); // one row per branch and stage, n leads
     getAttendanceByBranch().then((d) => setAttendanceRows(Array.isArray(d?.rows) ? d.rows : [])).catch(() => setAttendanceRows([]));
   }, []);
 
@@ -1595,9 +1613,10 @@ function BranchOpsGrid({ branches, onSelect }) {
         const lb = String(l.branch || '').toLowerCase().replace(/[^a-z0-9]/g, '');
         return lb.includes(cleanCore);
       });
-      const admittedCount = matchedLeads.filter((l) => l.stage === 'admitted').length;
-      const computedConv = matchedLeads.length
-        ? `${Math.round((admittedCount / matchedLeads.length) * 100)}%`
+      const matchedCount = matchedLeads.reduce((sum, l) => sum + l.n, 0);
+      const admittedCount = matchedLeads.reduce((sum, l) => sum + (l.stage === 'admitted' ? l.n : 0), 0);
+      const computedConv = matchedCount
+        ? `${Math.round((admittedCount / matchedCount) * 100)}%`
         : (match?.conversionPct !== null && match?.conversionPct !== undefined ? `${match.conversionPct}%` : '0%');
 
       const attRow = (attendanceRows || []).find((r) => {
@@ -1610,7 +1629,7 @@ function BranchOpsGrid({ branches, onSelect }) {
       if (attRate !== null && attRate < 70) health = 'Needs Attention';
 
       const admCount = match?.activeStudents ?? match?.admissionsThisMonth ?? 0;
-      const leadsCount = matchedLeads.length || match?.leadCount || 0;
+      const leadsCount = matchedCount || match?.leadCount || 0;
 
       const mergedBranch = {
         ...m,
@@ -1764,12 +1783,14 @@ function StaffAttendancePanel() {
 // ---- Connectivity Board (Student Journey & Inter-department movement) ----
 
 function ConnectivityBoard({ students }) {
-  const [leads, setLeads] = useState([]);
+  const [leads, setLeads] = useState([]); // the newest five
+  const [leadCounts, setLeadCounts] = useState([]);
   const [resolvedIds, setResolvedIds] = useState(new Set());
   const [toastMsg, setToastMsg] = useState(null);
 
   useEffect(() => {
-    getLeads().then((d) => setLeads(d && Array.isArray(d.leads) ? d.leads : [])).catch(() => setLeads([]));
+    getLeads({ page: 1, limit: 5 }).then((d) => setLeads(d && Array.isArray(d.leads) ? d.leads : [])).catch(() => setLeads([]));
+    getLeadCounts().then((d) => setLeadCounts(d.counts)).catch(() => setLeadCounts([]));
   }, []);
 
   const showToast = (msg) => {
@@ -1881,7 +1902,7 @@ function ConnectivityBoard({ students }) {
     showToast('Advanced to next milestone in student journey');
   };
 
-  const leadPhaseCount = (leads || []).filter((l) => l.stage !== 'admitted').length;
+  const leadPhaseCount = leadCounts.reduce((sum, l) => sum + (l.stage === 'admitted' ? 0 : l.n), 0);
   const admissionCount = (students || []).filter((s) => s.handoverStatus === 'Pending Handover' || s.stage === 'admitted').length;
   const trainingCount = (students || []).filter((s) => s.batchName || s.handoverStatus === 'Sent to Training').length;
   const certPrepCount = (students || []).filter((s) => s.certified || s.syllabusCompleted).length;
@@ -2060,6 +2081,10 @@ function ConnectivityBoard({ students }) {
 
 // ---- Operational Head — Command Desk (tabbed) ----
 
+// What the Command Desk tabs show of each student and demo (the full records are many MB)
+const DESK_STUDENT_FIELDS = 'studentId,name,course,branch,location,hrName,trainerName,headOfTrainer,batchName,stage,handoverStatus,feeStatus,feeAmount,attendancePct,readinessScore,placementStatus,isPlacementReady,syllabusCompleted,certified,statusGroup';
+const DESK_DEMO_FIELDS = 'course,status';
+
 function OperationalView({ totals, departments, branches, regions, summary, currentUser, onSelectDept, onSelectRegion, onSelectBranch, onChanged, onSwitchDepartment }) {
   const accent = ACCENTS.operational;
   const [tab, setTab] = useState('command');
@@ -2070,8 +2095,8 @@ function OperationalView({ totals, departments, branches, regions, summary, curr
   const [selectedQueueItem, setSelectedQueueItem] = useState(null);
 
   const loadData = useCallback(() => {
-    getStudents().then((s) => setStudents(Array.isArray(s) ? s : [])).catch(() => setStudents([]));
-    getDemos().then((d) => setDemos(Array.isArray(d) ? d : [])).catch(() => setDemos([]));
+    getStudents({ fields: DESK_STUDENT_FIELDS }).then((s) => setStudents(Array.isArray(s) ? s : [])).catch(() => setStudents([]));
+    getDemos({ fields: DESK_DEMO_FIELDS }).then((d) => setDemos(Array.isArray(d) ? d : [])).catch(() => setDemos([]));
     getTeamTasks().then((t) => setTasks(Array.isArray(t) ? t : [])).catch(() => setTasks([]));
   }, []);
 
@@ -2143,6 +2168,7 @@ function OperationalView({ totals, departments, branches, regions, summary, curr
 
     return list;
   }, [counts.escalations, counts.approvals, students]);
+  const queueRows = useMoreRows(priorityQueue);
 
   return (
     <div className="space-y-4">
@@ -2269,7 +2295,7 @@ function OperationalView({ totals, departments, branches, regions, summary, curr
               </div>
             ) : (
               <div className="space-y-2.5">
-                {priorityQueue.map((item) => {
+                {queueRows.shown.map((item) => {
                   const isSelected = selectedQueueItem === item.id;
                   return (
                     <div
@@ -2308,6 +2334,7 @@ function OperationalView({ totals, departments, branches, regions, summary, curr
                     </div>
                   );
                 })}
+                {queueRows.more}
               </div>
             )}
           </div>
@@ -3406,6 +3433,9 @@ const studentBelongsToRegion = (st, z) => {
   return Boolean(st.headOfTrainer && z.head && st.headOfTrainer.toLowerCase().includes(z.head.toLowerCase()));
 };
 
+const REGION_STUDENT_FIELDS = 'trainerId,handoverStatus,headOfTrainer,branch,location,leadBranch,state,mode,batchMode';
+const REGION_DEMO_FIELDS = 'candidateName,phone,course,language,location,branch,preferredDate,time,timeSlot,timeSlots,availableTrainersAtBooking,trainer,trainerId,trainerMapping,reassigned,originalTrainerName,status,autoMissed,missedReason';
+
 function HeadOfTrainingDashboard({ department, onBack, currentUser, onChanged, onSwitchDepartment }) {
   const [selectedRegion, setSelectedRegion] = useState(null);
   const [trainersList, setTrainersList] = useState([]);
@@ -3433,8 +3463,8 @@ function HeadOfTrainingDashboard({ department, onBack, currentUser, onChanged, o
     getTrainerSettings().then((d) => setTrainersList(Array.isArray(d) ? d : [])).catch(() => {});
     getBatches().then((d) => setBatchesList(Array.isArray(d) ? d : [])).catch(() => {});
     getBranches().then((d) => setBranchesList(Array.isArray(d) ? d : [])).catch(() => {});
-    getDemos().then((d) => setDemosList(Array.isArray(d) ? d : [])).catch(() => {});
-    getStudents()
+    getDemos({ fields: REGION_DEMO_FIELDS }).then((d) => setDemosList(Array.isArray(d) ? d : [])).catch(() => {});
+    getStudents({ fields: REGION_STUDENT_FIELDS })
       .then((d) => setStudentsList(Array.isArray(d) ? d : []))
       .catch(() => {})
       .finally(() => setLoading(false));
@@ -3539,6 +3569,9 @@ function HeadOfTrainingDashboard({ department, onBack, currentUser, onChanged, o
     if (!selectedRegion) return null;
     return regionsData.find(r => r.id === selectedRegion.id) || selectedRegion;
   }, [selectedRegion, regionsData]);
+  const regionDemos = useMemo(() => (currentRegionData?.demosList || []).slice()
+    .sort((a, b) => String(b.preferredDate || '').localeCompare(String(a.preferredDate || ''))), [currentRegionData]);
+  const demoRows = useMoreRows(regionDemos, { columns: 8 });
   const currentRegionTrainerNames = useMemo(() => {
     return (currentRegionData?.trainersList || [])
       .map(t => t.trainerName)
@@ -3842,10 +3875,7 @@ function HeadOfTrainingDashboard({ department, onBack, currentUser, onChanged, o
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {currentRegionData.demosList
-                      .slice()
-                      .sort((a, b) => String(b.preferredDate || '').localeCompare(String(a.preferredDate || '')))
-                      .map((d) => {
+                    {demoRows.shown.map((d) => {
                         const statusKey = String(d.status || 'booked').toLowerCase();
                         const statusCls = statusKey === 'attended' ? 'text-emerald-600 bg-emerald-50 border-emerald-200'
                           : statusKey === 'missed' ? 'text-rose-600 bg-rose-50 border-rose-200'
@@ -3899,6 +3929,7 @@ function HeadOfTrainingDashboard({ department, onBack, currentUser, onChanged, o
                           </tr>
                         );
                       })}
+                    {demoRows.more}
                   </tbody>
                 </table>
               </div>

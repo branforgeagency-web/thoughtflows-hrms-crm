@@ -75,7 +75,7 @@ export default function MarketingDepartmentDashboard({
       getContentPieces().then(apply((d) => { if (Array.isArray(d)) setContentPieces(d); })).catch(() => {});
       getBranches().then(apply((d) => { if (Array.isArray(d)) setBranches(d); })).catch(() => {});
 
-      const leadsData = await getLeads().catch(() => null);
+      const leadsData = await getLeads({ fields: 'createdAt,stage' }).catch(() => null);
       if (!isMounted) return;
       if (leadsData && Array.isArray(leadsData.leads)) setLeads(leadsData.leads);
       else if (Array.isArray(leadsData)) setLeads(leadsData);

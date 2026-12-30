@@ -16,6 +16,7 @@ import {
   MessageSquare
 } from 'lucide-react';
 import { getEscalations, createEscalation, updateEscalationStatus, onDataUpdate } from '../services/api';
+import { useMoreRows } from '../utils/moreRows';
 
 const DEPT_MAP = {
   'DEP-HR-001': 'HR & Admissions',
@@ -113,6 +114,7 @@ export default function EscalationDeskBoard({
       return matchSearch;
     });
   }, [escalations, searchQuery, filterStatus]);
+  const { shown, more } = useMoreRows(filteredList, { step: 40 });
 
   // Mark Resolved Action
   const handleMarkResolved = async (id) => {
@@ -267,7 +269,7 @@ export default function EscalationDeskBoard({
             <p className="text-[11px] text-slate-400 mt-1">All issues are resolved and operating smoothly.</p>
           </div>
         ) : (
-          filteredList.map((item) => {
+          <>{shown.map((item) => {
             const isResolved = item.status === 'RESOLVED';
             const isMgmt = item.status === 'MGMT_ESCALATED';
 
@@ -363,7 +365,7 @@ export default function EscalationDeskBoard({
                 )}
               </div>
             );
-          })
+          })}{more}</>
         )}
       </div>
 

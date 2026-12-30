@@ -77,7 +77,7 @@ export function registerCourseLearningRoutes(router, d) {
 
   // Attempts left open past their time are marked with what was saved
   async function closeLate(filter) {
-    const late = await TopicTestAttempt.find({ ...filter, status: 'in_progress', endsAt: { $lt: new Date(Date.now() - GRACE_MS) } }).limit(200).lean();
+    const late = await TopicTestAttempt.find({ ...filter, status: 'in_progress', endsAt: { $ne: null, $lt: new Date(Date.now() - GRACE_MS) } }).limit(200).lean();
     for (const a of late) await finish(a, true);
   }
 
@@ -347,7 +347,7 @@ export function registerCourseLearningRoutes(router, d) {
     if (done) await TopicTestAnswer.updateMany({ attemptId: attempt._id }, [{ $set: { correct: { $eq: ['$choice', '$answer'] } } }]);
     return done || TopicTestAttempt.findById(attempt._id).lean();
   }
-  const timeOver = (a) => Date.now() > new Date(a.endsAt).getTime() + GRACE_MS;
+  const timeOver = (a) => Boolean(a.endsAt) && Date.now() > new Date(a.endsAt).getTime() + GRACE_MS;
 
   async function attemptView(attempt, staff = false) {
     const [answers, test, tries] = await Promise.all([
@@ -469,9 +469,10 @@ export function registerCourseLearningRoutes(router, d) {
     // Answers first: an attempt never exists without its questions
     await TopicTestAnswer.insertMany(questions.map((q, i) => ({ attemptId: _id, questionId: q._id, studentId: st.studentId, order: i + 1, q: q.q, options: q.options, answer: q.answer, rationale: q.rationale, whyWrong: q.whyWrong, marks: q.marks || 1 })));
     try {
+      const mins = minutesFor(test, questions.length);
       const attempt = await TopicTestAttempt.create({
         _id, courseId: test.courseId, topicId: test.topicId, testId: test._id, studentId: st.studentId, studentName: st.name || '', number: (last?.number || 0) + 1,
-        startedAt: new Date(now), endsAt: new Date(now + minutesFor(test, questions.length) * 60000), total: questions.length, maxScore: questions.reduce((n, q) => n + (q.marks || 1), 0), passPct: test.passPct
+        startedAt: new Date(now), endsAt: mins ? new Date(now + mins * 60000) : null, total: questions.length, maxScore: questions.reduce((n, q) => n + (q.marks || 1), 0), passPct: test.passPct
       });
       return res.status(201).json(await attemptView(attempt.toObject()));
     } catch (e) {
@@ -510,7 +511,7 @@ export function registerCourseLearningRoutes(router, d) {
     if (a.status === 'in_progress') {
       const over = timeOver(a);
       if (!over) await saveChoices(a, req.body?.answers); // answers sent after the time are not counted
-      a = await finish(a, over || Date.now() >= new Date(a.endsAt).getTime());
+      a = await finish(a, over || (Boolean(a.endsAt) && Date.now() >= new Date(a.endsAt).getTime()));
     }
     res.json(await attemptView(a));
   }));

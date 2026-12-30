@@ -5,6 +5,7 @@ import { demoTimeForTrainer, demoTimeOpen, demoTimeText } from '../utils/demoTim
 import { demoLinkOf } from '../utils/demoMeeting';
 import HeadSidebarNav, { NAV_ICONS, navIdsOf } from './HeadSidebarNav';
 import { handedOverOnly } from '../utils/handover';
+import { useMoreRows } from '../utils/moreRows';
 import RowPager, { useRowPager } from './RowPager';
 import StudentLoginDetails from './StudentLoginDetails';
 import CopyStudentLogins, { StudentLoginSelectBar } from './CopyStudentLogins';
@@ -176,6 +177,9 @@ const TRAINER_TO_HEAD_NAV = {
   incentives: 'hours_scorecard', placement: 'mastery_lab', student_desk: 'doubts', library: 'lms_library',
   assessments: 'course_builder', attendance: 'trainer_attendance', batch_desk: 'syllabus'
 };
+
+// What the Demos tab and its dialogs use of each demo
+const DEMO_FIELDS = 'candidateName,phone,email,course,courseType,expertCourse,mode,preferredDate,time,timeSlot,timeSlots,language,languages,location,branch,trainer,trainerMapping,trainerId,trainerRole,faculty,trainerNotes,availableTrainersAtBooking,noTrainerAvailable,hrSuggestedTrainerId,hrSuggestedTrainerName,status,link,note,notes,reassigned,source,mailedAt,mailError,createdAt';
 
 export default function TrainerHeadDashboard({
   roleType = 'head', // 'head' | 'manager' | 'tl'
@@ -469,7 +473,7 @@ export default function TrainerHeadDashboard({
 
     // --- Wave 2: secondary panels, each applied the moment it arrives ---
     if (!panels) return;
-    getDemos().then((d) => setDemos(Array.isArray(d) ? d : [])).catch(() => {});
+    getDemos({ fields: DEMO_FIELDS }).then((d) => setDemos(Array.isArray(d) ? d : [])).catch(() => {});
     getTrainerDoubts().then((d) => setDoubts(Array.isArray(d) ? d : [])).catch(() => {});
     getTrainerCredentials().then((d) => { if (d) setTrainerCredentials(d); }).catch(() => {});
     getTrainingMaterials().then((d) => { if (Array.isArray(d)) setMaterials(d); }).catch(() => {});
@@ -1917,6 +1921,7 @@ export default function TrainerHeadDashboard({
       return true;
     });
   }, [displayedDemos, demoBranchFilter, demoCourseFilter, demoFacultyFilter, demoStatusFilter, demoSearch]);
+  const demoRows = useMoreRows(filteredDemosList, { columns: 7 });
 
   // Filtered Complete Training Leadership Matrix
   const combinedLeadershipList = useMemo(() => {
@@ -5315,7 +5320,7 @@ export default function TrainerHeadDashboard({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-slate-700">
-                      {filteredDemosList.map((dm) => {
+                      {demoRows.shown.map((dm) => {
                         const leaderName = currentLeaderTrainerName.toLowerCase();
                         const leaderId = String(currentLeaderTrainerId);
                         const dTr = String(dm.trainer || dm.faculty || dm.trainerMapping || '').toLowerCase();
@@ -5499,6 +5504,7 @@ export default function TrainerHeadDashboard({
                           </tr>
                         );
                       })}
+                      {demoRows.more}
                       {filteredDemosList.length === 0 && (
                         <tr>
                           <td colSpan={7} className="py-8 text-center text-xs text-slate-400">

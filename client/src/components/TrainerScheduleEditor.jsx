@@ -22,7 +22,7 @@ export default function TrainerScheduleEditor() {
 
   useEffect(() => {
     getTrainerSettings().then((t) => setTrainers(Array.isArray(t) ? t : [])).catch(() => {});
-    getStudents().then((s) => setStudents(Array.isArray(s) ? s : [])).catch(() => {});
+    getStudents({ fields: 'trainerId,batchName,course' }).then((s) => setStudents(Array.isArray(s) ? s : [])).catch(() => {});
   }, []);
 
   const trainer = trainers.find((t) => t.trainerId === selected) || null;

@@ -230,7 +230,7 @@ function CompleteRegistrationModalContent({
     if (Array.isArray(existingStudents) && existingStudents.length > 0) {
       setAllStudents(existingStudents);
     } else {
-      getStudents()
+      getStudents({ fields: 'studentId' }) // only the IDs count towards the next serial
         .then((data) => {
           if (Array.isArray(data)) setAllStudents(data);
         })

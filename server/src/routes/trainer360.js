@@ -986,8 +986,9 @@ export function registerTrainer360Routes(router, deps) {
       const t = await trainerDoc(targetTid(req), req);
       const days = Math.min(31, Math.max(1, Number(req.query.days) || 14));
       const dates = Array.from({ length: days }, (_, i) => istYmd(new Date(Date.now() - (i + 1) * 864e5)));
+      // A week of days together (each day is a dozen small reads), not one day after another
       const out = [];
-      for (const d of dates) out.push((await computeEod(d, [t]))[0]);
+      for (let i = 0; i < dates.length; i += 7) out.push(...await Promise.all(dates.slice(i, i + 7).map(async (d) => (await computeEod(d, [t]))[0])));
       res.json(out.map((e) => ({ date: e.date, totals: e.totals, otherWork: e.otherWork, submittedAt: e.submittedAt, classes: e.classes, modulesDone: e.modulesDone, demos: e.demos, revision: e.revision })));
     } catch (e) { fail(res, e); }
   });

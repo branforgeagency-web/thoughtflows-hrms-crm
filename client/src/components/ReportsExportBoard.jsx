@@ -160,8 +160,8 @@ const REPORTS = [
     description: 'Headline numbers for the period: new leads, admissions, fees collected and open approvals / escalations.',
     build: async ({ departmentCode, from }) => {
       const [leadsRes, students, approvals, escalations] = await Promise.all([
-        getLeads().catch(() => ({ leads: [] })),
-        getStudents().catch(() => []),
+        getLeads({ fields: 'createdAt' }).catch(() => ({ leads: [] })),
+        getStudents({ fields: 'createdAt,receipts' }).catch(() => []),
         getApprovals({ ...(departmentCode ? { departmentCode } : {}), status: 'pending' }).catch(() => []),
         getEscalations(departmentCode ? { departmentCode } : undefined).catch(() => [])
       ]);

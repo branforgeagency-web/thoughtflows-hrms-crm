@@ -71,6 +71,10 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
+  // The browser asks permission before each new address when the site and the API have different
+  // domains. Remembered for 2 hours (the longest Chrome allows) instead of 5 seconds, so a page
+  // no longer makes two trips to the server for every request.
+  maxAge: 7200,
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin', 'X-View-As', 'X-View-As-Tl', 'X-View-As-Branch', 'X-Active-Branch', 'X-Franchise-Desk']
 }));
 app.options('*', cors());

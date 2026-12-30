@@ -37,6 +37,32 @@ export const Tabs = ({ list, value, onChange, label, disabled }) => (
   </div>
 );
 
+export const testTimeLabel = (test) => {
+  if (!test) return '';
+  if (test.durationMin < 0 || test.minutes === null) return 'No time limit';
+  if (test.minutes) return `${test.minutes} min`;
+  return test.durationMin > 0 ? `${test.durationMin} min` : '1 min/question';
+};
+
+export const timeStateOf = (durationMin) => ({
+  timeMode: durationMin < 0 ? 'none' : durationMin > 0 ? 'custom' : 'auto',
+  durationMin: durationMin > 0 ? String(durationMin) : ''
+});
+
+export const resolveDurationMin = (timeMode, durationMin) => {
+  if (timeMode === 'none') return -1;
+  if (timeMode === 'auto') return 0;
+  const n = Number(durationMin);
+  if (!Number.isInteger(n) || n < 1 || n > 300) return null;
+  return n;
+};
+
+export const TIME_MODES = [
+  ['auto', '1 min per question'],
+  ['custom', 'Custom time (minutes)'],
+  ['none', 'No time limit']
+];
+
 export function Modal({ title, sub, head, onClose, children, footer, wide = false, busy = false }) {
   const close = useRef(onClose);
   close.current = busy ? () => {} : onClose;

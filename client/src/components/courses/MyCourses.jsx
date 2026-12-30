@@ -137,7 +137,7 @@ function Topic({ topic: t, subject, error, onChanged, onBack, onPrev, onNext }) 
           {tab === 'test' && x && (
             <div className="border border-slate-200 rounded-xl p-4 flex flex-wrap items-center gap-3">
               <FileQuestion className="w-6 h-6 text-indigo-600 shrink-0" />
-              <div className="flex-1 min-w-[180px]"><div className="text-sm font-bold text-slate-900 break-words">{x.name}</div><div className="text-xs text-slate-600 mt-0.5">{plural(x.questions, 'question')} · {plural(x.totalMarks, 'mark')} · {x.minutes} min · pass {x.passPct}%{t.attemptsLeft !== null ? ` · ${plural(t.attemptsLeft, 'attempt')} left` : ''}</div></div>
+              <div className="flex-1 min-w-[180px]"><div className="text-sm font-bold text-slate-900 break-words">{x.name}</div><div className="text-xs text-slate-600 mt-0.5">{plural(x.questions, 'question')} · {plural(x.totalMarks, 'mark')} · {x.minutes ? `${x.minutes} min` : 'No time limit'} · pass {x.passPct}%{t.attemptsLeft !== null ? ` · ${plural(t.attemptsLeft, 'attempt')} left` : ''}</div></div>
               {(t.running || t.attemptsLeft !== 0) && <Btn tone={t.completed && !t.running ? 'light' : 'main'} onClick={() => setTest({ testId: x.id, title: x.name, info: { ...x, attemptsLeft: t.attemptsLeft }, running: t.running })}>{t.running ? 'Continue test' : t.attempts.length ? 'Take again' : 'Take test'}</Btn>}
             </div>
           )}
