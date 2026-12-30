@@ -19,6 +19,7 @@ import {
   FolderPlus,
   FolderInput,
   ArrowLeft,
+  GripVertical,
   Pencil,
   Users,
   UserCheck,
@@ -32,6 +33,8 @@ import {
   deleteTrainingMaterial,
   moveTrainingMaterialFolder,
   getTrainingFolders,
+  orderTrainingFolders,
+  orderTrainingMaterials,
   createTrainingFolder,
   updateTrainingFolder,
   deleteTrainingFolder,
@@ -85,6 +88,8 @@ const formatBadgeStyle = (m) => {
 
 const trainerKey = (t = {}) => String(t.trainerId || t.name || '').trim();
 const normPerson = (v) => String(v || '').toLowerCase().replace(/[^a-z]/g, '');
+// Places set by dragging come first; the rest keep the order they had
+const byOrder = (a, b) => (a.order ?? 1e9) - (b.order ?? 1e9);
 const allocationCount = (m) => (m?.allocatedTrainers || []).length;
 
 function inferCanManage(currentUser = {}) {
@@ -105,13 +110,21 @@ function inferCanManage(currentUser = {}) {
 export default function TrainingLibraryMaterials({
   currentUser = {},
   batches = [],
-  materials = [],
+  materials: savedMaterials = [],
   trainers: trainersProp,
   canManage: canManageProp,
   onChanged
 }) {
   useFileToken();
   const canManage = typeof canManageProp === 'boolean' ? canManageProp : inferCanManage(currentUser);
+
+  // Just reordered: shown at once, until the reloaded list arrives
+  const [newOrder, setNewOrder] = useState({}); // material id → place
+  useEffect(() => { setNewOrder({}); }, [savedMaterials]);
+  const materials = useMemo(
+    () => savedMaterials.map((m) => (newOrder[m._id] ? { ...m, order: newOrder[m._id] } : m)),
+    [savedMaterials, newOrder]
+  );
 
   const [activeTab, setActiveTab] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
@@ -344,7 +357,7 @@ export default function TrainingLibraryMaterials({
   }, [folders, materials]);
   const folderOf = (m) => String(m.folder || '').trim();
   const filesUnder = (path) => materials.filter((m) => isInOrUnder(folderOf(m), path)); // with its sub-folders
-  const shownFolders = allFolders.filter((f) => parentOf(f.name) === (activeFolder || ''));
+  const shownFolders = allFolders.filter((f) => parentOf(f.name) === (activeFolder || '')).sort(byOrder);
 
   const openFolder = (folderName) => {
     setActiveFolder(folderName);
@@ -601,6 +614,76 @@ export default function TrainingLibraryMaterials({
     }
     return true;
   });
+
+  // Inside a folder: in the order set by dragging
+  const inFolderView = !isSearching && activeTab === 'All';
+  if (inFolderView) filtered.sort(byOrder);
+
+  // ── Drag to change the order (Head / Manager). The cards make room while dragging; what is
+  //    seen on dropping is saved. Dropping outside, or Esc, leaves everything as it was. ──
+  const [drag, setDrag] = useState(null); // { kind: 'folders' | 'files', key, keys: the order shown now }
+  const saving = useRef(Promise.resolve()); // one save after the other, so the last order wins
+  const inDragOrder = (list, kind, keyOf) => {
+    if (drag?.kind !== kind) return list;
+    const at = new Map(drag.keys.map((k, i) => [k, i]));
+    return [...list].sort((a, b) => (at.get(keyOf(a)) ?? 1e9) - (at.get(keyOf(b)) ?? 1e9));
+  };
+  const saveOrder = ({ kind, keys }) => {
+    const folder = activeFolder || '';
+    if (kind === 'files') setNewOrder((p) => ({ ...p, ...Object.fromEntries(keys.map((id, i) => [id, i + 1])) }));
+    else {
+      setFolders((list) => {
+        const have = new Set(list.map((f) => f.name));
+        return [...list.map((f) => (keys.includes(f.name) ? { ...f, order: keys.indexOf(f.name) + 1 } : f)),
+          ...keys.filter((k) => !have.has(k)).map((name) => ({ _id: null, name, order: keys.indexOf(name) + 1 }))];
+      });
+    }
+    saving.current = saving.current.then(async () => {
+      try {
+        if (kind === 'files') await orderTrainingMaterials(folder, keys);
+        else await orderTrainingFolders(folder, keys);
+        flash('New order saved');
+      } catch (err) {
+        if (kind === 'files') setNewOrder({});
+        flash(err?.response?.data?.error || 'Could not save the new order. Check your internet and try again.');
+      }
+      await loadFolders();
+      onChanged?.();
+    });
+  };
+  // For one card. keys: the cards of its list as shown now
+  const orderProps = (kind, key, keys) => (canManage && keys.length > 1 ? {
+    draggable: true,
+    onDragStart: (e) => {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', '');
+      setTimeout(() => setDrag({ kind, key, keys }), 0); // changing the page in this same moment cancels the drag in Chrome
+    },
+    onDragEnd: () => setDrag(null),
+    onDragEnter: () => {
+      if (drag?.kind !== kind || drag.key === key) return;
+      const to = drag.keys.indexOf(key);
+      const next = drag.keys.filter((k) => k !== drag.key);
+      next.splice(to, 0, drag.key); // takes the place of the card it is over
+      setDrag({ ...drag, keys: next, moved: true });
+    }
+  } : {});
+  const orderGrid = (kind) => ({
+    onDragOver: (e) => { if (drag?.kind === kind) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } },
+    onDrop: (e) => {
+      if (drag?.kind !== kind) return;
+      e.preventDefault();
+      if (drag.moved) saveOrder(drag);
+      setDrag(null);
+    }
+  });
+  const folderCards = inDragOrder(shownFolders, 'folders', (f) => f.name);
+  const fileCards = inDragOrder(filtered, 'files', (m) => String(m._id));
+  const folderKeys = folderCards.map((f) => f.name);
+  const fileKeys = inFolderView ? fileCards.map((m) => String(m._id)) : [];
+  const isDragged = (kind, key) => drag?.kind === kind && drag.key === key;
+  const DRAGGED = 'opacity-50 ring-2 ring-teal-500';
+  const grip = <GripVertical aria-hidden="true" className="w-4 h-4 shrink-0 text-slate-400 cursor-grab" />;
 
   const pptCount = materials.filter((m) => isPptMaterial(m) || m.linkType === 'canva').length;
   const stats = canManage
@@ -906,7 +989,9 @@ PPT decks and course materials allocated to you by your Trainer Head &amp; Manag
         {!isSearching && activeTab === 'All' && (shownFolders.length > 0 || canManage) && (
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">{activeFolder ? 'Folders inside' : 'Folders'}</span>
+                <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">{activeFolder ? 'Folders inside' : 'Folders'}
+                  {canManage && (folderKeys.length > 1 || fileKeys.length > 1) && <span className="ml-2 normal-case tracking-normal font-medium">Drag a folder or file to change its place</span>}
+                </span>
                 {canManage && newFolderAt !== 'here' && (
                   <button
                     type="button"
@@ -920,15 +1005,16 @@ PPT decks and course materials allocated to you by your Trainer Head &amp; Manag
               </div>
               {canManage && newFolderAt === 'here' && newFolderForm(activeFolder)}
               {shownFolders.length > 0 && (
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-                  {shownFolders.map((folder) => {
+                <div {...orderGrid('folders')} className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                  {folderCards.map((folder) => {
                     const count = filesUnder(folder.name).length;
                     const subs = allFolders.filter((f) => parentOf(f.name) === folder.name).length;
                     const isRenaming = renamingFolder === folder.name;
                     return (
                       <div
                         key={folder.name}
-                        className="group bg-white rounded-2xl border border-slate-200/90 hover:border-teal-400 hover:shadow-sm p-3.5 transition-all flex flex-col justify-between"
+                        {...(renamingFolder ? {} : orderProps('folders', folder.name, folderKeys))}
+                        className={`group bg-white rounded-2xl border border-slate-200/90 hover:border-teal-400 hover:shadow-sm p-3.5 flex flex-col justify-between ${isDragged('folders', folder.name) ? DRAGGED : ''}`}
                       >
                         {isRenaming ? (
                           <div className="space-y-2">
@@ -978,6 +1064,7 @@ PPT decks and course materials allocated to you by your Trainer Head &amp; Manag
                             </button>
                             {canManage && (
                               <div className="flex items-center justify-end gap-1 mt-2 pt-1.5 border-t border-slate-100 opacity-70 group-hover:opacity-100">
+                                {folderKeys.length > 1 && <span title="Drag to change the order" className="mr-auto">{grip}</span>}
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -1051,19 +1138,21 @@ PPT decks and course materials allocated to you by your Trainer Head &amp; Manag
               : 'No materials match this filter.'}
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {filtered.map((m) => {
+          <div {...orderGrid('files')} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {fileCards.map((m) => {
               const pinned = (m.pinnedBy || []).includes(myId);
               const myAssignments = (m.assignments || []).filter((a) => myBatchNames.has(a.batch));
               const isPpt = isPptMaterial(m);
               return (
                 <div
                   key={m._id}
-                  className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-xs hover:shadow-md transition-all flex flex-col justify-between"
+                  {...orderProps('files', String(m._id), fileKeys)}
+                  className={`bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-xs hover:shadow-md flex flex-col justify-between ${isDragged('files', String(m._id)) ? DRAGGED : ''}`}
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                        {canManage && fileKeys.length > 1 && <span title="Drag to change the order">{grip}</span>}
                         <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#ede9fe] text-[#6d28d9] truncate">
                           {m.category}
                         </span>

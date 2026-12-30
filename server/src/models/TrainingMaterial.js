@@ -11,6 +11,7 @@ const trainingMaterialSchema = new mongoose.Schema(
     description: { type: String, default: '' },
     category: { type: String, default: 'General' },
     folder: { type: String, default: '', trim: true },
+    order: { type: Number, default: null }, // place in its folder, set by dragging; none = after those, newest first
     fileName: { type: String, default: '' },
     fileFormat: { type: String, default: '' },
     mimeType: { type: String, default: 'application/octet-stream' },

@@ -1784,6 +1784,18 @@ export const moveTrainingMaterialFolder = async (id, folder) => {
   return res.data;
 };
 
+// The order set by dragging (first to last). ids: files of that folder · names: full paths of the folders inside parent
+export const orderTrainingMaterials = async (folder, ids) => {
+  const res = await api.put('/training/materials/order', { folder, ids });
+  notifyDataUpdate('materials');
+  return res.data;
+};
+export const orderTrainingFolders = async (parent, names) => {
+  const res = await api.put('/training/folders/order', { parent, names });
+  notifyDataUpdate('materials');
+  return res.data;
+};
+
 export const getTrainingFolders = async () => {
   const res = await api.get('/training/folders');
   return res.data;

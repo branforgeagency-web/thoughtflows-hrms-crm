@@ -23,6 +23,7 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
   const [again, setAgain] = useState(false);
   const [tab, setTab] = useState('send');
   const [search, setSearch] = useState('');
+  const [selected, setSelected] = useState(() => new Set()); // ticked students: only they get the email
   const [confirming, setConfirming] = useState(false);
   const [run, setRun] = useState(null); // { total, done, sent, failed: [], stopped, running }
   const [testTo, setTestTo] = useState(defaultTestEmail);
@@ -48,7 +49,13 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
     };
   }, [data, again]);
   const leftToday = data?.leftToday || 0;
-  const now = toSend.slice(0, leftToday); // the ones that go out today
+  // Ticked students (from "To send" or "Already emailed"); nobody ticked = everyone under "To send"
+  const chosen = useMemo(() => (data?.students || []).filter((s) => !s.problem && selected.has(s.id)), [data, selected]);
+  const target = chosen.length ? chosen : toSend;
+  const now = target.slice(0, leftToday); // the ones that go out today
+  const allWord = now.length < target.length ? 'the first ' : 'all ';
+  const chosenAgain = chosen.filter((s) => s.sentAt).length;
+  const pick = (ids, on) => { setConfirming(false); setSelected((prev) => { const next = new Set(prev); ids.forEach((id) => (on ? next.add(id) : next.delete(id))); return next; }); };
   const leftOut = data?.leftOut || {};
   const leftOutText = [['certified', 'certified'], ['placed', 'placed'], ['on_hold', 'on hold']].filter(([k]) => leftOut[k]).map(([k, l]) => `${leftOut[k]} ${l}`).join(', ');
 
@@ -64,24 +71,33 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
   const q = search.trim().toLowerCase();
   const list = lists[tab].filter((s) => !q || `${s.name} ${s.studentId} ${s.email}`.toLowerCase().includes(q));
   const running = Boolean(run?.running);
+  const pickable = tab === 'problems' ? [] : list.slice(0, SHOWN);
+  const allPicked = pickable.length > 0 && pickable.every((s) => selected.has(s.id));
 
   const start = async () => {
     setConfirming(false);
     stopRef.current = false;
-    const ids = now.map((s) => s.id);
-    const againBefore = again ? new Date().toISOString() : '';
+    const againBefore = new Date().toISOString();
+    // Only students shown as already emailed are mailed again. The others go separately, so one
+    // that a colleague emailed a moment ago does not get it twice.
+    const groups = [];
+    [now.filter((s) => !s.sentAt), now.filter((s) => s.sentAt)].forEach((part, isAgain) => {
+      for (let i = 0; i < part.length; i += PER_CALL) groups.push({ ids: part.slice(i, i + PER_CALL).map((s) => s.id), againBefore: isAgain ? againBefore : '' });
+    });
+    const fromTicks = chosen.length > 0;
     const names = new Map(now.map((s) => [s.id, s]));
-    const r = { total: ids.length, done: 0, sent: 0, failed: [], stopped: '', running: true };
+    const r = { total: now.length, fromTicks, done: 0, sent: 0, failed: [], stopped: '', running: true };
     setRun({ ...r });
-    for (let i = 0; i < ids.length; i += PER_CALL) {
+    for (const g of groups) {
       if (stopRef.current) { r.stopped = 'You stopped the sending.'; break; }
       try {
-        const out = await sendStudentLoginEmails(ids.slice(i, i + PER_CALL), againBefore);
+        const out = await sendStudentLoginEmails(g.ids, g.againBefore);
         out.results.forEach((x) => {
           if (x.sent) r.sent += 1;
           else if (!x.already) r.failed.push({ ...names.get(x.id), reason: x.reason });
         });
         r.done += out.results.length;
+        if (alive.current) pick(out.results.map((x) => x.id), false); // finished ones are unticked, the rest stay ticked
         if (out.stop) r.stopped = `Sending stopped: ${String(out.stop).replace(/[.\s]+$/, '')}.`;
         else if (out.limitReached) r.stopped = "Today's limit is reached. Continue tomorrow.";
       } catch (e) {
@@ -155,8 +171,8 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 {(sent.length > 0 || again) && (
                   <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input type="checkbox" disabled={running} checked={again} onChange={(e) => setAgain(e.target.checked)} className="w-4 h-4 accent-teal-600" />
-                    Send again to those already emailed
+                    <input type="checkbox" disabled={running} checked={again} onChange={(e) => { setConfirming(false); setAgain(e.target.checked); }} className="w-4 h-4 accent-teal-600" />
+                    Send again to everyone already emailed
                   </label>
                 )}
               </div>
@@ -165,7 +181,7 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
                 <div className="rounded-xl border border-teal-200 bg-teal-50 p-3 space-y-2" aria-live="polite">
                   <div className="font-bold text-teal-900">{running ? `Sending… ${run.done} of ${run.total}. Keep this window open.` : `${run.sent} email${run.sent === 1 ? '' : 's'} sent${run.failed.length ? `, ${run.failed.length} not sent` : ''}.`}</div>
                   <div className="h-2 rounded-full bg-white overflow-hidden"><div className="h-full bg-[#00897b] transition-all" style={{ width: `${run.total ? (run.done / run.total) * 100 : 0}%` }} /></div>
-                  {run.stopped && <div className="font-semibold text-rose-700">{run.stopped} The students left are still under “To send”, so you can continue later.</div>}
+                  {run.stopped && <div className="font-semibold text-rose-700">{run.stopped} {run.fromTicks ? 'The students left are still ticked, so you can continue later.' : 'The students left are still under “To send”, so you can continue later.'}</div>}
                   {run.failed.length > 0 && <div className="max-h-28 overflow-y-auto text-rose-800">{run.failed.map((f) => <div key={f.id}>{f.name} ({f.email}): {f.reason}</div>)}</div>}
                 </div>
               )}
@@ -177,13 +193,43 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
                   {tabBtn('problems', "Can't send", problems.length)}
                   <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, ID or email" className="flex-1 min-w-[160px] border border-slate-300 rounded-lg px-3 py-1.5 outline-none focus:border-[#00897b]" />
                 </div>
-                <div className="max-h-56 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
-                  {list.slice(0, SHOWN).map((s) => (
-                    <div key={s.id} className="flex items-center justify-between gap-3 px-3 py-2">
-                      <div className="min-w-0"><div className="font-bold truncate">{s.name || 'No name'}</div><div className="text-slate-500 truncate">{[s.studentId, s.email].filter(Boolean).join(' · ')}</div></div>
-                      <div className={`shrink-0 max-w-[45%] text-right ${s.problem ? 'text-rose-700' : 'text-slate-500'}`}>{s.problem || (s.sentAt ? `Emailed ${when(s.sentAt)}` : '')}</div>
+                {tab !== 'problems' && (
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                    <label className="flex items-center gap-2 pl-3 font-bold text-slate-700 cursor-pointer">
+                      <input type="checkbox" checked={allPicked} disabled={running || !pickable.length} onChange={(e) => pick(pickable.map((s) => s.id), e.target.checked)} className="w-4 h-4 accent-teal-600" />
+                      Select {q ? 'these' : 'all shown'} ({pickable.length})
+                    </label>
+                    <span className="text-slate-500">Tick students to email only them.</span>
+                  </div>
+                )}
+                {chosen.length > 0 && (
+                  <div className="rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 space-y-1.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <b className="text-teal-900" aria-live="polite">{chosen.length} student{chosen.length === 1 ? '' : 's'} selected</b>
+                      <button type="button" disabled={running} onClick={() => pick([...selected], false)} className="font-bold text-teal-800 underline cursor-pointer disabled:opacity-50">Clear</button>
                     </div>
-                  ))}
+                    <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
+                      {chosen.slice(0, 30).map((s) => (
+                        <span key={s.id} className="inline-flex items-center gap-1 rounded-full bg-white border border-teal-200 pl-2.5 pr-1 py-0.5 text-slate-700">
+                          {s.name || s.email}
+                          <button type="button" disabled={running} onClick={() => pick([s.id], false)} aria-label={`Remove ${s.name || s.email}`} className="p-0.5 rounded-full hover:bg-slate-100 cursor-pointer disabled:opacity-50"><X className="w-3 h-3" /></button>
+                        </span>
+                      ))}
+                      {chosen.length > 30 && <span className="py-0.5 text-slate-600">and {chosen.length - 30} more</span>}
+                    </div>
+                  </div>
+                )}
+                <div className="max-h-56 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
+                  {list.slice(0, SHOWN).map((s) => {
+                    const Row = s.problem ? 'div' : 'label'; // a click anywhere on the row ticks it
+                    return (
+                    <Row key={s.id} className={`flex items-center justify-between gap-3 px-3 py-2 ${s.problem ? '' : 'cursor-pointer hover:bg-slate-50'} ${selected.has(s.id) ? 'bg-teal-50/60' : ''}`}>
+                      {!s.problem && <input type="checkbox" checked={selected.has(s.id)} disabled={running} onChange={(e) => pick([s.id], e.target.checked)} aria-label={`Select ${s.name || s.email}`} className="w-4 h-4 shrink-0 accent-teal-600" />}
+                      <div className="min-w-0 flex-1"><div className="font-bold truncate">{s.name || 'No name'}</div><div className="text-slate-500 truncate">{[s.studentId, s.email].filter(Boolean).join(' · ')}</div></div>
+                      <div className={`shrink-0 max-w-[45%] text-right ${s.problem ? 'text-rose-700' : 'text-slate-500'}`}>{s.problem || (s.sentAt ? `Emailed ${when(s.sentAt)}` : '')}</div>
+                    </Row>
+                    );
+                  })}
                   {!list.length && <div className="px-3 py-6 text-center text-slate-500">{emptyText()}</div>}
                   {list.length > SHOWN && <div className="px-3 py-2 text-center text-slate-500">Showing {SHOWN} of {list.length}. Type a name to find a student.</div>}
                 </div>
@@ -197,14 +243,14 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
             <button type="button" onClick={() => { stopRef.current = true; }} className="px-4 py-2 rounded-lg bg-rose-600 text-white font-bold cursor-pointer">Stop</button>
           ) : confirming ? (
             <>
-              <span className="mr-auto font-bold">Send login emails to {now.length} student{now.length === 1 ? '' : 's'} now?{toSend.length > now.length ? ` ${toSend.length - now.length} stay for the next days.` : ''}</span>
+              <span className="mr-auto font-bold">Send login emails to {chosen.length ? '' : allWord}{now.length}{chosen.length ? ' selected' : ''} student{now.length === 1 ? '' : 's'} now?{chosenAgain ? ` ${chosenAgain} of the selected already got one and will get it again.` : ''}{target.length > now.length ? ` ${target.length - now.length} stay for the next days.` : ''}</span>
               <button type="button" onClick={() => setConfirming(false)} className="px-4 py-2 rounded-lg border border-slate-300 font-bold cursor-pointer">Cancel</button>
               <button type="button" onClick={start} className="px-4 py-2 rounded-lg bg-[#00897b] text-white font-bold cursor-pointer">Yes, send</button>
             </>
           ) : (
             <>
               <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg border border-slate-300 font-bold cursor-pointer">Close</button>
-              <button type="button" onClick={() => setConfirming(true)} disabled={!data?.configured || Boolean(data?.bounceListError || data?.bounceStats?.stop) || !now.length} className="px-4 py-2 rounded-lg bg-[#00897b] hover:bg-[#00796b] text-white font-bold cursor-pointer disabled:opacity-50">{data ? (toSend.length && !leftToday ? "Today's limit is reached" : `Send to ${now.length} student${now.length === 1 ? '' : 's'}`) : 'Send'}</button>
+              <button type="button" onClick={() => setConfirming(true)} disabled={!data?.configured || Boolean(data?.bounceListError || data?.bounceStats?.stop) || !now.length} className="px-4 py-2 rounded-lg bg-[#00897b] hover:bg-[#00796b] text-white font-bold cursor-pointer disabled:opacity-50">{data ? (target.length && !leftToday ? "Today's limit is reached" : chosen.length ? `Send to ${now.length} selected` : `Send to ${allWord}${now.length}`) : 'Send'}</button>
             </>
           )}
         </div>

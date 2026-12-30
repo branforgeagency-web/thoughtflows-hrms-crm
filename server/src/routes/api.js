@@ -19530,6 +19530,22 @@ router.delete('/training/materials/:id', async (req, res) => {
   }
 });
 
+// The order Heads and Managers set by dragging. Body: { folder, ids } — the files of that folder, first to last
+const ORDER_MAX = 2000;
+router.put('/training/materials/order', async (req, res) => {
+  try {
+    if (!canManageTrainingMaterials(req)) return res.status(403).json({ error: 'Only Head of Department and Manager can change the order.' });
+    const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(String).filter((id) => /^[0-9a-f]{24}$/i.test(id)))];
+    if (!ids.length || ids.length > ORDER_MAX) return res.status(400).json({ error: 'Send the files in their new order.' });
+    const folder = cleanFolderPath(req.body?.folder);
+    // A file moved to another folder meanwhile is not touched
+    await TrainingMaterial.bulkWrite(ids.map((_id, i) => ({ updateOne: { filter: { _id, folder: folder || { $in: ['', null] } }, update: { $set: { order: i + 1 } } } })));
+    res.json({ success: true });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
 router.put('/training/materials/:id/move', async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid id' });
@@ -19538,9 +19554,10 @@ router.put('/training/materials/:id/move', async (req, res) => {
     }
     const cleanFolder = cleanFolderPath(req.body?.folder);
     await ensureTrainingFolder(req, cleanFolder);
+    const before = await TrainingMaterial.findById(req.params.id).select('folder').lean();
     const doc = await TrainingMaterial.findByIdAndUpdate(
       req.params.id,
-      { $set: { folder: cleanFolder } },
+      { $set: { folder: cleanFolder, ...(String(before?.folder || '') === cleanFolder ? {} : { order: null }) } }, // its place was in the old folder
       { new: true }
     );
     if (!doc) return res.status(404).json({ error: 'Material not found' });
@@ -19592,6 +19609,25 @@ router.post('/training/folders', async (req, res) => {
   }
 });
 
+// The order set by dragging. Body: { parent, names } — the folders directly inside parent (full paths), first to last
+router.put('/training/folders/order', async (req, res) => {
+  try {
+    if (!canManageTrainingMaterials(req)) return res.status(403).json({ error: 'Only Head of Department and Manager can change the order.' });
+    const parent = cleanFolderPath(req.body?.parent);
+    const names = [...new Set((Array.isArray(req.body?.names) ? req.body.names : []).map(cleanFolderPath).filter((n) => n && parentFolderOf(n) === parent))];
+    if (!names.length || names.length > ORDER_MAX) return res.status(400).json({ error: 'Send the folders in their new order.' });
+    // A folder known only from its files has no record yet. One that is gone (no record, no files) is not brought back.
+    const known = new Set((await TrainingFolder.find({ name: { $in: names } }).select('name').lean()).map((f) => f.name));
+    for (const name of names.filter((n) => !known.has(n))) {
+      if (await TrainingMaterial.exists({ $or: [{ folder: name }, { folder: { $regex: `^${escapeRegex(name + FOLDER_SEP)}` } }] })) await ensureTrainingFolder(req, name);
+    }
+    await TrainingFolder.bulkWrite(names.map((name, i) => ({ updateOne: { filter: { name }, update: { $set: { order: i + 1 } } } })));
+    res.json({ success: true });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
 // Rename { name } and / or move into another folder { parent } ('' = top level). Everything inside goes along.
 router.put('/training/folders/:id', async (req, res) => {
   try {
@@ -19616,6 +19652,7 @@ router.put('/training/folders/:id', async (req, res) => {
       TrainingMaterial.find({ $or: [{ folder: from }, { folder: inside }] }).select('folder').lean()
     ]);
     folder.name = to;
+    if (parent !== parentFolderOf(from)) folder.order = null; // its place was among the folders it left
     await folder.save();
     const moved = (path) => to + path.slice(from.length);
     if (subFolders.length) await TrainingFolder.bulkWrite(subFolders.map((f) => ({ updateOne: { filter: { _id: f._id }, update: { $set: { name: moved(f.name) } } } })));
@@ -19636,7 +19673,7 @@ router.delete('/training/folders/:id', async (req, res) => {
     const folder = await TrainingFolder.findById(req.params.id).lean();
     if (!folder) return res.status(404).json({ error: 'Folder not found' });
     const inside = { $regex: `^${escapeRegex(folder.name + FOLDER_SEP)}` };
-    await TrainingMaterial.updateMany({ $or: [{ folder: folder.name }, { folder: inside }] }, { $set: { folder: parentFolderOf(folder.name) } });
+    await TrainingMaterial.updateMany({ $or: [{ folder: folder.name }, { folder: inside }] }, { $set: { folder: parentFolderOf(folder.name), order: null } });
     await TrainingFolder.deleteMany({ $or: [{ _id: folder._id }, { name: inside }] });
     res.json({ success: true });
   } catch (e) {
