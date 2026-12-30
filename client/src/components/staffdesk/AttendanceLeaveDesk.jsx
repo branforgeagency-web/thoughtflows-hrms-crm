@@ -240,7 +240,7 @@ export function LogTab({ deptOnly = '', onEdit = null, refreshKey = 0 } = {}) {
 }
 
 // ---------------------------------------------------------------- Monthly register
-export function RegisterTab({ onEdit = null, refreshKey = 0 } = {}) {
+export function RegisterTab({ onEdit = null, onEditMonth = null, refreshKey = 0 } = {}) {
   const [month, setMonth] = useState(todayKey().slice(0, 7));
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -287,7 +287,8 @@ export function RegisterTab({ onEdit = null, refreshKey = 0 } = {}) {
             {filtered.length === 0 && !loading && <tr><td colSpan={dates.length + 5} className="py-10 text-center text-slate-400">No employees.</td></tr>}
             {filtered.map((r) => (
               <tr key={r.email} className="border-t border-slate-100">
-                <td className="sticky left-0 z-10 bg-white px-3 py-1.5"><div className="font-semibold text-slate-900 truncate max-w-[180px]">{r.name}</div><div className="text-[10px] font-semibold text-slate-600 truncate max-w-[180px]">{r.role || '—'}</div><div className="text-[10px] text-slate-500">{r.deptLabel}</div></td>
+                <td className="sticky left-0 z-10 bg-white px-3 py-1.5"><div className="font-semibold text-slate-900 truncate max-w-[180px]">{r.name}</div><div className="text-[10px] font-semibold text-slate-600 truncate max-w-[180px]">{r.role || '—'}</div><div className="text-[10px] text-slate-500">{r.deptLabel}</div>
+                  {onEditMonth && month <= todayKey().slice(0, 7) && <button type="button" onClick={() => onEditMonth({ email: r.email, name: r.name, month })} aria-label={`Edit the month of ${r.name}`} className="mt-1 px-2 py-1 rounded-lg border border-indigo-200 text-indigo-700 hover:bg-indigo-50 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"><Pencil className="w-3 h-3" />Edit month</button>}</td>
                 {r.days.map((d, i) => (
                   <td key={i} className="px-0.5 py-1 text-center relative">
                     {onEdit && dates[i] <= todayKey() ? (

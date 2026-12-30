@@ -2639,6 +2639,9 @@ export const getStaffLog = async (params) => (await api.get('/staff-desk/log', {
 export const getStaffRegister = async (month) => (await api.get('/staff-desk/register', { params: { month }, skipCache: true })).data;
 export const getAttendanceEdit = async (email, date) => (await api.get('/staff-desk/attendance-edit', { params: { email, date }, skipCache: true })).data;
 export const saveAttendanceEdit = async (body) => (await api.put('/staff-desk/attendance-edit', body)).data;
+// One employee's whole month (Admin): load every day, save the changed days together
+export const getAttendanceMonthEdit = async (email, month) => (await api.get('/staff-desk/attendance-edit/month', { params: { email, month }, skipCache: true })).data;
+export const saveAttendanceMonthEdit = async (body) => (await api.put('/staff-desk/attendance-edit/month', body)).data;
 export const getStaffBalances = async (params) => (await api.get('/staff-desk/balances', { params, skipCache: true })).data;
 export const getStaffLeaves = async (params) => (await api.get('/staff-desk/leaves', { params, skipCache: true })).data;
 export const applyStaffLeave = async (body) => (await api.post('/staff-desk/leaves', body)).data;

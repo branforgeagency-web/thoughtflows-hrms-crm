@@ -481,6 +481,42 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
     return { m, emp, nameKey, nameUnique: employees.filter((e) => rosterNameKey(e.name) === nameKey).length === 1 };
   }
 
+  // What is stored for one corrected day: only the values that differ from the automatic record
+  function editFields(b, auto, date) {
+    const set = { status: '', loginMin: null, logoutMin: null, breakMinutes: null, breakBase: 0, late: '' };
+    if (b.reset) return set;
+    const time = (v, label) => {
+      if (v === '' || v === null || v === undefined) return null;
+      const t = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(v));
+      if (!t) throw httpErr(400, `Enter a valid ${label} time`);
+      return Number(t[1]) * 60 + Number(t[2]);
+    };
+    if (!['', 'P', 'HD', 'A'].includes(b.status || '')) throw httpErr(400, 'Choose Present, Half day or Absent');
+    if (!['', 'yes', 'no'].includes(b.late || '')) throw httpErr(400, 'Choose a valid late option');
+    set.status = b.status || '';
+    if (set.status === 'A') return set;
+    const login = time(b.login, 'login'), logout = time(b.logout, 'logout');
+    const noBreak = b.breakMinutes === '' || b.breakMinutes === null || b.breakMinutes === undefined;
+    const brk = noBreak ? null : Number(b.breakMinutes);
+    if (brk !== null && (!Number.isInteger(brk) || brk < 0 || brk > 720)) throw httpErr(400, 'Break must be 0 to 720 whole minutes');
+    if (login !== null && login !== auto.loginMin) set.loginMin = login;
+    if (logout !== null && logout !== auto.logoutMin) set.logoutMin = logout;
+    if (brk !== null && brk !== auto.breakMinutes) { set.breakMinutes = brk; set.breakBase = auto.breakMinutes; }
+    set.late = b.late || '';
+    const inMin = set.loginMin ?? auto.loginMin, outMin = set.logoutMin ?? auto.logoutMin, brkMin = set.breakMinutes ?? auto.breakMinutes;
+    const now = zonedParts();
+    if (date === now.date && Math.max(set.loginMin ?? 0, set.logoutMin ?? 0) > now.min) throw httpErr(400, 'The time cannot be later than now.');
+    if (set.logoutMin !== null && inMin === null) throw httpErr(400, 'Enter the login time too.');
+    if ((set.loginMin !== null || set.logoutMin !== null) && outMin !== null && outMin <= inMin) throw httpErr(400, 'Logout must be after login.');
+    if (set.breakMinutes !== null && inMin !== null && outMin !== null && brkMin > outMin - inMin) throw httpErr(400, 'Break is longer than the time between login and logout.');
+    return set;
+  }
+  const editOut = (doc) => (isActiveEdit(doc) ? { status: doc.status, loginMin: doc.loginMin, logoutMin: doc.logoutMin, breakMinutes: doc.breakMinutes, late: doc.late, note: doc.note, editedBy: doc.editedBy, editedAt: doc.editedAt } : null);
+  const payrollNoteFor = (month, slip, sheet) => (slip && slip.status !== 'draft'
+    ? `The ${month} payslip is already ${slip.status}, so this edit will not change it.`
+    : sheet ? `The ${month} payroll uses the uploaded attendance sheet for this employee, so this edit will not change the salary.`
+      : slip ? `A draft ${month} payslip exists. Recalculate it in Payroll to use this edit.` : '');
+
   // Current day, the automatic day (without the edit), the edit itself, and what it means for payroll
   // prev: the view loaded just before saving. Only the edit itself changed, so the rest is reused.
   async function editView(emp, date, prev = null) {
@@ -491,14 +527,11 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
       prev ? prev.slip : timed('payslip', Payslip.findOne({ email: emp.email, month }).select('status').lean()),
       prev ? prev.sheet : timed('uploaded sheet', AttendanceSheet.findOne({ month, 'columns.email': emp.email }).select('_id').lean())
     ]);
-    const payrollNote = slip && slip.status !== 'draft'
-      ? `The ${month} payslip is already ${slip.status}, so this edit will not change it.`
-      : sheet ? `The ${month} payroll uses the uploaded attendance sheet for this employee, so this edit will not change the salary.`
-        : slip ? `A draft ${month} payslip exists. Recalculate it in Payroll to use this edit.` : '';
+    const payrollNote = payrollNoteFor(month, slip, sheet);
     const view = {
       employee: { email: emp.email, name: emp.name, role: emp.role, branch: emp.branch, deptLabel: DEPT_LABEL[emp.dept] || emp.dept },
       day: dayStatus(emp, date, ctx), automatic: dayStatus(emp, date, { ...ctx, edits: null }),
-      edit: isActiveEdit(doc) ? { status: doc.status, loginMin: doc.loginMin, logoutMin: doc.logoutMin, breakMinutes: doc.breakMinutes, late: doc.late, note: doc.note, editedBy: doc.editedBy, editedAt: doc.editedAt } : null,
+      edit: editOut(doc),
       history: [...(doc?.history || [])].reverse().slice(0, 10), payrollNote
     };
     return { view, loaded: { ctx, slip, sheet } };
@@ -519,36 +552,8 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
       const { m, emp, nameKey, nameUnique } = await editTarget(req, b.email, date);
       const before = await editView(emp, date);
       const { automatic: auto, edit: existing } = before.view;
-      const set = { status: '', loginMin: null, logoutMin: null, breakMinutes: null, breakBase: 0, late: '' };
-      if (!b.reset) {
-        const time = (v, label) => {
-          if (v === '' || v === null || v === undefined) return null;
-          const t = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(v));
-          if (!t) throw httpErr(400, `Enter a valid ${label} time`);
-          return Number(t[1]) * 60 + Number(t[2]);
-        };
-        if (!['', 'P', 'HD', 'A'].includes(b.status || '')) throw httpErr(400, 'Choose Present, Half day or Absent');
-        if (!['', 'yes', 'no'].includes(b.late || '')) throw httpErr(400, 'Choose a valid late option');
-        set.status = b.status || '';
-        if (set.status !== 'A') {
-          const login = time(b.login, 'login'), logout = time(b.logout, 'logout');
-          const noBreak = b.breakMinutes === '' || b.breakMinutes === null || b.breakMinutes === undefined;
-          const brk = noBreak ? null : Number(b.breakMinutes);
-          if (brk !== null && (!Number.isInteger(brk) || brk < 0 || brk > 720)) throw httpErr(400, 'Break must be 0 to 720 whole minutes');
-          // Only what differs from the automatic record is stored as an edit
-          if (login !== null && login !== auto.loginMin) set.loginMin = login;
-          if (logout !== null && logout !== auto.logoutMin) set.logoutMin = logout;
-          if (brk !== null && brk !== auto.breakMinutes) { set.breakMinutes = brk; set.breakBase = auto.breakMinutes; }
-          set.late = b.late || '';
-          const inMin = set.loginMin ?? auto.loginMin, outMin = set.logoutMin ?? auto.logoutMin, brkMin = set.breakMinutes ?? auto.breakMinutes;
-          const now = zonedParts();
-          if (date === now.date && Math.max(set.loginMin ?? 0, set.logoutMin ?? 0) > now.min) throw httpErr(400, 'The time cannot be later than now.');
-          if (set.logoutMin !== null && inMin === null) throw httpErr(400, 'Enter the login time too.');
-          if ((set.loginMin !== null || set.logoutMin !== null) && outMin !== null && outMin <= inMin) throw httpErr(400, 'Logout must be after login.');
-          if (set.breakMinutes !== null && inMin !== null && outMin !== null && brkMin > outMin - inMin) throw httpErr(400, 'Break is longer than the time between login and logout.');
-        }
-        if (!isActiveEdit(set) && !existing) throw httpErr(400, 'Nothing has been changed.');
-      }
+      const set = editFields(b, auto, date);
+      if (!b.reset && !isActiveEdit(set) && !existing) throw httpErr(400, 'Nothing has been changed.');
       const note = String(b.note || '').trim().slice(0, 300);
       const at = new Date();
       const { breakBase, ...change } = set;
@@ -566,6 +571,91 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
         details: `${emp.name} (${emp.email}) · ${date} · ${auto.label || 'No record'} → ${view.day.label || 'No record'}${note ? ` · ${note}` : ''}`
       }).catch(() => {});
       res.json(view);
+    } catch (e) { fail(res, e); }
+  });
+
+  // ---- Admin corrects one employee's whole month in one go (Attendance Sheet → Edit on the row) ----
+  async function monthTarget(req, email, monthIn) {
+    const month = String(monthIn || '');
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw httpErr(400, 'Choose a valid month');
+    const from = `${month}-01`;
+    const t = await editTarget(req, email, from);
+    const [y, mo] = month.split('-').map(Number);
+    const monthEnd = `${month}-${String(new Date(Date.UTC(y, mo, 0)).getUTCDate()).padStart(2, '0')}`;
+    const today = zonedParts().date;
+    const to = monthEnd < today ? monthEnd : today; // future days cannot be edited
+    const [ctx, docs, slip, sheet] = await Promise.all([
+      dayContext([t.emp], from, to),
+      AttendanceEdit.find({ email: t.emp.email, date: { $gte: from, $lte: to } }).select('-history').lean(),
+      Payslip.findOne({ email: t.emp.email, month }).select('status').lean(),
+      AttendanceSheet.findOne({ month, 'columns.email': t.emp.email }).select('_id').lean()
+    ]);
+    const editBy = new Map(docs.map((d) => [d.date, d]));
+    const now = zonedParts();
+    const days = [];
+    for (let d = from; d <= to; d = addDays(d, 1)) {
+      const day = dayStatus(t.emp, d, ctx, now), auto = dayStatus(t.emp, d, { ...ctx, edits: null }, now);
+      days.push({
+        date: d, code: day.code, label: day.label, edit: editOut(editBy.get(d)),
+        automatic: { code: auto.code, label: auto.label, loginMin: auto.loginMin, logoutMin: auto.logoutMin, breakMinutes: auto.breakMinutes, late: auto.late }
+      });
+    }
+    const { emp } = t;
+    return { ...t, month, days, employee: { email: emp.email, name: emp.name, role: emp.role, branch: emp.branch, deptLabel: DEPT_LABEL[emp.dept] || emp.dept }, payrollNote: payrollNoteFor(month, slip, sheet) };
+  }
+
+  router.get('/staff-desk/attendance-edit/month', async (req, res) => {
+    try {
+      const { month, days, employee, payrollNote } = await monthTarget(req, req.query.email, req.query.month);
+      res.json({ month, days, employee, payrollNote });
+    } catch (e) { fail(res, e); }
+  });
+
+  // { email, month, note, days: [{ date, status, login, logout, breakMinutes, late }] } — only the changed days.
+  // Every day is checked first: one wrong day and nothing is saved.
+  router.put('/staff-desk/attendance-edit/month', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const { m, emp, nameKey, nameUnique, month, days, employee, payrollNote } = await monthTarget(req, b.email, b.month);
+      const dayBy = new Map(days.map((d) => [d.date, d]));
+      const note = String(b.note || '').trim().slice(0, 300);
+      const at = new Date();
+      const wrong = {}, writes = new Map(), log = [];
+      for (const x of Array.isArray(b.days) ? b.days : []) {
+        const date = String(x?.date || '');
+        const day = dayBy.get(date);
+        if (!day) throw httpErr(400, `${date || 'A day'} cannot be edited in ${month}.`);
+        try {
+          const set = editFields(x, day.automatic, date);
+          const active = isActiveEdit(set);
+          if (!active && !day.edit) continue; // same as the automatic record
+          const { breakBase, ...change } = set;
+          const dayNote = active ? note || day.edit?.note || '' : '';
+          writes.set(date, {
+            updateOne: {
+              filter: { email: emp.email, date },
+              update: {
+                $set: { ...set, employeeName: emp.name, nameKey, nameUnique, note: dayNote, editedBy: m.name, editedAt: at },
+                $push: { history: { $each: [{ by: m.name, byEmail: m.email, at, action: active ? 'edited' : 'restored', ...change, note }], $slice: -50 } }
+              },
+              upsert: true
+            }
+          });
+          log.push(`${date.slice(8)} ${day.label || 'No record'} → ${active ? { P: 'Present', HD: 'Half day', A: 'Absent' }[set.status] || 'times changed' : 'automatic'}`);
+        } catch (e) {
+          if (e.status !== 400) throw e;
+          wrong[date] = e.message;
+        }
+      }
+      const bad = Object.keys(wrong);
+      if (bad.length) return res.status(400).json({ error: `Nothing was saved. Correct ${bad.length === 1 ? 'the marked day' : `the ${bad.length} marked days`} and save again.`, days: wrong });
+      if (!writes.size) throw httpErr(400, 'Nothing has been changed.');
+      await AttendanceEdit.bulkWrite([...writes.values()]);
+      AuditLog.create({
+        user: m.name, action: 'Monthly attendance edited', category: 'Attendance',
+        details: `${emp.name} (${emp.email}) · ${month} · ${log.join(', ')}${note ? ` · ${note}` : ''}`
+      }).catch(() => {});
+      res.json({ employee, month, saved: writes.size, payrollNote });
     } catch (e) { fail(res, e); }
   });
 
