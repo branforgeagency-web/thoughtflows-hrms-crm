@@ -41,7 +41,7 @@ import {
   getEscalations,
   updateEscalationStatus,
   getLmsCertifications,
-  onDataUpdate
+  onDataUpdateSoon
 } from '../services/api';
 
 const COLOR_PALETTE = [
@@ -259,9 +259,7 @@ export default function BranchManagerDashboard({
 
   // Real-time listener for live sync
   useEffect(() => {
-    const unsub = onDataUpdate(() => {
-      loadBranchData();
-    });
+    const unsub = onDataUpdateSoon(loadBranchData, 600);
     return () => unsub();
   }, [loadBranchData]);
 

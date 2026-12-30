@@ -757,6 +757,14 @@ export const onDataUpdate = (callback) => {
   };
 };
 
+// For screens that reload on any change. One save sends several signals (students, batches,
+// notifications …): they are answered with a single reload instead of one each.
+export const onDataUpdateSoon = (callback, delayMs = 400) => {
+  let timer = null;
+  const off = onDataUpdate(() => { clearTimeout(timer); timer = setTimeout(callback, delayMs); });
+  return () => { clearTimeout(timer); off(); };
+};
+
 // Students API
 export const getStudents = async (params) => {
   const res = await api.get('/students', { params });
@@ -1817,9 +1825,12 @@ export const getDepartments = async () => {
 };
 
 // Founders Hub: business view from HR, Admin, Training, CCCP, Marketing & Student data
-export const getFoundersHub = async () => {
-  const res = await api.get('/leadership/founders', { timeout: 120000 });
-  return res.data;
+// onSaved: called at once with the last counted figures when a newer count is still being made
+export const getFoundersHub = async (onSaved) => {
+  const { data } = await api.get('/leadership/founders', { timeout: 120000, skipCache: true });
+  if (!data?.old) return data;
+  onSaved?.(data);
+  return (await api.get('/leadership/founders', { params: { fresh: 1 }, timeout: 120000, skipCache: true })).data;
 };
 
 export const getLeadershipSummary = async () => {

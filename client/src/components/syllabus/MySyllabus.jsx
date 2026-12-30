@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Check, ChevronDown, Clock, X } from 'lucide-react';
-import { getMySyllabusMap, onDataUpdate } from '../../services/api';
+import { getMySyllabusMap, onDataUpdateSoon } from '../../services/api';
 import SyllabusSections, { groupModules } from './SyllabusSections';
 
 // Student Portal → My Syllabus: every topic of the course, section by section, with this student's
@@ -22,7 +22,7 @@ export default function MySyllabus({ modules = [], pct = 0, course = '', batch =
     let alive = true;
     const load = () => getMySyllabusMap().then((d) => { if (alive) setMap(d); }).catch(() => {});
     load();
-    const off = onDataUpdate ? onDataUpdate(load) : null;
+    const off = onDataUpdateSoon(load);
     return () => { alive = false; if (typeof off === 'function') off(); };
   }, []);
 

@@ -1,3 +1,4 @@
+import { lazyPart } from '../utils/lazyPart';
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   X, 
@@ -35,8 +36,10 @@ const canReviewStudentDocs = () => {
     return /admin|leadership|head|manager|director|hr|counsel|admission|advisor|cccp|placement|business/.test(t);
   } catch (_) { return false; }
 };
-import EditStudentModal from './EditStudentModal';
 import { effectiveStage, autoStage, stageChecks, blockReason, PLACEMENT_EDITORS, ATTENDANCE_MIN, MOCK_PASS } from '../utils/placement';
+
+// Downloaded when first opened (and in the background once the page is idle)
+const EditStudentModal = lazyPart(() => import('./EditStudentModal'), { modal: true });
 
 export default function StudentProfileModal(props) {
   if (!props.isOpen || !props.student) return null;

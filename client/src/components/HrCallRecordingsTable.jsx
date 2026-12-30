@@ -1,3 +1,4 @@
+import { lazyPart } from '../utils/lazyPart';
 import React, { useState, useEffect, useMemo } from 'react';
 import useFileToken from '../hooks/useFileToken';
 import {
@@ -29,9 +30,11 @@ import CallQualityReport from './CallQualityReport';
 import CallAuditModal, { AuditBadge } from './CallAuditModal';
 import RecordingAudio from './RecordingAudio';
 import PhoneRecordingSync from './PhoneRecordingSync';
-import UploadStudentRecordingModal from './UploadStudentRecordingModal';
 import { CALL_CATEGORY_OPTIONS, CALL_CATEGORY, recordingCategory, categoryByAi } from '../utils/callCategories';
 import PaginationBar from './PaginationBar';
+
+// Downloaded when first opened (and in the background once the page is idle)
+const UploadStudentRecordingModal = lazyPart(() => import('./UploadStudentRecordingModal'), { modal: true });
 
 export default function HrCallRecordingsTable({ currentUser, students = [], allStudents = [], leads = [], viewAll = false, scopeNames = null, aiReportMode = 'team' }) {
   useFileToken(); // keeps file links (downloads / audio) signed with a fresh short-lived token

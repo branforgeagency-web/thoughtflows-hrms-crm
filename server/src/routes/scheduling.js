@@ -267,21 +267,22 @@ export function registerSchedulingRoutes(router, deps) {
       const ids = trainers.map((t) => t.trainerId);
       const byId = new Map(trainers.map((t) => [t.trainerId, t]));
 
-      const staleBatchKeys = await staleBatchKeysFor(trainers);
-      if (isTrainerLeader(req)) pruneStaleTimetables(trainers, staleBatchKeys);
-      // Classes of trainers on leave that another trainer takes (substitute)
-      const covers = await ClassCover.find({ date: { $gte: from, $lte: to }, $or: [{ originalTrainerId: { $in: ids } }, { coverTrainerId: { $in: ids } }] }).lean();
-      const coverOf = new Map(covers.map((c) => [`${c.date}|${c.originalTrainerId}|${c.batchKey}`, c]));
-      const liveIds = [...new Set([...ids, ...covers.map((c) => c.coverTrainerId)])];
-      const [batches, live, demos, sessions] = await Promise.all([
+      // Everything that does not depend on another answer is asked for at the same time
+      const [staleBatchKeys, covers, batches, demos, sessions] = await Promise.all([
+        staleBatchKeysFor(trainers),
+        // Classes of trainers on leave that another trainer takes (substitute)
+        ClassCover.find({ date: { $gte: from, $lte: to }, $or: [{ originalTrainerId: { $in: ids } }, { coverTrainerId: { $in: ids } }] }).lean(),
         Batch.find({ trainerId: { $in: ids } }).select('batchName course trainerId scheduledTime days startDate endDate createdAt status').lean(),
-        LiveClassSession.find({
-          trainerId: { $in: liveIds },
-          startedAt: { $gte: new Date(`${A.addDays(from, -1)}T00:00:00Z`), $lte: new Date(`${A.addDays(to, 1)}T23:59:59Z`) }
-        }).select('trainerId trainerName batch course topic startedAt endedAt isLive meetingSource').lean(),
         Demo.find({ preferredDate: { $gte: from, $lte: to } }).select('candidateName course trainerId trainer preferredDate timeSlot time status bookingLinkId').lean(),
         OneOnOneSession.find({ date: { $gte: from, $lte: to }, trainerId: { $in: ids } }).lean()
       ]);
+      if (isTrainerLeader(req)) pruneStaleTimetables(trainers, staleBatchKeys);
+      const coverOf = new Map(covers.map((c) => [`${c.date}|${c.originalTrainerId}|${c.batchKey}`, c]));
+      const liveIds = [...new Set([...ids, ...covers.map((c) => c.coverTrainerId)])];
+      const live = await LiveClassSession.find({
+        trainerId: { $in: liveIds },
+        startedAt: { $gte: new Date(`${A.addDays(from, -1)}T00:00:00Z`), $lte: new Date(`${A.addDays(to, 1)}T23:59:59Z`) }
+      }).select('trainerId trainerName batch course topic startedAt endedAt isLive meetingSource').lean();
 
       const events = [];
       if (types.includes('class')) {

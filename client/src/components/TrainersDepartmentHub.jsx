@@ -1,3 +1,4 @@
+import { lazyPart, preloadParts } from '../utils/lazyPart';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   ArrowLeft,
@@ -20,11 +21,8 @@ import {
   ShieldCheck,
   UserCheck
 } from 'lucide-react';
-import TrainingDepartmentDashboard from './TrainingDepartmentDashboard';
-import TrainerRoleDashboard from './TrainerRoleDashboard';
-import TrainerHeadDashboard from './TrainerHeadDashboard';
+import DashboardSkeleton from './DashboardSkeleton';
 import { handedOverOnly } from '../utils/handover';
-import TrainerOrgHierarchyChart from './TrainerOrgHierarchyChart';
 import TrainerRoleLoginModal from './TrainerRoleLoginModal';
 import {
   getTrainerSettings,
@@ -35,6 +33,12 @@ import {
   onDataUpdate,
   recordTrainingLogout
 } from '../services/api';
+
+// Downloaded when first opened (and in the background once the page is idle)
+const deskSkeleton = <DashboardSkeleton label="Trainers Department" />;
+const TrainingDepartmentDashboard = lazyPart(() => import('./TrainingDepartmentDashboard'), { fallback: deskSkeleton });
+const TrainerHeadDashboard = lazyPart(() => import('./TrainerHeadDashboard'), { fallback: deskSkeleton });
+const TrainerOrgHierarchyChart = lazyPart(() => import('./TrainerOrgHierarchyChart'));
 
 const TRAINER_ROLES = [
   {
@@ -345,6 +349,9 @@ export default function TrainersDepartmentHub({
     }
     setLoginModalRole(null);
   };
+
+  // While the role cards are on screen, fetch the desks in the background
+  useEffect(() => (selectedRole ? undefined : preloadParts([TrainingDepartmentDashboard, TrainerHeadDashboard], 1500)), [selectedRole]);
 
   // Logout trainer session
   const handleTrainerLogout = ({ skipCloseWork = false } = {}) => {

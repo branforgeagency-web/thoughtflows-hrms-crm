@@ -1,15 +1,76 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Crown, RefreshCw, TrendingUp, TrendingDown, Minus, IndianRupee, UserPlus, PhoneCall, Target,
-  GraduationCap, Briefcase, Megaphone, Wallet, AlertTriangle, Building2,
-  BookOpen, Activity
+  AlertTriangle, ArrowDown, ArrowLeft, ArrowRight, Award, BarChart3, Briefcase, Building2, CheckCircle2, ChevronRight,
+  GraduationCap, Home, Layers, LogOut, Mail, Megaphone, MessageCircle, Phone, PhoneCall, RefreshCw, Settings,
+  UserCheck, UserPlus, Users, Workflow
 } from 'lucide-react';
-import { getFoundersHub, onDataUpdate } from '../services/api';
+import { getAuthToken, getFoundersHub, onDataUpdateSoon } from '../services/api';
 import StaffChatPanel from './staffchat/StaffChatPanel';
-import { MessageCircle } from 'lucide-react';
+import { Tile, Mini } from './FranchiseDashboard';
 
 // Founders Hub — the business at a glance. Every number comes from the live data of the
 // HR, Admin (fees), Training, CCCP, Marketing and Student dashboards (GET /leadership/founders).
+// Same look as the Franchise Dashboard. Its cards open every department dashboard as that
+// department's head, through the same "view as" that Admin → View Dashboards uses.
+
+const C = { deep: '#2d1440', bar: '#6a35c9', due: '#D9982B', overdue: '#C0392F' };
+
+const TABS = [
+  { key: 'overview', label: 'Home', icon: Home },
+  { key: 'branches', label: 'Branches', icon: Building2 },
+  { key: 'departments', label: 'Department figures', icon: BarChart3 },
+  { key: 'chat', label: 'Team chat', icon: MessageCircle }
+];
+
+const isFounder = (u) => /^\s*founder\s*$/i.test(String(u?.role || ''));
+const initials = (name) => String(name || 'F').trim().split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+
+// Every department, opened as its head. `view` is what App's handleAdminView needs;
+// Operations opens the Operational Head desk inside the Leadership Hub instead.
+const DESKS = [
+  {
+    id: 'hr', title: 'HR', icon: Users, look: 'from-[#c63d2b] to-[#8a1c55]', ink: 'text-[#8a1c55]',
+    text: 'Enquiries, calls, follow-ups, admissions and fees in every branch',
+    stats: (d) => [['Enquiries this month', num(d.headline.enquiriesThisMonth)], ['Admissions this month', num(d.headline.admissionsThisMonth)], ['Open leads', num(d.hr.openLeads)]],
+    view: (u) => ({
+      dept: 'hr', desk: 'head', label: 'HR, all branches',
+      as: { name: u?.name || 'Founder', role: 'HR Department Head', department: 'hr' },
+      viewScope: { mode: 'all', label: 'All Branches · All HRs', founder: isFounder(u) }
+    })
+  },
+  {
+    id: 'training', title: 'Trainer', icon: GraduationCap, look: 'from-[#6a35c9] to-[#2a4fc0]', ink: 'text-[#4a35b8]',
+    text: 'Trainers, batches, attendance, syllabus and demos',
+    stats: (d) => [['Trainers', num(d.training.trainers)], ['Active batches', num(d.training.activeBatches)], ['Active students', num(d.training.activeStudents)]],
+    view: (u) => ({
+      dept: 'training', desk: 'head', label: 'Trainers, all branches',
+      as: { name: u?.name || 'Founder', role: 'Department Head of Training', department: 'training', trainerRole: 'head', visiting: true }
+    })
+  },
+  {
+    id: 'cccp', title: 'CCCP', icon: Briefcase, look: 'from-[#0c7a63] to-[#0b5273]', ink: 'text-[#0b5e66]',
+    text: 'Certification, company interviews and placement',
+    stats: (d) => [['Certified', num(d.cccp.certified)], ['Ready to place', num(d.cccp.placementReady)], ['Placed', num(d.cccp.placedTotal)]],
+    view: () => ({ dept: 'cccp', label: 'CCCP and placement' })
+  },
+  {
+    id: 'marketing', title: 'Marketing', icon: Megaphone, look: 'from-[#a85a00] to-[#7d2b12]', ink: 'text-[#7d2b12]',
+    text: 'Campaigns, ads, creatives and lead sources',
+    stats: (d) => [['Live campaigns', num(d.marketing.activeCampaigns)], ['Spend this month', inrShort(d.marketing.spendThisMonth)], ['Cost per enquiry', inrOrDash(d.marketing.costPerLead)]],
+    view: () => ({ dept: 'marketing', label: 'Marketing' })
+  },
+  {
+    id: 'operations', title: 'Operations', icon: Workflow, look: 'from-[#1f5fa8] to-[#1b2f6b]', ink: 'text-[#1b2f6b]',
+    text: 'Branch work, approvals, escalations and staff',
+    stats: (d) => [['Approvals waiting', num(d.people.pendingApprovals)], ['Open escalations', num(d.people.openEscalations)], ['Branches', num((d.branches || []).length)]]
+  },
+  {
+    id: 'admin', title: 'Admin', icon: Settings, look: 'from-[#4b1d63] to-[#2a0f3f]', ink: 'text-[#4b1d63]',
+    text: 'User accounts, payroll, branches and every role desk',
+    stats: (d) => [['Total staff', num(d.people.staff)], ['Logged in today', num(d.people.presentToday)], ['Fees overdue', inrShort(d.fees.overdue)]],
+    view: () => ({ dept: 'admin', label: 'Admin & Management' })
+  }
+];
 
 const inr = (n) => {
   const v = Number(n) || 0;
@@ -17,302 +78,551 @@ const inr = (n) => {
   if (v >= 100000) return `₹${(v / 100000).toFixed(2)} L`;
   return `₹${Math.round(v).toLocaleString('en-IN')}`;
 };
+// One decimal, for the narrow figures on the dashboard cards
+const inrShort = (n) => {
+  const v = Number(n) || 0;
+  if (v >= 10000000) return `₹${+(v / 10000000).toFixed(1)} Cr`;
+  if (v >= 100000) return `₹${+(v / 100000).toFixed(1)} L`;
+  return inr(v);
+};
 const num = (n) => (n == null ? '—' : Number(n).toLocaleString('en-IN'));
 const pctText = (n) => (n == null ? '—' : `${n}%`);
-const monthName = (key, short = false) => {
+const inrOrDash = (n) => (n == null ? '—' : inr(n));
+const monthName = (key, opts = { month: 'long' }) => {
   if (!key) return '';
   const [y, m] = key.split('-').map(Number);
-  return new Date(y, m - 1, 1).toLocaleString('en-IN', { month: short ? 'short' : 'long', year: short ? undefined : 'numeric' });
+  return new Date(y, m - 1, 1).toLocaleString('en-IN', opts);
+};
+const plural = (n, one, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
+
+// The four monthly figures. Picking one shows its last six months in the chart.
+const METRICS = [
+  { key: 'revenue', label: 'Fees collected', of: (t) => t.revenue, fmt: inr },
+  { key: 'admissions', label: 'Admissions', of: (t) => t.admissions, fmt: num },
+  { key: 'enquiries', label: 'Enquiries', of: (t) => t.enquiries, fmt: num },
+  { key: 'conversion', label: 'Conversion', of: (t) => (t.enquiries ? Math.round((t.admissions / t.enquiries) * 1000) / 10 : null), fmt: pctText }
+];
+
+// The running month is never compared as if it were complete: totals are shown as a share
+// of last month's full total, and conversion simply shows last month's rate.
+const compareText = (metric, now, prev, prevMonth) => {
+  const name = monthName(prevMonth);
+  if (prev == null) return `No ${name} figure`;
+  if (metric.key === 'conversion' || !prev) return `${metric.fmt(prev)} in ${name}`;
+  return `${Math.round(((now || 0) / prev) * 100)}% of ${name}'s ${metric.fmt(prev)}`;
 };
 
-function Delta({ now, prev, suffix = '', invert = false }) {
-  if (now == null || prev == null) return <span className="text-[11px] text-slate-400">no last-month data</span>;
-  if (!prev) return <span className="text-[11px] text-slate-400">vs 0 last month</span>;
-  const diff = Math.round(((now - prev) / prev) * 100);
-  const up = diff > 0;
-  const good = invert ? !up : up;
-  const Icon = diff === 0 ? Minus : up ? TrendingUp : TrendingDown;
-  return (
-    <span className={`inline-flex items-center gap-1 text-[11px] font-bold ${diff === 0 ? 'text-slate-400' : good ? 'text-emerald-400' : 'text-rose-400'}`}>
-      <Icon className="w-3.5 h-3.5" /> {diff > 0 ? '+' : ''}{diff}%{suffix} vs last month
-    </span>
-  );
-}
+// Last good result, so reopening Founders Hub shows figures at once while they refresh.
+// Kept in memory only and tied to the login that loaded it.
+let memo = { token: '', data: null };
 
-function HeadlineCard({ icon: Icon, label, value, now, prev, accent }) {
-  return (
-    <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-5 backdrop-blur-sm">
-      <div className="flex items-center justify-between">
-        <span className="text-[11px] font-bold tracking-[0.18em] uppercase text-slate-300">{label}</span>
-        <span className="w-9 h-9 rounded-xl grid place-items-center" style={{ background: accent }}><Icon className="w-[18px] h-[18px] text-white" /></span>
-      </div>
-      <div className="text-3xl font-extrabold text-white mt-3 tracking-tight">{value}</div>
-      <div className="mt-1.5"><Delta now={now} prev={prev} /></div>
-    </div>
-  );
-}
+const amberFocus = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ffb52e]';
+const focusRing = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#6a35c9]';
 
-function Panel({ title, sub, icon: Icon, color = '#B45309', children, right }) {
+function Section({ title, note, children, className = '' }) {
   return (
-    <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
-      <div className="flex items-start justify-between gap-3 mb-4">
-        <div className="flex items-center gap-2.5">
-          {Icon && <span className="w-8 h-8 rounded-lg grid place-items-center" style={{ background: `${color}14`, color }}><Icon className="w-4 h-4" /></span>}
-          <div>
-            <h3 className="text-[15px] font-extrabold text-slate-900 leading-tight">{title}</h3>
-            {sub && <p className="text-[11px] text-slate-500 mt-0.5">{sub}</p>}
-          </div>
-        </div>
-        {right}
-      </div>
-      {children}
+    <section className={`bg-white rounded-3xl p-5 sm:p-6 min-w-0 ${className}`}>
+      <h3 className="text-lg font-extrabold text-[#2d1440]">{title}</h3>
+      {note && <p className="text-[13px] text-[#6b5a7a] mt-0.5">{note}</p>}
+      <div className="mt-4">{children}</div>
     </section>
   );
 }
 
-function Stat({ label, value, hint, tone = 'text-slate-900' }) {
+function MonthPanel({ data }) {
+  const [active, setActive] = useState('revenue');
+  const trend = data.trend || [];
+  const metric = METRICS.find((m) => m.key === active);
+  const now = trend[trend.length - 1] || {};
+  const prev = trend[trend.length - 2] || {};
+  const max = Math.max(1, ...trend.map((t) => metric.of(t) || 0));
+
   return (
-    <div className="rounded-xl bg-slate-50 border border-slate-100 px-3.5 py-3">
-      <div className="text-[10px] font-bold tracking-wider uppercase text-slate-400">{label}</div>
-      <div className={`text-xl font-extrabold mt-0.5 ${tone}`}>{value}</div>
-      {hint && <div className="text-[11px] text-slate-500 mt-0.5">{hint}</div>}
-    </div>
+    <section className="rounded-3xl text-white grid grid-cols-1 lg:grid-cols-[minmax(320px,2fr)_3fr] overflow-hidden" style={{ background: C.deep }}>
+      <div className="p-3 sm:p-4 flex flex-col gap-1 lg:justify-between lg:border-r border-white/10" role="group" aria-label="Choose a figure to chart">
+        {METRICS.map((m) => {
+          const on = m.key === active;
+          return (
+            <button
+              key={m.key}
+              type="button"
+              aria-pressed={on}
+              onClick={() => setActive(m.key)}
+              className={`text-left rounded-xl px-4 py-3 flex items-center justify-between gap-4 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${on ? 'bg-white/[0.14]' : 'hover:bg-white/[0.07]'}`}
+            >
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold text-white">{m.label}</span>
+                <span className="block text-xs text-[#d9c8e8] mt-0.5">{compareText(m, m.of(now), m.of(prev), data.prevMonth)}</span>
+              </span>
+              <span className={`font-extrabold tabular-nums tracking-tight whitespace-nowrap ${m.key === 'revenue' ? 'text-3xl' : 'text-2xl'}`}>{m.fmt(m.of(now))}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="p-5 sm:p-7 flex flex-col min-w-0">
+        <h3 className="text-sm font-semibold">{metric.label}, last six months</h3>
+        <div className="mt-5 flex-1 min-h-[220px] flex items-stretch gap-2 sm:gap-5 border-b border-white/25">
+          {trend.map((t, i) => {
+            const v = metric.of(t);
+            const last = i === trend.length - 1;
+            return (
+              <div key={t.month} className="flex-1 min-w-0 flex flex-col justify-end items-center">
+                <span className={`text-[10px] sm:text-[13px] tracking-tight sm:tracking-normal tabular-nums mb-1.5 whitespace-nowrap ${last ? 'font-bold text-white' : 'text-[#efe6f8]'}`}>{metric.fmt(v)}</span>
+                <div className="w-full max-w-[56px] h-[170px] flex items-end">
+                  <div
+                    className="w-full rounded-t motion-safe:transition-[height] duration-300"
+                    style={{ height: v ? `${Math.max(2, (v / max) * 100)}%` : 0, background: last ? '#ffb52e' : '#9069c4' }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <div className="flex gap-2 sm:gap-5 mt-2">
+          {trend.map((t, i) => (
+            <div key={t.month} className={`flex-1 min-w-0 text-center text-xs ${i === trend.length - 1 ? 'font-bold text-white' : 'text-[#d9c8e8]'}`}>
+              {monthName(t.month, { month: 'short' })}
+              {i === trend.length - 1 && <span className="block font-normal text-[#d9c8e8]">so far</span>}
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
   );
 }
 
-function Bar({ label, value, max, text, color = '#B45309' }) {
-  const w = max ? Math.max(2, Math.round((value / max) * 100)) : 0;
+function FeesDue({ fees }) {
+  const total = Number(fees.outstanding) || 0;
+  const overdue = Math.min(total, Number(fees.overdue) || 0);
+  const later = total - overdue;
+  const w = total ? (overdue / total) * 100 : 0;
   return (
-    <div className="grid grid-cols-[minmax(110px,170px)_1fr_auto] items-center gap-3 py-1.5">
-      <span className="text-[13px] text-slate-700 truncate" title={label}>{label}</span>
-      <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden"><div className="h-full rounded-full" style={{ width: `${w}%`, background: color }} /></div>
-      <span className="text-[13px] font-bold text-slate-900 tabular-nums">{text ?? num(value)}</span>
-    </div>
-  );
-}
-
-// Six-month trend: revenue bars + admissions / enquiries figures under each month
-function TrendChart({ trend }) {
-  const maxRev = Math.max(1, ...trend.map((t) => t.revenue));
-  return (
-    <div className="grid grid-cols-6 gap-3 items-end h-[230px]">
-      {trend.map((t, i) => {
-        const h = Math.max(4, Math.round((t.revenue / maxRev) * 150));
-        const last = i === trend.length - 1;
-        return (
-          <div key={t.month} className="flex flex-col items-center justify-end h-full">
-            <div className="text-[11px] font-bold text-slate-700 mb-1 tabular-nums">{inr(t.revenue)}</div>
-            <div
-              className="w-full max-w-[56px] rounded-t-lg"
-              style={{ height: h, background: last ? 'linear-gradient(180deg,#F59E0B,#B45309)' : 'linear-gradient(180deg,#CBD5E1,#94A3B8)' }}
-              title={`${monthName(t.month)} · ${inr(t.revenue)} collected`}
-            />
-            <div className={`text-[11px] font-bold mt-2 ${last ? 'text-amber-700' : 'text-slate-500'}`}>{monthName(t.month, true)}</div>
-            <div className="text-[10px] text-slate-500 text-center leading-tight mt-0.5">{num(t.admissions)} adm · {num(t.enquiries)} enq</div>
+    <Section title="Fees still to collect">
+      <div className="flex items-baseline justify-between gap-3 flex-wrap">
+        <span className="text-3xl font-extrabold text-[#2d1440] tracking-tight tabular-nums">{inr(total)}</span>
+        <span className="text-sm text-[#6b5a7a]">from {plural(fees.studentsWithDues, 'student')}</span>
+      </div>
+      {total > 0 && (
+        <>
+          <div className="flex gap-0.5 h-3 mt-4" aria-hidden="true">
+            {overdue > 0 && <div className="rounded-sm" style={{ width: `${w}%`, minWidth: 4, background: C.overdue }} />}
+            {later > 0 && <div className="rounded-sm flex-1" style={{ background: C.due }} />}
           </div>
-        );
-      })}
+          <dl className="mt-3 space-y-2 text-sm">
+            <div className="flex items-center justify-between gap-3">
+              <dt className="flex items-center gap-2 text-[#4a3560]"><span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ background: C.overdue }} />Overdue, {plural(fees.overdueStudents, 'student')}</dt>
+              <dd className="font-bold text-[#2d1440] tabular-nums">{inr(overdue)}</dd>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <dt className="flex items-center gap-2 text-[#4a3560]"><span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ background: C.due }} />Not overdue</dt>
+              <dd className="font-bold text-[#2d1440] tabular-nums">{inr(later)}</dd>
+            </div>
+          </dl>
+        </>
+      )}
+      <dl className="mt-4 pt-4 border-t border-[#ece4f5] grid grid-cols-2 gap-4 text-sm">
+        <div><dt className="text-[#6b5a7a]">Collected all time</dt><dd className="font-bold text-[#2d1440] mt-0.5">{inr(fees.collectedAllTime)}</dd></div>
+        <div><dt className="text-[#6b5a7a]">Collected per admission</dt><dd className="font-bold text-[#2d1440] mt-0.5">{inrOrDash(fees.avgPerAdmission)}</dd></div>
+      </dl>
+    </Section>
+  );
+}
+
+function NeedsYou({ data, onOpenBranches, onOpenOperations }) {
+  const { people, fees, training, branches = [] } = data;
+  const quiet = branches.filter((b) => b.enquiries > 0 && !b.admissions);
+  const items = [
+    people.openEscalations > 0 && { key: 'esc', text: plural(people.openEscalations, 'open escalation'), hint: 'In the Escalation Desk', go: onOpenOperations },
+    people.pendingApprovals > 0 && { key: 'app', text: `${plural(people.pendingApprovals, 'approval')} waiting`, hint: 'In Operational Head, Approvals', go: onOpenOperations },
+    fees.overdue > 0 && { key: 'due', text: `${inr(fees.overdue)} in overdue fees`, hint: 'See what each branch has to collect', go: () => onOpenBranches('outstanding') },
+    quiet.length > 0 && { key: 'quiet', text: `${plural(quiet.length, 'branch', 'branches')} with enquiries but no admissions`, hint: quiet.slice(0, 3).map((b) => b.name).join(', ') + (quiet.length > 3 ? ` and ${quiet.length - 3} more` : ''), go: () => onOpenBranches('enquiries') },
+    training.avgAttendance != null && training.avgAttendance < 75 && { key: 'att', text: `Class attendance is ${training.avgAttendance}%`, hint: 'Below the 75% mark' }
+  ].filter(Boolean);
+
+  return (
+    <Section title="Needs your attention">
+      {!items.length && (
+        <p className="flex items-center gap-2 text-sm text-[#6b5a7a]"><CheckCircle2 className="w-4 h-4 text-emerald-600" /> No approvals, escalations or overdue fees are waiting.</p>
+      )}
+      <ul className="-my-1 divide-y divide-[#ece4f5]">
+        {items.map((it) => {
+          const body = (
+            <>
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold text-[#2d1440]">{it.text}</span>
+                <span className="block text-[13px] text-[#6b5a7a] mt-0.5">{it.hint}</span>
+              </span>
+              {it.go && <ChevronRight className="w-4 h-4 text-[#8d7ba0] shrink-0" />}
+            </>
+          );
+          return (
+            <li key={it.key}>
+              {it.go
+                ? <button type="button" onClick={it.go} className={`w-full py-3 flex items-center justify-between gap-3 text-left rounded-lg hover:bg-[#f7f3fc] cursor-pointer ${focusRing}`}>{body}</button>
+                : <div className="py-3 flex items-center justify-between gap-3">{body}</div>}
+            </li>
+          );
+        })}
+      </ul>
+    </Section>
+  );
+}
+
+// Ranked rows with a thin bar under each name. `side` is the smaller text beside the value.
+function BarList({ rows, empty }) {
+  if (!rows.length) return <p className="text-sm text-[#6b5a7a]">{empty}</p>;
+  const max = Math.max(1, ...rows.map((r) => r.value));
+  return (
+    <ul className="space-y-3.5">
+      {rows.map((r) => (
+        <li key={r.key}>
+          <div className="flex items-baseline justify-between gap-3 text-sm">
+            <span className="text-[#4a3560] truncate" title={r.label}>{r.label}</span>
+            <span className="whitespace-nowrap">
+              {r.side && <span className="text-[13px] text-[#6b5a7a] mr-2">{r.side}</span>}
+              <b className="text-[#2d1440] tabular-nums">{num(r.value)}</b>
+            </span>
+          </div>
+          <div className="h-1.5 mt-1.5 bg-[#ece4f5] rounded-sm"><div className="h-full rounded-sm" style={{ width: r.value ? `${Math.max(1, (r.value / max) * 100)}%` : 0, background: C.bar }} /></div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// Overall counts: the Franchise Dashboard's tiles, for every branch together
+function Counts({ data }) {
+  const { headline: h, hr, fees, training, cccp, people, branches = [] } = data;
+  const month = monthName(data.month);
+  return (
+    <section aria-label="Overall counts">
+      <h2 className="mb-4 text-2xl font-extrabold">Overall counts for all branches</h2>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Tile icon={PhoneCall} bg="bg-[#ffd9cd]" disc="bg-[#d9482f]" ink="text-[#6b1a0c]" label="Enquiries" value={num(hr.funnel?.[0]?.n)} note={`${num(h.enquiriesThisMonth)} in ${month}`} />
+        <Tile icon={Users} bg="bg-[#ddd0ff]" disc="bg-[#6a35c9]" ink="text-[#33127a]" label="Active students" value={num(training.activeStudents)} note={`${num(training.online)} online, ${num(training.classroom)} classroom`} />
+        <Tile icon={Award} bg="bg-[#ffe09a]" disc="bg-[#b86e00]" ink="text-[#5a3500]" label="Certified" value={num(cccp.certified)} note={`${pctText(cccp.certificationRate)} of all students`} />
+        <Tile icon={Briefcase} bg="bg-[#b9efdc]" disc="bg-[#0c7a63]" ink="text-[#064a3b]" label="Placed" value={num(cccp.placedTotal)} note={`${num(cccp.placedThisMonth)} in ${month}`} />
+      </div>
+      <div className="mt-4 grid gap-4 2xl:grid-cols-2">
+        <dl className="grid overflow-hidden rounded-3xl bg-[#2d1440] text-white sm:grid-cols-2">
+          <div className="p-5">
+            <dt className="flex items-center gap-2 text-sm font-bold"><span className="h-3 w-3 rounded-full bg-[#5fe3b8]" /> Fees collected</dt>
+            <dd className="mt-2 text-3xl font-extrabold leading-tight tabular-nums text-[#8df0cf]">{inr(fees.collectedThisMonth)}</dd>
+            <dd className="mt-1 text-xs text-[#d9c8e8]">in {month}</dd>
+          </div>
+          <div className="border-t border-white/15 p-5 sm:border-l sm:border-t-0">
+            <dt className="flex items-center gap-2 text-sm font-bold"><span className="h-3 w-3 rounded-full bg-[#ff9c82]" /> Fees pending</dt>
+            <dd className="mt-2 text-3xl font-extrabold leading-tight tabular-nums text-[#ffb6a3]">{inr(fees.outstanding)}</dd>
+            <dd className="mt-1 text-xs text-[#d9c8e8]">from {plural(fees.studentsWithDues, 'student')}</dd>
+          </div>
+        </dl>
+        <div className="grid gap-4 md:grid-cols-3">
+          <Mini icon={UserPlus} chip="bg-[#c2306b]" label="Admissions" note={`in ${month}`} value={num(h.admissionsThisMonth)} />
+          <Mini icon={Layers} chip="bg-[#2a4fc0]" label="Active batches" note={`${plural(training.trainers, 'trainer')}, ${plural(branches.length, 'branch', 'branches')}`} value={num(training.activeBatches)} />
+          <Mini icon={UserCheck} chip="bg-[#b86e00]" label="Staff logged in" note={`of ${num(people.staff)} today`} value={num(people.presentToday)} />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Desks({ data, onOpen }) {
+  return (
+    <section aria-label="Dashboards">
+      <h2 className="mb-1 text-2xl font-extrabold">Open a dashboard</h2>
+      <p className="mb-4 text-sm text-[#6b5a7a]">Each one opens as the department head, with every branch included.</p>
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {DESKS.map((c) => {
+          const Icon = c.icon;
+          return (
+            <button key={c.id} type="button" onClick={() => onOpen(c)}
+              className={`group relative flex flex-col overflow-hidden rounded-[28px] bg-gradient-to-br p-5 text-left text-white transition hover:-translate-y-1 hover:shadow-xl motion-reduce:transform-none 2xl:p-6 cursor-pointer ${c.look} ${amberFocus}`}>
+              <Icon aria-hidden="true" strokeWidth={1.25} className="pointer-events-none absolute -right-6 -top-6 h-40 w-40 text-white/15" />
+              <span className="relative pr-24 text-3xl font-extrabold">{c.title}</span>
+              <span className="relative mt-1 pr-20 text-sm text-white">{c.text}</span>
+              <span className="relative mt-6 grid w-full grid-cols-3 gap-3">
+                {(data ? c.stats(data) : [['\u00a0', '–'], ['\u00a0\u00a0', '–'], ['\u00a0\u00a0\u00a0', '–']]).map(([label, value]) => (
+                  <span key={label} className="flex flex-col border-l-2 border-white/40 pl-3 min-w-0">
+                    <span className="text-lg font-extrabold tabular-nums whitespace-nowrap sm:text-xl">{value}</span>
+                    <span className="text-xs text-white">{label}</span>
+                  </span>
+                ))}
+              </span>
+              <span className="relative mt-auto w-full pt-6"><span className={`flex items-center justify-between rounded-2xl bg-white px-4 py-3 text-sm font-extrabold ${c.ink}`}>Open {c.title} dashboard <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" /></span></span>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function Overview({ data, onOpenBranches, onOpenOperations, onOpenDesk }) {
+  const { hr, fees, training, marketing } = data;
+  const funnel = hr.funnel || [];
+  const all = funnel[0]?.n || 0;
+  return (
+    <div className="space-y-7">
+      <Counts data={data} />
+      <Desks data={data} onOpen={onOpenDesk} />
+      <section aria-label="This month" className="space-y-5">
+      <h2 className="text-2xl font-extrabold">{monthName(data.month)} so far</h2>
+      <MonthPanel data={data} />
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <NeedsYou data={data} onOpenBranches={onOpenBranches} onOpenOperations={onOpenOperations} />
+        <FeesDue fees={fees} />
+      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <Section title="From enquiry to admission" note="All enquiries, all time">
+          <BarList empty="No enquiries yet." rows={funnel.map((f, i) => ({ key: f.key, label: f.label, value: f.n, side: i > 0 && all ? `${Math.round((f.n / all) * 100)}%` : '' }))} />
+        </Section>
+        <Section title="Where enquiries come from" note="This month">
+          <BarList empty="No enquiries yet this month." rows={(marketing.sources || []).map((s) => ({ key: s.source, label: s.source, value: s.leads, side: `${num(s.admitted)} admitted` }))} />
+        </Section>
+        <Section title="What students are studying" note="Active students by course">
+          <BarList empty="No active students." rows={(training.courseMix || []).map((c) => ({ key: c.course, label: c.course, value: c.n }))} />
+        </Section>
+      </div>
+      </section>
     </div>
   );
 }
 
-export default function FoundersHubView() {
-  const [data, setData] = useState(null);
+const BRANCH_COLS = [
+  { key: 'revenue', label: 'Fees collected', fmt: inr },
+  { key: 'admissions', label: 'Admissions', fmt: num },
+  { key: 'enquiries', label: 'Enquiries', fmt: num },
+  { key: 'conversion', label: 'Conversion', fmt: pctText },
+  { key: 'active', label: 'Active students', fmt: num },
+  { key: 'outstanding', label: 'Still to collect', fmt: inr },
+  { key: 'placed', label: 'Placed', fmt: num }
+];
+
+function Branches({ data, sort, onSort }) {
+  const rows = useMemo(
+    () => [...(data.branches || [])].sort((a, b) => (b[sort] ?? -1) - (a[sort] ?? -1) || b.revenue - a.revenue),
+    [data.branches, sort]
+  );
+  const max = Math.max(1, ...rows.map((b) => b[sort] || 0));
+  return (
+    <Section title="Branches" note={`Fees, admissions, enquiries and conversion are for ${monthName(data.month)}. Choose a column to rank by it.`}>
+      <div className="overflow-x-auto -mx-5 sm:-mx-6">
+        <table className="w-full text-sm min-w-[920px]">
+          <thead>
+            <tr className="border-b border-[#ddd0ee] text-[13px]">
+              <th scope="col" className="text-left font-semibold text-[#6b5a7a] py-2.5 pl-5 sm:pl-6 pr-3 sticky left-0 bg-white">Branch</th>
+              {BRANCH_COLS.map((c) => (
+                <th key={c.key} scope="col" aria-sort={sort === c.key ? 'descending' : 'none'} className="text-right py-2.5 px-3 last:pr-6 whitespace-nowrap">
+                  <button type="button" onClick={() => onSort(c.key)} className={`inline-flex items-center gap-1 rounded cursor-pointer ${focusRing} ${sort === c.key ? 'font-bold text-[#2d1440]' : 'font-semibold text-[#6b5a7a] hover:text-[#2d1440]'}`}>
+                    {sort === c.key && <ArrowDown className="w-3.5 h-3.5" />}{c.label}
+                  </button>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#ece4f5]">
+            {rows.map((b) => (
+              <tr key={b.name}>
+                <th scope="row" className="text-left font-semibold text-[#2d1440] py-3 pl-5 sm:pl-6 pr-3 sticky left-0 bg-white whitespace-nowrap">
+                  {b.name}{b.city && b.city !== b.name && <span className="block text-[13px] font-normal text-[#6b5a7a]">{b.city}</span>}
+                </th>
+                {BRANCH_COLS.map((c) => (
+                  <td key={c.key} className={`text-right py-3 px-3 last:pr-6 tabular-nums ${sort === c.key ? 'font-bold text-[#2d1440]' : 'text-[#4a3560]'}`}>
+                    {c.fmt(b[c.key])}
+                    {sort === c.key && (
+                      <div className="h-1.5 mt-1.5 ml-auto w-24 bg-[#ece4f5] rounded-sm flex justify-end"><div className="h-full rounded-sm" style={{ width: `${((b[c.key] || 0) / max) * 100}%`, background: C.bar }} /></div>
+                    )}
+                  </td>
+                ))}
+              </tr>
+            ))}
+            {!rows.length && <tr><td colSpan={8} className="py-8 text-center text-[#6b5a7a]">No branches yet. Add them in Admin & Management.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </Section>
+  );
+}
+
+function Facts({ title, rows }) {
+  return (
+    <Section title={title}>
+      <dl className="-my-2.5 divide-y divide-[#ece4f5]">
+        {rows.map(([label, value, hint]) => (
+          <div key={label} className="py-2.5 flex items-baseline justify-between gap-4">
+            <dt className="text-sm text-[#4a3560]">{label}{hint && <span className="block text-[13px] text-[#6b5a7a]">{hint}</span>}</dt>
+            <dd className="text-base font-bold text-[#2d1440] tabular-nums whitespace-nowrap">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </Section>
+  );
+}
+
+function Departments({ data }) {
+  const { headline: h, hr, training, cccp, marketing, people } = data;
+  const spend = marketing.channelSpend || [];
+  return (
+    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 items-start">
+      <Facts title="HR and admissions" rows={[
+        ['Admissions this month', num(h.admissionsThisMonth)],
+        ['Calls this month', num(hr.callsThisMonth), `${pctText(hr.connectRate)} connected`],
+        ['Demos this month', num(hr.demosThisMonth), `${num(hr.demosAttendedThisMonth)} attended (${pctText(hr.demoShowRate)})`],
+        ['Open leads', num(hr.openLeads), 'Not admitted or closed']
+      ]} />
+      <Facts title="Training" rows={[
+        ['Active students', num(training.activeStudents), `${num(training.onHold)} on hold`],
+        ['Online / classroom', `${num(training.online)} / ${num(training.classroom)}`],
+        ['Active batches', num(training.activeBatches), plural(training.trainers, 'trainer')],
+        ['Average attendance', pctText(training.avgAttendance)],
+        ['Syllabus completed', num(training.syllabusCompleted), 'Students']
+      ]} />
+      <Facts title="CCCP and placement" rows={[
+        ['Students placed', num(cccp.placedTotal), `${num(cccp.placedThisMonth)} this month`],
+        ['Ready to place', num(cccp.placementReady)],
+        ['Certified', num(cccp.certified), `${pctText(cccp.certificationRate)} of students`],
+        ['Companies', num(cccp.companies), `${num(cccp.companiesHiring)} hiring, ${plural(cccp.openVacancies, 'open role')}`],
+        ['Colleges', num(cccp.colleges), `${num(cccp.collegesMou)} with a signed MoU`]
+      ]} />
+      <Facts title="Marketing" rows={[
+        ['Spend this month', inr(marketing.spendThisMonth), spend.map((c) => `${c.channel} ${inr(c.amount)}`).join(', ')],
+        ['Live campaigns', num(marketing.activeCampaigns), `${inr(marketing.activeBudget)} budget`],
+        ['Cost per enquiry', inrOrDash(marketing.costPerLead)],
+        ['Cost per admission', inrOrDash(marketing.costPerAdmission)]
+      ]} />
+      <Facts title="People" rows={[
+        ['Total staff', num(people.staff)],
+        ['Logged in today', num(people.presentToday), people.staff ? `${Math.round((people.presentToday / people.staff) * 100)}% of staff` : ''],
+        ['Approvals waiting', num(people.pendingApprovals)],
+        ['Open escalations', num(people.openEscalations)]
+      ]} />
+    </div>
+  );
+}
+
+// Takes the same room as the overall counts, so the dashboard cards below do not jump
+function Skeleton() {
+  const block = 'rounded-3xl bg-[#ddd0ee] motion-safe:animate-pulse';
+  return (
+    <div role="status">
+      <h2 className="text-2xl font-extrabold">Overall counts for all branches</h2>
+      <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{[0, 1, 2, 3].map((i) => <div key={i} className={`${block} h-[140px]`} />)}</div>
+      <div className={`${block} mt-4 h-[126px] grid place-items-center px-5 text-center text-sm font-semibold text-[#4b1d63]`}>Adding up every branch and department. You can open a dashboard while this loads.</div>
+    </div>
+  );
+}
+
+export default function FoundersHubView({ currentUser, onOpenDesk, onOpenOperations, onBack, onLogout }) {
+  const [data, setData] = useState(() => (memo.token && memo.token === getAuthToken() ? memo.data : null));
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState('overview');
+  const [branchSort, setBranchSort] = useState('revenue');
 
   const load = useCallback(async () => {
     setLoading(true);
-    try { setData(await getFoundersHub()); setError(''); }
-    catch (e) { setError(e?.response?.data?.error || e.message || 'Could not load Founders Hub'); }
+    const token = getAuthToken();
+    try {
+      const d = await getFoundersHub(setData);
+      memo = { token, data: d };
+      setData(d);
+      setError('');
+    } catch (e) { setError(e?.response?.data?.error || e.message || 'Could not load Founders Hub'); }
     finally { setLoading(false); }
   }, []);
 
   useEffect(() => {
     load();
-    const unsub = onDataUpdate(() => load());
+    const unsub = onDataUpdateSoon(load, 1500);
     const t = setInterval(load, 5 * 60 * 1000);
     return () => { unsub && unsub(); clearInterval(t); };
   }, [load]);
 
-  if (error && !data) {
-    return (
-      <div className="bg-white rounded-2xl border border-rose-200 p-8 text-center">
-        <AlertTriangle className="w-8 h-8 text-rose-500 mx-auto" />
-        <div className="text-sm font-bold text-slate-900 mt-2">{error}</div>
-        <button onClick={load} className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-sm font-bold">Try again</button>
-      </div>
-    );
-  }
-  if (!data) {
-    return <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-500"><RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2 text-amber-600" />Loading the business view…</div>;
-  }
+  const openBranches = (sort) => { setBranchSort(sort); setTab('branches'); };
 
-  const { headline: h, hr, fees, training, cccp, marketing, people, branches = [], trend = [] } = data;
-  const maxFunnel = Math.max(1, ...(hr.funnel || []).map((f) => f.n));
-  const maxSource = Math.max(1, ...(marketing.sources || []).map((s) => s.leads));
-  const maxCourse = Math.max(1, ...(training.courseMix || []).map((c) => c.n));
-  const maxBranchRev = Math.max(1, ...branches.map((b) => b.revenue));
+  const openDesk = (c) => {
+    if (c.id === 'operations') onOpenOperations?.();
+    else onOpenDesk?.({ ...c.view(currentUser), home: 'founders' });
+  };
+
+  const name = currentUser?.name || 'Founder';
+  const details = [
+    [Building2, 'Branches', data ? `All ${num((data.branches || []).length)} branches` : 'All branches'],
+    [Phone, 'Mobile', currentUser?.phone],
+    [Mail, 'Email', currentUser?.email]
+  ].filter(([, , value]) => value);
 
   return (
-    <div className="space-y-6">
-      {/* ---- Boardroom header ---- */}
-      <div className="rounded-3xl p-6 sm:p-8 relative overflow-hidden" style={{ background: 'linear-gradient(125deg,#0B1220 0%,#111827 45%,#1F2937 100%)' }}>
-        <div className="absolute -right-24 -top-24 w-96 h-96 rounded-full pointer-events-none" style={{ background: 'radial-gradient(circle, rgba(245,158,11,0.22), transparent 70%)' }} />
-        <div className="relative z-10 flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 text-[11px] font-bold tracking-[0.25em] uppercase text-amber-400"><Crown className="w-4 h-4" /> Founders Hub</div>
-            <h2 className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight mt-2">The business, {monthName(data.month)}</h2>
-            <p className="text-sm text-slate-400 mt-2 max-w-xl">Live from HR, Admin, Training, CCCP, Marketing and the Student portal. Updated {new Date(data.generatedAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}.</p>
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-[#f1ecf9] font-sans text-[#2d1440] xl:flex xl:overflow-hidden">
+      <aside className="relative overflow-hidden bg-gradient-to-br from-[#4b1d63] to-[#2a0f3f] text-white xl:h-full xl:w-[300px] xl:shrink-0 2xl:w-[340px]">
+        <span aria-hidden="true" className="pointer-events-none absolute -right-20 -top-20 h-60 w-60 rounded-full border-[34px] border-[#ff7a59]/30" />
+        <span aria-hidden="true" className="pointer-events-none absolute -bottom-24 -left-20 h-64 w-64 rounded-full border-[34px] border-[#ffb52e]/20" />
+        <div className="relative flex flex-col gap-5 p-5 sm:p-6 xl:h-full xl:overflow-y-auto">
+          <div className="flex items-center gap-3">
+            <span className="rounded-2xl bg-white px-3.5 py-2"><img src="/thoughtflows-logo.png" alt="Thoughtflows" className="h-9 w-auto object-contain" /></span>
+            <span className="text-sm font-bold text-[#ffd591]">Founders Dashboard</span>
           </div>
-          <button onClick={load} className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/15 text-white text-xs font-bold border border-white/10">
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
-          </button>
-        </div>
-        <div className="relative z-10 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mt-6">
-          <HeadlineCard icon={IndianRupee} label="Fees collected" value={inr(h.revenueThisMonth)} now={h.revenueThisMonth} prev={h.revenuePrevMonth} accent="linear-gradient(135deg,#F59E0B,#B45309)" />
-          <HeadlineCard icon={UserPlus} label="Admissions" value={num(h.admissionsThisMonth)} now={h.admissionsThisMonth} prev={h.admissionsPrevMonth} accent="linear-gradient(135deg,#34D399,#059669)" />
-          <HeadlineCard icon={PhoneCall} label="Enquiries" value={num(h.enquiriesThisMonth)} now={h.enquiriesThisMonth} prev={h.enquiriesPrevMonth} accent="linear-gradient(135deg,#60A5FA,#2563EB)" />
-          <HeadlineCard icon={Target} label="Conversion" value={pctText(h.conversionThisMonth)} now={h.conversionThisMonth} prev={h.conversionPrevMonth} accent="linear-gradient(135deg,#A78BFA,#6D28D9)" />
-        </div>
-      </div>
 
-      {/* ---- Trend + money ---- */}
-      <div className="grid grid-cols-1 xl:grid-cols-[1.6fr_1fr] gap-6">
-        <Panel title="Team Chat" sub="Message any employee directly — HR, trainers, CCCP, marketing, admin. Students are not included." icon={MessageCircle} color="#0F766E">
-          <StaffChatPanel height={520} />
-        </Panel>
-
-        <Panel title="Six-month trend" sub="Fees collected per month, with admissions and enquiries" icon={Activity}>
-          <TrendChart trend={trend} />
-        </Panel>
-        <Panel title="Money" sub="From fee receipts and balances (Admin & HR fee desks)" icon={Wallet} color="#B45309">
-          <div className="grid grid-cols-2 gap-3">
-            <Stat label="Collected this month" value={inr(fees.collectedThisMonth)} hint={`last month ${inr(fees.collectedPrevMonth)}`} tone="text-amber-700" />
-            <Stat label="Avg per admission" value={fees.avgPerAdmission == null ? '—' : inr(fees.avgPerAdmission)} hint="this month" />
-            <Stat label="Still to collect" value={inr(fees.outstanding)} hint={`${num(fees.studentsWithDues)} students`} />
-            <Stat label="Overdue" value={inr(fees.overdue)} hint={`${num(fees.overdueStudents)} students past due date`} tone={fees.overdue ? 'text-rose-600' : 'text-slate-900'} />
-          </div>
-          <div className="mt-3 text-[11px] text-slate-500">All-time collected: <b className="text-slate-800">{inr(fees.collectedAllTime)}</b></div>
-        </Panel>
-      </div>
-
-      {/* ---- Departments ---- */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-4 gap-6">
-        <Panel title="HR & Admissions" sub="Calls, demos and the lead funnel" icon={PhoneCall} color="#2563EB">
-          <div className="grid grid-cols-2 gap-3">
-            <Stat label="Calls" value={num(hr.callsThisMonth)} hint={`${pctText(hr.connectRate)} connected`} />
-            <Stat label="Demos" value={num(hr.demosThisMonth)} hint={`${num(hr.demosAttendedThisMonth)} attended · ${pctText(hr.demoShowRate)}`} />
-            <Stat label="Open leads" value={num(hr.openLeads)} hint="not admitted / closed" />
-            <Stat label="Admissions" value={num(h.admissionsThisMonth)} hint="this month" tone="text-emerald-700" />
-          </div>
-        </Panel>
-        <Panel title="Training" sub="Batches, trainers and class attendance" icon={GraduationCap} color="#0F766E">
-          <div className="grid grid-cols-2 gap-3">
-            <Stat label="Active students" value={num(training.activeStudents)} hint={`${num(training.onHold)} on hold`} />
-            <Stat label="Active batches" value={num(training.activeBatches)} hint={`${num(training.trainers)} trainers`} />
-            <Stat label="Avg attendance" value={pctText(training.avgAttendance)} tone={training.avgAttendance != null && training.avgAttendance < 75 ? 'text-rose-600' : 'text-slate-900'} />
-            <Stat label="Syllabus done" value={num(training.syllabusCompleted)} hint={`${num(training.online)} online · ${num(training.classroom)} classroom`} />
-          </div>
-        </Panel>
-        <Panel title="CCCP & Placement" sub="Placements, certification and partners" icon={Briefcase} color="#059669">
-          <div className="grid grid-cols-2 gap-3">
-            <Stat label="Placed" value={num(cccp.placedTotal)} hint={`${num(cccp.placedThisMonth)} this month`} tone="text-emerald-700" />
-            <Stat label="Ready to place" value={num(cccp.placementReady)} />
-            <Stat label="Certified" value={num(cccp.certified)} hint={`${pctText(cccp.certificationRate)} of students`} />
-            <Stat label="Companies hiring" value={num(cccp.companiesHiring)} hint={`${num(cccp.openVacancies)} open roles · ${num(cccp.collegesMou)} college MoUs`} />
-          </div>
-        </Panel>
-        <Panel title="Marketing" sub="Campaign spend and cost per result" icon={Megaphone} color="#D97706">
-          <div className="grid grid-cols-2 gap-3">
-            <Stat label="Spend this month" value={inr(marketing.spendThisMonth)} hint={`${num(marketing.activeCampaigns)} live campaigns`} />
-            <Stat label="Live budget" value={inr(marketing.activeBudget)} />
-            <Stat label="Cost per lead" value={marketing.costPerLead == null ? '—' : inr(marketing.costPerLead)} />
-            <Stat label="Cost per admission" value={marketing.costPerAdmission == null ? '—' : inr(marketing.costPerAdmission)} />
-          </div>
-        </Panel>
-      </div>
-
-      {/* ---- Branch leaderboard ---- */}
-      <Panel title="Branch leaderboard" sub={`${monthName(data.month)} · ranked by fees collected`} icon={Building2} color="#1F2937">
-        <div className="overflow-x-auto -mx-1">
-          <table className="w-full text-sm min-w-[860px]">
-            <thead>
-              <tr className="text-[10px] font-bold tracking-wider uppercase text-slate-400 border-b border-slate-100">
-                <th className="text-left py-2 px-2">#</th>
-                <th className="text-left py-2 px-2">Branch</th>
-                <th className="text-left py-2 px-2 w-[26%]">Fees collected</th>
-                <th className="text-right py-2 px-2">Admissions</th>
-                <th className="text-right py-2 px-2">Enquiries</th>
-                <th className="text-right py-2 px-2">Conversion</th>
-                <th className="text-right py-2 px-2">Active students</th>
-                <th className="text-right py-2 px-2">Still to collect</th>
-                <th className="text-right py-2 px-2">Placed</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-50">
-              {branches.map((b, i) => (
-                <tr key={b.name} className="hover:bg-amber-50/40">
-                  <td className="py-2.5 px-2">
-                    <span className={`w-6 h-6 rounded-full grid place-items-center text-[11px] font-extrabold ${i === 0 ? 'bg-amber-400 text-white' : i === 1 ? 'bg-slate-300 text-white' : i === 2 ? 'bg-orange-300 text-white' : 'bg-slate-100 text-slate-500'}`}>{i + 1}</span>
-                  </td>
-                  <td className="py-2.5 px-2 font-bold text-slate-900">{b.name}<span className="block text-[11px] font-normal text-slate-400">{b.city}</span></td>
-                  <td className="py-2.5 px-2">
-                    <div className="flex items-center gap-2">
-                      <div className="flex-1 h-2 rounded-full bg-slate-100 overflow-hidden"><div className="h-full rounded-full bg-amber-500" style={{ width: `${Math.round((b.revenue / maxBranchRev) * 100)}%` }} /></div>
-                      <span className="font-bold tabular-nums text-slate-900 w-24 text-right">{inr(b.revenue)}</span>
-                    </div>
-                  </td>
-                  <td className="py-2.5 px-2 text-right tabular-nums">{num(b.admissions)}</td>
-                  <td className="py-2.5 px-2 text-right tabular-nums">{num(b.enquiries)}</td>
-                  <td className="py-2.5 px-2 text-right tabular-nums">{pctText(b.conversion)}</td>
-                  <td className="py-2.5 px-2 text-right tabular-nums">{num(b.active)}</td>
-                  <td className="py-2.5 px-2 text-right tabular-nums">{inr(b.outstanding)}</td>
-                  <td className="py-2.5 px-2 text-right tabular-nums">{num(b.placed)}</td>
-                </tr>
-              ))}
-              {!branches.length && <tr><td colSpan={9} className="py-6 text-center text-slate-400">No branches yet.</td></tr>}
-            </tbody>
-          </table>
-        </div>
-      </Panel>
-
-      {/* ---- Funnel / sources / courses ---- */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-        <Panel title="Admission funnel" sub="All enquiries by stage (HR lead stages)" icon={Target} color="#6D28D9">
-          {(hr.funnel || []).map((f, i) => (
-            <Bar key={f.key} label={f.label} value={f.n} max={maxFunnel}
-              text={`${num(f.n)}${i > 0 && hr.funnel[0].n ? ` · ${Math.round((f.n / hr.funnel[0].n) * 100)}%` : ''}`} color="#7C3AED" />
-          ))}
-        </Panel>
-        <Panel title="Lead sources this month" sub="Enquiries and admissions by source (Marketing)" icon={Megaphone} color="#D97706">
-          {(marketing.sources || []).map((s) => (
-            <Bar key={s.source} label={s.source} value={s.leads} max={maxSource} text={`${num(s.leads)} · ${num(s.admitted)} adm`} color="#F59E0B" />
-          ))}
-          {!(marketing.sources || []).length && <div className="text-sm text-slate-400">No enquiries yet this month.</div>}
-          {(marketing.channelSpend || []).length > 0 && (
-            <div className="mt-3 pt-3 border-t border-slate-100 text-[12px] text-slate-600">
-              Spend by channel: {marketing.channelSpend.map((c) => `${c.channel} ${inr(c.amount)}`).join(' · ')}
+          <section aria-label="Your details" className="grid gap-6 md:grid-cols-2 xl:grid-cols-1">
+            <div className="flex items-center gap-4">
+              <div aria-hidden="true" className="grid h-20 w-20 shrink-0 place-items-center rounded-3xl bg-gradient-to-br from-[#ffb52e] to-[#ff7a59] text-2xl font-extrabold text-[#2a0f3f]">{initials(name)}</div>
+              <div className="min-w-0">
+                <h1 className="break-words text-2xl font-extrabold leading-tight">{name}</h1>
+                <p className="mt-2 inline-block rounded-full bg-[#ffb52e] px-3 py-1 text-xs font-extrabold text-[#2a0f3f]">{isFounder(currentUser) ? 'Founder' : currentUser?.role || 'Leadership'}</p>
+              </div>
             </div>
-          )}
-        </Panel>
-        <Panel title="Course mix" sub="Active students by course (Training)" icon={BookOpen} color="#0F766E">
-          {(training.courseMix || []).map((c) => (
-            <Bar key={c.course} label={c.course} value={c.n} max={maxCourse} color="#14B8A6" />
-          ))}
-          {!(training.courseMix || []).length && <div className="text-sm text-slate-400">No active students.</div>}
-        </Panel>
-      </div>
+            <dl className="grid content-start gap-3 text-sm">
+              {details.map(([Icon, label, value]) => (
+                <div key={label} className="flex items-center gap-3">
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-white/10 text-[#ffd591]"><Icon className="h-5 w-5" aria-hidden="true" /></span>
+                  <div className="min-w-0"><dt className="text-xs text-[#d9c8e8]">{label}</dt><dd className="font-bold [overflow-wrap:anywhere]">{value}</dd></div>
+                </div>
+              ))}
+            </dl>
+          </section>
 
-      {/* ---- People & attention ---- */}
-      <div className="grid grid-cols-2 lg:grid-cols-6 gap-4">
-        <Stat label="Total staff" value={num(people.staff)} hint="all departments" />
-        <Stat label="Logged in today" value={num(people.presentToday)} hint={people.staff ? `${Math.round((people.presentToday / people.staff) * 100)}% of staff` : ''} />
-        <Stat label="Pending approvals" value={num(people.pendingApprovals)} tone={people.pendingApprovals ? 'text-amber-700' : 'text-slate-900'} />
-        <Stat label="Open escalations" value={num(people.openEscalations)} tone={people.openEscalations ? 'text-rose-600' : 'text-slate-900'} />
-        <Stat label="College partners" value={num(cccp.colleges)} hint={`${num(cccp.collegesMou)} MoU signed`} />
-        <Stat label="Company partners" value={num(cccp.companies)} hint={`${num(cccp.companiesHiring)} hiring`} />
-      </div>
+          <nav aria-label="Founders Dashboard pages" className="grid grid-cols-2 gap-1.5 md:grid-cols-4 xl:grid-cols-1">
+            {TABS.map((t) => {
+              const Icon = t.icon;
+              const on = tab === t.key;
+              return (
+                <button key={t.key} type="button" aria-current={on ? 'page' : undefined} onClick={() => setTab(t.key)}
+                  className={`flex min-h-11 items-center gap-3 rounded-2xl px-3.5 py-2 text-left text-sm font-bold cursor-pointer ${on ? 'bg-[#ffb52e] text-[#2a0f3f]' : 'text-white hover:bg-white/10'} ${amberFocus}`}>
+                  <Icon className="h-5 w-5 shrink-0" aria-hidden="true" /> {t.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="flex flex-wrap items-center gap-2 xl:mt-auto">
+            <button type="button" onClick={onBack} className={`inline-flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-white/10 px-4 text-sm font-bold hover:bg-white/20 cursor-pointer ${amberFocus}`}><ArrowLeft className="h-4 w-4" /> Leadership Hub</button>
+            <button type="button" onClick={load} disabled={loading} className={`inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-2xl bg-white/10 px-4 text-sm font-bold hover:bg-white/20 disabled:opacity-60 cursor-pointer ${amberFocus}`}><RefreshCw className={`h-4 w-4 ${loading ? 'motion-safe:animate-spin' : ''}`} /> Refresh</button>
+            <button type="button" onClick={onLogout} className={`inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-2xl bg-white px-4 text-sm font-bold text-[#4b1d63] hover:bg-[#ffe9c4] cursor-pointer ${amberFocus}`}><LogOut className="h-4 w-4" /> Logout</button>
+            {data && <p className="w-full text-xs text-[#d9c8e8]">Figures updated at {new Date(data.generatedAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</p>}
+          </div>
+        </div>
+      </aside>
+
+      <main className="space-y-7 p-4 pb-24 sm:p-6 sm:pb-24 xl:h-full xl:min-w-0 xl:flex-1 xl:overflow-y-auto 2xl:p-8 2xl:pb-24">
+        {error && tab !== 'chat' && (
+          <div role="alert" className="flex flex-wrap items-center gap-2 rounded-2xl bg-[#ffe1e4] px-4 py-3 text-sm font-semibold text-[#8f1230]">
+            <AlertTriangle className="h-4 w-4 shrink-0" /> {data ? `Could not refresh, so these are the last loaded figures. ${error}` : error}
+            <button type="button" onClick={load} className="ml-1 underline cursor-pointer">Try again</button>
+          </div>
+        )}
+        {tab === 'chat' && (
+          <Section title="Team chat" note="Message any employee directly. Students are not included.">
+            <StaffChatPanel height={600} />
+          </Section>
+        )}
+        {/* The dashboards can be opened while the totals are still being added up */}
+        {tab !== 'chat' && !data && !error && <Skeleton />}
+        {tab === 'overview' && !data && <Desks data={null} onOpen={openDesk} />}
+        {data && tab === 'overview' && <Overview data={data} onOpenBranches={openBranches} onOpenOperations={onOpenOperations} onOpenDesk={openDesk} />}
+        {data && tab === 'branches' && <Branches data={data} sort={branchSort} onSort={setBranchSort} />}
+        {data && tab === 'departments' && <Departments data={data} />}
+      </main>
     </div>
   );
 }

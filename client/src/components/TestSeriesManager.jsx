@@ -1,3 +1,4 @@
+import { lazyPart } from '../utils/lazyPart';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus, Trash2, RefreshCw, ListChecks, Eye, EyeOff, Pencil, AlertCircle, X, Search, Send, ChevronDown,
@@ -14,11 +15,13 @@ import {
   notifySeriesTest
 } from '../services/api';
 import { ALL_COURSES } from '../constants/courses';
-import OnlineTestBuilder from './OnlineTestBuilder';
-import TestQuestionBank from './TestQuestionBank';
 import { LEVELS, levelInfo } from './LevelAllocationModal';
-import TestAllocationPage from './TestAllocationPage';
-import TestPackagesPanel from './TestPackagesPanel';
+
+// Downloaded when first opened (and in the background once the page is idle)
+const OnlineTestBuilder = lazyPart(() => import('./OnlineTestBuilder'));
+const TestQuestionBank = lazyPart(() => import('./TestQuestionBank'));
+const TestAllocationPage = lazyPart(() => import('./TestAllocationPage'));
+const TestPackagesPanel = lazyPart(() => import('./TestPackagesPanel'));
 
 // Test Series — course-wide mock / practice tests (Head of Trainer & Managers).
 //   Test List  : every test of every course / series in one table (ID, dates,

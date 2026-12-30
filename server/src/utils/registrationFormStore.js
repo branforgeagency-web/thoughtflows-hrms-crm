@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import Student from '../models/Student.js';
+import AppSetting from '../models/AppSetting.js';
 import { buildRegistrationFormPdf, registrationFormFileName, REGISTRATION_FORM_VERSION } from './registrationFormPdf.js';
 import { isS3Configured, putObjectBuffer, signedUrlForStoredFile } from './s3Storage.js';
 
@@ -73,19 +74,51 @@ export function storeRegistrationFormSoon(idOrIds, by = 'System') {
   }, 1500);
 }
 
-// Background backfill: every few minutes, store forms that are missing or out of date
+// Background check, every few minutes: store forms that are missing or out of date.
+//
+// Comparing a form needs the student's signature picture, so checking every student made the
+// database read all of those pictures each time, all day, and slowed every page. Now only the
+// students changed since the last check are read. Every student is still checked once a week,
+// at night, a few at a time, in case something was changed outside the portal.
+const SWEEP_KEY = 'registration_form_sweep'; // { version, at, fullAt }
+const OVERLAP_MS = 10 * 60 * 1000;
+const FULL_EVERY_MS = 7 * 24 * 60 * 60 * 1000;
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const isNightIST = () => { const h = new Date(Date.now() + 330 * 60000).getUTCHours(); return h >= 1 && h < 5; };
+const retryIds = new Set(); // forms that could not be stored last time
 let sweeping = false;
 export async function sweepRegistrationForms({ batch = 150 } = {}) {
   if (sweeping || !isS3Configured()) return { stored: 0 };
   sweeping = true;
   let stored = 0;
   try {
+    const startedAt = new Date();
+    const mark = (await AppSetting.findOne({ key: SWEEP_KEY }).lean())?.value || {};
+    const neverDone = !mark.fullAt || mark.version !== REGISTRATION_FORM_VERSION;
+    const full = neverDone || (isNightIST() && startedAt - new Date(mark.fullAt) > FULL_EVERY_MS);
+    const since = { updatedAt: { $gte: new Date(new Date(mark.at || 0).getTime() - OVERLAP_MS) } };
+    const again = [...retryIds];
+    const query = full ? {} : again.length ? { $or: [since, { _id: { $in: again } }] } : since;
     // Newest admissions first; students already current are skipped cheaply via the hash
-    const cursor = Student.find({}).select(FORM_SELECT).sort({ createdAt: -1 }).lean().cursor();
+    const cursor = Student.find(query).select(FORM_SELECT).sort({ createdAt: -1 }).lean().cursor({ batchSize: 50 });
+    let seen = 0;
+    let finished = true;
     for await (const st of cursor) {
-      if (stored >= batch) break;
-      if (formIsCurrent(st)) continue;
-      try { await storeRegistrationForm(st, { by: 'Automatic' }); stored += 1; } catch (e) { console.warn('[registration-form] sweep failed', st.studentId || st._id, e.message); }
+      if (stored >= batch) { finished = false; break; }
+      seen += 1;
+      if (full && seen % 50 === 0) await pause(250); // leave room for people using the portal
+      const id = String(st._id);
+      if (formIsCurrent(st)) { retryIds.delete(id); continue; }
+      try { await storeRegistrationForm(st, { by: 'Automatic' }); stored += 1; retryIds.delete(id); } catch (e) {
+        if (retryIds.size < 500) retryIds.add(id);
+        console.warn('[registration-form] sweep failed', st.studentId || st._id, e.message);
+      }
+    }
+    // Stopped at the limit: the next run starts from the same point
+    if (finished) {
+      await AppSetting.updateOne({ key: SWEEP_KEY }, {
+        $set: { value: { version: REGISTRATION_FORM_VERSION, at: startedAt, fullAt: full ? startedAt : mark.fullAt } }
+      }, { upsert: true });
     }
   } finally { sweeping = false; }
   if (stored) console.log(`[registration-form] stored ${stored} form(s) in S3`);

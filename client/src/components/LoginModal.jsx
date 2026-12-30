@@ -205,13 +205,8 @@ export default function LoginModal({
       const dept = DEPARTMENTS.find(d => d.id === initialDepartment) || DEPARTMENTS[1];
       setActiveDeptId(dept.id);
       setActiveRoleKey(DEFAULT_ROLE[dept.id] || null);
-      if (dept.id === 'leadership') {
-        setEmail('leadership@thoughtflows.in');
-        setPassword('Leadership@123');
-      } else {
-        setEmail('');
-        setPassword('');
-      }
+      setEmail('');
+      setPassword('');
       setShowPassword(false);
       setError('');
     }

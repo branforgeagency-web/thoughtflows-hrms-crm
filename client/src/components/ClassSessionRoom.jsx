@@ -5,7 +5,7 @@ import { Play, Clock, CheckSquare, Users, MessageSquare, Send, Copy, X, RefreshC
 import LiveClassroom from './LiveClassroom';
 import EngagementReport from './EngagementReport';
 import ClassRecordButton from './ClassRecordButton';
-import ClassroomRecorder from './ClassroomRecorder';
+import { lazyPart } from '../utils/lazyPart';
 import LmsMaterialViewer from './LmsMaterialViewer';
 import ClassroomProjectorMode, { isClassroomBatch } from './ClassroomProjectorMode';
 import SessionRemarksForm, { emptyRemarks, hasRemarks } from './SessionRemarksForm';
@@ -24,6 +24,8 @@ import {
   completeBatchTopics,
   onDataUpdate
 } from '../services/api';
+
+const ClassroomRecorder = lazyPart(() => import('./ClassroomRecorder'), { fallback: <span role="status" className="text-xs">Loading recorder…</span> });
 
 // Class Session Room
 //   Start  → server opens a private ThoughtFlows Live Classroom (LiveKit) room

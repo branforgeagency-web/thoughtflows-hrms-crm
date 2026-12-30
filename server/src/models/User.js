@@ -151,6 +151,19 @@ userSchema.index({ createdAt: -1 }); // Admin → User Accounts list order
 // Bumped on every write to users, so cached user lists (Admin → User Accounts) know they are stale
 let userWriteVersion = 0;
 export const userDataVersion = () => userWriteVersion;
+// The same, but only when something in the shared staff list changed (utils/staffDirectory.js):
+// a sign-in or a new photo does not make every page read all users again
+let staffWriteVersion = 0;
+export const staffDataVersion = () => staffWriteVersion;
+const LISTED = ['name', 'email', 'role', 'department', 'branch', 'status', 'active'];
+userSchema.pre('save', function noteListed(next) {
+  this.$locals.listedChanged = this.isNew || LISTED.some((f) => this.isModified(f));
+  next();
+});
+userSchema.post('save', (doc) => { if (doc?.$locals?.listedChanged !== false) staffWriteVersion += 1; });
+['insertMany', 'updateOne', 'updateMany', 'findOneAndUpdate', 'replaceOne',
+  'deleteOne', 'deleteMany', 'findOneAndDelete', 'findOneAndReplace'].forEach((op) => userSchema.post(op, () => { staffWriteVersion += 1; }));
+
 const bump = () => {
   userWriteVersion += 1;
   // New / removed logins change which trainers appear in trainer lists

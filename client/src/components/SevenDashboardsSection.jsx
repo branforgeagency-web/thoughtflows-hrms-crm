@@ -12,7 +12,7 @@ import {
   CheckCircle2,
   Store
 } from 'lucide-react';
-import { getStats, onDataUpdate } from '../services/api';
+import { getStats, onDataUpdateSoon } from '../services/api';
 
 const DASHBOARD_CARDS = [
   {
@@ -155,19 +155,20 @@ const CLAY_CARD_CLASSES = {
   admin: 'clay-card-admin',
 };
 
-export default function SevenDashboardsSection({ onSelectDashboard, currentUser, theme = 'classic' }) {
+export default function SevenDashboardsSection({ onSelectDashboard, currentUser, theme = 'classic', paused = false }) {
   const isClay = theme === 'clay';
   const rowOneCards = DASHBOARD_CARDS.slice(0, 4);
   const rowTwoCards = DASHBOARD_CARDS.slice(4);
   const [stats, setStats] = useState(null);
 
   useEffect(() => {
+    if (paused) return undefined; // a dashboard is open on top: nobody sees these cards
     // Each part of the totals is shown as soon as it arrives
     const load = () => getStats((part) => setStats((cur) => ({ ...cur, ...part }))).catch(() => {});
     load();
-    const unsub = onDataUpdate(load);
+    const unsub = onDataUpdateSoon(load, 1000);
     return () => unsub();
-  }, []);
+  }, [paused]);
 
   const getCardStatus = (c) => {
     if (!stats) return c.status;

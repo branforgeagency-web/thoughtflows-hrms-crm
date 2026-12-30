@@ -1,5 +1,19 @@
-import { Amplify } from 'aws-amplify';
-import { uploadData, getUrl, remove, list } from 'aws-amplify/storage';
+// The AWS library (~250 KB) is not part of the first page load: it is downloaded the first
+// time a file is uploaded or signed, or in the background after sign-in (warmStorage).
+let amplifyConfig = null;
+let storagePromise = null;
+const storage = () => {
+  if (!storagePromise) {
+    storagePromise = Promise.all([import('aws-amplify'), import('aws-amplify/storage')])
+      .then(([{ Amplify }, api]) => {
+        if (amplifyConfig) Amplify.configure(amplifyConfig);
+        return api;
+      })
+      .catch((err) => { storagePromise = null; throw err; });
+  }
+  return storagePromise;
+};
+export const warmStorage = () => { if (isAmplifyStorageConfigured()) storage().catch(() => {}); };
 
 let isConfigured = false;
 let activeBucketName = null;
@@ -63,7 +77,7 @@ export function initAmplifyStorage() {
       import.meta.env?.VITE_AWS_COGNITO_IDENTITY_POOL_ID;
 
     if (outputs) {
-      Amplify.configure(outputs);
+      amplifyConfig = outputs;
       activeBucketName = outputs?.storage?.bucket_name || 'thoughtflows-storage';
       isConfigured = true;
       console.log('✓ AWS Amplify Storage initialized from amplify_outputs');
@@ -90,7 +104,7 @@ export function initAmplifyStorage() {
         };
       }
 
-      Amplify.configure(config);
+      amplifyConfig = config;
       activeBucketName = envBucket;
       isConfigured = true;
       console.log(`✓ AWS Amplify Storage initialized with bucket: ${envBucket} (${envRegion})`);
@@ -146,6 +160,7 @@ export async function uploadTrainingMaterialFile(file, options = {}) {
     cleanFolder ? `${cleanFolder}/` : ''
   }${Date.now()}-${cleanName}`;
 
+  const { uploadData, getUrl } = await storage();
   const task = uploadData({
     path: storagePath,
     data: file,
@@ -186,6 +201,7 @@ export async function uploadStudentSubmissionFile(file, studentId = 'general', o
   const cleanName = sanitizeFileName(file.name);
   const storagePath = `student-submissions/${cleanSid}/${cleanType}/${Date.now()}-${cleanName}`;
 
+  const { uploadData, getUrl } = await storage();
   const task = uploadData({
     path: storagePath,
     data: file,
@@ -223,6 +239,7 @@ export async function uploadResumeFile(file, studentId = 'general', options = {}
   const cleanName = sanitizeFileName(file.name);
   const storagePath = `resumes/${cleanSid}/${Date.now()}-${cleanName}`;
 
+  const { uploadData, getUrl } = await storage();
   const task = uploadData({
     path: storagePath,
     data: file,
@@ -256,6 +273,7 @@ export async function uploadRecordingFile(file, entityPrefix = 'general', option
   const storagePath = `recordings/${cleanPrefix}/${Date.now()}-${cleanName}`;
 
   // Up to 3 tries: a dropped connection mid-upload otherwise loses the recording
+  const { uploadData, getUrl } = await storage();
   let result;
   let lastErr;
   for (let attempt = 1; attempt <= 3; attempt++) {
@@ -357,6 +375,7 @@ export async function getStorageFileUrl(storageKey, options = {}) {
       if (!isAmplifyStorageConfigured()) {
         initAmplifyStorage();
       }
+      const { getUrl } = await storage();
       const res = await getUrl({
         path: key,
         options: {
@@ -389,6 +408,7 @@ export async function getStorageFileUrl(storageKey, options = {}) {
 export async function removeStorageFile(storageKey) {
   if (!storageKey) return;
   try {
+    const { remove } = await storage();
     await remove({ path: storageKey });
     return true;
   } catch (err) {
@@ -402,6 +422,7 @@ export async function removeStorageFile(storageKey) {
  */
 export async function listStorageFiles(pathPrefix = '') {
   try {
+    const { list } = await storage();
     const res = await list({
       path: pathPrefix,
       options: {

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ArrowLeft, ArrowRight, Award, Briefcase, Building2, Clock, GraduationCap, Layers, LogOut, Mail, MapPin, Phone, PhoneCall, RefreshCw, UserPlus, Users } from 'lucide-react';
 import BranchSwitcher from './BranchSwitcher';
-import { getFranchiseHome, getFranchiseTotals, getFranchiseDesk, setFranchiseDesk, onDataUpdate } from '../services/api';
+import { getFranchiseHome, getFranchiseTotals, getFranchiseDesk, setFranchiseDesk, onDataUpdateSoon } from '../services/api';
 
 // ---------------------------------------------------------------------------
 // Franchise Dashboard — a franchise partner's home: their details, their branch's
@@ -36,7 +36,7 @@ const CARDS = [
 ];
 
 // Count tile: one colour each, with the icon sitting in a quarter circle in the corner
-function Tile({ icon: Icon, bg, disc, ink, label, value, note }) {
+export function Tile({ icon: Icon, bg, disc, ink, label, value, note }) {
   return (
     <div className={`relative overflow-hidden rounded-3xl p-5 ${bg} ${ink}`}>
       <span aria-hidden="true" className={`absolute -right-7 -top-7 h-28 w-28 rounded-full ${disc}`} />
@@ -48,7 +48,7 @@ function Tile({ icon: Icon, bg, disc, ink, label, value, note }) {
   );
 }
 
-function Mini({ icon: Icon, chip, label, note, value }) {
+export function Mini({ icon: Icon, chip, label, note, value }) {
   return (
     <div className="flex items-center gap-3 rounded-3xl bg-white p-4">
       <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-2xl text-white ${chip}`}><Icon className="h-5 w-5" aria-hidden="true" /></span>
@@ -85,7 +85,7 @@ export default function FranchiseDashboard({ currentUser, desks, onSignOut, them
       .finally(() => { if (now()) setLoading(false); });
   }, []);
   useEffect(() => { if (!desk) load(); }, [desk, load]);
-  useEffect(() => (desk ? undefined : onDataUpdate(() => load())), [desk, load]);
+  useEffect(() => (desk ? undefined : onDataUpdateSoon(load, 800)), [desk, load]);
   useEffect(() => () => setFranchiseDesk(''), []);
   // Room for the "Franchise Dashboard" button, so the "Syncing…" message sits above it
   useEffect(() => {

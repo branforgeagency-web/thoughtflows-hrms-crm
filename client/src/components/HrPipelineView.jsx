@@ -1,3 +1,4 @@
+import { lazyPart } from '../utils/lazyPart';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   Phone, 
@@ -30,9 +31,11 @@ import {
 import { getLeads, getLeadFilterOptions, updateLead, deleteLead, createEscalation } from '../services/api';
 import { redirectToWhatsAppWeb } from '../utils/whatsapp';
 import PaginationBar from './PaginationBar';
-import EditLeadModal from './EditLeadModal';
 import { canonicalLeadSource } from '../constants/leadSourceCanon';
 import { HR_BRANCH_FILTERS, branchMatchesFilter } from '../constants/branches';
+
+// Downloaded when first opened (and in the background once the page is idle)
+const EditLeadModal = lazyPart(() => import('./EditLeadModal'), { modal: true });
 
 const STAGE_ORDER = ['new', 'contacted', 'demo_booked', 'demo_attended', 'fee_followup', 'done', 'admitted', 'not_mentioned'];
 

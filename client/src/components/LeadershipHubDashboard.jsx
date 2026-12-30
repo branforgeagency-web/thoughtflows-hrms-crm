@@ -1,8 +1,8 @@
+import { lazyPart, preloadParts } from '../utils/lazyPart';
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import DemoTimeChoice from './DemoTimeChoice';
 import { demoTimeForTrainer, demoTimeText } from '../utils/demoTimes';
 import { demoModeLabel } from '../utils/demoMeeting';
-import FoundersHubView from './FoundersHubView';
 import {
   ArrowLeft,
   MapPin,
@@ -54,23 +54,10 @@ import {
   Search,
   X
 } from 'lucide-react';
-import TeamPerformanceBoard from './TeamPerformanceBoard';
 import TrainerQualityBoard from './TrainerQualityBoard';
 import LmsCertificationBoard from './LmsCertificationBoard';
-import EscalationDeskBoard from './EscalationDeskBoard';
-import ReportsExportBoard from './ReportsExportBoard';
-import TeamRosterBoard from './TeamRosterBoard';
-import CourseSyllabusBoard from './CourseSyllabusBoard';
-import DepartmentTargetsBoard from './DepartmentTargetsBoard';
-import SopHubBoard from './SopHubBoard';
-import ManagementSummaryBoard from './ManagementSummaryBoard';
-import DailyTrackerBoard from './DailyTrackerBoard';
-import RegionalManagerDashboard from './RegionalManagerDashboard';
-import BranchManagerDashboard from './BranchManagerDashboard';
-import BranchLoginModal from './BranchLoginModal';
+import LeadershipRoleLoginModal from './LeadershipRoleLoginModal';
 import DashboardNavSwitcher from './DashboardNavSwitcher';
-import DepartmentCoordinationBoard from './DepartmentCoordinationBoard';
-import ChatReportsDesk from './ChatReportsDesk';
 import {
   getBranches,
   getDepartments,
@@ -102,8 +89,25 @@ import {
   getTeamTasks,
   createEscalation,
   sendStaffReminder,
-  onDataUpdate
+  onDataUpdate, onDataUpdateSoon
 } from '../services/api';
+
+// Downloaded when first opened (and in the background once the page is idle)
+const FoundersHubView = lazyPart(() => import('./FoundersHubView'));
+const TeamPerformanceBoard = lazyPart(() => import('./TeamPerformanceBoard'));
+const EscalationDeskBoard = lazyPart(() => import('./EscalationDeskBoard'));
+const ReportsExportBoard = lazyPart(() => import('./ReportsExportBoard'));
+const TeamRosterBoard = lazyPart(() => import('./TeamRosterBoard'));
+const CourseSyllabusBoard = lazyPart(() => import('./CourseSyllabusBoard'));
+const DepartmentTargetsBoard = lazyPart(() => import('./DepartmentTargetsBoard'));
+const SopHubBoard = lazyPart(() => import('./SopHubBoard'));
+const DailyTrackerBoard = lazyPart(() => import('./DailyTrackerBoard'));
+const RegionalManagerDashboard = lazyPart(() => import('./RegionalManagerDashboard'));
+const BranchManagerDashboard = lazyPart(() => import('./BranchManagerDashboard'));
+const BranchLoginModal = lazyPart(() => import('./BranchLoginModal'), { modal: true });
+const ManagementSummaryBoard = lazyPart(() => import('./ManagementSummaryBoard'));
+const DepartmentCoordinationBoard = lazyPart(() => import('./DepartmentCoordinationBoard'));
+const ChatReportsDesk = lazyPart(() => import('./ChatReportsDesk'));
 
 const DEPT_ICONS = { PhoneCall, GraduationCap, HeartHandshake, Award, Briefcase, Users, Server, PieChart };
 const SHIFTS = { morning: 'Morning', general: 'General', evening: 'Evening', off: 'Off today' };
@@ -167,6 +171,11 @@ const TIER_NAMES = [...ALL_TIERS, FOUNDERS_TIER];
 // Same rule as the server (GET /leadership/founders)
 const canSeeFounders = (u) => Boolean(u) && (/\badmin\b|director|founder|\bceo\b|owner/i.test(String(u.role || ''))
   || (['admin', 'leadership'].includes(String(u.department || '').toLowerCase()) && !/branch|business\s*lead/i.test(String(u.role || ''))));
+// The hub itself opens without a login; each card asks for one unless the signed-in
+// account is already a leadership / admin account that may open it.
+const canOpenOperational = (u) => Boolean(u)
+  && (canSeeFounders(u) || ['admin', 'leadership'].includes(String(u.department || '').toLowerCase()));
+const canOpenTier = (key, u) => (key === 'founders' ? canSeeFounders(u) : canOpenOperational(u));
 
 const OP_TABS = [
   { key: 'command', label: 'Command Desk', icon: Flame, iconColor: 'text-rose-500' },
@@ -250,8 +259,18 @@ function useDeskCounts(filter) {
  * demos, approvals, escalations, team, attendance). Nothing shown here is
  * fabricated: every figure traces back to a real MongoDB collection.
  */
-export default function LeadershipHubDashboard({ onClose, currentUser, onLogout, onSwitchDepartment }) {
-  const [view, setView] = useState('landing');
+export default function LeadershipHubDashboard({ onClose, currentUser, onLogout, onSwitchDepartment, onLeadershipLogin, onOpenDesk }) {
+  useEffect(() => preloadParts([FoundersHubView, TeamPerformanceBoard, EscalationDeskBoard, ReportsExportBoard, TeamRosterBoard, CourseSyllabusBoard, DepartmentTargetsBoard, SopHubBoard, DailyTrackerBoard, RegionalManagerDashboard, BranchManagerDashboard, BranchLoginModal, ManagementSummaryBoard, DepartmentCoordinationBoard, ChatReportsDesk]), []);
+  // Founders Hub stays open after a refresh, and when coming back from a dashboard opened there
+  const [view, setView] = useState(() => {
+    try { return sessionStorage.getItem('tf_leadership_view') === 'founders' && canSeeFounders(currentUser) ? 'founders' : 'landing'; } catch (_) { return 'landing'; }
+  });
+  useEffect(() => {
+    try { if (view === 'founders') sessionStorage.setItem('tf_leadership_view', 'founders'); else sessionStorage.removeItem('tf_leadership_view'); } catch (_) {}
+  }, [view]);
+  const [cameFromFounders, setCameFromFounders] = useState(false); // Operational Head opened from the Founders Hub
+  const [loginTier, setLoginTier] = useState(null); // card waiting for sign-in
+  const signedIn = Boolean(currentUser);
   const [branches, setBranches] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -278,13 +297,12 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
   }, []);
 
   useEffect(() => {
+    if (!signedIn) return undefined; // live figures need a login
     fetchLiveLeadershipData();
 
-    const unsub = onDataUpdate((entity) => {
-      fetchLiveLeadershipData();
-    });
+    const unsub = onDataUpdateSoon(fetchLiveLeadershipData, 600);
     return () => unsub();
-  }, [fetchLiveLeadershipData]);
+  }, [fetchLiveLeadershipData, signedIn, currentUser?.token]);
 
   const isBranchManager = Boolean(
     currentUser &&
@@ -369,15 +387,32 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
     setTargetBranchForLogin(null);
   };
 
+  function goBack() {
+    if (!cameFromFounders) { backToLanding(); return; }
+    backToLanding();
+    setView('founders');
+  }
   function backToLanding() {
     if (isBranchManager) return;
     setView('landing');
+    setCameFromFounders(false);
     setSelectedDept(null);
     setSelectedRegion(null);
     setSelectedBranch(null);
     setBranchManagerUser(null);
     setIsBranchLoginOpen(false);
     setTargetBranchForLogin(null);
+  }
+  function handleTierClick(t) {
+    if (canOpenTier(t.key, currentUser)) setView(t.key);
+    else setLoginTier(t);
+  }
+  function handleTierLogin(user) {
+    const key = loginTier?.key;
+    setLoginTier(null);
+    if (onLeadershipLogin) onLeadershipLogin(user);
+    // Branch Managers are taken to their own branch by the auto-open effect above
+    if (key && user.role !== 'Branch Manager') setView(key);
   }
   function openOperational() {
     setView('operational');
@@ -418,6 +453,18 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
     [branches]
   );
 
+  if (view === 'founders' && canSeeFounders(currentUser)) {
+    return (
+      <FoundersHubView
+        currentUser={currentUser}
+        onOpenDesk={onOpenDesk}
+        onOpenOperations={() => { setCameFromFounders(true); setView('operational'); }}
+        onBack={backToLanding}
+        onLogout={onLogout || onClose}
+      />
+    );
+  }
+
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-[#F5F5FA] font-sans text-slate-800">
       {/* Top navbar */}
@@ -441,11 +488,14 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
           </div>
         </div>
         <div className="flex items-center gap-2 relative">
+          {signedIn && (
           <DashboardNavSwitcher
             currentDepartment="leadership"
             onSwitchDepartment={onSwitchDepartment}
           />
+          )}
 
+          {signedIn && (
           <div className="flex items-center gap-2 bg-white/10 rounded-full pl-2 pr-4 py-1.5">
             <span className="w-8 h-8 rounded-full grid place-items-center text-xs font-bold text-white bg-gradient-to-br from-violet-400 to-indigo-600 flex-shrink-0">
               {(currentUser?.name || 'L')[0]}
@@ -461,7 +511,8 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
               </div>
             </div>
           </div>
-          {(onLogout || onClose) && (
+          )}
+          {signedIn && (onLogout || onClose) && (
             <button
               onClick={onLogout || onClose}
               className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 hover:text-white border border-rose-400/30 text-xs font-bold transition-all cursor-pointer"
@@ -477,10 +528,10 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
       <main className="max-w-[1720px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
         {view !== 'landing' && view !== 'department' && !isBranchManager && (
           <button
-            onClick={backToLanding}
+            onClick={goBack}
             className="flex items-center gap-1.5 text-xs font-bold text-indigo-600 hover:text-indigo-800 transition-colors"
           >
-            <ArrowLeft className="w-3.5 h-3.5" /> Back to Leadership Hub
+            <ArrowLeft className="w-3.5 h-3.5" /> {cameFromFounders ? 'Back to Founders Hub' : 'Back to Leadership Hub'}
           </button>
         )}
 
@@ -506,25 +557,25 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
                   Allocate work, monitor every branch &amp; department live, clear approvals and escalations — all from one console.
                 </p>
               </div>
-              <div className="relative z-10 grid grid-cols-2 gap-3.5">
+              {signedIn && <div className="relative z-10 grid grid-cols-2 gap-3.5">
                 <HeroStat value={loading ? '…' : totals.branches} label="Branches" />
                 <HeroStat value={loading ? '…' : totals.departments} label="Departments" />
                 <HeroStat value={loading ? '…' : totals.students.toLocaleString()} label="Active Students" />
                 <HeroStat value={loading ? '…' : totals.staff} label="Total Staff" />
-              </div>
+              </div>}
             </div>
 
             {/* Role picker */}
             <div>
               <div className="text-[11px] font-bold tracking-[0.2em] text-slate-400 uppercase mb-3">Select Your Role</div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {TIERS.filter((t) => t.key !== 'founders' || canSeeFounders(currentUser)).map((t) => {
+                {TIERS.filter((t) => t.key !== 'founders' || !canOpenOperational(currentUser) || canSeeFounders(currentUser)).map((t) => {
                   const Icon = t.icon;
                   const accent = ACCENTS[t.key];
                   return (
                     <button
                       key={t.key}
-                      onClick={() => setView(t.key)}
+                      onClick={() => handleTierClick(t)}
                       className={`text-left bg-white border-2 border-slate-200 ${accent.ring} rounded-[20px] p-6 min-h-[210px] flex flex-col transition-all hover:-translate-y-1 hover:shadow-xl group`}
                     >
                       <div className="flex items-center justify-between mb-4">
@@ -537,7 +588,7 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
                       <p className="text-[13px] text-slate-500 mt-1.5 flex-1">{t.desc}</p>
                       <div className="flex items-center justify-between mt-4 pt-3.5 border-t border-slate-100">
                         <span className={`text-[10px] font-bold tracking-wide ${accent.text}`}>{t.scope}</span>
-                        <span className="text-[13px] font-extrabold text-slate-400 group-hover:text-slate-700 group-hover:translate-x-0.5 transition-all">Open →</span>
+                        <span className="text-[13px] font-extrabold text-slate-400 group-hover:text-slate-700 group-hover:translate-x-0.5 transition-all">{canOpenTier(t.key, currentUser) ? 'Open →' : 'Sign In →'}</span>
                       </div>
                     </button>
                   );
@@ -545,8 +596,8 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
               </div>
             </div>
 
-            {/* Live snapshot strip */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {/* Live snapshot strip (needs a login) */}
+            {signedIn && <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <LiveCard
                 icon={<Radio className="w-3.5 h-3.5 text-emerald-500" />}
                 label="Live Now"
@@ -571,7 +622,7 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
                 value={summary.pendingApprovals + summary.openEscalations}
                 sub="approvals & escalations waiting"
               />
-            </div>
+            </div>}
           </>
         )}
 
@@ -590,10 +641,6 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
             onSwitchDepartment={onSwitchDepartment}
           />
         )}
-
-        {view === 'founders' && (canSeeFounders(currentUser)
-          ? <FoundersHubView />
-          : <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">Founders Hub is for Founders, Admin and Leadership only.</div>)}
 
         {view === 'department' && !selectedDept && (
           <DepartmentHeadsView
@@ -728,6 +775,14 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
           />
         )}
       </main>
+
+      <LeadershipRoleLoginModal
+        tier={loginTier}
+        gradient={loginTier ? ACCENTS[loginTier.key].grad : undefined}
+        isAllowed={(u) => canOpenTier(loginTier?.key, u)}
+        onClose={() => setLoginTier(null)}
+        onLoginSuccess={handleTierLogin}
+      />
 
       <BranchLoginModal
         isOpen={isBranchLoginOpen}

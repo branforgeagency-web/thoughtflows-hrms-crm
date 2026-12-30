@@ -1,3 +1,4 @@
+import { PRESENTATION_EXTS, VIDEO_EXTS, AUDIO_EXTS, IMAGE_EXTS } from '../utils/lmsFileTypes';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 // pptxtojson is only needed when a PowerPoint material is actually opened,
@@ -34,11 +35,7 @@ import { getStorageFileUrl, storedInActiveBucket } from '../services/amplifyStor
 const STREAM_MIN_BYTES = 12 * 1024 * 1024;
 // Microsoft's PowerPoint web viewer renders decks exactly as PowerPoint does
 // (animations, transitions, fonts, layered images) but refuses files over ~100 MB.
-const PRESENTATION_EXTS = new Set(['pptx', 'ppt', 'ppsx', 'pps', 'potx']);
 
-const VIDEO_EXTS = new Set(['mp4', 'mov', 'webm', 'mkv', 'm4v']);
-const AUDIO_EXTS = new Set(['mp3', 'm4a', 'wav', 'aac', 'ogg', 'opus']);
-const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif']);
 
 // Best available direct link to the stored object. The presigned URL saved on
 // the material row has a fixed lifetime, so re-sign from the S3 key when we can
@@ -656,11 +653,6 @@ function CanvaMaterialViewer({ material, onClose }) {
   );
 }
 
-// Word, Excel and other files have no viewer
-export const opensInViewer = (m) => {
-  const e = String(m?.fileName || '').split('.').pop().toLowerCase();
-  return e === 'pdf' || e === 'zip' || PRESENTATION_EXTS.has(e) || VIDEO_EXTS.has(e) || AUDIO_EXTS.has(e) || IMAGE_EXTS.has(e);
-};
 
 export default function LmsMaterialViewer(props) {
   // Back closes this viewer. During a class it used to ask to leave the class instead

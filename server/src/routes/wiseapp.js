@@ -246,9 +246,9 @@ router.get('/teachers', async (req, res) => {
   try {
     const [trainers, batches, schedules, feedbacks] = await Promise.all([
       Trainer.find().sort({ trainerName: 1 }).lean(),
-      Batch.find({ status: { $in: ['Active', 'Forming'] } }).lean(),
-      WiseScheduleUpdate.find().lean(),
-      ClassFeedback.find().lean()
+      Batch.find({ status: { $in: ['Active', 'Forming'] } }).select('trainerId trainerName batchName').lean(),
+      WiseScheduleUpdate.find().select('trainerId trainerName status').lean(),
+      ClassFeedback.find().select('trainerId trainerName rating').lean()
     ]);
 
     const enriched = trainers.map((t) => {
@@ -952,15 +952,16 @@ router.get('/attendance', async (req, res) => {
 // ---------------------------------------------------------------------------
 router.get('/reports', async (req, res) => {
   try {
-    const [students, trainers, batches, assessments, attempts, feedbacks, schedules, questions] = await Promise.all([
-      Student.find().select('studentId name course mode branch batchName trainerName introSessionCompleted whatsappGroupAdded classAllocationSynced attendancePct readinessScore').lean(),
-      Trainer.find({ active: { $ne: false } }).select('trainerId trainerName branchName expertCourse').lean(),
-      Batch.find().select('batchName course trainerName mode status').lean(),
-      TrainerAssessment.find().select('name course batch mode totalMarks questions').lean(),
-      TestAttempt.find({ status: 'submitted' }).select('assessmentId score totalMarks').lean(),
-      ClassFeedback.find().select('trainerName batch rating kind createdAt').lean(),
-      WiseScheduleUpdate.find().select('trainerName batchName status tlFollowUpStatus scheduledDate').lean(),
-      WiseQuestion.find().select('course chapter reported').lean()
+    const [students, trainers, batches, assessments, attempts, feedbacks, schedules, questionCount, reportedCount] = await Promise.all([
+      Student.find().select('course mode batchName trainerName whatsappGroupAdded').lean(),
+      Trainer.countDocuments({ active: { $ne: false } }),
+      Batch.countDocuments(),
+      TrainerAssessment.countDocuments(), // never their questions: a test can hold thousands
+      TestAttempt.find({ status: 'submitted' }).select('score totalMarks').lean(),
+      ClassFeedback.find().select('rating').lean(),
+      WiseScheduleUpdate.find().select('status').lean(),
+      WiseQuestion.countDocuments(),
+      WiseQuestion.countDocuments({ reported: true })
     ]);
 
     const byCourse = {};
@@ -985,13 +986,13 @@ router.get('/reports', async (req, res) => {
       generatedAt: new Date().toISOString(),
       totals: {
         students: students.length,
-        trainers: trainers.length,
-        batches: batches.length,
-        tests: assessments.length,
+        trainers,
+        batches,
+        tests: assessments,
         submittedAttempts: attempts.length,
         avgTestScorePct,
-        questionsBank: questions.length,
-        reportedQuestions: questions.filter((q) => q.reported).length,
+        questionsBank: questionCount,
+        reportedQuestions: reportedCount,
         schedulesTracked: schedules.length,
         pendingScheduleUpdates: schedules.filter((s) => s.status === 'Pending Update').length,
         feedbackEntries: feedbacks.length,

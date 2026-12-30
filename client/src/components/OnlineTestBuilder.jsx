@@ -1,3 +1,5 @@
+import { AAPC_CHAPTERS } from '../constants/aapcChapters';
+export { AAPC_CHAPTERS };
 import React, { useEffect, useState } from 'react';
 import { X, Plus, Trash2, Copy, RefreshCw, RotateCcw, Volume2, Trophy, BookOpen, AlertCircle, Award, CheckCircle2 } from 'lucide-react';
 import { saveTestQuestions, getTestAttempts, reallocateTestAttempt } from '../services/api';
@@ -8,21 +10,7 @@ import { parseQuestionText } from '../utils/questionPaste';
 // same place as a manually entered score (test average, readiness, HR, CCCP).
 const errOf = (e, fb) => e?.response?.data?.error || e?.message || fb;
 
-export const AAPC_CHAPTERS = [
-  'Anatomy & Medical Terminology',
-  'ICD-10-CM Coding Guidelines & Conventions',
-  'CPT Surgery: Integumentary System (10000)',
-  'CPT Surgery: Musculoskeletal System (20000)',
-  'CPT Surgery: Respiratory & Cardiovascular (30000)',
-  'CPT Surgery: Digestive System (40000)',
-  'CPT Surgery: Urinary & Genital (50000)',
-  'CPT Surgery: Nervous & Eye/Ear (60000)',
-  'Evaluation & Management (E/M)',
-  'Anesthesia & Radiology',
-  'Pathology & Laboratory',
-  'Medicine & HCPCS Level II',
-  'Compliance, HIPAA & Regulatory'
-];
+
 
 const blankQ = () => ({
   q: '',

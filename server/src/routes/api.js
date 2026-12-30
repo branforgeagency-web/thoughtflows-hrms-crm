@@ -101,6 +101,7 @@ import { isPartTimeRole, partTimePlan } from '../utils/partTime.js';
 import { clearLogoutReminders } from '../utils/partTimeLogoutReminder.js';
 import { applyEditsToRows } from '../utils/attendanceEdits.js';
 import AppSetting from '../models/AppSetting.js';
+import { allUsers, has, isActiveUser, isHrStaffUser } from '../utils/staffDirectory.js';
 import ContentPiece from '../models/ContentPiece.js';
 import BranchLeadDemand from '../models/BranchLeadDemand.js';
 import SopDocument from '../models/SopDocument.js';
@@ -163,6 +164,9 @@ const STUDENT_SCOPE_IDS_TTL_MS = 90000;
 const swrCache = new Map(); // key → { at, data, stale, building }
 async function swrGet(rawKey, build, { freshMs = 60000, maxStaleMs = 30 * 60000, wait = false } = {}) {
   const key = franchiseTag() + rawKey;
+  if (swrCache.size > 300) { // keep memory small: the oldest saved results go first
+    for (const [k, v] of swrCache) { if (swrCache.size <= 250) break; if (!v.building && k !== key) swrCache.delete(k); }
+  }
   const e = swrCache.get(key);
   const age = e ? Date.now() - e.at : Infinity;
   const rebuild = () => {
@@ -2949,9 +2953,10 @@ router.get('/hr/festival-standings', async (req, res) => {
       ? 'hrName counselor counselorName branch leadBranch location registeredAt admissionDate createdAt source courseFee paidAmount feeStatus receipts.date receipts.at receipts.amount -_id'
       : 'hrName counselor counselorName branch leadBranch location registeredAt admissionDate createdAt -_id';
     const [users, team, studs, targets] = await Promise.all([
-      User.find({ $and: [{ $or: [HR_STAFF, { role: SCOREBOARD_LEADER_RX }] }, ACTIVE_USER] }).select('name role branch department').lean(),
+      allUsers((u) => isActiveUser(u) && (isHrStaffUser(u) || has(SCOREBOARD_LEADER_RX, u.role))),
       TeamMember.find(deptCodeQuery('DEP-HR-001')).select('name role branchName').lean(),
-      Student.find({ $or: withFees ? [...admittedIn, ...paidIn] : admittedIn }).select(studentFields).limit(20000).lean(),
+      // The same list for everyone who opens it: one read, at most 25 seconds old
+      swrGet(`festival-students:${start}:${end}:${withFees ? 1 : 0}`, () => Student.find({ $or: withFees ? [...admittedIn, ...paidIn] : admittedIn }).select(studentFields).limit(20000).lean(), { freshMs: 25000, wait: true }),
       HrTarget.find({ $or: [{ month }, ...(month === monthKeyIst() ? [{ month: { $in: ['', null] }, period: 'month' }] : [])] }).select('title metric month assignedTo branch target -_id').sort({ month: -1, createdAt: -1 }).lean()
     ]);
     // Everyone who admits students (same people as the HR Scoreboard). Branch Heads and
@@ -3282,7 +3287,7 @@ const deptHeadCache = { at: 0, names: new Set() };
 async function deptHeadNameSet() {
   if (Date.now() - deptHeadCache.at < 60000) return deptHeadCache.names;
   const [users, team] = await Promise.all([
-    User.find({}).select('name role').lean(),
+    allUsers(),
     TeamMember.find({}).select('name role').lean()
   ]);
   const names = new Set([...users, ...team].filter((u) => isDeptHeadRole(u.role)).map((u) => normName(u.name)).filter(Boolean));
@@ -3441,7 +3446,7 @@ const STATS_PARTS = {
     const [teamsCount, branchesCount, users, cccpToday, liveSessions, pendingApprovals, openEscalations] = await Promise.all([
       Department.countDocuments(),
       Branch.countDocuments(),
-      User.find().select('role department status').lean(),
+      allUsers(),
       CccpFollowUp.countDocuments({
         status: { $ne: 'Done' },
         $or: [{ date: { $lte: todayKeyIST() } }, { date: { $in: ['', null] } }]
@@ -3535,7 +3540,7 @@ router.get('/departments', async (req, res) => {
   try {
     const depts = await departmentList();
     if (!req.user) return res.json(depts.map(({ head, ...d }) => d));
-    const staff = (await User.find().select('name role department status').lean()).filter(isStaffUser);
+    const staff = await allUsers(isStaffUser);
     res.json(depts.map((d) => {
       const members = staff.filter((u) => dashboardOf(u) === d.dashboard);
       const headUser = members.find((u) => HEAD_ROLE_RX.test(u.role || ''));
@@ -3578,7 +3583,7 @@ async function buildBranchesLive() {
           open: { $sum: { $cond: [{ $and: [{ $ne: ['$stage', 'admitted'] }, { $ne: ['$stage', 'closed'] }] }, 1, 0] } }
         } }
       ]),
-      User.find().select('name role department branch status').lean()
+      allUsers()
     ]);
     const stats = new Map(list.map((b) => [String(b._id), {
       activeStudents: 0, admissionsThisMonth: 0, leadCount: 0, openLeads: 0, admittedLeads: 0, staffCount: 0, managers: []
@@ -3669,209 +3674,212 @@ const OPEN_ESCALATION = { status: { $nin: ['resolved', 'closed'] } };
 // Founders / Admin / Leadership only.
 const isFounderViewer = (u = {}) => /\badmin\b|director|founder|\bceo\b|owner/i.test(String(u.role || ''))
   || (['admin', 'leadership'].includes(String(u.department || '').toLowerCase()) && !/branch|business\s*lead/i.test(String(u.role || '')));
+async function buildFoundersHub() {
+  // IST month keys: last 6 months, oldest first
+  const istNow = new Date(Date.now() + 330 * 60000);
+  const months = [];
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth() - i, 1));
+    months.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`);
+  }
+  const thisM = months[5];
+  const prevM = months[4];
+  const monthStartUtc = (key) => { const [y, m] = key.split('-').map(Number); return new Date(Date.UTC(y, m - 1, 1) - 330 * 60000); };
+  const sixStart = monthStartUtc(months[0]);
+  const thisStart = monthStartUtc(thisM);
+  const today = todayStr();
+  const keyOf = (v) => {
+    if (!v) return '';
+    if (typeof v === 'string' && /^\d{4}-\d{2}(-\d{2})?$/.test(v)) return v.slice(0, 7);
+    const d = new Date(v);
+    return Number.isNaN(d.getTime()) ? '' : new Date(d.getTime() + 330 * 60000).toISOString().slice(0, 7);
+  };
+  const num = (v) => { const n = Number(String(v ?? '').replace(/[^\d.-]/g, '')); return Number.isFinite(n) ? n : 0; };
+  const IST = 'Asia/Kolkata';
+
+  const [
+    branches, students, leadStages, leadMonths, leadBranchMonth, leadSources, demoMonths,
+    callsMonth, connectedMonth, campaigns, colleges, companies, placementRecs, trainersActive,
+    batches, users, presentToday, pendingApprovals, openEscalations
+  ] = await Promise.all([
+    branchList(),
+    Student.find({}).select('branch leadBranch location statusGroup placementStatus isPlacementReady syllabusCompleted certified attendancePct mode course receipts.amount receipts.date receipts.at registeredAt admissionDate createdAt pendingBalance courseFee paidAmount nextDueDate breakStatus examStatus placementCompany').lean(),
+    StudentLead.aggregate([{ $group: { _id: '$stage', n: { $sum: 1 } } }]),
+    StudentLead.aggregate([
+      { $match: { createdAt: { $gte: sixStart } } },
+      { $group: { _id: { $dateToString: { format: '%Y-%m', date: '$createdAt', timezone: IST } }, n: { $sum: 1 } } }
+    ]),
+    StudentLead.aggregate([{ $match: { createdAt: { $gte: thisStart } } }, { $group: { _id: '$branch', n: { $sum: 1 } } }]),
+    StudentLead.aggregate([
+      { $match: { createdAt: { $gte: thisStart } } },
+      { $group: { _id: { $ifNull: ['$sourceName', ''] }, n: { $sum: 1 }, admitted: { $sum: { $cond: [{ $eq: ['$stage', 'admitted'] }, 1, 0] } } } },
+      { $sort: { n: -1 } }, { $limit: 8 }
+    ]),
+    Demo.aggregate([
+      { $match: { createdAt: { $gte: sixStart } } },
+      { $group: {
+        _id: { $dateToString: { format: '%Y-%m', date: '$createdAt', timezone: IST } },
+        booked: { $sum: 1 },
+        attended: { $sum: { $cond: [{ $regexMatch: { input: { $toString: { $ifNull: ['$status', ''] } }, regex: /attended|completed/i } }, 1, 0] } }
+      } }
+    ]),
+    CallLog.countDocuments({ date: { $regex: `^${thisM}` }, ...CALL_LOG_CALLS_ONLY }),
+    CallLog.countDocuments({ date: { $regex: `^${thisM}` }, connected: true, ...CALL_LOG_CALLS_ONLY }),
+    MarketingCampaign.find({}).select('name status channel budget spent spendLog').lean(),
+    CollegePartner.find({}).select('mouStatus stage status studentStrength').lean(),
+    CorporatePartner.find({}).select('hiring activeVacancies stage').lean(),
+    PlacementRecord.find({}).select('status createdAt').lean(),
+    Trainer.countDocuments({ active: { $ne: false } }),
+    Batch.find({}).select('status endDate startDate').lean(),
+    allUsers(),
+    Attendance.distinct('employeeName', { date: today }),
+    Approval.countDocuments({ status: 'pending' }),
+    Escalation.countDocuments(OPEN_ESCALATION)
+  ]);
+
+  // ---- students: admissions, fees, training, placement ----
+  const perMonth = Object.fromEntries(months.map((m) => [m, { month: m, enquiries: 0, demos: 0, demosAttended: 0, admissions: 0, revenue: 0 }]));
+  const brStats = new Map(branches.map((b) => [String(b._id), { name: b.name, city: b.city || '', active: 0, admissions: 0, revenue: 0, outstanding: 0, enquiries: 0, placed: 0 }]));
+  const courseMix = new Map();
+  let active = 0, onHold = 0, placed = 0, placedThisMonth = 0, ready = 0, certified = 0, syllabusDone = 0, online = 0, classroom = 0;
+  let attSum = 0, attCount = 0, outstanding = 0, overdue = 0, overdueCount = 0, dueCount = 0, collectedTotal = 0;
+  for (const st of students) {
+    const isActive = st.statusGroup !== 'on_hold';
+    const br = matchBranch(studentBranchText(st), branches);
+    const bs = br ? brStats.get(String(br._id)) : null;
+    if (isActive) { active += 1; if (bs) bs.active += 1; } else onHold += 1;
+    const admitKey = keyOf(st.registeredAt || st.admissionDate || st.createdAt);
+    if (perMonth[admitKey]) perMonth[admitKey].admissions += 1;
+    if (admitKey === thisM && bs) bs.admissions += 1;
+    for (const r of (st.receipts || [])) {
+      const amt = num(r.amount);
+      collectedTotal += amt;
+      const k = keyOf(r.date || r.at);
+      if (perMonth[k]) perMonth[k].revenue += amt;
+      if (k === thisM && bs) bs.revenue += amt;
+    }
+    const bal = st.pendingBalance != null && st.pendingBalance !== '' ? Math.max(0, num(st.pendingBalance)) : Math.max(0, num(st.courseFee) - num(st.paidAmount));
+    if (bal > 0) {
+      outstanding += bal; dueCount += 1;
+      if (bs) bs.outstanding += bal;
+      if (st.nextDueDate && String(st.nextDueDate) < today) { overdue += bal; overdueCount += 1; }
+    }
+    const isPlaced = st.statusGroup === 'placed' || (/\bplaced\b/i.test(st.placementStatus || '') && !/\bnot\b/i.test(st.placementStatus || ''));
+    if (isPlaced) { placed += 1; if (bs) bs.placed += 1; }
+    else if (st.isPlacementReady || /ready/i.test(st.placementStatus || '') || st.syllabusCompleted) ready += 1;
+    if (/certified/i.test(st.certified || '') && !/non/i.test(st.certified || '')) certified += 1;
+    if (st.syllabusCompleted) syllabusDone += 1;
+    if (isActive) {
+      if (st.mode === 'Classroom') classroom += 1; else online += 1;
+      const c = String(st.course || '').trim() || 'Not set';
+      courseMix.set(c, (courseMix.get(c) || 0) + 1);
+      if (typeof st.attendancePct === 'number') { attSum += st.attendancePct; attCount += 1; }
+    }
+  }
+  for (const p of placementRecs) if (/placed|joined|offer/i.test(p.status || '') && keyOf(p.createdAt) === thisM) placedThisMonth += 1;
+
+  // ---- HR: enquiries, demos, funnel ----
+  for (const g of leadMonths) if (perMonth[g._id]) perMonth[g._id].enquiries = g.n;
+  for (const g of demoMonths) if (perMonth[g._id]) { perMonth[g._id].demos = g.booked; perMonth[g._id].demosAttended = g.attended; }
+  for (const g of leadBranchMonth) {
+    const b = matchBranch(g._id, branches);
+    if (b) brStats.get(String(b._id)).enquiries += g.n;
+  }
+  const stageN = Object.fromEntries(leadStages.map((g) => [String(g._id || 'new').toLowerCase(), g.n]));
+  const totalLeads = leadStages.reduce((s, g) => s + g.n, 0);
+  const funnel = [
+    { key: 'leads', label: 'All enquiries', n: totalLeads },
+    { key: 'contacted', label: 'Contacted', n: totalLeads - (stageN.new || 0) - (stageN.not_mentioned || 0) - (stageN['not mentioned'] || 0) },
+    { key: 'demo', label: 'Demo booked', n: (stageN.demo_booked || 0) + (stageN.demo_attended || 0) + (stageN.fee_followup || 0) + (stageN.admitted || 0) },
+    { key: 'attended', label: 'Demo attended', n: (stageN.demo_attended || 0) + (stageN.fee_followup || 0) + (stageN.admitted || 0) },
+    { key: 'admitted', label: 'Admitted', n: stageN.admitted || 0 }
+  ];
+
+  // ---- Marketing ----
+  let spendThisMonth = 0, spendTotal = 0, activeCampaigns = 0, activeBudget = 0;
+  const channelSpend = new Map();
+  for (const c of campaigns) {
+    const isLive = /active|live|running|on/i.test(c.status || '') && !/off|paused|stopped|ended/i.test(c.status || '');
+    if (isLive) { activeCampaigns += 1; activeBudget += num(c.budget); }
+    spendTotal += num(c.spent);
+    for (const s of (c.spendLog || [])) {
+      if (keyOf(s.at) === thisM) {
+        spendThisMonth += num(s.amount);
+        const ch = c.channel || 'Other';
+        channelSpend.set(ch, (channelSpend.get(ch) || 0) + num(s.amount));
+      }
+    }
+  }
+  const enqThis = perMonth[thisM].enquiries;
+
+  // ---- Staff ----
+  const staff = users.filter(isStaffUser);
+  const presentSet = new Set(presentToday.map((n) => String(n || '').trim().toLowerCase()).filter(Boolean));
+
+  const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : null);
+  const m = perMonth[thisM], p = perMonth[prevM];
+  const data = {
+    generatedAt: new Date().toISOString(),
+    month: thisM,
+    prevMonth: prevM,
+    headline: {
+      revenueThisMonth: m.revenue, revenuePrevMonth: p.revenue,
+      admissionsThisMonth: m.admissions, admissionsPrevMonth: p.admissions,
+      enquiriesThisMonth: m.enquiries, enquiriesPrevMonth: p.enquiries,
+      conversionThisMonth: pct(m.admissions, m.enquiries), conversionPrevMonth: pct(p.admissions, p.enquiries),
+      activeStudents: active, outstanding, overdue
+    },
+    trend: months.map((k) => perMonth[k]),
+    hr: {
+      funnel,
+      demosThisMonth: m.demos, demosAttendedThisMonth: m.demosAttended, demoShowRate: pct(m.demosAttended, m.demos),
+      callsThisMonth: callsMonth, connectedThisMonth: connectedMonth, connectRate: pct(connectedMonth, callsMonth),
+      openLeads: totalLeads - (stageN.admitted || 0) - (stageN.closed || 0)
+    },
+    fees: {
+      collectedThisMonth: m.revenue, collectedPrevMonth: p.revenue, collectedAllTime: collectedTotal,
+      outstanding, studentsWithDues: dueCount, overdue, overdueStudents: overdueCount,
+      avgPerAdmission: m.admissions ? Math.round(m.revenue / m.admissions) : null
+    },
+    training: {
+      activeStudents: active, onHold, trainers: trainersActive,
+      activeBatches: batches.filter((b) => !/complet|closed|ended|cancel/i.test(b.status || '') && (!b.endDate || String(b.endDate) >= today)).length,
+      avgAttendance: attCount ? Math.round(attSum / attCount) : null,
+      syllabusCompleted: syllabusDone, online, classroom,
+      courseMix: [...courseMix.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([course, n]) => ({ course, n }))
+    },
+    cccp: {
+      placedTotal: placed, placedThisMonth, placementReady: ready,
+      certified, certificationRate: pct(certified, students.length),
+      colleges: colleges.length, collegesMou: colleges.filter((c) => /signed|active|done|yes/i.test(c.mouStatus || '')).length,
+      companies: companies.length, companiesHiring: companies.filter((c) => c.hiring === true || /yes|active|hiring/i.test(String(c.hiring || ''))).length,
+      openVacancies: companies.reduce((s, c) => s + num(c.activeVacancies), 0)
+    },
+    marketing: {
+      spendThisMonth, spendTotal, activeCampaigns, activeBudget, campaigns: campaigns.length,
+      costPerLead: spendThisMonth && enqThis ? Math.round(spendThisMonth / enqThis) : null,
+      costPerAdmission: spendThisMonth && m.admissions ? Math.round(spendThisMonth / m.admissions) : null,
+      sources: leadSources.map((s) => ({ source: s._id || 'Unknown', leads: s.n, admitted: s.admitted })),
+      channelSpend: [...channelSpend.entries()].sort((a, b) => b[1] - a[1]).map(([channel, amount]) => ({ channel, amount }))
+    },
+    people: {
+      staff: staff.length,
+      presentToday: staff.filter((u) => presentSet.has(String(u.name || '').trim().toLowerCase())).length,
+      pendingApprovals, openEscalations
+    },
+    branches: [...brStats.values()]
+      .map((b) => ({ ...b, conversion: pct(b.admissions, b.enquiries) }))
+      .sort((a, b) => b.revenue - a.revenue || b.admissions - a.admissions)
+  };
+  return data;
+}
+// Reads every student, so the last result is sent at once (old: true) while a new one is being
+// counted, and people opening it together share one count. The page then asks with ?fresh=1.
+const FOUNDERS_CACHE = { freshMs: 30000, maxStaleMs: 12 * 3600000 };
 router.get('/leadership/founders', async (req, res) => {
   try {
     if (!isFounderViewer(req.user)) return res.status(403).json({ error: 'Founders Hub is for Founders, Admin and Leadership only.' });
-    const cached = getHrCache('founders-hub');
-    if (cached) return res.json(cached);
-
-    // IST month keys: last 6 months, oldest first
-    const istNow = new Date(Date.now() + 330 * 60000);
-    const months = [];
-    for (let i = 5; i >= 0; i--) {
-      const d = new Date(Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth() - i, 1));
-      months.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`);
-    }
-    const thisM = months[5];
-    const prevM = months[4];
-    const monthStartUtc = (key) => { const [y, m] = key.split('-').map(Number); return new Date(Date.UTC(y, m - 1, 1) - 330 * 60000); };
-    const sixStart = monthStartUtc(months[0]);
-    const thisStart = monthStartUtc(thisM);
-    const today = todayStr();
-    const keyOf = (v) => {
-      if (!v) return '';
-      if (typeof v === 'string' && /^\d{4}-\d{2}(-\d{2})?$/.test(v)) return v.slice(0, 7);
-      const d = new Date(v);
-      return Number.isNaN(d.getTime()) ? '' : new Date(d.getTime() + 330 * 60000).toISOString().slice(0, 7);
-    };
-    const num = (v) => { const n = Number(String(v ?? '').replace(/[^\d.-]/g, '')); return Number.isFinite(n) ? n : 0; };
-    const IST = 'Asia/Kolkata';
-
-    const [
-      branches, students, leadStages, leadMonths, leadBranchMonth, leadSources, demoMonths,
-      callsMonth, connectedMonth, campaigns, colleges, companies, placementRecs, trainersActive,
-      batches, users, presentToday, pendingApprovals, openEscalations
-    ] = await Promise.all([
-      branchList(),
-      Student.find({}).select('branch leadBranch location statusGroup placementStatus isPlacementReady syllabusCompleted certified attendancePct mode course receipts registeredAt admissionDate createdAt pendingBalance courseFee paidAmount nextDueDate breakStatus examStatus placementCompany').lean(),
-      StudentLead.aggregate([{ $group: { _id: '$stage', n: { $sum: 1 } } }]),
-      StudentLead.aggregate([
-        { $match: { createdAt: { $gte: sixStart } } },
-        { $group: { _id: { $dateToString: { format: '%Y-%m', date: '$createdAt', timezone: IST } }, n: { $sum: 1 } } }
-      ]),
-      StudentLead.aggregate([{ $match: { createdAt: { $gte: thisStart } } }, { $group: { _id: '$branch', n: { $sum: 1 } } }]),
-      StudentLead.aggregate([
-        { $match: { createdAt: { $gte: thisStart } } },
-        { $group: { _id: { $ifNull: ['$sourceName', ''] }, n: { $sum: 1 }, admitted: { $sum: { $cond: [{ $eq: ['$stage', 'admitted'] }, 1, 0] } } } },
-        { $sort: { n: -1 } }, { $limit: 8 }
-      ]),
-      Demo.aggregate([
-        { $match: { createdAt: { $gte: sixStart } } },
-        { $group: {
-          _id: { $dateToString: { format: '%Y-%m', date: '$createdAt', timezone: IST } },
-          booked: { $sum: 1 },
-          attended: { $sum: { $cond: [{ $regexMatch: { input: { $toString: { $ifNull: ['$status', ''] } }, regex: /attended|completed/i } }, 1, 0] } }
-        } }
-      ]),
-      CallLog.countDocuments({ date: { $regex: `^${thisM}` }, ...CALL_LOG_CALLS_ONLY }),
-      CallLog.countDocuments({ date: { $regex: `^${thisM}` }, connected: true, ...CALL_LOG_CALLS_ONLY }),
-      MarketingCampaign.find({}).select('name status channel budget spent spendLog').lean(),
-      CollegePartner.find({}).select('mouStatus stage status studentStrength').lean(),
-      CorporatePartner.find({}).select('hiring activeVacancies stage').lean(),
-      PlacementRecord.find({}).select('status createdAt').lean(),
-      Trainer.countDocuments({ active: { $ne: false } }),
-      Batch.find({}).select('status endDate startDate').lean(),
-      User.find().select('name role department branch status email').lean(),
-      Attendance.distinct('employeeName', { date: today }),
-      Approval.countDocuments({ status: 'pending' }),
-      Escalation.countDocuments(OPEN_ESCALATION)
-    ]);
-
-    // ---- students: admissions, fees, training, placement ----
-    const perMonth = Object.fromEntries(months.map((m) => [m, { month: m, enquiries: 0, demos: 0, demosAttended: 0, admissions: 0, revenue: 0 }]));
-    const brStats = new Map(branches.map((b) => [String(b._id), { name: b.name, city: b.city || '', active: 0, admissions: 0, revenue: 0, outstanding: 0, enquiries: 0, placed: 0 }]));
-    const courseMix = new Map();
-    let active = 0, onHold = 0, placed = 0, placedThisMonth = 0, ready = 0, certified = 0, syllabusDone = 0, online = 0, classroom = 0;
-    let attSum = 0, attCount = 0, outstanding = 0, overdue = 0, overdueCount = 0, dueCount = 0, collectedTotal = 0;
-    for (const st of students) {
-      const isActive = st.statusGroup !== 'on_hold';
-      const br = matchBranch(studentBranchText(st), branches);
-      const bs = br ? brStats.get(String(br._id)) : null;
-      if (isActive) { active += 1; if (bs) bs.active += 1; } else onHold += 1;
-      const admitKey = keyOf(st.registeredAt || st.admissionDate || st.createdAt);
-      if (perMonth[admitKey]) perMonth[admitKey].admissions += 1;
-      if (admitKey === thisM && bs) bs.admissions += 1;
-      for (const r of (st.receipts || [])) {
-        const amt = num(r.amount);
-        collectedTotal += amt;
-        const k = keyOf(r.date || r.at);
-        if (perMonth[k]) perMonth[k].revenue += amt;
-        if (k === thisM && bs) bs.revenue += amt;
-      }
-      const bal = st.pendingBalance != null && st.pendingBalance !== '' ? Math.max(0, num(st.pendingBalance)) : Math.max(0, num(st.courseFee) - num(st.paidAmount));
-      if (bal > 0) {
-        outstanding += bal; dueCount += 1;
-        if (bs) bs.outstanding += bal;
-        if (st.nextDueDate && String(st.nextDueDate) < today) { overdue += bal; overdueCount += 1; }
-      }
-      const isPlaced = st.statusGroup === 'placed' || (/\bplaced\b/i.test(st.placementStatus || '') && !/\bnot\b/i.test(st.placementStatus || ''));
-      if (isPlaced) { placed += 1; if (bs) bs.placed += 1; }
-      else if (st.isPlacementReady || /ready/i.test(st.placementStatus || '') || st.syllabusCompleted) ready += 1;
-      if (/certified/i.test(st.certified || '') && !/non/i.test(st.certified || '')) certified += 1;
-      if (st.syllabusCompleted) syllabusDone += 1;
-      if (isActive) {
-        if (st.mode === 'Classroom') classroom += 1; else online += 1;
-        const c = String(st.course || '').trim() || 'Not set';
-        courseMix.set(c, (courseMix.get(c) || 0) + 1);
-        if (typeof st.attendancePct === 'number') { attSum += st.attendancePct; attCount += 1; }
-      }
-    }
-    for (const p of placementRecs) if (/placed|joined|offer/i.test(p.status || '') && keyOf(p.createdAt) === thisM) placedThisMonth += 1;
-
-    // ---- HR: enquiries, demos, funnel ----
-    for (const g of leadMonths) if (perMonth[g._id]) perMonth[g._id].enquiries = g.n;
-    for (const g of demoMonths) if (perMonth[g._id]) { perMonth[g._id].demos = g.booked; perMonth[g._id].demosAttended = g.attended; }
-    for (const g of leadBranchMonth) {
-      const b = matchBranch(g._id, branches);
-      if (b) brStats.get(String(b._id)).enquiries += g.n;
-    }
-    const stageN = Object.fromEntries(leadStages.map((g) => [String(g._id || 'new').toLowerCase(), g.n]));
-    const totalLeads = leadStages.reduce((s, g) => s + g.n, 0);
-    const funnel = [
-      { key: 'leads', label: 'All enquiries', n: totalLeads },
-      { key: 'contacted', label: 'Contacted', n: totalLeads - (stageN.new || 0) - (stageN.not_mentioned || 0) - (stageN['not mentioned'] || 0) },
-      { key: 'demo', label: 'Demo booked', n: (stageN.demo_booked || 0) + (stageN.demo_attended || 0) + (stageN.fee_followup || 0) + (stageN.admitted || 0) },
-      { key: 'attended', label: 'Demo attended', n: (stageN.demo_attended || 0) + (stageN.fee_followup || 0) + (stageN.admitted || 0) },
-      { key: 'admitted', label: 'Admitted', n: stageN.admitted || 0 }
-    ];
-
-    // ---- Marketing ----
-    let spendThisMonth = 0, spendTotal = 0, activeCampaigns = 0, activeBudget = 0;
-    const channelSpend = new Map();
-    for (const c of campaigns) {
-      const isLive = /active|live|running|on/i.test(c.status || '') && !/off|paused|stopped|ended/i.test(c.status || '');
-      if (isLive) { activeCampaigns += 1; activeBudget += num(c.budget); }
-      spendTotal += num(c.spent);
-      for (const s of (c.spendLog || [])) {
-        if (keyOf(s.at) === thisM) {
-          spendThisMonth += num(s.amount);
-          const ch = c.channel || 'Other';
-          channelSpend.set(ch, (channelSpend.get(ch) || 0) + num(s.amount));
-        }
-      }
-    }
-    const enqThis = perMonth[thisM].enquiries;
-
-    // ---- Staff ----
-    const staff = users.filter(isStaffUser);
-    const presentSet = new Set(presentToday.map((n) => String(n || '').trim().toLowerCase()).filter(Boolean));
-
-    const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : null);
-    const m = perMonth[thisM], p = perMonth[prevM];
-    const data = {
-      generatedAt: new Date().toISOString(),
-      month: thisM,
-      prevMonth: prevM,
-      headline: {
-        revenueThisMonth: m.revenue, revenuePrevMonth: p.revenue,
-        admissionsThisMonth: m.admissions, admissionsPrevMonth: p.admissions,
-        enquiriesThisMonth: m.enquiries, enquiriesPrevMonth: p.enquiries,
-        conversionThisMonth: pct(m.admissions, m.enquiries), conversionPrevMonth: pct(p.admissions, p.enquiries),
-        activeStudents: active, outstanding, overdue
-      },
-      trend: months.map((k) => perMonth[k]),
-      hr: {
-        funnel,
-        demosThisMonth: m.demos, demosAttendedThisMonth: m.demosAttended, demoShowRate: pct(m.demosAttended, m.demos),
-        callsThisMonth: callsMonth, connectedThisMonth: connectedMonth, connectRate: pct(connectedMonth, callsMonth),
-        openLeads: totalLeads - (stageN.admitted || 0) - (stageN.closed || 0)
-      },
-      fees: {
-        collectedThisMonth: m.revenue, collectedPrevMonth: p.revenue, collectedAllTime: collectedTotal,
-        outstanding, studentsWithDues: dueCount, overdue, overdueStudents: overdueCount,
-        avgPerAdmission: m.admissions ? Math.round(m.revenue / m.admissions) : null
-      },
-      training: {
-        activeStudents: active, onHold, trainers: trainersActive,
-        activeBatches: batches.filter((b) => !/complet|closed|ended|cancel/i.test(b.status || '') && (!b.endDate || String(b.endDate) >= today)).length,
-        avgAttendance: attCount ? Math.round(attSum / attCount) : null,
-        syllabusCompleted: syllabusDone, online, classroom,
-        courseMix: [...courseMix.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([course, n]) => ({ course, n }))
-      },
-      cccp: {
-        placedTotal: placed, placedThisMonth, placementReady: ready,
-        certified, certificationRate: pct(certified, students.length),
-        colleges: colleges.length, collegesMou: colleges.filter((c) => /signed|active|done|yes/i.test(c.mouStatus || '')).length,
-        companies: companies.length, companiesHiring: companies.filter((c) => c.hiring === true || /yes|active|hiring/i.test(String(c.hiring || ''))).length,
-        openVacancies: companies.reduce((s, c) => s + num(c.activeVacancies), 0)
-      },
-      marketing: {
-        spendThisMonth, spendTotal, activeCampaigns, activeBudget, campaigns: campaigns.length,
-        costPerLead: spendThisMonth && enqThis ? Math.round(spendThisMonth / enqThis) : null,
-        costPerAdmission: spendThisMonth && m.admissions ? Math.round(spendThisMonth / m.admissions) : null,
-        sources: leadSources.map((s) => ({ source: s._id || 'Unknown', leads: s.n, admitted: s.admitted })),
-        channelSpend: [...channelSpend.entries()].sort((a, b) => b[1] - a[1]).map(([channel, amount]) => ({ channel, amount }))
-      },
-      people: {
-        staff: staff.length,
-        presentToday: staff.filter((u) => presentSet.has(String(u.name || '').trim().toLowerCase())).length,
-        pendingApprovals, openEscalations
-      },
-      branches: [...brStats.values()]
-        .map((b) => ({ ...b, conversion: pct(b.admissions, b.enquiries) }))
-        .sort((a, b) => b.revenue - a.revenue || b.admissions - a.admissions)
-    };
-    res.json(setHrCache('founders-hub', data));
+    await sendPart(req, res, 'founders-hub', buildFoundersHub, FOUNDERS_CACHE);
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -4210,7 +4218,7 @@ async function syncTeamFromUsers(force = false) {
   if (!force && Date.now() - teamSyncAt < 30000) return;
   teamSyncAt = Date.now();
   const [users, members, branches] = await Promise.all([
-    User.find().select('name role department branch status').lean(),
+    allUsers(),
     TeamMember.find().select('name role departmentCode branchName').lean(),
     branchList()
   ]);
@@ -4420,7 +4428,7 @@ router.get('/hr/leaderboard', async (req, res) => {
       const bKey = (b) => branchShort(b).toLowerCase().replace(/[^a-z0-9]/g, '');
 
       const [users, team] = await Promise.all([
-        User.find({ $and: [{ $or: [HR_STAFF, { role: SCOREBOARD_LEADER_RX }] }, ACTIVE_USER] }).select('name role branch department').lean(),
+        allUsers((u) => isActiveUser(u) && (isHrStaffUser(u) || has(SCOREBOARD_LEADER_RX, u.role))),
         TeamMember.find(deptCodeQuery('DEP-HR-001')).select('name role branchName').lean()
       ]);
       // Counsellors only — heads, managers and Business Leads are not on the board
@@ -4540,7 +4548,7 @@ async function computeHrToppers(today, onlyBranch = '') {
   const startUtc = new Date(Date.UTC(fy, fm - 1, 1) - 330 * 60000);
 
   const [users, team] = await Promise.all([
-    User.find({ $and: [{ $or: [HR_STAFF, { role: SCOREBOARD_LEADER_RX }] }, ACTIVE_USER] }).select('name role branch department').lean(),
+    allUsers((u) => isActiveUser(u) && (isHrStaffUser(u) || has(SCOREBOARD_LEADER_RX, u.role))),
     TeamMember.find(deptCodeQuery('DEP-HR-001')).select('name role branchName').lean()
   ]);
   // Counsellors only — same pool as the Scoreboard
@@ -5685,8 +5693,10 @@ router.get('/leadership/attendance/branch/:branchName', async (req, res) => {
 router.get('/leadership/attendance/org-summary', async (req, res) => {
   try {
     const date = todayStr();
-    const team = await TeamMember.find();
-    const existing = await Attendance.find({ date });
+    const [team, existing] = await Promise.all([
+      TeamMember.find().select('name branchName').lean(),
+      Attendance.find({ date }).select('employeeName branchName status').lean()
+    ]);
     const byKey = {};
     existing.forEach((r) => { byKey[`${r.branchName}::${r.employeeName}`] = r; });
     let present = 0;
@@ -5705,7 +5715,10 @@ router.get('/leadership/attendance/org-summary', async (req, res) => {
 router.get('/leadership/attendance/by-branch', async (req, res) => {
   try {
     const date = todayStr();
-    const [team, existing] = await Promise.all([TeamMember.find(), Attendance.find({ date })]);
+    const [team, existing] = await Promise.all([
+      TeamMember.find().select('name branchName').lean(),
+      Attendance.find({ date }).select('employeeName branchName status').lean()
+    ]);
     const byKey = {};
     existing.forEach((r) => { byKey[`${r.branchName}::${r.employeeName}`] = r; });
     const byBranch = {};
@@ -6218,11 +6231,11 @@ function refreshStaffNames() {
   staffNameCache.loading = Promise.all([
     // HR staff plus Branch Heads / Business Leads: they own leads and students
     // too, so their names must block look-alike matches (Sindhu ≠ Sindhuja)
-    User.find({ $and: [{ $or: [HR_STAFF, { role: /branch\s*(head|manager)|branch\s*hr\s*head|business\s*(lead|head)/i }] }, ACTIVE_USER] }).select('name branch role department').lean(),
+    allUsers((u) => isActiveUser(u) && (isHrStaffUser(u) || has(/branch\s*(head|manager)|branch\s*hr\s*head|business\s*(lead|head)/i, u.role))),
     branchList().catch(() => BRANCH_MASTER),
     // Every active staff member (any role / department) — used only to stop a
     // short form like "Sindhu" being read as someone else's name ("Sindhuja")
-    User.find({ $and: [ACTIVE_USER, { role: { $not: /student|scholar/i } }, { department: { $not: /student/i } }] }).select('name').lean()
+    allUsers((u) => isActiveUser(u) && !has(/student|scholar/i, u.role) && !has(/student/i, u.department))
   ])
     .then(([rows, branches, everyone]) => {
       // firstOwners: first name → whose first name it is (compact full names);
@@ -6462,8 +6475,10 @@ const isHrTeamLeadUser = (req) => Boolean(req.adminViewTl) || isHrLeaderUser(req
 // Who may mark / update / clear HR staff leave and approve HR leave requests:
 // only the HR Team Lead, the Branch Head / Business Lead and the HR Department Head.
 // (Admin, other departments' heads and counsellors can only view.)
+// A Founder acts as the head of every department, so a FOUNDER account counts as HR Department Head too.
 const isHrDeptHeadUser = (req) => {
   const role = String(req.user?.role || '');
+  if (/^\s*founder\s*$/i.test(role)) return true;
   const hrDept = normalizeDept(String(req.user?.department || ''), '') === 'hr';
   return !BRANCH_ROLE_RX.test(role)
     && (isDeptHeadRole(role) || /\bhead\b|\bhod\b/i.test(role))
@@ -7262,6 +7277,9 @@ const CCCP_STUDENT_FIELDS = [
   'interviews.overallStatus', 'interviews.rounds.status'
 ].join(' ');
 
+// ?scope=owner — target and summary pages: who admitted each student, when, where and what was
+// paid. The same students as the full list, without the rest of each record.
+const OWNER_SCOPE_FIELDS = 'studentId name hrName assignedTo branch leadBranch location registeredAt admissionDate createdAt certified receipts.amount receipts.at receipts.date';
 router.get('/students', async (req, res) => {
   try {
     await ensureStaffNamesLoaded();
@@ -7340,7 +7358,9 @@ router.get('/students', async (req, res) => {
         ? TRAINING_FIELDS
         : cccpScope
           ? CCCP_STUDENT_FIELDS
-          : '-documents -feeReminderLog -portalPrefs -practiceStats -socialBio -batchHistory';
+          : req.query.scope === 'owner' && req.user?.department !== 'training'
+            ? OWNER_SCOPE_FIELDS
+            : '-documents -feeReminderLog -portalPrefs -practiceStats -socialBio -batchHistory';
 
     // The plain training list (no filter or search): from the copy in memory
     let kept = null;
@@ -9379,7 +9399,7 @@ const looseNameRx = (v) => {
 let staffMatcherCache = { at: 0, findUser: null };
 async function staffMatcher() {
   if (staffMatcherCache.findUser && Date.now() - staffMatcherCache.at < 60000) return staffMatcherCache.findUser;
-  const users = (await User.find({}).select('name branch status role department').lean())
+  const users = (await allUsers())
     .filter((u) => u.name && normalizeDept(u.department, u.role) !== 'student');
   const exact = new Map(); const byCompact = new Map(); const byFirst = new Map();
   users.forEach((u) => {
@@ -9448,7 +9468,7 @@ router.get('/leads/transfer/options', async (req, res) => {
         { $project: { owner, open: { $cond: [{ $and: [{ $not: [{ $in: ['$stage', ['admitted', 'closed']] }] }, { $in: [{ $ifNull: ['$admittedStudentId', ''] }, ['']] }] }, 1, 0] } } },
         { $group: { _id: '$owner', total: { $sum: 1 }, open: { $sum: '$open' } } }
       ]),
-      User.find({}).select('name branch status role department').lean()
+      allUsers()
     ]);
     const userBy = new Map(users.filter((u) => u.name).map((u) => [normName(u.name), u]));
     const groups = new Map();
@@ -11409,7 +11429,7 @@ const isAutoPartTimeRecord = (t) => t?.experienceLevel === 'part_time' && /^[0-9
 // Compares with every trainer, whoever asks: a shorter list would add people a second time
 const syncPartTimeTrainers = () => outsideFranchise(syncPartTimeTrainersNow);
 async function syncPartTimeTrainersNow() {
-  const everyone = (await User.find({ active: { $ne: false } }).select('name email role branch status').lean())
+  const everyone = (await allUsers((u) => u.active !== false))
     .filter((u) => !/inactive|disabled|suspended|relieved/i.test(u.status || ''));
   const active = everyone.filter((u) => PART_TIME_RX.test(u.role || ''));
   if (!active.length) return new Set();
@@ -15104,85 +15124,90 @@ router.get('/trainer/performance-ranking', async (req, res) => {
     const inRange = (ymd) => !period.from || (ymd && ymd >= period.from && ymd <= period.to);
     const dateIst = (d) => (d ? new Date(new Date(d).getTime() + 330 * 60000).toISOString().slice(0, 10) : '');
 
-    const [trainers, students] = await Promise.all([
-      Trainer.find({ active: { $ne: false } }).select('trainerId trainerName name branchName branch leaderAccount').lean(),
-      Student.find({ trainerId: { $nin: ['', null] } })
-        .select('studentId trainerId trainerName certified examStatus placementStatus placementStage statusGroup mockInterview mockScore mockInterviewAttempts assessmentScore')
-        .lean()
-    ]);
     const tKey = (v) => String(v || '').trim();
-    const byId = new Map(trainers.map((t) => [tKey(t.trainerId), t]));
-    const per = new Map();
-    const row = (id) => {
-      const k = tKey(id);
-      if (!k) return null;
-      if (!per.has(k)) {
-        const t = byId.get(k);
-        per.set(k, {
-          trainerId: k, name: t?.trainerName || t?.name || k, branch: t?.branchName || t?.branch || '', leader: Boolean(t?.leaderAccount),
-          students: 0, demos: 0, demoCandidates: 0, certified: 0, examWritten: 0, mockAttended: 0, assessed: 0, assessmentSum: 0, placed: 0,
-          _slots: new Set()
-        });
+    // The counts are the same for everyone, so people opening the page together share one count
+    // (at most 25 seconds old). Weights, branch filter and "me" are worked out for each person.
+    const { counted, branches } = await swrGet(`trainer-ranking:${period.from || ''}:${period.to || ''}`, async () => {
+      const [trainers, students] = await Promise.all([
+        Trainer.find({ active: { $ne: false } }).select('trainerId trainerName name branchName branch leaderAccount').lean(),
+        Student.find({ trainerId: { $nin: ['', null] } })
+          .select('studentId trainerId trainerName certified examStatus placementStatus placementStage statusGroup mockInterview mockScore mockInterviewAttempts assessmentScore')
+          .lean()
+      ]);
+      const byId = new Map(trainers.map((t) => [tKey(t.trainerId), t]));
+      const per = new Map();
+      const row = (id) => {
+        const k = tKey(id);
+        if (!k) return null;
+        if (!per.has(k)) {
+          const t = byId.get(k);
+          per.set(k, {
+            trainerId: k, name: t?.trainerName || t?.name || k, branch: t?.branchName || t?.branch || '', leader: Boolean(t?.leaderAccount),
+            students: 0, demos: 0, demoCandidates: 0, certified: 0, examWritten: 0, mockAttended: 0, assessed: 0, assessmentSum: 0, placed: 0,
+            _slots: new Set()
+          });
+        }
+        return per.get(k);
+      };
+      trainers.forEach((t) => { if (!t.leaderAccount) row(t.trainerId); });
+
+      // Assessment: submitted online tests in the period (per student average %)
+      const studentIds = students.map((st) => st.studentId).filter(Boolean);
+      const attemptQ = { status: 'submitted', studentId: { $in: studentIds } };
+      if (period.from) attemptQ.submittedAt = { $gte: new Date(`${period.from}T00:00:00+05:30`), $lte: new Date(`${period.to}T23:59:59+05:30`) };
+      const attempts = studentIds.length ? await TestAttempt.find(attemptQ).select('studentId score totalMarks').lean() : [];
+      const testPct = new Map();
+      attempts.forEach((a) => {
+        if (!(Number(a.totalMarks) > 0) || typeof a.score !== 'number') return;
+        const cur = testPct.get(a.studentId) || { sum: 0, n: 0 };
+        cur.sum += Math.max(0, Math.min(100, (a.score / a.totalMarks) * 100));
+        cur.n += 1;
+        testPct.set(a.studentId, cur);
+      });
+
+      for (const st of students) {
+        const r = row(st.trainerId);
+        if (!r) continue;
+        r.students += 1;
+        if (perfIsCertified(st)) r.certified += 1;
+        if (perfExamWritten(st)) r.examWritten += 1;
+        if (perfIsPlaced(st)) r.placed += 1;
+        // Mock interview attended (in the period when dated attempts exist)
+        const atts = Array.isArray(st.mockInterviewAttempts) ? st.mockInterviewAttempts : [];
+        const mockDone = atts.length
+          ? atts.some((a) => inRange(dateIst(a.date)))
+          : (!period.from && (typeof st.mockScore === 'number' || /done|complete|cleared|attended|pass/i.test(st.mockInterview || '')));
+        if (mockDone) r.mockAttended += 1;
+        // Assessment %: online tests, else (all-time) the trainer-entered assessment score
+        const tp = testPct.get(st.studentId);
+        const pct = tp ? tp.sum / tp.n : (!period.from && typeof st.assessmentScore === 'number' && st.assessmentScore > 0 ? Math.min(100, st.assessmentScore) : null);
+        if (pct !== null) { r.assessed += 1; r.assessmentSum += pct; }
       }
-      return per.get(k);
-    };
-    trainers.forEach((t) => { if (!t.leaderAccount) row(t.trainerId); });
 
-    // Assessment: submitted online tests in the period (per student average %)
-    const studentIds = students.map((st) => st.studentId).filter(Boolean);
-    const attemptQ = { status: 'submitted', studentId: { $in: studentIds } };
-    if (period.from) attemptQ.submittedAt = { $gte: new Date(`${period.from}T00:00:00+05:30`), $lte: new Date(`${period.to}T23:59:59+05:30`) };
-    const attempts = studentIds.length ? await TestAttempt.find(attemptQ).select('studentId score totalMarks').lean() : [];
-    const testPct = new Map();
-    attempts.forEach((a) => {
-      if (!(Number(a.totalMarks) > 0) || typeof a.score !== 'number') return;
-      const cur = testPct.get(a.studentId) || { sum: 0, n: 0 };
-      cur.sum += Math.max(0, Math.min(100, (a.score / a.totalMarks) * 100));
-      cur.n += 1;
-      testPct.set(a.studentId, cur);
-    });
+      // Demo sessions conducted (a group demo slot counts once; candidates counted separately)
+      const demoQ = { trainerId: { $nin: ['', null] } };
+      if (period.from) demoQ.preferredDate = { $gte: period.from, $lte: period.to };
+      const demos = await Demo.find(demoQ).select('trainerId preferredDate timeSlot time status classroomLiveAt').lean();
+      for (const d of demos) {
+        if (!perfDemoConducted(d)) continue;
+        const r = row(d.trainerId);
+        if (!r) continue;
+        r.demoCandidates += 1;
+        r._slots.add(`${d.preferredDate}|${d.timeSlot || d.time || ''}`);
+      }
 
-    for (const st of students) {
-      const r = row(st.trainerId);
-      if (!r) continue;
-      r.students += 1;
-      if (perfIsCertified(st)) r.certified += 1;
-      if (perfExamWritten(st)) r.examWritten += 1;
-      if (perfIsPlaced(st)) r.placed += 1;
-      // Mock interview attended (in the period when dated attempts exist)
-      const atts = Array.isArray(st.mockInterviewAttempts) ? st.mockInterviewAttempts : [];
-      const mockDone = atts.length
-        ? atts.some((a) => inRange(dateIst(a.date)))
-        : (!period.from && (typeof st.mockScore === 'number' || /done|complete|cleared|attended|pass/i.test(st.mockInterview || '')));
-      if (mockDone) r.mockAttended += 1;
-      // Assessment %: online tests, else (all-time) the trainer-entered assessment score
-      const tp = testPct.get(st.studentId);
-      const pct = tp ? tp.sum / tp.n : (!period.from && typeof st.assessmentScore === 'number' && st.assessmentScore > 0 ? Math.min(100, st.assessmentScore) : null);
-      if (pct !== null) { r.assessed += 1; r.assessmentSum += pct; }
-    }
-
-    // Demo sessions conducted (a group demo slot counts once; candidates counted separately)
-    const demoQ = { trainerId: { $nin: ['', null] } };
-    if (period.from) demoQ.preferredDate = { $gte: period.from, $lte: period.to };
-    const demos = await Demo.find(demoQ).select('trainerId preferredDate timeSlot time status classroomLiveAt').lean();
-    for (const d of demos) {
-      if (!perfDemoConducted(d)) continue;
-      const r = row(d.trainerId);
-      if (!r) continue;
-      r.demoCandidates += 1;
-      r._slots.add(`${d.preferredDate}|${d.timeSlot || d.time || ''}`);
-    }
-
-    let rows = [...per.values()].map((r) => {
-      const { _slots, assessmentSum, ...rest } = r;
-      return { ...rest, demos: _slots.size, assessmentAvg: r.assessed ? perfRound1(assessmentSum / r.assessed) : null };
-    }).filter((r) => !r.leader || r.students > 0 || r.demos > 0);
+      const counted = [...per.values()].map((r) => {
+        const { _slots, assessmentSum, ...rest } = r;
+        return { ...rest, demos: _slots.size, assessmentAvg: r.assessed ? perfRound1(assessmentSum / r.assessed) : null };
+      }).filter((r) => !r.leader || r.students > 0 || r.demos > 0);
+      return { counted, branches: [...new Set([...per.values()].map((r) => r.branch).filter(Boolean))].sort() };
+    }, { freshMs: 25000, wait: true });
+    let rows = counted.map((r) => ({ ...r }));
     if (branchFilter) rows = rows.filter((r) => String(r.branch || '').toLowerCase().includes(branchFilter));
 
     const scored = scoreTrainers(rows, policy);
     const myId = tKey(req.user?.trainerId);
     scored.rows.forEach((r) => { r.isMe = Boolean(myId && r.trainerId.toLowerCase() === myId.toLowerCase()); });
-    const branches = [...new Set([...per.values()].map((r) => r.branch).filter(Boolean))].sort();
     res.json({
       period, branches, policy: scored.policy, academyAverages: scored.priors,
       rows: scored.rows, me: scored.rows.find((r) => r.isMe) || null,
@@ -18613,7 +18638,7 @@ router.get('/notifications', async (req, res) => {
         }
       }
       if (!sid) return res.status(400).json({ error: 'recipientId (studentId) is required' });
-      const st = await findStudentByAnyId(sid);
+      const st = await findStudentByAnyId(sid).select('studentId batchName course').lean(); // asked every 45 s by each open portal
       const batch = studentBatchOf(st);
       who = [{ recipientId: st?.studentId || sid }];
       if (batch) who.push({ recipientId: '', batch });
@@ -26864,12 +26889,8 @@ router.get('/meetings/colleagues', async (req, res) => {
   try {
     if (req.user?.department === 'student') return res.status(403).json({ error: 'Only staff can view colleagues' });
     const [users, trainers] = await Promise.all([
-      User.find({
-        active: { $ne: false },
-        status: { $nin: ['Relieved', 'Inactive', 'Suspended'] },
-        department: { $not: /student|scholar/i },
-        role: { $not: /student|scholar/i }
-      }).select('name branch role department').lean(),
+      allUsers((u) => u.active !== false && !['Relieved', 'Inactive', 'Suspended'].includes(u.status)
+        && !has(/student|scholar/i, u.department) && !has(/student|scholar/i, u.role)),
       Trainer.find({
         status: { $nin: ['Inactive', 'Relieved'] }
       }).select('trainerId trainerName branchName role').lean()

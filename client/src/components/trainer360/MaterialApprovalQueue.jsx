@@ -5,7 +5,8 @@ import {
 } from '../../services/api';
 import { isAmplifyStorageConfigured, uploadTrainingMaterialFile } from '../../services/amplifyStorage';
 import { VIDEO_MAX_MB, extOf, fileProblem, isVideoFile, mimeOf } from '../../utils/lmsUpload';
-import LmsMaterialViewer, { opensInViewer } from '../LmsMaterialViewer';
+import { opensInViewer } from '../../utils/lmsFileTypes';
+import LmsMaterialViewer from '../LmsMaterialViewer';
 import { Card, Btn, Pill, Empty, Tabs, Reload, Modal, useFlash, errOf, fmtWhen, inputCls, labelCls } from './ui';
 
 // PPT / material approval queue

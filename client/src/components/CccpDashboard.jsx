@@ -1,3 +1,4 @@
+import { lazyPart, preloadParts } from '../utils/lazyPart';
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Home, 
@@ -75,13 +76,15 @@ import BreakControl from './BreakControl';
 import WorkSessionCard, { WorkSessionStatusPill } from './WorkSessionCard';
 import { StartWorkConfirmationModal, CloseWorkConfirmationModal } from './WorkSessionModals';
 import { useWorkSession, formatWorkTimeDisplay } from '../hooks/useWorkSession';
-import TeamRosterBoard from './TeamRosterBoard';
-import BrandforgeSharePanel from './BrandforgeSharePanel';
 import EditRowModal from './cccp/EditRowModal';
-import FollowUpCalendar from './cccp/FollowUpCalendar';
 import PlacementTracker, { PlacementTrackerStrip } from './cccp/PlacementTracker';
 import { Share2 as BfShareIcon } from 'lucide-react';
 import { TodayTab as StaffTodayAttendance, LogTab as StaffLoginLog } from './staffdesk/AttendanceLeaveDesk';
+
+// Downloaded when first opened (and in the background once the page is idle)
+const TeamRosterBoard = lazyPart(() => import('./TeamRosterBoard'));
+const BrandforgeSharePanel = lazyPart(() => import('./BrandforgeSharePanel'));
+const FollowUpCalendar = lazyPart(() => import('./cccp/FollowUpCalendar'));
 
 const localDateKey = (d = new Date()) => {
   const x = new Date(d);
@@ -132,6 +135,7 @@ export default function CccpDashboard({
   onSwitchDepartment,
   theme = 'classic'
 }) {
+  useEffect(() => preloadParts([TeamRosterBoard, BrandforgeSharePanel, FollowUpCalendar]), []);
   const [activeNav, setActiveNav] = useState('home'); // 'home', 'certification', 'campus', 'corporate', 'placement', 'billing', 'calendar', 'reports'
   const [selectedDetail, setSelectedDetail] = useState(null); // for modal/drawer drilldown
   const [searchQuery, setSearchQuery] = useState('');
@@ -147,7 +151,7 @@ export default function CccpDashboard({
   // ---- Login / logout attendance, breaks and roster (same as the HR & Trainer desks) ----
   const staffName = String(currentUser?.name || currentUser?.userName || '').trim();
   // A franchise partner is not staff: no start / close work, breaks or attendance of their own
-  const hasSignedInUser = Boolean(staffName) && !/^cccp desk$/i.test(staffName) && !currentUser?.franchise;
+  const hasSignedInUser = Boolean(staffName) && !/^cccp desk$/i.test(staffName) && !currentUser?.franchise && !currentUser?.visiting;
   const isCccpHead = /\b(head|hod|manager|lead|chief|director)\b/i.test(String(currentUser?.role || ''))
     || /admin|leadership/i.test(String(currentUser?.department || ''));
   const workSession = useWorkSession({

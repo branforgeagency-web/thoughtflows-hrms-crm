@@ -1,3 +1,4 @@
+import { lazyPart } from '../utils/lazyPart';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   Share2, 
@@ -24,17 +25,19 @@ import {
   Filter,
   X
 } from 'lucide-react';
-import StudentProfileModal from './StudentProfileModal';
-import CompleteRegistrationModal from './CompleteRegistrationModal';
-import EditStudentModal from './EditStudentModal';
-import BulkAdmitStudentsModal from './BulkAdmitStudentsModal';
-import EmailStudentLoginsModal from './EmailStudentLoginsModal';
 import PaginationBar from './PaginationBar';
 
 import { getRegistrationFormLink, getStudents, getStudentFilterOptions, createStudent, updateStudent, deleteStudent, resetStudentLogin, onDataUpdate, getTeam, getStudentsClassStatus } from '../services/api';
 import { getCurrentMonthYear, getCurrentMonthName, localDateKey } from '../utils/dateUtils';
 import { copyToClipboard } from '../utils/clipboard';
 import { redirectToWhatsAppWeb } from '../utils/whatsapp';
+
+// Downloaded when first opened (and in the background once the page is idle)
+const StudentProfileModal = lazyPart(() => import('./StudentProfileModal'), { modal: true });
+const CompleteRegistrationModal = lazyPart(() => import('./CompleteRegistrationModal'), { modal: true });
+const EditStudentModal = lazyPart(() => import('./EditStudentModal'), { modal: true });
+const BulkAdmitStudentsModal = lazyPart(() => import('./BulkAdmitStudentsModal'), { modal: true });
+const EmailStudentLoginsModal = lazyPart(() => import('./EmailStudentLoginsModal'), { modal: true });
 
 // Mobile number typed in a search (6+ digits) matches phone, WhatsApp, alternate and additional
 // numbers however they were saved ("+91 87785 99435", "087785-99435" …)

@@ -1,3 +1,4 @@
+import { lazyPart, preloadParts } from '../utils/lazyPart';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import BranchSwitcher from './BranchSwitcher';
 import { localDateKey } from '../utils/dateUtils';
@@ -41,28 +42,10 @@ import {
   MapPin,
   Video
 } from 'lucide-react';
-import MeetingsPanel from './MeetingsPanel';
-import HrEodReportSection from './HrEodReportSection';
 import { HowWasTodayModal } from './EmojiRating';
 import { StartWorkConfirmationModal, CloseWorkConfirmationModal } from './WorkSessionModals';
-import HrPipelineView from './HrPipelineView';
 import HrKpiDrilldownModal from './HrKpiDrilldownModal';
-import HrFollowUpBoard from './HrFollowUpBoard';
-import HrDemoDesk from './HrDemoDesk';
-import HrAdmittedStudentsCrm from './HrAdmittedStudentsCrm';
-import HrMyTargets from './HrMyTargets';
-import HrMySchedule from './HrMySchedule';
 import DailyTargetCard from './DailyTargetCard';
-import HrLmsSection from './HrLmsSection';
-import HrStudentFeesCrm from './HrStudentFeesCrm';
-import HrHandoverDesk from './HrHandoverDesk';
-import HrReportsView from './HrReportsView';
-import HrCallRecordingsTable from './HrCallRecordingsTable';
-import HrStudentRequestsDesk from './HrStudentRequestsDesk';
-import TrainerQualityBoard from './TrainerQualityBoard';
-import HrTeamDataSection from './HrTeamDataSection';
-import HrAttendanceLeavesSection from './HrAttendanceLeavesSection';
-import HrWeeklyRoster from './HrWeeklyRoster';
 import HrScoreboard from './HrScoreboard';
 import { UpcomingEventsCard } from './events/EventsWidgets';
 // Every employee's own payslips (Payroll itself is only in Admin & Management)
@@ -82,13 +65,8 @@ const HR_NAV_SECTION_OF = {
   'My Targets': 'My Work', 'My Schedule': 'My Work', Meetings: 'My Work', 'EOD Report': 'My Work', LMS: 'My Work',
   'My Payslips': 'HR Portal', 'IJP / Increments': 'HR Portal', Grievance: 'HR Portal'
 };
-import LeadCallModal from './LeadCallModal';
-import BookNewDemoModal from './BookNewDemoModal';
 import { demoBookedText } from '../utils/demoTimes';
-import AddLeadModal from './AddLeadModal';
-import CallAllocateModal from './CallAllocateModal';
 import FollowUpsDueCard from './FollowUpsDueCard';
-import CompleteRegistrationModal from './CompleteRegistrationModal';
 import HrBranchWiseReport from './HrBranchWiseReport';
 import { getStudents, getLeads, getHrLeadCounts, createLead, updateLead, updateStudent, getDemos, createDemo, createStudent, getRecordings, getTodayClosure, saveDailyClosure, onDataUpdate, notifyDataUpdate, getNotifications, markNotificationRead, markNotificationsRead, getStudentRequests, getStudentTickets, getMyAttendance, setMyAttendance, startMyWork, closeMyWork, updateMyAttendanceLocation, logCall, getTodayCallLog, getHrTargets, setAdminViewAsTl, setAdminViewAsBranch, getHrMonthSummary, getMyProfile } from '../services/api';
 import { fetchCurrentLocation } from '../utils/geolocation';
@@ -99,11 +77,35 @@ import BreakControl from './BreakControl';
 import FestivalHomeSection from './FestivalHomeSection';
 import TodayBatchesCard from './TodayBatchesCard';
 
+// Downloaded when first opened (and in the background once the page is idle)
+const HrPipelineView = lazyPart(() => import('./HrPipelineView'));
+const HrDemoDesk = lazyPart(() => import('./HrDemoDesk'));
+const HrAdmittedStudentsCrm = lazyPart(() => import('./HrAdmittedStudentsCrm'));
+const MeetingsPanel = lazyPart(() => import('./MeetingsPanel'));
+const HrMyTargets = lazyPart(() => import('./HrMyTargets'));
+const HrMySchedule = lazyPart(() => import('./HrMySchedule'));
+const HrLmsSection = lazyPart(() => import('./HrLmsSection'));
+const HrStudentFeesCrm = lazyPart(() => import('./HrStudentFeesCrm'));
+const HrHandoverDesk = lazyPart(() => import('./HrHandoverDesk'));
+const HrCallRecordingsTable = lazyPart(() => import('./HrCallRecordingsTable'));
+const HrEodReportSection = lazyPart(() => import('./HrEodReportSection'));
+const HrStudentRequestsDesk = lazyPart(() => import('./HrStudentRequestsDesk'));
+const HrTeamDataSection = lazyPart(() => import('./HrTeamDataSection'));
+const HrAttendanceLeavesSection = lazyPart(() => import('./HrAttendanceLeavesSection'));
+const HrWeeklyRoster = lazyPart(() => import('./HrWeeklyRoster'));
+const TrainerQualityBoard = lazyPart(() => import('./TrainerQualityBoard'));
+const LeadCallModal = lazyPart(() => import('./LeadCallModal'), { modal: true });
+const BookNewDemoModal = lazyPart(() => import('./BookNewDemoModal'), { modal: true });
+const AddLeadModal = lazyPart(() => import('./AddLeadModal'), { modal: true });
+const CallAllocateModal = lazyPart(() => import('./CallAllocateModal'), { modal: true });
+const CompleteRegistrationModal = lazyPart(() => import('./CompleteRegistrationModal'), { modal: true });
+
 // viewScope (optional, set by the HR hub for leadership desks):
 //   { mode: 'team', names: [...], label }  — HR Team Lead: their HRs' data
 //   { mode: 'branch', branch, label }       — Branch Head: the whole branch (server scopes by branch)
 //   { mode: 'all', label }                  — HR Department Head: every HR, every branch
 export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, onSwitchDepartment, theme = 'classic', viewScope = null }) {
+  useEffect(() => preloadParts([HrPipelineView, HrDemoDesk, HrAdmittedStudentsCrm, MeetingsPanel, HrMyTargets, HrMySchedule, HrLmsSection, HrStudentFeesCrm, HrHandoverDesk, HrCallRecordingsTable, HrEodReportSection, HrStudentRequestsDesk, HrTeamDataSection, HrAttendanceLeavesSection, HrWeeklyRoster, TrainerQualityBoard, LeadCallModal, BookNewDemoModal, AddLeadModal, CallAllocateModal, CompleteRegistrationModal]), []);
   // Department Head of HR desk (All Branches view): no work-session attendance —
   // no Start Work prompt, break timer, Close Work on logout or attendance card.
   // Admin viewing someone's desk from "View Dashboards" gets the same treatment:
@@ -2442,9 +2444,9 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
             scopeLabel={viewScope?.label || ''}
             branch={viewScope?.branch || ''}
             // Leave can be changed only by the HR TL, Branch Head / Business Lead and HR
-            // Department Head — Admin opening this desk views it read-only
-            canDecideLeaves={Boolean(scopeKind) && !isAdminViewing}
-            canRelieve={(scopeKind === 'all' || scopeKind === 'branch') && !isAdminViewing}
+            // Department Head — Admin opening this desk views it read-only; a Founder acts as head
+            canDecideLeaves={Boolean(scopeKind) && (!isAdminViewing || Boolean(viewScope?.founder))}
+            canRelieve={(scopeKind === 'all' || scopeKind === 'branch') && (!isAdminViewing || Boolean(viewScope?.founder))}
           />
         ) : !scopeKind && activeTab === 'Team Attendance' ? (
           <HrAttendanceLeavesSection teamView scopeKind="all" scopeLabel="All Branches · View only" />

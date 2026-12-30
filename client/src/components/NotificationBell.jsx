@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Bell, CheckCheck, X } from 'lucide-react';
-import { getNotifications, markNotificationRead, markNotificationsRead, onDataUpdate } from '../services/api';
+import { getNotifications, markNotificationRead, markNotificationsRead, onDataUpdateSoon } from '../services/api';
 
 // Reusable notification bell (Student Portal, CCCP …). HR and Training keep
 // their own richer feeds. Polls every 60s and on cross-dashboard data events.
@@ -46,7 +46,7 @@ export default function NotificationBell({ audience, recipientId, recipientName,
     const t = setInterval(load, 45000);
     const onVisible = () => { if (document.visibilityState === 'visible') load(); };
     document.addEventListener('visibilitychange', onVisible);
-    const off = onDataUpdate(() => load());
+    const off = onDataUpdateSoon(load);
     return () => { clearInterval(t); off(); document.removeEventListener('visibilitychange', onVisible); };
   }, [load]);
 

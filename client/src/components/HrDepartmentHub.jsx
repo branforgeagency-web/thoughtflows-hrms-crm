@@ -10,9 +10,12 @@ import {
   Calendar,
   Building2
 } from 'lucide-react';
-import HrDepartmentDashboard from './HrDepartmentDashboard';
+import DashboardSkeleton from './DashboardSkeleton';
+import { lazyPart, preloadParts } from '../utils/lazyPart';
 import HrRoleLoginModal, { HR_ROLE_META, HR_ROLE_ORDER, inferHrRole, hrRoleAllows } from './HrRoleLoginModal';
 import { getHrHubSummary, getHrMyTeam, onDataUpdate } from '../services/api';
+
+const HrDepartmentDashboard = lazyPart(() => import('./HrDepartmentDashboard'), { fallback: <DashboardSkeleton label="HR & Admissions" /> });
 
 const SS_USER = 'thoughtflows_hr_user';
 const SS_ROLE = 'thoughtflows_hr_role';
@@ -45,6 +48,9 @@ export default function HrDepartmentHub({ onClose, currentUser, onLogout, onHrAu
     return inferHrRole(u);
   });
   const [loginModalRole, setLoginModalRole] = useState(null);
+
+  // While the role cards are on screen, fetch the HR desk in the background
+  useEffect(() => (selectedRole ? undefined : preloadParts([HrDepartmentDashboard], 1500)), [selectedRole]);
 
   // Persist role across refresh
   useEffect(() => {

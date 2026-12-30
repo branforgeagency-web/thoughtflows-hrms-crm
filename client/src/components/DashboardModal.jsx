@@ -102,9 +102,18 @@ export const DASHBOARD_CHUNKS = {
 
 // Start fetching a dashboard's chunk before the user finishes signing in,
 // so the code is already in cache by the time the modal opens.
-export const preloadDashboard = (deptId) => {
-  const target = DASHBOARD_CHUNKS[deptId];
-  if (target?.preload) { try { target.preload(); } catch (_) {} }
+// The HR, Trainer and Leadership hubs open a role's own desk: with a signed-in user that desk is
+// fetched at the same time, instead of only after the hub has arrived.
+export const preloadDashboard = (deptId, user = null) => {
+  const load = (c) => { try { c?.preload?.()?.catch?.(() => {}); } catch (_) {} };
+  load(DASHBOARD_CHUNKS[deptId]);
+  if (!user) return;
+  if (deptId === 'hr') load(HrDeskDashboard);
+  if (deptId === 'training') load(['head', 'manager', 'tl'].includes(user.trainerRole) ? TrainerHeadDeskDashboard : TrainerDeskDashboard);
+  if (deptId === 'leadership') {
+    if (user.role === 'Branch Manager') import('./BranchManagerDashboard').catch(() => {});
+    else if (/^\s*founder\s*$/i.test(String(user.role || ''))) import('./FoundersHubView').catch(() => {});
+  }
 };
 
 // Admin & Management stays mounted (just hidden) while Admin views another
@@ -126,6 +135,10 @@ export default function DashboardModal(props) {
   if (!userDept || userDept === 'Medical Coding Faculty') userDept = 'training';
   const deptId = selectedDashboard?.id || userDept || 'hr';
   if (!adminView && deptId !== 'admin') return <DashboardModalInner {...props} />;
+  // Opened from the Founders Hub: there is no Admin dashboard behind it to keep
+  if (adminView?.home === 'founders' && String(userDept).toLowerCase() !== 'admin') {
+    return <DashboardModalInner key={`founder-${adminView.dept}`} {...props} currentUser={{ ...currentUser, visiting: true }} />;
+  }
   return (
     <>
       <div key="admin-keep-alive" style={{ display: adminView ? 'none' : 'contents' }} aria-hidden={adminView ? 'true' : undefined}>
@@ -146,6 +159,7 @@ function DashboardModalInner({
   onTrainerLogout,
   onHrAuth,
   onHrRoleChange,
+  onLeadershipLogin,
   adminView = null,
   onExitAdminView,
   onAdminView,
@@ -346,6 +360,8 @@ function DashboardModalInner({
         currentUser={currentUser}
         onLogout={handleSignOutAction}
         onSwitchDepartment={onSwitchDepartment}
+        onLeadershipLogin={onLeadershipLogin}
+        onOpenDesk={onAdminView}
       />
     );
   }

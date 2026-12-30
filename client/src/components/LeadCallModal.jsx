@@ -1,3 +1,4 @@
+import { lazyPart } from '../utils/lazyPart';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import useFileToken from '../hooks/useFileToken';
 import useTimingSlots from '../utils/useTimingSlots';
@@ -26,7 +27,6 @@ import {
   Loader2
 } from 'lucide-react';
 
-import BookNewDemoModal from './BookNewDemoModal';
 import { demoBookedText } from '../utils/demoTimes';
 import { createDemo, getRecordings, saveRecording, recordingUrl, downloadRecordingAudio } from '../services/api';
 import { isAmplifyStorageConfigured, uploadRecordingFile } from '../services/amplifyStorage';
@@ -38,6 +38,9 @@ import { redirectToWhatsAppWeb } from '../utils/whatsapp';
 import { copyToClipboard } from '../utils/clipboard';
 import { COURSE_CATEGORIES, courseValue, isListedCourse } from '../constants/courses';
 import RecordingAudio from './RecordingAudio';
+
+// Downloaded when first opened (and in the background once the page is idle)
+const BookNewDemoModal = lazyPart(() => import('./BookNewDemoModal'), { modal: true });
 
 // How the HR reached the candidate — picked on every submit (mandatory)
 export const CONTACT_MODES = [

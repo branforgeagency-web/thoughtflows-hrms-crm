@@ -1,3 +1,4 @@
+import { lazyPart } from '../utils/lazyPart';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Clock,
@@ -19,7 +20,9 @@ import { decideApproval, getHrStaffAttendance, onDataUpdate, updateHrStaffLeave,
 import LeaveCoverModal from './scheduling/LeaveCoverModal';
 import { localDateKey } from '../utils/dateUtils';
 import { HR_BRANCH_FILTERS } from '../constants/branches';
-import TransferLeadsModal from './TransferLeadsModal';
+
+// Downloaded when first opened (and in the background once the page is idle)
+const TransferLeadsModal = lazyPart(() => import('./TransferLeadsModal'), { modal: true });
 
 const daysAgoKey = (n) => {
   const d = new Date();

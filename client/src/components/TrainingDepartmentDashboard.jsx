@@ -1,3 +1,4 @@
+import { lazyPart, preloadParts } from '../utils/lazyPart';
 import React, { useState, useEffect } from 'react';
 import { demoModeLabel } from '../utils/demoMeeting';
 import { localDateKey } from '../utils/dateUtils';
@@ -6,19 +7,14 @@ import { handedOverOnly } from '../utils/handover';
 import StudentLoginDetails from './StudentLoginDetails';
 import { StudentLoginSelectBar } from './CopyStudentLogins';
 import { weakStatusOf, WEAK_PASS } from '../utils/weakStudents';
-import SchedulingCalendar from './scheduling/SchedulingCalendar';
-import StudentLifecyclePanel from './trainer360/academics/StudentLifecyclePanel';
 import TrainingCompletionPanel from './trainer360/academics/TrainingCompletionPanel';
 import ClassRequestsPanel from './trainer360/academics/ClassRequestsPanel';
-import RepeatedClassesPanel from './trainer360/academics/RepeatedClassesPanel';
 import StudyMaterialsPanel from './trainer360/academics/StudyMaterialsPanel';
 import ExamsPanel from './trainer360/academics/ExamsPanel';
 import CertificationPanel from './trainer360/academics/CertificationPanel';
 import SessionAuditPanel from './trainer360/academics/SessionAuditPanel';
 import MyScorecardPanel from './trainer360/academics/MyScorecardPanel';
 import LifetimeAchievementPanel from './trainer360/academics/LifetimeAchievementPanel';
-import TrainerHoursScorecard from './TrainerHoursScorecard';
-import TrainerPerformanceRanking from './TrainerPerformanceRanking';
 import {
   Home,
   AtSign,
@@ -55,21 +51,11 @@ import {
   ArrowLeft
 } from 'lucide-react';
 import HeadSidebarNav, { NAV_ICONS, navIdsOf } from './HeadSidebarNav';
-import TrainerBatchDesk from './TrainerBatchDesk';
-import CourseSyllabusBoard from './CourseSyllabusBoard';
-import OnlineTestBuilder from './OnlineTestBuilder';
-import TestSeriesManager from './TestSeriesManager';
 import '../styles/trainerTheme.css';
-import TrainingLibraryMaterials from './TrainingLibraryMaterials';
-import TrainingPlacementPrep from './TrainingPlacementPrep';
 import TrainingMyProfile from './TrainingMyProfile';
 import TrainingSkillsCourses from './TrainingSkillsCourses';
-import TrainingShiftAvailability from './TrainingShiftAvailability';
 import TrainerQualityBoard from './TrainerQualityBoard';
-import TrainerStudentDesk from './TrainerStudentDesk';
-import ClassSessionRoom from './ClassSessionRoom';
 import ClassroomProjectorMode, { isClassroomBatch } from './ClassroomProjectorMode';
-import UtilizationDashboard from './UtilizationDashboard';
 import {
   getTrainingStudents,
   updateStudent,
@@ -115,30 +101,18 @@ import {
 import { TRAINER_COURSES } from '../constants/courses';
 import { redirectToWhatsAppWeb } from '../utils/whatsapp';
 import StaffLoginAttendance from './StaffLoginAttendance';
-import HrAttendanceLeavesSection from './HrAttendanceLeavesSection';
 import BreakControl from './BreakControl';
 import WorkSessionCard, { WorkSessionStatusPill } from './WorkSessionCard';
 import { StartWorkConfirmationModal, CloseWorkConfirmationModal } from './WorkSessionModals';
 import { useWorkSession, formatWorkTimeDisplay } from '../hooks/useWorkSession';
-import { BatchDetailModal, CreateBatchModal } from './BatchManagementModals';
-import MeetingsPanel from './MeetingsPanel';
 import ClassJoinRequestsPanel from './ClassJoinRequestsPanel';
-import MockInterviewDesk from './MockInterviewDesk';
 import ClassRecordingsPanel from './ClassRecordingsPanel';
-import StudentSyllabusMap from './trainer360/StudentSyllabusMap';
-import TfConnect from './trainer360/TfConnect';
-import RevisionRecoveryDesk from './trainer360/RevisionRecoveryDesk';
-import TrainerEodPanel from './trainer360/TrainerEodPanel';
-import TopicClassesPanel from './trainer360/TopicClassesPanel';
-import NationalCalendarPanel from './trainer360/NationalCalendarPanel';
 import { TrainingModulesHome, TrainerMasterPanel, StudentMasterPanel, StudentAttendancePanel, MasteryLabPanel, AcademicAnalyticsPanel, DemoRegionsCard } from './trainer360/TrainingModules';
 const TRAINER_MODULE_ROUTES = {
   trainer_master: 'trainer_master', academic_calendar: 'national_calendar', syllabus_tracker: 'syllabus_map', student_master: 'student_master',
   batch_management: 'batches', smart_allocation: 'topic_classes', trainer_utilisation: 'utilization', attendance: 'student_attendance',
   mastery_lab: 'mastery_lab', pending_syllabus: 'revision', demo_management: 'demos', academic_analytics: 'academic_analytics'
 };
-import BrandforgeSharePanel from './BrandforgeSharePanel';
-import MyLearning from './trainer360/MyLearning';
 import MaterialApprovalQueue from './trainer360/MaterialApprovalQueue';
 import { openTeamChat } from './staffchat/StaffChatWidget';
 import TrainerRequestsDesk from './trainer360/TrainerRequestsDesk';
@@ -233,6 +207,36 @@ const TRAINER_SEARCH_SCREENS = TRAINER_NAV.flatMap((g) => g.items.flatMap((it) =
   ...(it.tabs || []).filter(([, , chiefOnly]) => !chiefOnly).map(([id, label]) => ({ id, label: `${label} · ${it.label}` }))
 ]));
 import { countStudentsByMode, isClassroomStudent } from '../constants/studentMode';
+
+// Downloaded when first opened (and in the background once the page is idle)
+const TrainingLibraryMaterials = lazyPart(() => import('./TrainingLibraryMaterials'));
+const SchedulingCalendar = lazyPart(() => import('./scheduling/SchedulingCalendar'));
+const StudentLifecyclePanel = lazyPart(() => import('./trainer360/academics/StudentLifecyclePanel'));
+const RepeatedClassesPanel = lazyPart(() => import('./trainer360/academics/RepeatedClassesPanel'));
+const TrainerHoursScorecard = lazyPart(() => import('./TrainerHoursScorecard'));
+const TrainerPerformanceRanking = lazyPart(() => import('./TrainerPerformanceRanking'));
+const TrainerBatchDesk = lazyPart(() => import('./TrainerBatchDesk'));
+const CourseSyllabusBoard = lazyPart(() => import('./CourseSyllabusBoard'));
+const OnlineTestBuilder = lazyPart(() => import('./OnlineTestBuilder'));
+const TestSeriesManager = lazyPart(() => import('./TestSeriesManager'));
+const TrainingPlacementPrep = lazyPart(() => import('./TrainingPlacementPrep'));
+const TrainingShiftAvailability = lazyPart(() => import('./TrainingShiftAvailability'));
+const TrainerStudentDesk = lazyPart(() => import('./TrainerStudentDesk'));
+const ClassSessionRoom = lazyPart(() => import('./ClassSessionRoom'));
+const UtilizationDashboard = lazyPart(() => import('./UtilizationDashboard'));
+const HrAttendanceLeavesSection = lazyPart(() => import('./HrAttendanceLeavesSection'));
+const MeetingsPanel = lazyPart(() => import('./MeetingsPanel'));
+const MockInterviewDesk = lazyPart(() => import('./MockInterviewDesk'));
+const StudentSyllabusMap = lazyPart(() => import('./trainer360/StudentSyllabusMap'));
+const TfConnect = lazyPart(() => import('./trainer360/TfConnect'));
+const RevisionRecoveryDesk = lazyPart(() => import('./trainer360/RevisionRecoveryDesk'));
+const TrainerEodPanel = lazyPart(() => import('./trainer360/TrainerEodPanel'));
+const TopicClassesPanel = lazyPart(() => import('./trainer360/TopicClassesPanel'));
+const NationalCalendarPanel = lazyPart(() => import('./trainer360/NationalCalendarPanel'));
+const BrandforgeSharePanel = lazyPart(() => import('./BrandforgeSharePanel'));
+const MyLearning = lazyPart(() => import('./trainer360/MyLearning'));
+const BatchDetailModal = lazyPart(() => import('./BatchManagementModals'), { name: 'BatchDetailModal', modal: true });
+const CreateBatchModal = lazyPart(() => import('./BatchManagementModals'), { name: 'CreateBatchModal', modal: true });
 const MyProfileModal = React.lazy(() => import('./staffdesk/MyProfileModal'));
 const MyPayslips = React.lazy(() => import('./staffdesk/MyPayslips'));
 
@@ -244,6 +248,7 @@ export default function TrainingDepartmentDashboard({
   theme = 'classic',
   onBackToRoles
 }) {
+  useEffect(() => preloadParts([TrainingLibraryMaterials, SchedulingCalendar, StudentLifecyclePanel, RepeatedClassesPanel, TrainerHoursScorecard, TrainerPerformanceRanking, TrainerBatchDesk, CourseSyllabusBoard, OnlineTestBuilder, TestSeriesManager, TrainingPlacementPrep, TrainingShiftAvailability, TrainerStudentDesk, ClassSessionRoom, UtilizationDashboard, HrAttendanceLeavesSection, MeetingsPanel, MockInterviewDesk, StudentSyllabusMap, TfConnect, RevisionRecoveryDesk, TrainerEodPanel, TopicClassesPanel, NationalCalendarPanel, BrandforgeSharePanel, MyLearning, BatchDetailModal, CreateBatchModal]), []);
 
   // ---- Trainer identity: the Trainer roster record (admin-managed) is the source of truth ----
   const [trainerProfile, setTrainerProfile] = useState(null);

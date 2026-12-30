@@ -1,3 +1,4 @@
+import { lazyPart } from '../utils/lazyPart';
 import React, { useState, useEffect, useMemo } from 'react';
 import { DEMO_ONLINE_MODE, demoLinkOf, demoModeLabel } from '../utils/demoMeeting';
 import { localDateKey } from '../utils/dateUtils';
@@ -27,13 +28,15 @@ import {
   MessageSquare,
   Trash2
 } from 'lucide-react';
-import BookNewDemoModal from './BookNewDemoModal';
 import { demoTimeText, demoBookedText } from '../utils/demoTimes';
 import { openTeamChat } from './staffchat/StaffChatWidget';
 
 import { getDemos, createDemo, updateDemo, deleteDemo } from '../services/api';
 import { isSpecialtyCourse } from '../constants/courses';
 import { redirectToWhatsAppWeb } from '../utils/whatsapp';
+
+// Downloaded when first opened (and in the background once the page is idle)
+const BookNewDemoModal = lazyPart(() => import('./BookNewDemoModal'), { modal: true });
 
 /**
  * Stages of a Demo in its complete lifecycle:

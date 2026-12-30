@@ -1,12 +1,14 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
-import DemoJoinPage from './components/DemoJoinPage.jsx';
-import MeetingJoinPage from './components/MeetingJoinPage.jsx';
-import PublicBookingPage from './components/PublicBookingPage.jsx';
-import SetPasswordPage from './components/SetPasswordPage.jsx';
 import './services/amplifyStorage';
 import './index.css';
+
+// Pages opened from a link, each downloaded only on its own address
+const DemoJoinPage = React.lazy(() => import('./components/DemoJoinPage.jsx'));
+const MeetingJoinPage = React.lazy(() => import('./components/MeetingJoinPage.jsx'));
+const PublicBookingPage = React.lazy(() => import('./components/PublicBookingPage.jsx'));
+const SetPasswordPage = React.lazy(() => import('./components/SetPasswordPage.jsx'));
 
 // After a new deploy, a tab still running the old build asks for script files
 // that no longer exist (404 → "Failed to fetch dynamically imported module").
@@ -44,11 +46,13 @@ const setPasswordCode = (window.location.hash.match(/^#set-password=([\w-]+)$/) 
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
+    <React.Suspense fallback={<div role="status" className="min-h-screen grid place-items-center text-sm font-semibold">Loading…</div>}>
     {demoJoinCode ? <DemoJoinPage code={demoJoinCode} />
       : sessionJoinCode ? <DemoJoinPage code={sessionJoinCode} kind="session" />
         : meetingJoinCode ? <MeetingJoinPage code={meetingJoinCode} />
         : bookingSlug ? <PublicBookingPage slug={bookingSlug} />
         : setPasswordCode ? <SetPasswordPage token={setPasswordCode} />
           : <App />}
+    </React.Suspense>
   </React.StrictMode>,
 );

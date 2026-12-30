@@ -7,18 +7,33 @@ import FloatingStaffDots from './components/FloatingStaffDots';
 import DepartmentsModal from './components/DepartmentsModal';
 import DashboardModal, { preloadDashboard, preloadAdminViewDesks } from './components/DashboardModal';
 import LoginModal from './components/LoginModal';
-import CourseCatalogWidget from './components/CourseCatalogWidget';
-import StudentRegistrationPage from './components/StudentRegistrationPage';
 import ScreenGuard from './components/ScreenGuard';
 import useBackGuard from './utils/backGuard';
-import HrTopperPopup from './components/HrTopperPopup';
 import GlobalApiLoader from './components/GlobalApiLoader';
 import { Eye, ArrowLeft } from 'lucide-react';
 import axios from 'axios';
 import { recordTrainingLogout, prewarmCommonData } from './services/api';
 import NotificationPopups from './components/NotificationPopups';
-import StaffChatWidget from './components/staffchat/StaffChatWidget';
-import { EventsPopup } from './components/events/EventsWidgets';
+import { warmStorage } from './services/amplifyStorage';
+
+// Not needed to show the first page: each is downloaded when it is first shown
+const quiet = (loader) => { const C = React.lazy(loader); return (props) => <React.Suspense fallback={null}><C {...props} /></React.Suspense>; };
+const CourseCatalogWidget = quiet(() => import('./components/CourseCatalogWidget'));
+const StudentRegistrationPage = quiet(() => import('./components/StudentRegistrationPage'));
+const HrTopperPopup = quiet(() => import('./components/HrTopperPopup'));
+const StaffChatWidget = quiet(() => import('./components/staffchat/StaffChatWidget'));
+const EventsPopup = quiet(() => import('./components/events/EventsWidgets').then((m) => ({ default: m.EventsPopup })));
+
+// Page refreshed while signed in: start fetching that dashboard now, before anything is drawn
+(() => {
+  try {
+    const u = JSON.parse(sessionStorage.getItem('thoughtflows_user') || 'null');
+    if (!u) return;
+    const role = sessionStorage.getItem('thoughtflows_trainer_role');
+    const dept = sessionStorage.getItem('thoughtflows_hr_role') ? 'hr' : (!u.department || u.trainerRole === 'head' ? 'training' : u.department);
+    preloadDashboard(dept, { ...u, trainerRole: u.trainerRole || role || undefined });
+  } catch (_) {}
+})();
 
 export default function App() {
   const [isRegistrationRoute, setIsRegistrationRoute] = useState(() => {
@@ -143,6 +158,13 @@ export default function App() {
     }
   });
 
+  // File uploads need the AWS library: fetch it quietly a little after a dashboard opens
+  useEffect(() => {
+    if (!currentUser || !isDashboardOpen) return undefined;
+    const t = setTimeout(warmStorage, 8000);
+    return () => clearTimeout(t);
+  }, [Boolean(currentUser), isDashboardOpen]);
+
   // Back button on a dashboard: stay, and leave only when pressed twice (like phone apps)
   const [backHint, setBackHint] = useState(false);
   useBackGuard(isDashboardOpen, () => { setBackHint(true); return false; });
@@ -193,10 +215,10 @@ export default function App() {
     // Already signed in: open only the dashboard this account belongs to.
     // Any other card asks for that card's own login.
     const ownDashboard = currentUser && (/business\s*lead/i.test(String(currentUser.role || '')) ? 'hr' : currentUser.department);
-    if (currentUser && (card.id === ownDashboard || card.id === 'training' || card.id === 'hr')) {
+    if (currentUser && (card.id === ownDashboard || card.id === 'training' || card.id === 'hr' || card.id === 'leadership')) {
       setIsDashboardOpen(true);
-    } else if (card.id === 'training' || card.id === 'hr') {
-      // Training & HR open straight into their role-desk hub;
+    } else if (card.id === 'training' || card.id === 'hr' || card.id === 'leadership') {
+      // Training, HR & Leadership open straight into their role-desk hub;
       // each role card there has its own login.
       setIsDashboardOpen(true);
     } else {
@@ -239,7 +261,7 @@ export default function App() {
     } else if (isHeadOfTrainerUser(user)) targetDept = 'training';
     else if (!targetDept || targetDept === 'Medical Coding Faculty') targetDept = 'training';
     const matchedCard = DEPT_CARDS.find(c => c.id === targetDept) || DEPT_CARDS[0];
-    preloadDashboard(matchedCard.id);
+    preloadDashboard(matchedCard.id, user);
     // Warm the shared reference data (branches, departments, stats) that every
     // dashboard asks for, so the first open reads it straight from cache.
     prewarmCommonData();
@@ -248,8 +270,18 @@ export default function App() {
     setIsDashboardOpen(true);
   };
 
+  // Signed in from a card inside the Leadership Hub (Operational Head / Founders Hub).
+  // Drop any HR / Trainer desk session first, so a refresh returns to the Leadership Hub.
+  const handleLeadershipLogin = (user) => {
+    ['thoughtflows_hr_user', 'thoughtflows_hr_role', 'thoughtflows_trainer_user', 'thoughtflows_trainer_role', 'thoughtflows_trainer_leader_id']
+      .forEach((k) => sessionStorage.removeItem(k));
+    setHrRole(null);
+    handleLoginSuccess(user);
+  };
+
   const handleSignOut = () => {
     recordTrainingLogout();
+    sessionStorage.removeItem('tf_leadership_view');
     sessionStorage.removeItem('thoughtflows_user');
     sessionStorage.removeItem('thoughtflows_dashboard');
     sessionStorage.removeItem('thoughtflows_trainer_user');
@@ -306,6 +338,25 @@ export default function App() {
   const handleAdminView = (view) => {
     if (!view?.dept) return;
     try { sessionStorage.removeItem('tf_franchise_desk'); } catch (_) {}
+    if (view.home !== 'founders' && adminView?.home === 'founders') {
+      // Moving on from a dashboard a founder has open: "Back" still leads to the Founders Hub.
+      // From Admin & Management it leads back to Admin first.
+      view = { ...view, home: 'founders', prev: adminView.dept === 'admin' ? adminView : adminView.prev };
+    } else if (view.home === 'founders') {
+      view = { ...view, prev: adminView || null };
+    }
+    if (view.home === 'founders') {
+      // Admin came here from their own dashboard: go back to it instead of opening a second one
+      if (view.dept === 'admin' && String(currentUser?.department || '').toLowerCase() === 'admin') {
+        sessionStorage.removeItem('tf_leadership_view');
+        setAdminView(null);
+        setSelectedDashboard(adminCard());
+        return;
+      }
+      // A role-only head desk is opened under the founder's own name, without staff attendance prompts
+      if (view.as?.name === 'Admin (viewing)') view = { ...view, as: { ...view.as, name: currentUser?.name || 'Founder', visiting: true } };
+      if (view.viewScope && /^\s*founder\s*$/i.test(String(currentUser?.role || ''))) view = { ...view, viewScope: { ...view.viewScope, founder: true } };
+    }
     const card = DEPT_CARDS.find(c => c.id === view.dept) || { id: view.dept, title: view.label || view.dept };
     preloadDashboard(view.dept);
     setAdminView(view);
@@ -315,6 +366,17 @@ export default function App() {
   };
 
   const handleExitAdminView = () => {
+    if (adminView?.home === 'founders') {
+      const prev = adminView.prev || null;
+      const id = prev?.dept || 'leadership';
+      const card = DEPT_CARDS.find(c => c.id === id) || { id, title: id };
+      setAdminView(prev);
+      setSelectedDashboard(card);
+      if (!prev) sessionStorage.setItem('thoughtflows_dashboard', JSON.stringify(card));
+      setIsDashboardOpen(true);
+      return;
+    }
+    sessionStorage.removeItem('tf_leadership_view');
     setAdminView(null);
     const card = adminCard();
     setSelectedDashboard(card);
@@ -325,6 +387,11 @@ export default function App() {
   const handleSwitchDepartment = (targetDeptId) => {
     // While Admin is viewing, the dashboard switcher keeps Admin in view mode
     if (adminView && targetDeptId) {
+      if (targetDeptId === 'admin' && adminView.home === 'founders') {
+        if (adminView.dept !== 'admin') handleAdminView({ dept: 'admin', label: 'Admin & Management' });
+        return;
+      }
+      if (targetDeptId === 'leadership' && adminView.home === 'founders' && !adminView.prev) { handleExitAdminView(); return; }
       if (targetDeptId === 'admin') { handleExitAdminView(); return; }
       if (targetDeptId === 'hr') {
         handleAdminView({ dept: 'hr', desk: 'head', label: 'HR Department Head · All Branches', as: { name: 'Admin (viewing)', role: 'HR Department Head', department: 'hr' }, viewScope: { mode: 'all', label: 'All Branches · All HRs' } });
@@ -399,7 +466,7 @@ export default function App() {
         id="banner-section"
         className="relative z-20 w-full min-h-screen flex flex-col justify-between bg-no-repeat bg-cover bg-[position:82%_center] lg:bg-[position:right_center]"
         style={{
-          backgroundImage: `url('/hero-banner-bg.png')`,
+          backgroundImage: `url('/hero-banner-bg.webp')`,
         }}
       >
         {/* Top Navigation */}
@@ -438,6 +505,7 @@ export default function App() {
 
       {/* Second Section: Seven Dashboards. One Mission. */}
       <SevenDashboardsSection
+        paused={isDashboardOpen}
         onSelectDashboard={handleSelectDashboard}
         currentUser={currentUser}
         theme={theme}
@@ -505,6 +573,7 @@ export default function App() {
           setHrRole(role || null);
         }}
         onHrRoleChange={(role) => setHrRole(role || null)}
+        onLeadershipLogin={handleLeadershipLogin}
         theme={theme}
       />
 
@@ -524,14 +593,14 @@ export default function App() {
       {adminView && isDashboardOpen && (
         <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[80] flex items-center gap-2 sm:gap-3 pl-3 pr-1.5 py-1.5 rounded-full bg-slate-900/95 text-white shadow-2xl border border-indigo-400/40 backdrop-blur-md max-w-[94vw]">
           <Eye className="w-4 h-4 text-indigo-300 shrink-0" />
-          <span className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-200 hidden sm:inline">Admin view</span>
+          <span className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-200 hidden sm:inline">{adminView.home === 'founders' ? 'Founder view' : 'Admin view'}</span>
           <span className="text-xs font-bold truncate max-w-[42vw] sm:max-w-[360px]" title={adminView.label}>{adminView.label}</span>
           <button
             type="button"
             onClick={handleExitAdminView}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-extrabold transition-all cursor-pointer whitespace-nowrap"
           >
-            <ArrowLeft className="w-3.5 h-3.5" /> Back to Admin
+            <ArrowLeft className="w-3.5 h-3.5" /> {adminView.home === 'founders' && adminView.prev?.dept !== 'admin' ? 'Back to Founders Hub' : 'Back to Admin'}
           </button>
         </div>
       )}

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { getStudentTimeline, onDataUpdate } from '../services/api';
+import { getStudentTimeline, onDataUpdateSoon } from '../services/api';
 
 // One timeline per student: admission, handover, doubts, submissions,
 // requests, tickets, remedial steps, feedback and placement — newest first.
@@ -31,7 +31,7 @@ export default function StudentTimeline({ studentId, compact = false }) {
       .then((d) => { if (alive) { setData(d); setError(''); } })
       .catch((e) => { if (alive) setError(e?.response?.data?.error || e.message); });
     load();
-    const off = onDataUpdate(load);
+    const off = onDataUpdateSoon(load);
     return () => { alive = false; off(); };
   }, [studentId]);
 

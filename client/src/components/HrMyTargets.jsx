@@ -51,7 +51,7 @@ function HrMyTargetsCounsellor({ students: propStudents, currentUser, scopeKind 
 
   useEffect(() => {
     if (propStudents !== undefined) { setAllStudents(propStudents); return undefined; }
-    const load = () => getStudents().then((res) => { if (Array.isArray(res)) setAllStudents(res); }).catch(() => {});
+    const load = () => getStudents({ scope: 'owner' }).then((res) => { if (Array.isArray(res)) setAllStudents(res); }).catch(() => {});
     load();
     return onDataUpdate((entity) => { if (entity === 'students') load(); });
   }, [propStudents]);

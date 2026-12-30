@@ -1,12 +1,15 @@
+import { lazyPart } from '../utils/lazyPart';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Users, Search, ChevronLeft, ChevronRight, Phone, Monitor, GraduationCap, AlertTriangle, PhoneCall, Clock, Calendar } from 'lucide-react';
 import { getHrStaffAttendance, getTeam, getLeads, getStudents, getDemos, getRecordings, onDataUpdate } from '../services/api';
 import { localDateKey } from '../utils/dateUtils';
 import { matchesHrOwnerName } from '../utils/hrNameMatch';
 import CallQualityReport from './CallQualityReport';
-import TransferLeadsModal from './TransferLeadsModal';
 import CallAiReportModal, { AiScoreBadge } from './CallAiReportModal';
-import HrBranchWiseReportFull from './HrBranchWiseReportFull';
+
+// Downloaded when first opened (and in the background once the page is idle)
+const HrBranchWiseReportFull = lazyPart(() => import('./HrBranchWiseReportFull'));
+const TransferLeadsModal = lazyPart(() => import('./TransferLeadsModal'), { modal: true });
 
 // HR-wise breakdown for HR Team Lead, Branch Head & HR Department Head.
 // Works on the records the HR dashboard already loaded for that desk's scope,

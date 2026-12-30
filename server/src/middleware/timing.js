@@ -18,7 +18,7 @@ let since = new Date();
 const routeKey = (method, url) => {
   const path = String(url || '').split('?')[0]
     .replace(/\/[0-9a-f]{24}(?=\/|$)/gi, '/:id')
-    .replace(/\/(TF|RC|ST|LD|DM)[-A-Z0-9]{4,}(?=\/|$)/gi, '/:code')
+    .replace(/\/(TF|RC|ST|LD|DM)(?=[-A-Z]*\d)[-A-Z0-9]{4,}(?=\/|$)/gi, '/:code')
     .replace(/\/\d{4}-\d{2}(-\d{2})?(?=\/|$)/g, '/:date')
     .replace(/\/\d+(?=\/|$)/g, '/:n');
   return `${method} ${path}`;

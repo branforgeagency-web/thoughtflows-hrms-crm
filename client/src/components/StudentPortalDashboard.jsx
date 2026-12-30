@@ -1,7 +1,8 @@
+import { lazyPart, preloadParts } from '../utils/lazyPart';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import useFileToken from '../hooks/useFileToken';
 import LiveClassroom from './LiveClassroom';
-import LmsMaterialViewer, { opensInViewer } from './LmsMaterialViewer';
+import { opensInViewer } from '../utils/lmsFileTypes';
 import { pageIsClosing } from './meeting/resumeMeeting';
 import {
   Home,
@@ -42,26 +43,11 @@ import {
   Sprout
 } from 'lucide-react';
 import { CalendarClock as ScheduleIcon } from 'lucide-react';
-import StudentSchedule from './scheduling/StudentSchedule';
-import CourseCalendar from './CourseCalendar';
-import StudentMockInterviews from './StudentMockInterviews';
-import TfConnect from './trainer360/TfConnect';
-import { RevisionProgrammes, MockSlotBooking, CertificationCenter, PlacementHub, StoreExtras, FeeExtras, ReferralExtras } from './StudentCareerHub';
-import { StudentPolicies, NotificationSettings, ConnectedPortals } from './StudentPolicies';
 import { Bell as NotifyBellIcon, ShieldCheck as PolicyIcon } from 'lucide-react';
 import { TodayHub, AttendanceHub, ProgressHub, ExamsHub, ExtraTrainers, LEARNING_CATEGORIES, matchLearningCategory } from './StudentHub';
-import { MyRevision } from './trainer360/RevisionRecoveryDesk';
-import MySyllabus from './syllabus/MySyllabus';
-import StudentOnlineTest from './StudentOnlineTest';
-import StudentDocuments from './StudentDocuments';
-import StudentTestSeries from './StudentTestSeries';
-import SharedQuestionBankSets from './SharedQuestionBankSets';
-import BookNewDemoModal from './BookNewDemoModal';
 import StudentDemoNotice from './StudentDemoNotice';
 import { ExploreGrid, CourseStore, Rankings, Community, Convocation, GrowWithTf, RewardsStore, ClassesExtras, FeePolicy, FeeReminders, ProfileExtras, EmploymentHistory } from './StudentExplore';
-import StudentMessages from './StudentMessages';
 import { EmojiChoice, FeelingTag, feelingOfScore } from './EmojiRating';
-import StudentNetwork from './tfconnect/StudentNetwork';
 import { UpcomingEventsCard } from './events/EventsWidgets';
 import { getSocialMe } from '../services/api';
 import {
@@ -91,6 +77,32 @@ import MyClassNotes, { LiveClassNotesPanel } from './StudentClassNotes';
 import { COURSE_CATEGORIES } from '../constants/courses';
 import { isAmplifyStorageConfigured, uploadStudentSubmissionFile, uploadResumeFile } from '../services/amplifyStorage';
 import '../styles/studentTheme.css';
+
+// Downloaded when first opened (and in the background once the page is idle)
+const LmsMaterialViewer = lazyPart(() => import('./LmsMaterialViewer'));
+const StudentSchedule = lazyPart(() => import('./scheduling/StudentSchedule'));
+const CourseCalendar = lazyPart(() => import('./CourseCalendar'));
+const TfConnect = lazyPart(() => import('./trainer360/TfConnect'));
+const StudentOnlineTest = lazyPart(() => import('./StudentOnlineTest'));
+const StudentDocuments = lazyPart(() => import('./StudentDocuments'));
+const StudentTestSeries = lazyPart(() => import('./StudentTestSeries'));
+const BookNewDemoModal = lazyPart(() => import('./BookNewDemoModal'), { modal: true });
+const StudentMessages = lazyPart(() => import('./StudentMessages'));
+const StudentNetwork = lazyPart(() => import('./tfconnect/StudentNetwork'));
+const StudentMockInterviews = lazyPart(() => import('./StudentMockInterviews'));
+const MySyllabus = lazyPart(() => import('./syllabus/MySyllabus'));
+const SharedQuestionBankSets = lazyPart(() => import('./SharedQuestionBankSets'));
+const RevisionProgrammes = lazyPart(() => import('./StudentCareerHub'), { name: 'RevisionProgrammes' });
+const MockSlotBooking = lazyPart(() => import('./StudentCareerHub'), { name: 'MockSlotBooking' });
+const CertificationCenter = lazyPart(() => import('./StudentCareerHub'), { name: 'CertificationCenter' });
+const PlacementHub = lazyPart(() => import('./StudentCareerHub'), { name: 'PlacementHub' });
+const StoreExtras = lazyPart(() => import('./StudentCareerHub'), { name: 'StoreExtras' });
+const FeeExtras = lazyPart(() => import('./StudentCareerHub'), { name: 'FeeExtras' });
+const ReferralExtras = lazyPart(() => import('./StudentCareerHub'), { name: 'ReferralExtras' });
+const StudentPolicies = lazyPart(() => import('./StudentPolicies'), { name: 'StudentPolicies' });
+const NotificationSettings = lazyPart(() => import('./StudentPolicies'), { name: 'NotificationSettings' });
+const ConnectedPortals = lazyPart(() => import('./StudentPolicies'), { name: 'ConnectedPortals' });
+const MyRevision = lazyPart(() => import('./trainer360/RevisionRecoveryDesk'), { name: 'MyRevision' });
 
 // ----------------------------------------------------------------------------
 // Program rules (not student data)
@@ -273,6 +285,7 @@ const NOTIF_NAV = { social: 'network', dm: 'messages', request_course_enrollment
 
 // ============================================================================
 export default function StudentPortalDashboard({ onClose, currentUser, onLogout }) {
+  useEffect(() => preloadParts([LmsMaterialViewer, StudentSchedule, CourseCalendar, TfConnect, StudentOnlineTest, StudentDocuments, StudentTestSeries, BookNewDemoModal, StudentMessages, StudentNetwork, StudentMockInterviews, MySyllabus, SharedQuestionBankSets, RevisionProgrammes, MockSlotBooking, CertificationCenter, PlacementHub, StoreExtras, FeeExtras, ReferralExtras, StudentPolicies, NotificationSettings, ConnectedPortals, MyRevision]), []);
   useFileToken(); // keeps file links (downloads / audio) signed with a fresh short-lived token
   const [activeNav, setActiveNav] = useState('dashboard');
   const [portal, setPortal] = useState(null);

@@ -1,3 +1,5 @@
+import { isClassroomBatch } from '../utils/classroomBatch';
+export { isClassroomBatch };
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, X, Users, Clock, Save, RefreshCw, Search, Maximize2, Minimize2, LogOut, UserCheck, UserX } from 'lucide-react';
 import { localDateKey } from '../utils/dateUtils';
@@ -15,14 +17,7 @@ import CompletedTopicsPicker from './syllabus/CompletedTopicsPicker';
 const studentKeyOf = (s) => String(s?.studentId || s?._id || '');
 
 // A batch counts as Classroom when most of its students are Classroom students
-export function isClassroomBatch(batch) {
-  const list = batch?.students || [];
-  if (list.length) {
-    const classroom = list.filter((s) => String(s.mode || '').toLowerCase() === 'classroom' || /offline/i.test(s.mode || '')).length;
-    return classroom > list.length / 2;
-  }
-  return String(batch?.mode || '').toLowerCase() === 'classroom';
-}
+
 
 const draftKey = (trainerId, batchName, date) => `tf_classroom_session::${trainerId || 'me'}::${batchName}::${date}`;
 const readDraft = (key) => { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch (_) { return null; } };

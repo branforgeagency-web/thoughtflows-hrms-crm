@@ -1,3 +1,4 @@
+import { lazyPart } from '../utils/lazyPart';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   IndianRupee,
@@ -19,10 +20,12 @@ import {
 import { getCourseFeeRates, saveCourseFeeRate, getStudents, getStudentFilterOptions, updateStudent, recordStudentPayment, onDataUpdate } from '../services/api';
 import { localDateKey } from '../utils/dateUtils';
 import { normHrName, normalizeBranchKey, branchesCompatible, matchesHrOwnerName } from '../utils/hrNameMatch';
-import AddCourseRateModal from './AddCourseRateModal';
-import EditStudentFeeModal from './EditStudentFeeModal';
 import { PAYMENT_MODES, needsTxnId } from './FeeBalancePayment';
 import { NEW_YEAR_2027_OFFER, isOfferActive } from '../constants/feeOffers';
+
+// Downloaded when first opened (and in the background once the page is idle)
+const AddCourseRateModal = lazyPart(() => import('./AddCourseRateModal'), { modal: true });
+const EditStudentFeeModal = lazyPart(() => import('./EditStudentFeeModal'), { modal: true });
 
 // Mobile number typed in a search (6+ digits) matches phone, WhatsApp, alternate and additional
 // numbers however they were saved ("+91 87785 99435", "087785-99435" …)

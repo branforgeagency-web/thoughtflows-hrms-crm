@@ -77,6 +77,7 @@ const ACADEMY_ROLES = [
   'BUSINESS LEAD',
   'DEPARTMENT HEAD',
   'OPERATIONAL HEAD',
+  'FOUNDER',
   'DEPARTMENT HEAD OF TRAINING',
   'TRAINING TEAM MANAGER',
   'TRAINING TEAM LEAD',
@@ -103,6 +104,7 @@ const ROLE_TO_DEPARTMENT = {
   'BUSINESS LEAD': 'Growth & Marketing',
   'DEPARTMENT HEAD': 'Leadership & Operations',
   'OPERATIONAL HEAD': 'Leadership & Operations',
+  'FOUNDER': 'Leadership & Operations',
   'TRAINER HEAD': 'Medical Coding Faculty',
   'HEAD OF TRAINER': 'Medical Coding Faculty',
   'Trainer Head': 'Medical Coding Faculty',
@@ -327,7 +329,7 @@ export default function AdminManagementDashboard({
   }, [activeModule]);
   useEffect(() => {
     if (!studentsWanted) return undefined;
-    const load = () => getStudents().then((list) => {
+    const load = () => getStudents({ scope: 'owner' }).then((list) => {
       const now = new Date();
       const counts = {};
       setAllStudents(Array.isArray(list) ? list : []);

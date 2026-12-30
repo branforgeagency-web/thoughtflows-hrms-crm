@@ -31,7 +31,7 @@ export default function ManagementSummaryBoard({
     try {
       // Independent datasets — each tile updates as its own request returns.
       await Promise.all([
-        getStudents().then((d) => { if (Array.isArray(d)) setStudents(d); }).catch(() => {}),
+        getStudents({ scope: 'owner' }).then((d) => { if (Array.isArray(d)) setStudents(d); }).catch(() => {}),
         getDailyClosures().then((d) => { if (Array.isArray(d)) setClosures(d); }).catch(() => {}),
         getHrTargets().then((d) => { if (Array.isArray(d)) setTargets(d); }).catch(() => {})
       ]);
