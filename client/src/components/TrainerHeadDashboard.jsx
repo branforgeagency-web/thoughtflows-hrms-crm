@@ -6258,6 +6258,7 @@ export default function TrainerHeadDashboard({
         <BulkHandoverModal
           students={scopedStudents.filter((s) => !/dropped|discontinued|refund|withdrawn|cancelled/i.test(`${s.statusGroup || ''} ${s.status || ''}`))}
           batches={scopedBatches}
+          targetBatches={batches}
           trainers={batchTrainerOptions}
           selectedIds={bulkHandover}
           onClose={() => setBulkHandover(null)}

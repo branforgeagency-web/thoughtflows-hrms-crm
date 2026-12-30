@@ -6,7 +6,7 @@ import {
 } from '../../services/api';
 import PaginationBar from '../PaginationBar';
 import { errMsg, downloadCsv, todayKey } from './deskUtils';
-import { rupees, monthLabel, prevMonth, thisMonth, SLIP_STATUS, printPayslip } from './payrollUtils';
+import { rupees, monthLabel, prevMonth, thisMonth, SLIP_STATUS, printPayslip, fullMonthPay } from './payrollUtils';
 import PayrollTotalsDetail from './PayrollTotalsDetail';
 import PayslipDownloadRequests from './PayslipDownloadRequests';
 
@@ -70,6 +70,8 @@ const Ok = ({ m }) => (m ? <div className="mb-3 p-3 rounded-xl bg-emerald-50 bor
 const Loading = () => <div className="p-8 text-center text-slate-500 text-sm flex items-center justify-center gap-2"><RefreshCw className="w-4 h-4 animate-spin" />Loading…</div>;
 const Status = ({ s }) => <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap ${SLIP_STATUS[s]?.cls || ''}`}>{SLIP_STATUS[s]?.label || s}</span>;
 const inputCls = 'px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white';
+
+const esiOf = (slip) => (slip.deductions || []).find((d) => d.code === 'ESI')?.amount || 0;
 
 function usePaged(rows) {
   const [page, setPage] = useState(1);
@@ -287,13 +289,13 @@ function RunTab({ access }) {
               <th className="p-3 w-8"><input type="checkbox" checked={allOnPage} onChange={toggleAll} /></th>
               <th className="p-3 text-left">Employee</th><th className="p-3 text-left">Branch</th>
               <th className="p-3 text-right">Monthly salary</th><th className="p-3 text-right">Paid days</th><th className="p-3 text-right">LOP</th>
-              <th className="p-3 text-right">Gross</th><th className="p-3 text-right">Deductions</th><th className="p-3 text-right">Net pay</th>
+              <th className="p-3 text-right">Gross</th><th className="p-3 text-right">ESI</th><th className="p-3 text-right">Deductions</th><th className="p-3 text-right">Net pay</th>
               <th className="p-3 text-left">Status</th><th className="p-3" />
             </tr>
           </thead>
           <tbody>
             {!loading && filtered.length === 0 && (
-              <tr><td colSpan={11} className="p-8 text-center text-slate-500">{slips.length ? 'No payslips match the filter.' : `No payroll for ${monthLabel(month)} yet. Set salaries in Salary Structures, then click Generate payroll.`}</td></tr>
+              <tr><td colSpan={12} className="p-8 text-center text-slate-500">{slips.length ? 'No payslips match the filter.' : `No payroll for ${monthLabel(month)} yet. Set salaries in Salary Structures, then click Generate payroll.`}</td></tr>
             )}
             {pageRows.map((s) => (
               <tr key={s.id} className="border-t border-slate-100 hover:bg-slate-50">
@@ -307,6 +309,7 @@ function RunTab({ access }) {
                 <td className="p-3 text-right font-semibold">{s.payType === 'hourly' ? `${s.attendance?.payHours || 0} hrs` : `${s.attendance?.paidDays}/${s.attendance?.basisDays}`}</td>
                 <td className={`p-3 text-right ${s.attendance?.lopDays ? 'text-rose-600 font-bold' : 'text-slate-400'}`}>{s.attendance?.lopDays || 0}{s.lopAmount > 0 && <div className="text-[10px] font-semibold">−{rupees(s.lopAmount)}</div>}</td>
                 <td className="p-3 text-right">{rupees(s.gross)}</td>
+                <td className="p-3 text-right">{esiOf(s) ? rupees(esiOf(s)) : '—'}</td>
                 <td className="p-3 text-right text-rose-600">{rupees(s.totalDeductions)}</td>
                 <td className="p-3 text-right font-black text-emerald-700">{rupees(s.net)}</td>
                 <td className="p-3"><Status s={s.status} />{s.provisional && <div className="text-[10px] text-amber-600 font-bold mt-0.5">provisional</div>}</td>
@@ -462,7 +465,8 @@ function StructuresTab({ access }) {
         <button onClick={() => downloadCsv('salary-structures.csv', [
           { label: 'Employee', key: 'name' }, { label: 'Email', key: 'email' }, { label: 'Department', key: 'deptLabel' }, { label: 'Role', key: 'role' }, { label: 'Branch', key: 'branch' },
           { label: 'CTC', get: (r) => (isPartTime(r) ? '' : monthlyGross(r.structure) || '') }, { label: 'Rate per hour', get: (r) => (isPartTime(r) ? r.structure?.rate || '' : '') }, { label: 'Basic (60%)', get: (r) => r.structure?.basic ?? '' }, { label: 'HRA (30%)', get: (r) => r.structure?.hra ?? '' },
-          { label: 'Conveyance (10%)', get: (r) => r.structure?.conveyance ?? '' }, { label: 'PF', get: (r) => (r.structure?.pfApplicable ? 'Yes' : '') }, { label: 'ESI', get: (r) => (r.structure?.esiApplicable ? 'Yes' : '') }
+          { label: 'Conveyance (10%)', get: (r) => r.structure?.conveyance ?? '' }, { label: 'PF', get: (r) => (r.structure?.pfApplicable ? 'Yes' : '') }, { label: 'ESI', get: (r) => (r.structure?.esiApplicable ? 'Yes' : '') },
+          { label: 'ESI amount', get: (r) => (salarySet(r) && !isPartTime(r) ? fullMonthPay(r.structure, access.settings).esi : '') }, { label: 'Net salary (full month)', get: (r) => (salarySet(r) && !isPartTime(r) ? fullMonthPay(r.structure, access.settings).net : '') }
         ], list)} className={`${inputCls} font-semibold flex items-center gap-1.5 cursor-pointer`}><Download className="w-4 h-4" />Excel</button>
       </div>
       <Err e={error} />
@@ -471,19 +475,22 @@ function StructuresTab({ access }) {
         <Card className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
-              <tr><th className="p-3 text-left">Employee</th><th className="p-3 text-left">Branch</th><th className="p-3 text-right">Basic (60%)</th><th className="p-3 text-right">Monthly CTC</th><th className="p-3 text-left">Statutory</th><th className="p-3 text-left">Updated</th><th className="p-3" /></tr>
+              <tr><th className="p-3 text-left">Employee</th><th className="p-3 text-left">Branch</th><th className="p-3 text-right">Basic (60%)</th><th className="p-3 text-right">Monthly CTC</th><th className="p-3 text-right">ESI</th><th className="p-3 text-right">Net salary</th><th className="p-3 text-left">Statutory</th><th className="p-3 text-left">Updated</th><th className="p-3" /></tr>
             </thead>
             <tbody>
-              {list.length === 0 && <tr><td colSpan={7} className="p-8 text-center text-slate-500">No employees here.</td></tr>}
+              {list.length === 0 && <tr><td colSpan={9} className="p-8 text-center text-slate-500">No employees here.</td></tr>}
               {pageRows.map((r) => {
                 const s = salarySet(r) ? r.structure : null;
                 const hourly = isPartTime(r);
+                const pay = s && !hourly ? fullMonthPay(s, access.settings) : null;
                 return (
                   <tr key={r.email} className="border-t border-slate-100 hover:bg-slate-50">
                     <td className="p-3"><div className="font-semibold text-slate-800">{r.name}</div><div className="text-xs text-slate-500">{r.role} · {r.deptLabel}</div></td>
                     <td className="p-3 text-slate-600">{r.branch || '—'}</td>
                     <td className="p-3 text-right">{s ? (hourly ? '—' : rupees(Math.round(monthlyGross(s) * 0.6))) : <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 text-[11px] font-bold">Not set</span>}</td>
                     <td className="p-3 text-right font-semibold">{s ? (hourly ? `${rupees(s.rate)} / hr` : rupees(monthlyGross(s))) : '—'}</td>
+                    <td className="p-3 text-right">{pay && s.esiApplicable && !pay.esiOver ? rupees(pay.esi) : '—'}</td>
+                    <td className="p-3 text-right font-black text-emerald-700">{pay ? rupees(pay.net) : '—'}</td>
                     <td className="p-3 text-xs text-slate-600">{s ? [s.pfApplicable && 'PF', s.esiApplicable && 'ESI', s.tdsMonthly ? 'TDS' : ''].filter(Boolean).join(' · ') || '—' : ''}</td>
                     <td className="p-3 text-xs text-slate-500">{s?.updatedBy || ''}</td>
                     <td className="p-3 text-right"><button onClick={() => setEdit(r)} className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer hover:bg-white flex items-center gap-1 ml-auto">{s ? <><Pencil className="w-3 h-3" />Edit</> : <><Plus className="w-3 h-3" />Set salary</>}</button></td>
@@ -513,12 +520,9 @@ function StructureForm({ row, settings, onClose, onSaved }) {
   // Monthly CTC → Basic 60% · HRA 30% · Conveyance 10% (same rule as the server)
   const gross = Math.round(Number(f.ctc) || 0);
   const pBasic = Math.round(gross * 0.6), pHra = Math.round(gross * 0.3), pConv = Math.max(0, gross - pBasic - pHra);
-  // PF preview for a full month (same rule as the server)
+  // PF, ESI and net salary for a full month (same rule as the server)
   const st = settings || {};
-  const basicDa = gross * 0.6;
-  const pfWageFull = st.pf50Rule !== false ? Math.max(basicDa, gross / 2) : basicDa;
-  const pfWage = Math.round(st.pfRestrictToCeiling !== false ? Math.min(pfWageFull, Number(st.pfWageCap) || Infinity) : pfWageFull);
-  const empPf = f.pfApplicable ? Math.round(pfWage * (Number(st.pfRate) || 12) / 100) : 0;
+  const pay = fullMonthPay({ ...f, ctc: gross }, settings);
   const save = async () => {
     setBusy(true); setError('');
     try { await saveSalaryStructure(row.email, f); onSaved(); } catch (e) { setError(errMsg(e)); setBusy(false); }
@@ -568,10 +572,13 @@ function StructureForm({ row, settings, onClose, onSaved }) {
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-3">
             <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200"><div className="text-[10px] font-bold uppercase text-emerald-700">Monthly CTC</div><div className="text-lg font-black text-emerald-800">{rupees(gross)}</div></div>
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200"><div className="text-[10px] font-bold uppercase text-slate-500">PF wage (full month)</div><div className="text-lg font-black text-slate-800">{f.pfApplicable ? rupees(pfWage) : '—'}</div></div>
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200"><div className="text-[10px] font-bold uppercase text-slate-500">Employee PF</div><div className="text-lg font-black text-slate-800">{f.pfApplicable ? rupees(empPf) : '—'}</div></div>
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200"><div className="text-[10px] font-bold uppercase text-slate-500">PF wage (full month)</div><div className="text-lg font-black text-slate-800">{f.pfApplicable ? rupees(pay.pfWage) : '—'}</div></div>
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200"><div className="text-[10px] font-bold uppercase text-slate-500">Employee PF</div><div className="text-lg font-black text-slate-800">{f.pfApplicable ? rupees(pay.pf) : '—'}</div></div>
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200"><div className="text-[10px] font-bold uppercase text-slate-500">Employee ESI ({pay.esiRate}%)</div><div className="text-lg font-black text-slate-800">{f.esiApplicable && !pay.esiOver ? rupees(pay.esi) : '—'}</div>{pay.esiOver && <div className="text-[11px] font-semibold text-amber-700">Not deducted: CTC is above {rupees(pay.esiLimit)}</div>}</div>
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200"><div className="text-[10px] font-bold uppercase text-slate-500">Total deductions</div><div className="text-lg font-black text-slate-800">{rupees(pay.deductions)}</div><div className="text-[11px] text-slate-500">PF + ESI + TDS</div></div>
+            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200"><div className="text-[10px] font-bold uppercase text-emerald-700">Net salary (full month)</div><div className="text-lg font-black text-emerald-800">{rupees(pay.net)}</div>{settings?.ptEnabled && f.ptApplicable && <div className="text-[11px] text-slate-600">Before professional tax</div>}</div>
           </div>
-          <div className="text-xs text-slate-500 mt-1">Pay for the month = CTC × worked days ÷ days in month (e.g. ₹18,000 × 29 ÷ 30 = ₹17,400). PF = {st.pfRate || 12}% of Basic, capped at ₹{Number(st.pfWageCap || 25000).toLocaleString('en-IN')}; reduced in LOP months.</div>
+          <div className="text-xs text-slate-500 mt-1">Pay for the month = CTC × worked days ÷ days in month (e.g. ₹18,000 × 29 ÷ 30 = ₹17,400). PF = {st.pfRate || 12}% of Basic, capped at ₹{Number(st.pfWageCap || 25000).toLocaleString('en-IN')}; reduced in LOP months. ESI = {pay.esiRate}% of the month's gross, only when the CTC is {rupees(pay.esiLimit)} or less. Net salary = CTC − PF − ESI − TDS.</div>
         </div>
         )}
         <div className="mt-4 flex flex-wrap gap-4">{check('pfApplicable', 'PF')}{check('esiApplicable', 'ESI')}{settings?.ptEnabled && check('ptApplicable', 'Professional tax')}{check('active', 'Include in payroll')}</div>

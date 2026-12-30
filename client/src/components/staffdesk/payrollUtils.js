@@ -4,6 +4,23 @@ export const monthLabel = (m) => (m ? new Date(`${m}-01T00:00:00`).toLocaleDateS
 export const thisMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 export const prevMonth = () => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 
+// Salary of a full month with no LOP and no extras: PF, ESI, TDS and net (same rules as computePay
+// in server/src/routes/payroll.js). Professional tax is not here: it depends on the branch's state.
+export function fullMonthPay(s = {}, settings) {
+  const st = settings || {};
+  const n = (v, d = 0) => Number(v ?? d) || 0;
+  const gross = Math.round(n(s.ctc) || ['basic', 'da', 'hra', 'conveyance', 'special', 'otherAllowance'].reduce((t, k) => t + n(s[k]), 0));
+  const wageFull = Math.round(st.pf50Rule !== false ? Math.max(gross * 0.6, gross / 2) : gross * 0.6);
+  const pfWage = st.pfRestrictToCeiling !== false ? Math.min(wageFull, n(st.pfWageCap) || Infinity) : wageFull;
+  const pf = s.pfApplicable ? Math.round(pfWage * (n(st.pfRate, 12) / 100)) : 0;
+  const esiLimit = n(st.esiGrossLimit, 21000);
+  const esiOver = Boolean(s.esiApplicable) && gross > esiLimit;
+  const esi = s.esiApplicable && !esiOver ? Math.ceil(gross * (n(st.esiRate, 0.75) / 100)) : 0;
+  const tds = Math.max(0, Math.round(n(s.tdsMonthly)));
+  const deductions = pf + esi + tds;
+  return { gross, pfWage, pf, esi, esiOver, esiLimit, esiRate: n(st.esiRate, 0.75), tds, deductions, net: Math.max(0, gross - deductions) };
+}
+
 export const SLIP_STATUS = {
   draft: { label: 'Draft', cls: 'bg-slate-100 text-slate-700' },
   submitted: { label: 'Waiting approval', cls: 'bg-amber-100 text-amber-800' },

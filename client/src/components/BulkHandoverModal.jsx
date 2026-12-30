@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Users, X } from 'lucide-react';
+import { ArrowRight, Search, Users, X } from 'lucide-react';
 import { handoverToTrainer } from '../services/api';
 
 // Hand over many students, or whole batches, to one trainer (server: routes/bulkHandover.js)
-//   1. who: students not allocated yet, or a trainer's students by batch
-//   2. to whom   3. check what will happen, then confirm
+//   1. who: search every student by name, mobile, email, ID, course or batch, or narrow to one trainer
+//   2. to whom: a trainer, or one batch of that trainer   3. check what will happen, then confirm
 const keyOf = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const idOf = (s) => String(s.studentId || s._id || '');
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -13,15 +13,29 @@ const btn = 'px-4 py-2.5 rounded-xl text-xs font-bold cursor-pointer disabled:op
 const field = 'w-full bg-white border border-slate-300 rounded-xl px-3 py-2.5 text-xs font-semibold text-slate-800 focus:outline-none focus:border-teal-600';
 const NONE = '__none';
 const SOME = '__selected';
+const ALL = '__all';
+const MAX = 500; // same limits as the server
+const MAX_BATCHES = 60;
+const AUTO_OPEN = 150; // a search with more students than this keeps the batches closed
+const batchIdOf = (b) => String(b?._id || b?.id || '');
+// Old batches that exist only as a name on the students have no record: their students move one by one
+const isSaved = (b) => /^[a-f0-9]{24}$/i.test(batchIdOf(b));
+const wordsOf = (q) => q.toLowerCase().split(/\s+/).filter(Boolean);
+const hasAll = (text, words) => { const t = text.toLowerCase(); return words.every((w) => t.includes(w)); };
+// "+91 98765 43210", "098765-43210" and "9876543210" are the same number
+const mobileOf = (v) => { const d = String(v || '').replace(/\D/g, ''); return d.length === 12 && d.startsWith('91') ? d.slice(2) : d.length === 11 && d.startsWith('0') ? d.slice(1) : d; };
 const running = (b) => !['Completed', 'Archived'].includes(b?.status);
 
-export default function BulkHandoverModal({ students = [], batches = [], trainers = [], selectedIds = [], onClose, onDone }) {
-  const [from, setFrom] = useState(selectedIds.length ? SOME : '');
+export default function BulkHandoverModal({ students = [], batches = [], targetBatches = batches, trainers = [], selectedIds = [], onClose, onDone }) {
+  const [from, setFrom] = useState(selectedIds.length ? SOME : ALL);
   const [picked, setPicked] = useState(() => new Set(selectedIds.map(String)));
   const [open, setOpen] = useState('');
   const [q, setQ] = useState('');
   const [to, setTo] = useState('');
   const [into, setInto] = useState('');
+  const [tq, setTq] = useState('');
+  const [openTrainer, setOpenTrainer] = useState('');
+  const [choosing, setChoosing] = useState(true);
   const [note, setNote] = useState('');
   const [plan, setPlan] = useState(null);
   const [result, setResult] = useState(null);
@@ -45,8 +59,10 @@ export default function BulkHandoverModal({ students = [], batches = [], trainer
 
   const groups = useMemo(() => {
     const chosen = new Set(selectedIds.map(String));
-    const list = from === NONE ? free : from === SOME ? usable.filter((s) => chosen.has(idOf(s))) : from ? usable.filter((s) => trainerOf(s) === from) : [];
+    const list = from === ALL ? usable : from === NONE ? free : from === SOME ? usable.filter((s) => chosen.has(idOf(s))) : from ? usable.filter((s) => trainerOf(s) === from) : [];
     const m = new Map();
+    const sizes = new Map();
+    usable.forEach((s) => { const b = batchOf(s); if (b) sizes.set(b, (sizes.get(b) || 0) + 1); });
     list.forEach((s) => {
       const b = batchOf(s);
       const k = b ? `b:${b._id || b.id}` : `n:${keyOf(s.batchName) || `${keyOf(s.course)}|${keyOf(s.batchTiming)}`}`;
@@ -54,24 +70,32 @@ export default function BulkHandoverModal({ students = [], batches = [], trainer
       m.get(k).students.push(s);
     });
     // "Whole batch" needs everyone in it, not only the ones ticked on the page behind
-    m.forEach((g) => { g.size = g.batch ? usable.filter((s) => batchOf(s) === g.batch).length : g.students.length; });
+    m.forEach((g) => { g.size = g.batch ? sizes.get(g.batch) : g.students.length; });
     return [...m.values()].sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
   }, [from, usable]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const hit = (g, s) => words.every((w) => `${s.name} ${s.studentId} ${s.phone || ''} ${s.course || ''} ${g.title}`.toLowerCase().includes(w));
+  const words = wordsOf(q);
+  const mobile = /^[\d\s()+-]+$/.test(q.trim()) ? mobileOf(q) : '';
+  const hit = (g, s) => (mobile.length >= 4 && mobileOf(s.phone).includes(mobile))
+    || hasAll(`${s.name} ${s.studentId || ''} ${s.phone || ''} ${s.email || ''} ${s.course || ''} ${g.title}`, words);
   const shown = groups.map((g) => ({ ...g, students: words.length ? g.students.filter((s) => hit(g, s)) : g.students })).filter((g) => g.students.length);
+  const found = shown.reduce((n, g) => n + g.students.length, 0);
 
   const inGroup = (g) => g.students.filter((s) => picked.has(idOf(s)));
-  const isWhole = (g) => Boolean(g.batch) && g.students.length === g.size && inGroup(g).length === g.size;
+  const isWhole = (g) => isSaved(g.batch) && g.students.length === g.size && inGroup(g).length === g.size;
   const whole = groups.filter(isWhole);
   const singles = groups.filter((g) => !isWhole(g)).flatMap(inGroup);
   const count = whole.reduce((n, g) => n + g.size, 0) + singles.length;
-  const theirBatches = batches.filter((b) => to && String(b.trainerId) === to && running(b));
+  const chosen = groups.flatMap(inGroup);
+  // With a batch chosen everyone joins it, whole batches too
+  const target = into ? targetBatches.find((b) => batchIdOf(b) === into) : null;
+  const otherCourse = target ? chosen.filter((s) => s.course && String(s.batchId || '') !== into && keyOf(s.course) !== keyOf(target.course)) : [];
+  const limit = count > MAX ? `Hand over up to ${MAX} students at a time.` : !into && whole.length > MAX_BATCHES ? `Hand over up to ${MAX_BATCHES} whole batches at a time.` : '';
 
   const change = (fn) => { setPlan(null); setError(''); fn(); };
   const setMany = (list, on) => change(() => setPicked((p) => { const n = new Set(p); list.forEach((s) => (on ? n.add(idOf(s)) : n.delete(idOf(s)))); return n; }));
-  const pickSource = (v) => change(() => { setFrom(v); setPicked(new Set(v === SOME ? selectedIds.map(String) : [])); setQ(''); setOpen(''); if (v === to) setTo(''); });
+  const pickSource = (v) => change(() => { setFrom(v); setPicked(new Set(v === SOME ? selectedIds.map(String) : [])); setQ(''); setOpen(''); if (v === to) { setTo(''); setInto(''); setChoosing(true); } });
+  const pickTarget = (trainerId, batchId) => change(() => { setTo(trainerId); setInto(batchId); setChoosing(false); });
   useEffect(() => {
     const esc = (e) => { if (e.key === 'Escape' && !busy) onClose(); };
     window.addEventListener('keydown', esc);
@@ -81,14 +105,33 @@ export default function BulkHandoverModal({ students = [], batches = [], trainer
   const send = async (dryRun) => {
     setBusy(true); setError('');
     try {
-      const r = await handoverToTrainer({ toTrainerId: to, batchIds: whole.map((g) => String(g.batch._id || g.batch.id)), studentIds: singles.map(idOf), targetBatchId: singles.length ? into : '', note: note.trim(), dryRun });
+      const r = await handoverToTrainer({ toTrainerId: to, batchIds: into ? [] : whole.map((g) => batchIdOf(g.batch)), studentIds: (into ? chosen : singles).map(idOf), targetBatchId: into, note: note.trim(), dryRun });
       if (dryRun) setPlan(r); else { setResult(r); onDone?.(); }
     } catch (e) { setError(errOf(e, dryRun ? 'Could not check the handover. Try again.' : 'The handover did not finish. Close this, refresh the page and check the students before trying again.')); }
     setBusy(false);
   };
 
   const options = trainers.filter((t) => String(t.trainerId || t.id) !== from);
-  const byGroup = [...new Set(options.map((t) => t.group || 'Trainers'))];
+  const batchesBy = useMemo(() => {
+    const m = new Map();
+    targetBatches.filter((b) => b.trainerId && isSaved(b) && running(b)).forEach((b) => { const k = String(b.trainerId); m.set(k, [...(m.get(k) || []), b]); });
+    m.forEach((list) => list.sort((a, b) => String(a.batchName).localeCompare(String(b.batchName), undefined, { numeric: true })));
+    return m;
+  }, [targetBatches]);
+  const tWords = wordsOf(tq);
+  // A search that fits the trainer shows all their batches; otherwise only the batches that fit
+  const targets = options.map((t) => {
+    const id = String(t.trainerId || t.id);
+    const name = t.trainerName || t.name || 'Trainer';
+    const branch = t.branchName || t.branch || '';
+    const all = batchesBy.get(id) || [];
+    const own = hasAll(`${name} ${branch}`, tWords);
+    return { id, name, branch, group: t.group || 'Trainers', total: all.length, own, batches: own ? all : all.filter((b) => hasAll(`${name} ${branch} ${b.batchName} ${b.course} ${b.scheduledTime || ''} ${b.mode || ''}`, tWords)) };
+  }).filter((t) => t.own || t.batches.length);
+  const byGroup = [...new Set(targets.map((t) => t.group))];
+  const toOption = options.find((t) => String(t.trainerId || t.id) === to);
+  const toName = toOption?.trainerName || toOption?.name || '';
+  const batchLine = (b) => [b.course, b.scheduledTime || b.timing, b.mode, plural(Number(b.enrolledCount) || 0, 'student')].filter(Boolean).join(' · ');
   const problems = (list) => list.length > 0 && (
     <div className="rounded-xl bg-amber-50 border border-amber-200 text-amber-900 px-3 py-2.5 space-y-1">{list.map((s, i) => <div key={`${s.name}-${i}`} className="break-words"><b>{s.name}</b>: {s.reason}</div>)}</div>
   );
@@ -120,19 +163,20 @@ export default function BulkHandoverModal({ students = [], batches = [], trainer
                 {plan.plan.map((p) => (
                   <div key={`${p.kind}-${p.batchName}`} className="px-3 py-2.5 space-y-0.5">
                     <div className="font-bold break-words">{p.batchName} <span className="font-medium text-slate-600">({plural(p.students.length, 'student')})</span></div>
-                    <div className="text-slate-600">{p.kind === 'batch' ? 'The whole batch moves. Its name, time and syllabus progress stay the same.' : p.kind === 'join' ? 'Added to this batch of the trainer.' : `New batch: ${p.course}, ${p.time}`}</div>
+                    <div className="text-slate-600">{p.kind === 'batch' ? 'The whole batch moves. Its name, time and syllabus progress stay the same.' : p.kind === 'join' ? `Added to this batch of ${plan.trainer.trainerName}: ${[p.course, p.time].filter(Boolean).join(', ')}` : `New batch: ${p.course}, ${p.time}`}</div>
                     <div className="text-slate-600 break-words">{p.students.slice(0, 8).join(', ')}{p.students.length > 8 ? ` and ${p.students.length - 8} more` : ''}</div>
                     {p.clash && <div className="text-amber-800 font-semibold">Same time: {p.clash}</div>}
                   </div>
                 ))}
               </div>
+              {otherCourse.length > 0 && <div className="rounded-xl bg-amber-50 border border-amber-200 text-amber-900 px-3 py-2.5 break-words"><b>{plural(otherCourse.length, 'student')}</b> now on {[...new Set(otherCourse.map((s) => s.course))].slice(0, 4).join(', ')} will change to the course of this batch: <b>{target.course}</b>.</div>}
               {problems(plan.skipped)}
             </div>
           ) : (
             <>
               <label className="block space-y-1"><span className="font-bold">Take students from</span>
                 <select value={from} onChange={(e) => pickSource(e.target.value)} className={field}>
-                  <option value="">Choose</option>
+                  <option value={ALL}>All students ({usable.length})</option>
                   {selectedIds.length > 0 && <option value={SOME}>Students I selected ({selectedIds.length})</option>}
                   <option value={NONE}>Not allocated to a trainer yet ({free.length})</option>
                   <optgroup label="A trainer's students">{sources.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.n})</option>)}</optgroup>
@@ -142,15 +186,18 @@ export default function BulkHandoverModal({ students = [], batches = [], trainer
               {from && (
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center gap-3">
-                    <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, ID, course or batch" aria-label="Search students" className={`${field} flex-1 min-w-[180px]`} />
+                    <div className="relative flex-1 min-w-[220px]">
+                      <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, mobile number, email, ID or batch" aria-label="Search students" className={`${field} pl-9`} />
+                    </div>
                     <label className="flex items-center gap-2 font-bold cursor-pointer">
-                      <input type="checkbox" disabled={!shown.length} checked={shown.length > 0 && shown.every((g) => g.students.every((s) => picked.has(idOf(s))))} onChange={(e) => setMany(shown.flatMap((g) => g.students), e.target.checked)} className="w-4 h-4 accent-teal-600" />Select all
+                      <input type="checkbox" disabled={!shown.length} checked={shown.length > 0 && shown.every((g) => g.students.every((s) => picked.has(idOf(s))))} onChange={(e) => setMany(shown.flatMap((g) => g.students), e.target.checked)} className="w-4 h-4 accent-teal-600" />{words.length ? `Select all found (${found})` : 'Select all'}
                     </label>
                   </div>
                   <div className="max-h-72 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-200">
                     {shown.map((g) => {
                       const n = g.students.filter((s) => picked.has(idOf(s))).length;
-                      const isOpen = open === g.key || words.length > 0;
+                      const isOpen = open === g.key || (words.length > 0 && found <= AUTO_OPEN);
                       return (
                         <div key={g.key}>
                           <div className="flex items-center gap-2.5 px-3 py-2.5 bg-slate-50">
@@ -164,33 +211,72 @@ export default function BulkHandoverModal({ students = [], batches = [], trainer
                           {isOpen && g.students.map((s) => (
                             <label key={idOf(s)} className="flex items-center gap-2.5 pl-8 pr-3 py-2 hover:bg-slate-50 cursor-pointer">
                               <input type="checkbox" checked={picked.has(idOf(s))} onChange={(e) => setMany([s], e.target.checked)} className="w-4 h-4 accent-teal-600" />
-                              <span className="min-w-0 flex-1"><b>{s.name}</b><span className="block text-slate-600 break-words">{[s.studentId, s.course, s.batchTiming, s.branch].filter(Boolean).join(' · ')}</span></span>
+                              <span className="min-w-0 flex-1"><b>{s.name}</b><span className="block text-slate-600 break-words">{[s.studentId, s.phone, s.email].filter(Boolean).join(' · ')}</span><span className="block text-slate-600 break-words">{[s.course, s.batchTiming, s.branch, batchOf(s)?.trainerName || s.trainerName].filter(Boolean).join(' · ')}</span></span>
                             </label>
                           ))}
                         </div>
                       );
                     })}
-                    {!shown.length && <div className="px-3 py-6 text-center text-slate-600">{words.length ? 'No student matches.' : 'No students here.'}</div>}
+                    {!shown.length && <div className="px-3 py-6 text-center text-slate-600">{words.length ? 'No student matches.' : 'No students here.'}
+                      {words.length > 0 && from !== ALL && <button type="button" onClick={() => change(() => { setFrom(ALL); setOpen(''); })} className="block mx-auto mt-2 font-bold text-teal-800 underline underline-offset-2 cursor-pointer">Search all students</button>}
+                    </div>}
                   </div>
                 </div>
               )}
 
-              <label className="block space-y-1"><span className="font-bold">Give them to</span>
-                <select value={to} onChange={(e) => change(() => { setTo(e.target.value); setInto(''); })} className={field}>
-                  <option value="">Choose the new trainer</option>
-                  {byGroup.map((g) => <optgroup key={g} label={g}>{options.filter((t) => (t.group || 'Trainers') === g).map((t) => <option key={t.trainerId || t.id} value={String(t.trainerId || t.id)}>{[t.trainerName || t.name, t.branchName || t.branch].filter(Boolean).join(', ')}</option>)}</optgroup>)}
-                </select>
-              </label>
-
-              {to && singles.length > 0 && (
-                <label className="block space-y-1"><span className="font-bold">Batch for the {plural(singles.length, 'single student')}</span>
-                  <select value={into} onChange={(e) => change(() => setInto(e.target.value))} className={field}>
-                    <option value="">Automatic: by course, time and mode</option>
-                    {theirBatches.map((b) => <option key={b._id || b.id} value={String(b._id || b.id)}>{b.batchName} · {b.course} · {b.scheduledTime || b.timing}</option>)}
-                  </select>
-                  <span className="block text-slate-600">{into ? 'They take the course and time of this batch.' : 'They join the trainer\'s batch of the same course and time. If there is none, a new batch is made.'}</span>
-                </label>
-              )}
+              <div className="space-y-2" role="group" aria-label="Give them to">
+                <span className="font-bold">Give them to</span>
+                {to && !choosing ? (
+                  <div className="flex items-start justify-between gap-3 rounded-xl border border-teal-600 bg-teal-50 px-3 py-2.5">
+                    <div className="min-w-0">
+                      <div className="font-bold break-words">{target ? target.batchName : toName}</div>
+                      <div className="text-slate-700 break-words">{target ? `${toName} · ${batchLine(target)}` : 'No batch chosen: whole batches stay as they are, and single students join by course, time and mode.'}</div>
+                      {target && <div className="text-slate-700 mt-0.5">Everyone selected joins this batch and takes its course and time.{whole.some((g) => batchIdOf(g.batch) !== into) ? ' A whole batch you selected will be left empty.' : ''}</div>}
+                    </div>
+                    <button type="button" onClick={() => { setChoosing(true); setOpenTrainer(to); }} className="font-bold text-teal-800 underline underline-offset-2 shrink-0 cursor-pointer">Change</button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="relative">
+                      <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input type="search" value={tq} onChange={(e) => setTq(e.target.value)} placeholder="Search trainer, branch, batch, course or time" aria-label="Search trainers and batches" className={`${field} pl-9`} />
+                    </div>
+                    <div className="max-h-72 overflow-y-auto border border-slate-200 rounded-xl">
+                      {byGroup.map((g) => (
+                        <div key={g}>
+                          <div className="px-3 py-1.5 bg-slate-100 font-bold text-slate-700">{g}</div>
+                          {targets.filter((t) => t.group === g).map((t) => {
+                            const isOpen = openTrainer === t.id || (tWords.length > 0 && t.batches.length > 0);
+                            return (
+                              <div key={t.id} className="border-b border-slate-100">
+                                <button type="button" aria-expanded={isOpen} onClick={() => setOpenTrainer(openTrainer === t.id ? '' : t.id)} className="w-full flex items-center justify-between gap-3 px-3 py-2.5 text-left hover:bg-slate-50 cursor-pointer">
+                                  <span className="min-w-0 break-words"><b>{t.name}</b>{t.branch ? `, ${t.branch}` : ''}</span>
+                                  <span className="text-teal-800 font-bold shrink-0">{t.total ? `${t.total} batch${t.total === 1 ? '' : 'es'}` : 'No batch yet'}</span>
+                                </button>
+                                {isOpen && (
+                                  <div className="pl-6 pr-3 pb-2.5 space-y-1.5">
+                                    {t.batches.map((b) => (
+                                      <button key={batchIdOf(b)} type="button" aria-pressed={into === batchIdOf(b)} onClick={() => pickTarget(t.id, batchIdOf(b))} className={`block w-full text-left rounded-lg border px-3 py-2 cursor-pointer hover:border-teal-600 hover:bg-teal-50 ${into === batchIdOf(b) ? 'border-teal-600 bg-teal-50' : 'border-slate-200'}`}>
+                                        <span className="font-bold break-words">{b.batchName}</span>
+                                        <span className="block text-slate-600 break-words">{batchLine(b)}</span>
+                                      </button>
+                                    ))}
+                                    <button type="button" aria-pressed={to === t.id && !into} onClick={() => pickTarget(t.id, '')} className={`block w-full text-left rounded-lg border border-dashed px-3 py-2 cursor-pointer hover:border-teal-600 hover:bg-teal-50 ${to === t.id && !into ? 'border-teal-600 bg-teal-50' : 'border-slate-300'}`}>
+                                      <span className="font-bold">Give to {t.name} without choosing a batch</span>
+                                      <span className="block text-slate-600">Whole batches stay as they are. Single students join a batch of the same course, time and mode, or a new one is made.</span>
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ))}
+                      {!targets.length && <div className="px-3 py-6 text-center text-slate-600">No trainer or batch matches.</div>}
+                    </div>
+                  </>
+                )}
+              </div>
               <label className="block space-y-1"><span className="font-bold">Note for the trainer (optional)</span><input value={note} maxLength={500} onChange={(e) => change(() => setNote(e.target.value))} className={field} /></label>
             </>
           )}
@@ -204,9 +290,9 @@ export default function BulkHandoverModal({ students = [], batches = [], trainer
             </>
           ) : (
             <>
-              <span className="mr-auto font-bold">{count ? `${plural(count, 'student')} selected` : ''}</span>
+              <span className="mr-auto font-bold">{count ? `${plural(count, 'student')} selected` : ''}{limit && <span role="alert" className="block text-rose-700">{limit}</span>}</span>
               <button type="button" onClick={onClose} className={`${btn} border border-slate-300 text-slate-700`}>Cancel</button>
-              <button type="button" disabled={busy || !count || !to} onClick={() => send(true)} className={`${btn} bg-[#00897b] hover:bg-[#00796b] text-white inline-flex items-center gap-1.5`}>{busy ? 'Checking…' : 'Check handover'}<ArrowRight className="w-3.5 h-3.5" /></button>
+              <button type="button" disabled={busy || !count || !to || Boolean(limit)} onClick={() => send(true)} className={`${btn} bg-[#00897b] hover:bg-[#00796b] text-white inline-flex items-center gap-1.5`}>{busy ? 'Checking…' : 'Check handover'}<ArrowRight className="w-3.5 h-3.5" /></button>
             </>
           )}
         </div>
