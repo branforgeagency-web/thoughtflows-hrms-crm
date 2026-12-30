@@ -857,7 +857,8 @@ export const getStudentLoginsBulk = async (ids) => (await api.post('/students/lo
 
 // Email Logins (current students only): { configured, sender, portalUrl, dailyLimit, leftToday, bounceListError,
 // leftOut: { certified, placed, on_hold }, students: [{ id, name, studentId, email, problem, sentAt }] }
-export const getStudentLoginEmails = async () => (await api.get('/students/login-emails', { skipCache: true, timeout: 60000 })).data;
+// old: true = the list of last time, sent at once; ask again with fresh for the current one
+export const getStudentLoginEmails = async (fresh = false) => (await api.get('/students/login-emails', { skipCache: true, timeout: 60000, ...(fresh ? { params: { fresh: 1 } } : {}) })).data;
 // Up to 20 students per call → { results: [{ id, sent, already, reason, at }], stop, limitReached }
 export const sendStudentLoginEmails = async (ids, againBefore = '') => (await api.post('/students/login-emails', { ids, ...(againBefore ? { againBefore } : {}) }, { timeout: 90000 })).data;
 export const sendTestLoginEmail = async (to) => (await api.post('/students/login-emails/test', { to })).data;
@@ -1780,6 +1781,23 @@ export const deleteTrainingMaterial = async (id) => {
 
 export const moveTrainingMaterialFolder = async (id, folder) => {
   const res = await api.put(`/training/materials/${id}/move`, { folder });
+  notifyDataUpdate('materials');
+  return res.data;
+};
+
+// LMS files by course, and requests for files outside it (server: routes/lmsAccess.js)
+export const getLmsCourses = async () => (await api.get('/training/lms-access/courses')).data;
+export const saveLmsFolderCourses = async (data) => {
+  const res = await api.put('/training/lms-access/folder', data);
+  notifyDataUpdate('materials');
+  return res.data;
+};
+export const getLmsAccessCatalog = async () => (await api.get('/training/lms-access/catalog', { skipCache: true })).data;
+export const getLmsAccessRequests = async () => (await api.get('/training/lms-access/requests', { skipCache: true })).data;
+export const sendLmsAccessRequest = async (data) => (await api.post('/training/lms-access/requests', data)).data;
+export const withdrawLmsAccessRequest = async (id) => (await api.delete(`/training/lms-access/requests/${id}`)).data;
+export const decideLmsAccessRequest = async (id, data) => {
+  const res = await api.put(`/training/lms-access/requests/${id}`, data);
   notifyDataUpdate('materials');
   return res.data;
 };
@@ -3407,6 +3425,13 @@ export const getAcademicStudents = (params = {}) => t360('get', '/trainer/academ
 
 // Live room host controls — mute a participant's mic / camera (identity '*' = everyone else)
 export const moderateLiveParticipant = async ({ token, identity, what }) => (await api.post('/live/moderate', { token, identity, what })).data;
+
+// Many students, or whole batches, to one trainer. dryRun: only what would happen
+export const handoverToTrainer = async (data) => {
+  const res = await api.post('/training/bulk-handover', data, { timeout: 180000 });
+  if (!data.dryRun) ['students', 'batches', 'notifications'].forEach((t) => notifyDataUpdate(t));
+  return res.data;
+};
 
 // Bulk trainer allocation upload (Head / Manager / TL) — match sheet rows to HR-admitted students + trainers, then allocate
 export const previewBulkTrainerAllocation = async (rows) => {

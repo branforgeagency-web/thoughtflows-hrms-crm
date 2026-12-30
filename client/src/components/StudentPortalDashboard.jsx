@@ -80,6 +80,7 @@ import '../styles/studentTheme.css';
 
 // Downloaded when first opened (and in the background once the page is idle)
 const LmsMaterialViewer = lazyPart(() => import('./LmsMaterialViewer'));
+const LmsAccess = lazyPart(() => import('./LmsAccess'));
 const StudentSchedule = lazyPart(() => import('./scheduling/StudentSchedule'));
 const CourseCalendar = lazyPart(() => import('./CourseCalendar'));
 const TfConnect = lazyPart(() => import('./trainer360/TfConnect'));
@@ -1575,7 +1576,8 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
         if (lmsFilter === 'Bookmarked') return Boolean(lmsBookmarks[m.id]);
         if (lmsFilter === 'Recently Viewed') return lmsRecent.some((x) => x.id === m.id);
         if (lmsFilter === 'Foundation') return Boolean(m.isFoundation);
-        if (lmsFilter === 'Batch Assigned') return !m.isFoundation;
+        if (lmsFilter === 'My Course') return !m.isFoundation && m.source !== 'batch';
+        if (lmsFilter === 'Batch Assigned') return !m.isFoundation && (!m.source || m.source === 'batch');
         return true;
       })
       .filter((m) => matchLearningCategory(m, lmsCat))
@@ -1595,7 +1597,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
             aria-label="Search learning library"
             className={`${inputCls} w-64`}
           />
-          {['All', 'Batch Assigned', 'Foundation', 'Bookmarked', 'Recently Viewed'].map((f) => (
+          {['All', 'My Course', 'Batch Assigned', 'Foundation', 'Bookmarked', 'Recently Viewed'].map((f) => (
             <button
               key={f}
               type="button"
@@ -1616,9 +1618,10 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
           ))}
           {lmsCat === 'Recorded classes' && <button type="button" onClick={() => go('classes')} className="px-3 py-1.5 rounded-full text-[11px] font-bold bg-indigo-600 text-white cursor-pointer">Open class recordings →</button>}
         </div>
+        <LmsAccess />
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <Card className="lg:col-span-7">
-            <CardTitle icon="📚" title="Learning Library" sub={`${d.batch || st.course} · Foundation & trainer-assigned resources`} />
+            <CardTitle icon="📚" title="Learning Library" sub={`${d.batch || st.course} · Files of your course, from your trainer and foundation`} />
             {filteredMats.length === 0 ? <Empty icon="📂" title="No matching resources" text="Try clearing your search or switching the filter tab." /> : (
               <div className="space-y-5">
                 {Object.entries(byModule).map(([mod, list]) => (

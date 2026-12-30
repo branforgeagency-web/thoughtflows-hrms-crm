@@ -36,6 +36,9 @@ export default function MySyllabus({ modules = [], pct = 0, course = '', batch =
     } else if (cell.status === 'missed') {
       status = 'missed';
       note = 'You were absent. Ask your trainer for a recovery class.';
+    } else if (cell.waiting) {
+      status = 'progress';
+      note = 'Taught in class. It is completed here once you are marked present.';
     } else if (m.batchDone) {
       status = 'missed';
       note = 'Taught in class but not marked for you. Ask your trainer.';

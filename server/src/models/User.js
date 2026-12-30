@@ -147,6 +147,9 @@ userSchema.index({ branch: 1, active: 1 });
 userSchema.index({ role: 1, active: 1 });
 userSchema.index({ loginLinkHash: 1 }, { sparse: true });
 userSchema.index({ createdAt: -1 }); // Admin → User Accounts list order
+// Lists of all users come from this index alone, without opening the records (each holds a photo):
+// utils/staffDirectory.js and the Email Logins window
+userSchema.index({ email: 1, name: 1, role: 1, department: 1, branch: 1, status: 1, active: 1, loginEmailedAt: 1, _id: 1 }, { name: 'user_list' });
 
 // Bumped on every write to users, so cached user lists (Admin → User Accounts) know they are stale
 let userWriteVersion = 0;

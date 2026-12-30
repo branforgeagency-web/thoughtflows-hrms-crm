@@ -92,6 +92,7 @@ export function registerSelfAttendanceRoutes(router, d) {
           .catch((e) => { if (e?.code !== 11000) throw e; }); // two students at the same moment
         await ClassAttendance.updateOne({ ...day, [`records.${key}`]: { $exists: false } }, { $set: { [`records.${key}`]: status } });
         await d.recomputeAttendance([key]);
+        await d.creditPresentStudents(day.batch, day.date).catch((e) => console.warn('[syllabus] present students:', e.message));
       }
       res.json({ now: await view(await LiveClassSession.findById(sess._id).lean(), st) });
     } catch (e) {
@@ -114,6 +115,9 @@ export function registerSelfAttendanceRoutes(router, d) {
       { trainerId: sess.trainerId, batch: attendanceBatch(sess, st), date: istDay(sess.startedAt), [`records.${key}`]: 'Late' },
       { $set: { [`records.${key}`]: 'Present' } }
     );
-    if (done.modifiedCount) await d.recomputeAttendance([key]);
+    if (done.modifiedCount) {
+      await d.recomputeAttendance([key]);
+      await d.creditPresentStudents(attendanceBatch(sess, st), istDay(sess.startedAt)).catch((e) => console.warn('[syllabus] present students:', e.message));
+    }
   };
 }

@@ -30,6 +30,7 @@ function cellTitle(mod, c) {
   const parts = [`${mod}: ${CELL[c.status]?.label || c.status}`];
   if (c.date) parts.push(`on ${c.date}`);
   if (c.by) parts.push(`by ${c.by}`);
+  if (c.waiting) parts.push('(taught, attendance of that day not taken yet)');
   if (c.unverified) parts.push('(module ticked done — no attendance recorded)');
   if (c.dates?.length) parts.push(`class dates: ${c.dates.join(', ')}`);
   if (c.revisionReason) parts.push(c.revisionReason);

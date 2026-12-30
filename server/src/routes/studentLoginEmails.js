@@ -1,8 +1,11 @@
+import mongoose from 'mongoose';
 import Student from '../models/Student.js';
 import User, { userDataVersion } from '../models/User.js';
 import { normalizeDept } from '../middleware/auth.js';
 import { mailInfo } from '../utils/mailer.js';
-import { syncEmailBlocks, emailBlocks, bounceStats } from '../utils/emailBlocks.js';
+import { readUserList } from '../utils/staffDirectory.js';
+import { franchiseTag, outsideFranchise } from '../utils/franchiseScope.js';
+import { syncEmailBlocks, emailBlockState, emailBlocks, bounceStats } from '../utils/emailBlocks.js';
 import { failedChecks, emailTypo } from '../utils/emailCheck.js';
 import { loginEmailLimit, loginEmailsLeft, takeLoginEmail, giveBackLoginEmail } from '../utils/loginEmailLimit.js';
 import { newPasswordLink } from '../utils/studentPasswordLink.js';
@@ -21,30 +24,46 @@ const mailOf = (st) => String(st?.email || '').trim().toLowerCase();
 const LIST_FIELDS = Object.fromEntries(FIELDS.split(' ').map((f) => [f, 1]));
 const LIST_TTL_MS = 60 * 1000;
 
-// Every student (only the fields above, newest first) and every login, read together and
-// shared by everyone who opens the window. Kept for a minute, and dropped as soon as any
-// login changes: a new admission, an email sent, Reset login. Sending never uses this; it
-// reads each student again.
-let list = null; // { at, version, promise }
-function readList() {
+// Every student (only the fields above, newest first) and every login, shared by everyone who opens
+// the window. All three reads are answered from an index alone, because the full records also hold
+// photos and signatures. The kept list is given at once and read again in the background when it is
+// over a minute old or a login changed (admission, email sent, Reset login); wait: only a current one.
+// Sending never uses this; it reads each student again.
+let kept = null; // { at, version, data }
+let reading = null; // { version, promise }
+function readNow() {
   const version = userDataVersion();
-  if (list && list.version === version && Date.now() - list.at < LIST_TTL_MS) return list.promise;
-  const mine = { at: Date.now(), version };
-  mine.promise = Promise.all([
-    // answered from the index "login_email_list" alone, without opening the full records
+  if (reading?.version === version) return reading.promise;
+  const mine = { version };
+  const certifiedOnes = () => Student.find({ certified: /^(?!.*non).*certified/i }, { certified: 1 }).lean();
+  // Always the whole academy, whoever opens it first: a partner's branch is picked out in listFor
+  mine.promise = outsideFranchise(() => Promise.all([
     Student.find({}, LIST_FIELDS).sort({ createdAt: -1 }).lean(),
-    User.find({}).select('email status active role department loginEmailedAt').lean(),
-    Student.find({ certified: /^(?!.*non).*certified/i }).select('certified').lean()
-  ]).then(([students, users, certified]) => {
-    const done = new Map(certified.map((c) => [String(c._id), c.certified]));
-    return {
+    readUserList('email status active role department loginEmailedAt'),
+    certifiedOnes().hint('cccp_exam_stage').catch(() => certifiedOnes())
+  ])).then(([students, users, certified]) => {
+    const done = new Map(certified.map((x) => [String(x._id), x.certified]));
+    const data = {
       students: students.map((st) => ({ ...st, certified: done.get(String(st._id)) || '' })),
       byEmail: new Map(users.map((u) => [String(u.email).toLowerCase(), u]))
     };
-  }).catch((e) => { if (list === mine) list = null; throw e; });
-  list = mine;
+    if (!kept || version >= kept.version) kept = { at: Date.now(), version, data };
+    return data;
+  }).finally(() => { if (reading === mine) reading = null; });
+  reading = mine;
   return mine.promise;
 }
+const isCurrent = (x) => Boolean(x) && x.version === userDataVersion() && Date.now() - x.at < LIST_TTL_MS;
+async function readList(wait) {
+  if (isCurrent(kept)) return kept.data;
+  const next = readNow();
+  if (!kept || wait) return next;
+  next.catch((e) => console.warn('[login emails] list:', e.message));
+  return kept.data;
+}
+// Ready before the first person opens the window after a restart
+setTimeout(() => { if (mongoose.connection.readyState === 1) readNow().catch(() => {}); }, 25 * 1000).unref?.();
+
 const isCertified = (v) => /certified/i.test(String(v || '')) && !/non/i.test(String(v || ''));
 // '' = a current student, who may be mailed from here
 const notCurrent = (st) => (st.statusGroup === 'placed' ? 'placed' : st.statusGroup === 'on_hold' ? 'on_hold' : isCertified(st.certified) ? 'certified' : '');
@@ -88,16 +107,51 @@ export function registerStudentLoginEmailRoutes(router, d) {
   };
 
   // The students this person may see and change, for the window
-  async function listFor(req) {
-    const [and, { students, byEmail }, blocked] = await Promise.all([scopeOf(req), readList(), syncEmailBlocks().then(() => notMailable())]);
+  async function listFor(req, wait) {
+    const [and, { students, byEmail }, blocked, branchIds] = await Promise.all([
+      scopeOf(req), readList(wait), notMailable(),
+      franchiseTag() ? Student.find({}).select('_id').lean() : null // a partner: only their branch (utils/franchiseScope.js)
+    ]);
     // An HR's / branch's scope is a list of ids; anything else is asked from the database
     const byIds = and.length === 1 && Array.isArray(and[0]?._id?.$in);
     let mine = students;
+    if (branchIds) {
+      const own = new Set(branchIds.map((x) => String(x._id)));
+      mine = mine.filter((st) => own.has(String(st._id)));
+    }
     if (and.length) {
       const ids = new Set((byIds ? and[0]._id.$in : (await Student.find({ $and: and }).select('_id').lean()).map((x) => x._id)).map(String));
-      mine = students.filter((st) => ids.has(String(st._id)));
+      mine = mine.filter((st) => ids.has(String(st._id)));
     }
     return toRows(mine.filter((st) => d.ownsStudent(req, st)), byEmail, blocked);
+  }
+
+  async function listView(req, wait) {
+    const rows = await listFor(req, wait);
+    const leftOut = { certified: 0, placed: 0, on_hold: 0 };
+    const students = [];
+    rows.forEach(({ st, email, user, problem }) => {
+      const g = notCurrent(st);
+      if (g) { leftOut[g] += 1; return; }
+      const sentAt = !problem && user.loginEmailedAt;
+      students.push({ id: String(st._id), name: st.name || '', studentId: st.studentId || '', email, ...(problem ? { problem } : {}), ...(sentAt ? { sentAt } : {}) });
+    });
+    return { leftOut, students };
+  }
+
+  // Each person's list of last time. A change of students shows with the current one that is asked
+  // for right after; whether a student may be mailed is checked again when sending.
+  const views = new Map(); // person → { at, version, data }
+  async function savedView(req, key, wait) {
+    const saved = views.get(key);
+    if (!wait && saved && Date.now() - saved.at < 12 * 60 * 60 * 1000) return { data: saved.data, old: !isCurrent(saved) };
+    const version = userDataVersion();
+    const old = !wait && Boolean(kept) && !isCurrent(kept);
+    const data = await listView(req, wait);
+    if (views.size >= 100) views.delete(views.keys().next().value);
+    views.delete(key);
+    views.set(key, { at: old ? 0 : Date.now(), version, data });
+    return { data, old };
   }
 
   // The chosen students, read fresh for sending
@@ -117,22 +171,25 @@ export function registerStudentLoginEmailRoutes(router, d) {
     try {
       res.set('Cache-Control', 'no-store');
       if (!allowed(req)) return res.status(403).json({ error: 'Only HR, Admin and Leadership can email student logins.' });
-      const rows = await listFor(req);
-      const leftOut = { certified: 0, placed: 0, on_hold: 0 };
-      rows.forEach(({ st }) => { const g = notCurrent(st); if (g) leftOut[g] += 1; });
-      const bounces = await syncEmailBlocks(); // already fresh from listFor
+      // This person's list as it was last time, at once; old: true = ask again with ?fresh=1, which
+      // waits for the current one. The numbers for today are always current.
+      const wait = req.query.fresh === '1';
+      const u = req.user || {};
+      const key = `${franchiseTag()}${[u.sub, u.email, u.role, u.department, u.branch, u.trainerId, (u.managedBranches || []).join('+')].join('|')}`;
+      const bounces = emailBlockState();
+      const [list, leftToday, stats] = await Promise.all([
+        savedView(req, key, wait),
+        loginEmailsLeft(), bounceStats()
+      ]);
       res.json({
         ...mailInfo(),
         portalUrl: studentLoginUrl(),
         dailyLimit: loginEmailLimit(),
-        leftToday: await loginEmailsLeft(),
+        leftToday,
         bounceListError: bounces.ok ? '' : bounces.reason,
-        bounceStats: await bounceStats(),
-        leftOut,
-        students: rows.filter(({ st }) => !notCurrent(st)).map(({ st, email, user, problem }) => ({
-          id: String(st._id), name: st.name || '', studentId: st.studentId || '', email,
-          problem, sentAt: (!problem && user.loginEmailedAt) || null
-        }))
+        bounceStats: stats,
+        ...list.data,
+        ...(list.old ? { old: true } : {})
       });
     } catch (e) {
       res.status(500).json({ error: e.message });

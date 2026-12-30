@@ -55,6 +55,11 @@ const trainingMaterialSchema = new mongoose.Schema(
     allocatedTrainers: {
       type: [{ trainerId: String, name: String, email: String, by: String, at: Date }],
       default: []
+    },
+    // Students given this one file on request (routes/lmsAccess.js)
+    allowedStudents: {
+      type: [{ _id: false, studentId: String, name: String, by: String, at: Date }],
+      default: []
     }
   },
   { timestamps: true }
@@ -62,5 +67,7 @@ const trainingMaterialSchema = new mongoose.Schema(
 
 // Indexes for the dashboard / portal queries that filter and sort on these fields
 trainingMaterialSchema.index({ 'assignments.batch': 1 });
+trainingMaterialSchema.index({ folder: 1 });
+trainingMaterialSchema.index({ 'allowedStudents.studentId': 1 });
 
 export default mongoose.models.TrainingMaterial || mongoose.model('TrainingMaterial', trainingMaterialSchema);

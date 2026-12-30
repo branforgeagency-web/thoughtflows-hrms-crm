@@ -105,6 +105,13 @@ export async function syncEmailBlocks() {
   return running;
 }
 
+// The same without waiting for Amazon: the last known state, and a new copy in the background when due.
+// For showing a page; sending always waits for syncEmailBlocks.
+export function emailBlockState() {
+  syncEmailBlocks().catch(() => {});
+  return last.at ? last : { ok: true, reason: '' };
+}
+
 const words = (b) => (b.reason === 'COMPLAINT'
   ? 'This person marked our email as spam. Do not email them again'
   : 'Email bounced: this address does not work. Call the student and correct it');

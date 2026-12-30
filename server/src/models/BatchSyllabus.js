@@ -39,6 +39,8 @@ const moduleSchema = new mongoose.Schema({
   // Who completed it (trainer id + branch the sessions were conducted from)
   doneByTrainerId: { type: String, default: '' },
   doneBranch: { type: String, default: '' },
+  // Class day it was finished (YYYY-MM-DD, IST): only students present that day get it. '' = marked before this rule
+  creditDay: { type: String, default: '' },
   // Handover — set when a leader assigns this module to a (usually other-branch) trainer
   assignedTrainerId: { type: String, default: '' },
   assignedTrainerName: { type: String, default: '' },

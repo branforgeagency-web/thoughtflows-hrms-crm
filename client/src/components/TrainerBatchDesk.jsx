@@ -25,6 +25,7 @@ const errOf = (e, fb) => e?.response?.data?.error || e?.message || fb;
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
 const fmtDateTime = (d) => (d ? new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 const inputCls = 'w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600/20 bg-white';
+const namesOf = (list) => (list.length > 6 ? `${list.slice(0, 6).join(', ')} and ${list.length - 6} more` : list.join(', '));
 const card = 'bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-sm';
 
 export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
@@ -38,6 +39,7 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
   const [dirty, setDirty] = useState(false);
   const [hasCourseSyllabus, setHasCourseSyllabus] = useState(true);
   const [notAllocated, setNotAllocated] = useState(false);
+  const [sylCourse, setSylCourse] = useState(''); // the course the server matched to this batch
   const [savingSyl, setSavingSyl] = useState(false);
   const [sylMeta, setSylMeta] = useState(null); // { owner, viewer, contributions }
   const applySyllabus = (syl) => {
@@ -73,6 +75,7 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
       setDirty(false);
       setHasCourseSyllabus(syl?.hasCourseSyllabus !== false);
       setNotAllocated(Boolean(syl?.notAllocated));
+      setSylCourse(syl?.course || '');
       setPosts(Array.isArray(ann) ? ann : []);
       setSessions(Array.isArray(hist) ? hist : []);
       setBatchDetail(detail);
@@ -103,6 +106,7 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
   const [savingRemark, setSavingRemark] = useState(false);
   const [markingIdx, setMarkingIdx] = useState(-1);
   const [openTopics, setOpenTopics] = useState({});
+  const [reportFor, setReportFor] = useState({}); // past classes whose engagement was opened
 
   if (!batch) {
     return (
@@ -130,6 +134,12 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
     setDirty(true);
   };
 
+  const doneText = (name, credit) => {
+    if (!credit) return `✓ "${name}" marked done today`;
+    const n = credit.completed.length;
+    if (!n && credit.waiting.length) return `✓ "${name}" marked done today. Now take today's attendance: students marked present get it completed.`;
+    return `✓ "${name}" completed for ${n} present student${n === 1 ? '' : 's'}${credit.absent.length ? `, not for ${credit.absent.length} absent` : ''}${credit.waiting.length ? `. ${credit.waiting.length} without attendance yet` : ''}`;
+  };
   // One tap: mark a module done today (or undo) — saved at once, students of the batch follow
   const markModule = async (i, done) => {
     const m = modules[i];
@@ -142,7 +152,7 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
       applySyllabus(doc);
       setDirty(false);
       flash((doc?.blocked || []).length ? `⚠ Not changed — assigned to another trainer: ${doc.blocked.join(', ')}`
-        : done ? `✓ "${m.name}" marked done today — ${batch.students.length} students updated` : `"${m.name}" unmarked`, 4500);
+        : done ? doneText(m.name, (doc?.modules || []).find((x) => x.name === m.name)?.credit) : `"${m.name}" unmarked`, 6000);
     } catch (e) {
       flash(`⚠ ${errOf(e, 'Could not save')}`, 5000);
     } finally { setMarkingIdx(-1); }
@@ -213,7 +223,6 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
   };
 
   // Post-class remarks editor (one session open at a time)
-  const [reportFor, setReportFor] = useState({}); // past classes whose engagement was opened
   const saveRemarks = async () => {
     if (!remarkEdit || !hasRemarks(remarkEdit.value)) return;
     setSavingRemark(true);
@@ -287,9 +296,9 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
             <p className="text-xs text-slate-500 py-3 flex items-start gap-1.5">
               <Lock className="w-3.5 h-3.5 mt-0.5 shrink-0 text-slate-400" />
               {notAllocated
-                ? `The ${batch.course || 'course'} syllabus is not allocated to you yet. Ask your Trainer Manager or the Head of Training.`
+                ? `The ${sylCourse || batch.course || 'course'} syllabus is not allocated to you yet. Ask your Trainer Manager or the Head of Training.`
                 : hasCourseSyllabus === false
-                ? `The Head of Trainer hasn't added a syllabus for "${batch.course || 'this course'}" yet — once they do, it will appear here to tick off as you teach it.`
+                ? `There is no published syllabus for "${sylCourse || batch.course || 'this course'}" yet. It appears here by itself once the Head of Training publishes it.`
                 : "No modules on this course's syllabus yet."}
             </p>
           ) : (
@@ -321,6 +330,13 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
                         <div className="flex-1 min-w-0">
                           <div className={`font-semibold leading-snug ${m.done || m.lockedForMe ? 'text-slate-600' : 'text-slate-900'}`}>{i + 1}. {x.title}</div>
                           {m.done && m.doneAt && <div className="text-xs text-emerald-700 mt-0.5">Taught {fmtDate(m.doneAt)}{m.doneBy ? ` by ${m.doneBy}` : ''}{m.doneBranch ? ` (${m.doneBranch})` : ''}{m.sessionCount ? `, ${m.sessionCount} session${m.sessionCount > 1 ? 's' : ''}` : ''}</div>}
+                          {m.done && m.credit && (
+                            <div className="text-xs text-slate-600 mt-0.5 space-y-0.5">
+                              <div>Completed by {m.credit.completed.length} student{m.credit.completed.length === 1 ? '' : 's'}{m.credit.completed.length ? `: ${namesOf(m.credit.completed)}` : ''}</div>
+                              {m.credit.absent.length > 0 && <div className="text-rose-700">Absent: {namesOf(m.credit.absent)}</div>}
+                              {m.credit.waiting.length > 0 && <div className="text-amber-800">Attendance not taken: {namesOf(m.credit.waiting)}</div>}
+                            </div>
+                          )}
                           {m.assignedTrainerId && !m.done && <div className="text-xs text-amber-800 mt-0.5">{m.assignedTrainerId === sylMeta?.viewer?.trainerId ? 'Assigned to you' : `Assigned to ${m.assignedTrainerName}`}{m.assignedBranch ? ` (${m.assignedBranch})` : ''}</div>}
                           {topics.length > 0 && (
                             <div className="mt-1.5">
@@ -370,7 +386,7 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
               />
             </>
           )}
-          <p className="text-[10px] text-slate-400 flex items-center gap-1"><Lock className="w-3 h-3 inline" /> The syllabus is published by the Head of Training / Trainer Manager. Tap <b>Done today</b> after teaching a module — your name and today's date are saved, and every student of the batch is marked (except anyone marked absent for that topic today).</p>
+          <p className="text-[10px] text-slate-400 flex items-center gap-1"><Lock className="w-3 h-3 shrink-0" /><span>The syllabus is published by the Head of Training / Trainer Manager. Tap <b>Done today</b> after teaching a module — your name and today's date are saved, and it is completed for the students marked present or late today. You can take attendance before or after.</span></p>
           {(sylMeta?.contributions || []).length > 1 && (
             <div className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 space-y-1.5">
               <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">Trainers on this batch</div>

@@ -31,9 +31,16 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
   const stopRef = useRef(false);
   const alive = useRef(true);
 
-  const load = () => getStudentLoginEmails()
-    .then((d) => { lastList = { token: getAuthToken(), data: d }; if (alive.current) { setData(d); setError(''); } })
-    .catch((e) => { if (alive.current) setError(loadErr(e)); });
+  const [updating, setUpdating] = useState(false);
+  // The server sends the list of last time at once; then the current one is asked for
+  const load = (fresh = false) => getStudentLoginEmails(fresh)
+    .then((d) => {
+      lastList = { token: getAuthToken(), data: d };
+      if (!alive.current) return undefined;
+      setData(d); setError(''); setUpdating(Boolean(d.old));
+      return d.old && !fresh ? load(true) : undefined;
+    })
+    .catch((e) => { if (alive.current) { setUpdating(false); setError(loadErr(e)); } });
   useEffect(() => {
     alive.current = true;
     load();
@@ -111,7 +118,7 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
     if (!alive.current) return;
     setRun({ ...r });
     setAgain(false);
-    load();
+    load(true);
   };
 
   const sendTest = async () => {
@@ -144,7 +151,7 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
         </div>
 
         <div className="overflow-y-auto px-5 py-4 space-y-4 text-xs">
-          {error && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-800 font-semibold px-3 py-2">{error} <button type="button" onClick={load} className="underline cursor-pointer">Try again</button></div>}
+          {error && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-800 font-semibold px-3 py-2">{error} <button type="button" onClick={() => load()} className="underline cursor-pointer">Try again</button></div>}
           {!data && !error && <div className="py-10 text-center text-slate-500">Loading students…</div>}
           {data && (
             <>
@@ -199,7 +206,7 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
                       <input type="checkbox" checked={allPicked} disabled={running || !pickable.length} onChange={(e) => pick(pickable.map((s) => s.id), e.target.checked)} className="w-4 h-4 accent-teal-600" />
                       Select {q ? 'these' : 'all shown'} ({pickable.length})
                     </label>
-                    <span className="text-slate-500">Tick students to email only them.</span>
+                    <span className="text-slate-500" aria-live="polite">{updating ? 'Updating the list…' : 'Tick students to email only them.'}</span>
                   </div>
                 )}
                 {chosen.length > 0 && (

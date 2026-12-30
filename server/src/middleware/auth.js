@@ -159,6 +159,7 @@ const STAFF_RULES = [
   ['POST', /^\/students\/bulk-handover$/, ['hr']], // several at once — own-student check is in the route
   ['POST', /^\/students\/[^/]+\/allocate-trainer$/, ['training']],
   ['PUT', /^\/students\/[^/]+\/batch-progress$/, ['training']],
+  ['POST', /^\/training\/bulk-handover$/, ['training']], // leader check is in the route
   ['*', /^\/batches(\/|$)/, ['training']],
   ['POST', /^\/students\/[^/]+\/payments$/, ['hr']],
   ['POST', /^\/fees\/rates$/, ['hr']],
@@ -217,6 +218,8 @@ const STAFF_RULES = [
   // Trainer 360 (Syllabus Map, TF Connect, Revision & Recovery, EOD, My Learning) — own-data checks are in the routes
   ['*', /^\/trainer360(\/|$)/, ['training']],
   ['*', /^\/training\/materials\/[^/]+\/(approval|submission)$/, ['training']],
+  // LMS files by course and requests for other files — who may do what is checked in the routes
+  ['*', /^\/training\/lms-access(\/|$)/, ['training']],
   // Share with BrandForge: trainers and CCCP share cleared / placed students (own-share checks are in routes/brandforgeShare.js)
   ['*', /^\/brandforge(\/|$)/, ['training', 'cccp']],
   // Placement & marketing
@@ -326,6 +329,10 @@ const STUDENT_RULES = [
   ['GET', /^\/student-portal\/submissions\/[^/]+\/file$/],
   ['GET', /^\/training\/materials\/[^/]+\/file$/],
   ['GET', /^\/training\/materials\/[^/]+\/(html5-url|view-url)$/],
+  // Ask for a study file outside the course (the routes pin it to the signed-in student)
+  ['GET', /^\/training\/lms-access\/(catalog|requests)$/],
+  ['POST', /^\/training\/lms-access\/requests$/],
+  ['DELETE', /^\/training\/lms-access\/requests\/[^/]+$/],
   ['POST', /^\/trainer\/doubts$/, (req, u) => { req.body = { ...(req.body || {}), studentId: u.studentId || req.body?.studentId || '' }; }],
   ['POST', /^\/leadership\/escalations$/, (req, u) => { req.body = { ...(req.body || {}), raisedBy: `${u.name || 'Student'} (${u.studentId || req.body?.studentId || ''})`, studentId: u.studentId || req.body?.studentId || '' }; }],
   ['POST', /^\/demos$/],

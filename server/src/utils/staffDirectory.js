@@ -7,6 +7,14 @@
 import User, { staffDataVersion } from '../models/User.js';
 
 const FIELDS = 'name email role department branch status active';
+// From the index "user_list" alone; the slower way only while that index is still being built.
+// An index gives null for a missing field: left out again, as the record itself would.
+export async function readUserList(fields) {
+  const find = () => User.find({}, Object.fromEntries(fields.split(' ').map((f) => [f, 1]))).lean();
+  const rows = await find().hint('user_list').catch(() => find());
+  rows.forEach((u) => Object.keys(u).forEach((k) => { if (u[k] === null) delete u[k]; }));
+  return rows;
+}
 const FRESH_MS = 60 * 1000;
 const MAX_MS = 10 * 60 * 1000;
 let kept = null; // { at, version, rows }
@@ -16,7 +24,7 @@ function read() {
   const version = staffDataVersion();
   if (reading?.version === version) return reading.promise; // people asking together share one read
   const entry = { version };
-  entry.promise = User.find().select(FIELDS).lean()
+  entry.promise = readUserList(FIELDS)
     .then((rows) => {
       if (!kept || version >= kept.version) kept = { at: Date.now(), version, rows };
       return rows;

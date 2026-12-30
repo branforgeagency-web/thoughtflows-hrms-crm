@@ -82,7 +82,7 @@ import Batch from '../models/Batch.js';
 import CourseSyllabus from '../models/CourseSyllabus.js';
 import SyllabusMapMark from '../models/SyllabusMapMark.js';
 import { moduleMatcher } from '../utils/moduleMatch.js';
-import { courseSyllabusKeys, publishedSyllabusFor, batchModules } from '../utils/courseSyllabusFor.js';
+import { courseSyllabusKeys, publishedSyllabusFor, batchModules, batchCourse, looksLikeBatchName } from '../utils/courseSyllabusFor.js';
 import BatchAnnouncement from '../models/BatchAnnouncement.js';
 import TestAttempt from '../models/TestAttempt.js';
 import TestSeries from '../models/TestSeries.js';
@@ -115,6 +115,7 @@ import wiseappRouter from './wiseapp.js';
 import { registerSchedulingRoutes, matchDemoTrainers } from './scheduling.js';
 import { registerStaffDeskRoutes } from './staffdesk.js';
 import { registerTrainer360Routes } from './trainer360.js';
+import { registerLmsAccessRoutes, trainerCourseTest, studentAccessTest, materialsForStudent, clearFolderAccess } from './lmsAccess.js';
 import { registerTrainer360bRoutes } from './trainer360b.js';
 import { registerOperationalWasteRoutes } from './operationalWaste.js';
 import { registerTopicAllocationRoutes, topicPlanForBatch, topicFmtClock } from './topicAllocation.js';
@@ -124,6 +125,7 @@ import { emailTypo } from '../utils/emailCheck.js';
 import { newPasswordLink, registerStudentPasswordLinkRoutes } from '../utils/studentPasswordLink.js';
 import { HANDED_TO_TRAINING, TRAINING_FIELDS, trainingStudents, fits } from '../utils/trainingStudents.js';
 import { registerBulkAllocationUndoRoutes } from './bulkAllocationUndo.js';
+import { registerBulkHandoverRoutes } from './bulkHandover.js';
 import { registerBatchStageRoutes, buildStages, syncActiveStageTrainer, batchStageHooks } from './batchStages.js';
 import TopicClassPlan from '../models/TopicClassPlan.js';
 import { registerTrainingModuleRoutes } from './trainingModules.js';
@@ -7094,12 +7096,25 @@ async function studentOverviewStats(query) {
   return setHrCache(cacheKey, out);
 }
 
+// Whose student it is, is decided by owner and branch fields. They are all in the index
+// "login_email_list", so the search runs on that index and does not open the large student records.
+const OWNER_INDEX = 'login_email_list';
+const ownerIndexFields = new Set(Object.keys((Student.schema.indexes().find(([, o]) => o?.name === OWNER_INDEX) || [{}])[0]));
+const fieldsOfCond = (cond) => {
+  if (Array.isArray(cond)) return cond.flatMap(fieldsOfCond);
+  if (!cond || Object.getPrototypeOf(cond) !== Object.prototype) return [];
+  return Object.entries(cond).flatMap(([k, v]) => (['$and', '$or', '$nor'].includes(k) ? fieldsOfCond(v) : [k]));
+};
+const findStudentIds = (conds) => {
+  const find = () => Student.find({ $and: conds }).select('_id').lean();
+  return fieldsOfCond(conds).every((f) => ownerIndexFields.has(f)) ? find().hint(OWNER_INDEX).catch(() => find()) : find();
+};
 async function studentScopeIds(conds) {
   const key = franchiseTag() + JSON.stringify(conds, (_, v) => (v instanceof RegExp ? `/${v.source}/${v.flags}` : v));
   const hit = studentScopeIdCache.get(key);
   if (hit?.ids && Date.now() - hit.at < STUDENT_SCOPE_IDS_TTL_MS) return hit.ids;
   if (hit?.promise) return hit.promise;
-  const promise = Student.find({ $and: conds }).select('_id').lean().then((rows) => rows.map((r) => r._id));
+  const promise = findStudentIds(conds).then((rows) => rows.map((r) => r._id));
   if (studentScopeIdCache.size >= 300) studentScopeIdCache.clear();
   studentScopeIdCache.set(key, { promise });
   try {
@@ -14564,12 +14579,23 @@ async function syncTrainerScheduledClass(trainerDoc, { batchName, course, schedu
   await trainerDoc.save().catch(() => {});
 }
 
+// The course whose syllabus a batch follows (see batchCourse)
+async function syllabusCourseFor(batch, course = '', doc = null) {
+  const name = tidyBatchName(batch);
+  const [b, studs] = await Promise.all([
+    Batch.findOne({ batchKey: batchMatchKey(name) }).select('course').lean(),
+    name ? Student.find({ batchName: new RegExp(`^${escapeRegex(name)}$`, 'i') }).select('course -_id').lean() : []
+  ]);
+  return batchCourse({ batch: name, saved: [course, doc?.course, b?.course], students: studs.map((s) => s.course) });
+}
+
 async function ensureBatchSyllabusDoc(batchName, course, trainerId = '', trainerName = '') {
   const cleanBatch = tidyBatchName(batchName);
   if (!cleanBatch) return null;
   const bKey = batchMatchKey(cleanBatch);
   let doc = await BatchSyllabus.findOne({ batchKey: bKey });
   if (doc) return doc;
+  course = await syllabusCourseFor(cleanBatch, course);
   const masterModules = (await publishedSyllabusFor(course)).modules.map((m) => ({
     name: m.name,
     done: false,
@@ -14605,7 +14631,7 @@ async function totalSyllabusModuleCount(batchName, course) {
   const bKey = batchMatchKey(batchName || '');
   const batchSyl = bKey ? await BatchSyllabus.findOne({ batchKey: bKey }).select('modules').lean() : null;
   if (batchSyl?.modules?.length) return batchSyl.modules.length;
-  const cKey = courseKeyForSyllabus(course || '');
+  const cKey = courseKeyForSyllabus(await syllabusCourseFor(batchName, course));
   const courseSyl = cKey ? await CourseSyllabus.findOne({ courseKey: cKey }).select('modules').lean() : null;
   if (courseSyl?.modules?.length) return courseSyl.modules.length;
   return 5;
@@ -14738,6 +14764,7 @@ router.post('/trainer/attendance', async (req, res) => {
         if (!assignedToOther || !isTrainerReq(req) || isTrainerLeader(req)) {
           const isGuest = Boolean(trainerId && mod.assignedTrainerId === trainerId && sylDoc.trainerId && sylDoc.trainerId !== trainerId);
           const branch = (mod.assignedTrainerId === trainerId && mod.assignedBranch) || await trainerBranchOf(trainerId);
+          if (!mod.done) mod.creditDay = day;
           if (!mod.done || !mod.doneAt) mod.doneAt = new Date();
           mod.done = true;
           mod.doneBy = by;
@@ -14787,6 +14814,9 @@ router.post('/trainer/attendance', async (req, res) => {
         }).catch(() => {});
       }
     }
+
+    // Modules marked done that day before the attendance was taken: present students get them now
+    await creditPresentStudents(batch, day).catch((e) => console.warn('[syllabus] present students:', e.message));
 
     res.json({
       success: true,
@@ -16217,6 +16247,7 @@ async function findBatchByAnyId(idOrName) {
 async function buildBatchRosterStats(batchName, course, students) {
   const cleanBatch = tidyBatchName(batchName);
   const bKey = batchMatchKey(cleanBatch);
+  course = await batchCourse({ batch: cleanBatch, saved: [course], students: students.map((s) => s?.course) });
   const [attDocs, sylDoc, courseDoc] = await Promise.all([
     cleanBatch ? ClassAttendance.find({ batch: new RegExp(`^${escapeRegex(cleanBatch)}$`, 'i') }).sort({ date: -1 }).lean() : [],
     bKey ? BatchSyllabus.findOne({ batchKey: bKey }).lean() : null,
@@ -16999,7 +17030,7 @@ router.put('/batches/:id', async (req, res) => {
 
 // Put one student into a batch (from no batch, or from another batch / branch). Their
 // own syllabus progress stays with them. Returns where they came from.
-async function moveStudentIntoBatch(st, batchDoc, { actor, note = '' }) {
+async function moveStudentIntoBatch(st, batchDoc, { actor, note = '', history = '' }) {
   const from = { batch: st.batchName || '', trainerId: st.trainerId || '', trainerName: st.trainerName || '' };
   st.batchId = batchDoc._id.toString();
   st.batchName = batchDoc.batchName;
@@ -17028,7 +17059,7 @@ async function moveStudentIntoBatch(st, batchDoc, { actor, note = '' }) {
     transitionedBy: actor,
     preservedSyllabusModule: st.syllabusModule,
     timing: batchDoc.scheduledTime,
-    notes: note || `Assigned to batch ${batchDoc.batchName}`
+    notes: note || history || `Assigned to batch ${batchDoc.batchName}`
   });
   await st.save();
   notifyStudent(st.studentId, {
@@ -19017,6 +19048,15 @@ function isMaterialAllocatedToUser(doc, user = {}) {
   });
 }
 
+// What routes/lmsAccess.js needs from here
+const lmsAccessDeps = {
+  canManageTrainingMaterials, canSeeAll: canSeeAllTrainingMaterials, isMaterialAllocatedToUser,
+  myTrainerId: (req) => myTrainerId(req), isLimitedTrainer: (req) => isLimitedTrainer(req), allocateMySyllabi: (req) => allocateMySyllabi(req),
+  findPortalStudent: (q) => findPortalStudent(q), studentBatchOf: (st) => studentBatchOf(st),
+  ensureTrainingFolder: (...a) => ensureTrainingFolder(...a), pushNotification: (p) => pushNotification(p),
+  notifyStudent: (...a) => notifyStudent(...a), notifyManagers: (p) => notifyMaterialManagers(p)
+};
+
 // Make sure a folder and every folder above it exist
 async function ensureTrainingFolder(req, path, by = '') {
   const parts = folderParts(path);
@@ -19040,7 +19080,10 @@ router.get('/training/materials', async (req, res) => {
     const meIds = new Set([req.user?.trainerId, req.user?.sub, req.user?.id].map((v) => String(v || '')).filter(Boolean));
     list = list.filter((m) => !['pending', 'rejected'].includes(m.approvalStatus) || (req.user?.department !== 'student' && meIds.has(String(m.uploaderId || ''))));
     if (req.user?.department !== 'student' && !(await canSeeAllTrainingMaterials(req))) {
-      list = list.filter((m) => isMaterialAllocatedToUser(m, req.user));
+      // Trainers: files of their courses (viaCourse), plus files allocated to them
+      const viaCourse = await trainerCourseTest(lmsAccessDeps, req);
+      list = list.map((m) => ({ ...m, viaCourse: viaCourse(m) })).filter((m) => m.viaCourse || isMaterialAllocatedToUser(m, req.user));
+      list.forEach((m) => { delete m.allowedStudents; });
     }
     // Private Canva links are for trainers only (they present them in class)
     if (req.user?.department === 'student') {
@@ -19166,11 +19209,12 @@ async function materialViewDenied(req, doc) {
   if (req.user?.department === 'student') {
     const st = await findStudentByAnyId(req.user.studentId || '');
     const batch = studentBatchOf(st);
-    if (!batch || !(doc.assignments || []).some((a) => a.batch === batch)) return 'This material is not assigned to your batch';
     if (['pending', 'rejected'].includes(doc.approvalStatus)) return 'This material is waiting for approval';
-    return '';
+    if (batch && (doc.assignments || []).some((a) => a.batch === batch)) return '';
+    if (st && (await studentAccessTest(st))(doc)) return ''; // of their course, or given on request
+    return 'This material is not part of your course. You can request it from My Learning.';
   }
-  if (!(await canSeeAllTrainingMaterials(req)) && !isMaterialAllocatedToUser(doc, req.user)) {
+  if (!(await canSeeAllTrainingMaterials(req)) && !isMaterialAllocatedToUser(doc, req.user) && !(await trainerCourseTest(lmsAccessDeps, req))(doc)) {
     return 'This material has not been allocated to you. Please ask your Trainer Head or Manager.';
   }
   return '';
@@ -19352,14 +19396,8 @@ router.get('/training/materials/:id/file', async (req, res) => {
   try {
     const doc = await TrainingMaterial.findById(req.params.id).select('+data');
     if (!doc) return res.status(404).json({ error: 'Material not found' });
-    // Students may only open material assigned to their own batch
-    if (req.user?.department === 'student') {
-      const st = await findStudentByAnyId(req.user.studentId || '');
-      const batch = studentBatchOf(st);
-      if (!batch || !(doc.assignments || []).some((a) => a.batch === batch)) return res.status(403).json({ error: 'This material is not assigned to your batch' });
-    } else if (!(await canSeeAllTrainingMaterials(req)) && !isMaterialAllocatedToUser(doc, req.user)) {
-      return res.status(403).json({ error: 'This material has not been allocated to you. Please ask your Trainer Head or Manager.' });
-    }
+    const denied = await materialViewDenied(req, doc);
+    if (denied) return res.status(403).json({ error: denied });
     if (doc.linkType === 'canva' && doc.linkUrl) {
       if (req.user?.department === 'student') {
         return res.status(403).json({ error: 'Your trainer presents this Canva material in the live class.' });
@@ -19657,6 +19695,7 @@ router.put('/training/folders/:id', async (req, res) => {
     const moved = (path) => to + path.slice(from.length);
     if (subFolders.length) await TrainingFolder.bulkWrite(subFolders.map((f) => ({ updateOne: { filter: { _id: f._id }, update: { $set: { name: moved(f.name) } } } })));
     if (files.length) await TrainingMaterial.bulkWrite(files.map((m) => ({ updateOne: { filter: { _id: m._id }, update: { $set: { folder: moved(m.folder) } } } })));
+    clearFolderAccess();
     res.json(folder);
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -19675,6 +19714,7 @@ router.delete('/training/folders/:id', async (req, res) => {
     const inside = { $regex: `^${escapeRegex(folder.name + FOLDER_SEP)}` };
     await TrainingMaterial.updateMany({ $or: [{ folder: folder.name }, { folder: inside }] }, { $set: { folder: parentFolderOf(folder.name), order: null } });
     await TrainingFolder.deleteMany({ $or: [{ _id: folder._id }, { name: inside }] });
+    clearFolderAccess();
     res.json({ success: true });
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -21253,7 +21293,11 @@ router.get('/student-portal/me', async (req, res) => {
       TrainerAssessment.find({ $or: [...(batch ? [{ batch }] : []), { [`scores.${key}`]: { $exists: true } }] })
         .select('name type topic date course timeLimit totalMarks passMark trainerName status rationale mode durationMin createdAt scores questions._id')
         .sort({ createdAt: -1 }),
-      batch ? TrainingMaterial.find({ 'assignments.batch': batch, approvalStatus: { $nin: ['pending', 'rejected'] } }).sort({ createdAt: -1 }) : [],
+      // Given to the batch by the trainer first, then the files of the student's course (or given on request)
+      Promise.all([
+        batch ? TrainingMaterial.find({ 'assignments.batch': batch, approvalStatus: { $nin: ['pending', 'rejected'] } }).sort({ createdAt: -1 }) : [],
+        materialsForStudent(st).catch((e) => { console.warn('[lms] course files:', e.message); return []; })
+      ]).then(([given, own]) => { const have = new Set(given.map((m) => String(m._id))); return [...given, ...own.filter((m) => !have.has(String(m._id)))]; }),
       TrainerDoubt.find({ studentId: st.studentId }).sort({ createdAt: -1 }),
       StudentSubmission.find({ studentId: st.studentId }).sort({ createdAt: -1 }),
       StudentRequest.find({ studentId: st.studentId }).sort({ createdAt: -1 }),
@@ -21324,7 +21368,7 @@ router.get('/student-portal/me', async (req, res) => {
     });
 
     const materialList = materials.map((m) => {
-      const assignment = (m.assignments || []).find((a) => a.batch === batch) || {};
+      const assignment = (batch && (m.assignments || []).find((a) => a.batch === batch)) || null;
       return {
         id: m._id.toString(),
         title: m.title,
@@ -21336,10 +21380,11 @@ router.get('/student-portal/me', async (req, res) => {
         fileSize: m.fileSize,
         inClassOnly: m.linkType === 'canva', // Canva decks: the trainer presents them in class
         uploadedBy: m.uploadedBy,
-        module: assignment.module || '',
-        note: assignment.note || '',
-        assignedBy: assignment.by || '',
-        assignedAt: assignment.at || m.createdAt
+        module: assignment ? assignment.module || '' : folderParts(m.folder).join(' › '),
+        note: assignment?.note || '',
+        assignedBy: assignment?.by || '',
+        assignedAt: assignment?.at || m.createdAt,
+        source: assignment ? 'batch' : (m.allowedStudents || []).some((a) => a.studentId === String(st.studentId || st._id)) ? 'request' : 'course'
       };
     });
 
@@ -21432,7 +21477,7 @@ router.get('/student-portal/me', async (req, res) => {
     const corrections = new Map((await SyllabusMapMark.find({ studentId: key }).select('module status').lean())
       .map((m) => [String(m.module || '').trim().toLowerCase(), m.status]));
     // The published course syllabus shows even before the student has a batch or the batch has a tracker
-    const sylModules = await batchModules(syllabusDoc, batchDoc?.course || syllabusDoc?.course || st.course);
+    const sylModules = await batchModules(syllabusDoc, await batchCourse({ batch, saved: [batchDoc?.course, syllabusDoc?.course], students: [st.course] }));
     const syllabus = sylModules.length ? {
       modules: sylModules.map((m) => {
         const norm = String(m.name || '').trim().toLowerCase();
@@ -21442,9 +21487,9 @@ router.get('/student-portal/me', async (req, res) => {
         return {
           name: m.name,
           topics: Array.isArray(m.topics) ? m.topics : [],
-          completedTopics: Array.isArray(m.completedTopics) ? m.completedTopics : [],
+          completedTopics: Array.isArray(m.completedTopics) && !(m.creditDay && batchDone && !indDone) ? m.completedTopics : [],
           batchDone,
-          done: corrections.has(norm) ? corrections.get(norm) !== 'missed' : hasIndividualTracking ? indDone : batchDone,
+          done: corrections.has(norm) ? corrections.get(norm) !== 'missed' : hasIndividualTracking || m.creditDay ? indDone : batchDone,
           doneAt: ind?.doneAt || (indDone ? m.doneAt : null) || null,
           source: ind?.source || (completedSet.has(norm) ? 'manual' : '')
         };
@@ -23312,7 +23357,7 @@ router.post('/student-portal/live-class/join', async (req, res) => {
 
 // STUDENT enters their own attendance while the class is running
 const presentAfterMinutes = registerSelfAttendanceRoutes(router, {
-  portalStudentOf, studentBatchOf, studentKeyOf, isSessionLive, sameBatch: (a, b) => sameBatch(a, b), recomputeAttendance, lateAfterMin: LATE_AFTER_MIN
+  portalStudentOf, studentBatchOf, studentKeyOf, isSessionLive, sameBatch: (a, b) => sameBatch(a, b), recomputeAttendance, creditPresentStudents, lateAfterMin: LATE_AFTER_MIN
 });
 
 // STUDENT heartbeat during live class (accumulates attendance duration)
@@ -23584,6 +23629,7 @@ router.get('/training/course-syllabus/all', async (req, res) => {
     const limited = isLimitedTrainer(req);
     const me = limited ? myTrainerId(req) : '';
     if (limited && !me) return res.json([]);
+    if (limited) await allocateMySyllabi(req).catch((e) => console.warn('[syllabus] automatic allocation:', e.message));
     const docs = await CourseSyllabus.find(limited ? { 'allocatedTo.trainerId': me } : {}).sort({ course: 1 }).lean();
     const editor = !limited && canEditCourseSyllabus(req);
     const allocator = canAllocateSyllabus(req);
@@ -23631,9 +23677,46 @@ async function syllabusAllocatedTo(trainerId, course) {
 async function canSeeBatchSyllabus(req, batch, doc, course = '') {
   if (!isLimitedTrainer(req)) return true;
   const me = myTrainerId(req);
-  const b = doc?.course ? null : await Batch.findOne({ batchKey: batchMatchKey(batch) }).select('course').lean();
-  if (await syllabusAllocatedTo(me, doc?.course || b?.course || course)) return true;
+  const real = await syllabusCourseFor(batch, doc?.course || course);
+  if (await syllabusAllocatedTo(me, real)) return true;
+  await allocateMySyllabi(req, true);
+  if (await syllabusAllocatedTo(me, real)) return true;
   return isGuestTrainerFor(req, batch, me);
+}
+// A trainer gets the syllabus of every batch they teach by themselves, without waiting for a leader.
+// Not again after a leader took it away (notFor). Checked at most once a minute for each trainer.
+const mySyllabiAt = new Map();
+async function allocateMySyllabi(req, now = false) {
+  const me = myTrainerId(req);
+  if (!me || !isLimitedTrainer(req)) return;
+  if (!now && Date.now() - (mySyllabiAt.get(me) || 0) < 60000) return;
+  if (mySyllabiAt.size > 2000) mySyllabiAt.clear();
+  mySyllabiAt.set(me, Date.now());
+  const [batches, studs, person] = await Promise.all([
+    Batch.find({ $or: [{ trainerId: me }, { 'stages.trainerId': me }], status: { $nin: ['Archived', 'Completed'] } }).select('batchName course').lean(),
+    Student.find({ trainerId: me, batchName: { $nin: ['', null] }, syllabusCompleted: { $ne: true } }).select('batchName course').lean(),
+    Trainer.findOne({ trainerId: me }).select('trainerName').lean()
+  ]);
+  const mine = new Map(); // batch → its saved course and its students' courses
+  const of = (name) => { const k = batchMatchKey(name); if (!mine.has(k)) mine.set(k, { batch: name, saved: [], students: [] }); return mine.get(k); };
+  batches.forEach((b) => of(b.batchName).saved.push(b.course));
+  studs.forEach((s) => of(s.batchName).students.push(s.course));
+  const keys = new Set();
+  for (const b of mine.values()) {
+    const course = await batchCourse(b.saved.length ? b : { ...b, saved: b.students.slice(0, 1) });
+    const list = courseSyllabusKeys(course);
+    if (!list.length) continue;
+    const docs = await CourseSyllabus.find({ courseKey: { $in: list }, 'modules.0': { $exists: true } }).select('courseKey allocatedTo.trainerId').lean();
+    if (docs.some((d) => (d.allocatedTo || []).some((a) => a.trainerId === me))) continue;
+    const first = list.find((k) => docs.some((d) => d.courseKey === k));
+    if (first) keys.add(first);
+  }
+  if (keys.size) {
+    await CourseSyllabus.updateMany(
+      { courseKey: { $in: [...keys] }, notFor: { $ne: me }, 'allocatedTo.trainerId': { $ne: me } },
+      { $push: { allocatedTo: { trainerId: me, trainerName: person?.trainerName || req.user?.name || '', at: new Date(), by: 'Automatic (teaches this course)' } } }
+    );
+  }
 }
 const SYLLABUS_NOT_ALLOCATED = 'This syllabus is not allocated to you yet. Ask your Trainer Manager or the Head of Training.';
 // Who teaches each published course now: courseKey → Map(trainerId → { trainerName, batches })
@@ -23668,6 +23751,7 @@ async function syllabusTrainers() {
 async function allocateSyllabus(doc, trainers, by) {
   const added = [];
   for (const t of trainers) {
+    await CourseSyllabus.updateOne({ _id: doc._id, notFor: t.trainerId }, { $pull: { notFor: t.trainerId } });
     const r = await CourseSyllabus.updateOne(
       { _id: doc._id, 'allocatedTo.trainerId': { $ne: t.trainerId } },
       { $push: { allocatedTo: { trainerId: t.trainerId, trainerName: t.trainerName || '', at: new Date(), by } } }
@@ -23705,7 +23789,7 @@ router.put('/training/course-syllabus/allocation', async (req, res) => {
     const ids = (v) => new Set((Array.isArray(v) ? v : []).map((x) => String(x || '').trim()).filter(Boolean));
     const add = ids(req.body?.add); const remove = ids(req.body?.remove);
     const added = await allocateSyllabus(doc, (await syllabusTrainers()).filter((t) => add.has(t.trainerId)), req.user?.name || 'Head of Training');
-    if (remove.size) await CourseSyllabus.updateOne({ _id: doc._id }, { $pull: { allocatedTo: { trainerId: { $in: [...remove] } } } });
+    if (remove.size) await CourseSyllabus.updateOne({ _id: doc._id }, { $pull: { allocatedTo: { trainerId: { $in: [...remove] } } }, $addToSet: { notFor: { $each: [...remove] } } });
     res.json({ added: added.length, removed: remove.size });
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -23830,6 +23914,70 @@ function recomputeStudentSyllabusPct(st, names) {
   st.syllabusProgressPct = want.size ? Math.min(100, Math.round((n / want.size) * 100)) : 0;
 }
 
+// Everyone's attendance in a batch on one day → (student) => 'Present' | 'Absent' | '' (not taken).
+// Late counts as present; present in any class of the batch that day is enough.
+async function dayMarks(batch, day) {
+  const docs = (await ClassAttendance.find({ date: day }).select('batch records').lean()).filter((a) => sameBatch(a.batch, batch));
+  return (st) => {
+    const marks = docs.flatMap((a) => [st.studentId, String(st._id)].map((k) => k && a.records?.[k])).filter(Boolean);
+    return marks.some((m) => m === 'Present' || m === 'Late') ? 'Present' : marks.includes('Absent') ? 'Absent' : '';
+  };
+}
+const istDayOf = (v) => new Date(new Date(v).getTime() + IST_OFFSET_MIN * 60000).toISOString().slice(0, 10);
+const moduleKey = (n) => String(n || '').trim().toLowerCase();
+const studentHasModule = (st, name) => Boolean(st.syllabusCompleted
+  || (st.studentModuleProgress || []).some((m) => m.done && moduleKey(m.moduleName) === moduleKey(name))
+  || (st.completedModules || []).some((m) => moduleKey(m) === moduleKey(name)));
+// Modules finished on this class day are completed for the students present that day, and only for
+// them. Runs when a module is marked done and again whenever that day's attendance is saved, so it
+// does not matter which comes first. What a trainer set by hand for one student stays.
+async function creditPresentStudents(batch, day) {
+  const doc = await BatchSyllabus.findOne({ batchKey: batchMatchKey(batch) }).select('modules').lean();
+  const mods = (doc?.modules || []).filter((m) => m.done && m.creditDay === day);
+  if (!mods.length) return;
+  const names = doc.modules.map((m) => m.name);
+  const [studs, markOf] = await Promise.all([studentsOfBatch(batch), dayMarks(batch, day)]);
+  for (const st of studs) {
+    const mark = markOf(st);
+    if (!mark) continue;
+    let changed = false;
+    for (const m of mods) {
+      const cur = (st.studentModuleProgress || []).find((x) => moduleKey(x.moduleName) === moduleKey(m.name));
+      if (mark === 'Present' && !studentHasModule(st, m.name) && cur?.source !== 'manual') {
+        applyStudentModuleProgress(st, { moduleName: m.name, done: true, doneBy: m.doneBy || '', source: 'batch', totalModules: names.length });
+        changed = true;
+      } else if (mark === 'Absent' && cur?.done && (cur.source === 'batch' || (cur.source === 'attendance' && cur.doneAt && istDayOf(cur.doneAt) === day))) { // attendance corrected afterwards
+        applyStudentModuleProgress(st, { moduleName: m.name, done: false, source: 'batch', totalModules: names.length });
+        changed = true;
+      }
+    }
+    if (!changed) continue;
+    recomputeStudentSyllabusPct(st, names);
+    await st.save().catch((e) => console.warn('[syllabus] student progress:', st.studentId, e.message));
+  }
+}
+// For the trainer: who got each module finished under this rule → Map(module → { day, completed, absent, waiting })
+async function moduleCredits(batch, modules) {
+  const mods = modules.filter((m) => m.done && m.creditDay);
+  if (!mods.length) return new Map();
+  const days = [...new Set(mods.map((m) => m.creditDay))];
+  const [studs, ...marks] = await Promise.all([
+    studentsOfBatch(batch).select('name studentId studentModuleProgress completedModules syllabusCompleted').lean(),
+    ...days.map((x) => dayMarks(batch, x))
+  ]);
+  return new Map(mods.map((m) => {
+    const markOf = marks[days.indexOf(m.creditDay)];
+    const out = { day: m.creditDay, completed: [], absent: [], waiting: [] };
+    studs.forEach((st) => {
+      const mark = markOf(st);
+      if (studentHasModule(st, m.name)) out.completed.push(st.name);
+      else if (mark === 'Absent') out.absent.push(st.name);
+      else if (!mark) out.waiting.push(st.name);
+    });
+    return [m.name, out];
+  }));
+}
+
 router.post('/training/course-syllabus/publish', async (req, res) => {
   try {
     if (!canEditCourseSyllabus(req)) return res.status(403).json({ error: 'Only the Department Head of Training, Trainer Managers, and Trainer TLs can publish the course syllabus.' });
@@ -23931,6 +24079,8 @@ async function batchSyllabusView(req, batch, doc, course) {
       lockedForMe
     };
   });
+  const credits = await moduleCredits(batch, doc?.modules || []);
+  modules.forEach((m) => { m.credit = credits.get(m.name) || null; });
   // Trainer contribution: completed + pending-assigned modules per trainer/branch
   const contrib = new Map();
   const bump = (id, name, branch) => {
@@ -23964,7 +24114,7 @@ router.get('/training/syllabus', async (req, res) => {
     const batch = tidyBatchName(req.query.batch || '');
     if (!batch) return res.status(400).json({ error: 'batch is required' });
     const doc = await BatchSyllabus.findOne({ batchKey: batchMatchKey(batch) });
-    const course = tidyBatchName(req.query.course || doc?.course || '');
+    const course = await syllabusCourseFor(batch, tidyBatchName(req.query.course || ''), doc);
     if (!(await canSeeBatchSyllabus(req, batch, doc, course))) {
       return res.json({ batch, course, modules: [], hasCourseSyllabus: true, notAllocated: true, owner: null, viewer: { trainerId: myTrainerId(req), canHandOver: false, isGuest: false }, contributions: [], assignmentLog: [] });
     }
@@ -23988,10 +24138,10 @@ router.post('/training/syllabus/assign', async (req, res) => {
     const by = req.user?.name || req.user?.userName || 'Trainer Head';
 
     let doc = await BatchSyllabus.findOne({ batchKey: batchMatchKey(batch) });
-    const course = tidyBatchName(req.body?.course || doc?.course || '');
+    const course = await syllabusCourseFor(batch, tidyBatchName(req.body?.course || ''), doc);
     if (!doc) doc = await ensureBatchSyllabusDoc(batch, course);
     if (!doc) return res.status(400).json({ error: 'Batch not found' });
-    if (course && !doc.course) doc.course = course;
+    if (course && (!doc.course || looksLikeBatchName(doc.course))) doc.course = course;
     // Make sure every master module exists on the batch record
     const courseDoc = doc.course ? await CourseSyllabus.findOne({ courseKey: courseMatchKey(doc.course) }) : null;
     const have = new Set((doc.modules || []).map((m) => String(m.name || '').trim().toLowerCase()));
@@ -24133,7 +24283,7 @@ router.put('/training/syllabus', async (req, res) => {
     const batch = tidyBatchName(req.body?.batch || '');
     if (!batch) return res.status(400).json({ error: 'batch is required' });
     if (!(await trainerTeachesBatch(req, batch))) return res.status(403).json(NOT_YOUR_BATCH);
-    const course = tidyBatchName(req.body?.course || '');
+    const course = await syllabusCourseFor(batch, tidyBatchName(req.body?.course || ''));
     const courseDoc = course ? await CourseSyllabus.findOne({ courseKey: courseMatchKey(course) }) : null;
     const masterNames = new Set((courseDoc?.modules || []).map((m) => String(m.name || '').trim().toLowerCase()));
     // Trainers can only toggle done/undone on modules that already exist in the
@@ -24174,6 +24324,7 @@ router.put('/training/syllabus', async (req, res) => {
       if (done && !wasDone) {
         newlyDone.push(name);
         base.doneAt = new Date();
+        base.creditDay = today;
         base.doneBy = by;
         base.doneByTrainerId = me || '';
         base.doneBranch = (assignedTo && assignedTo === me && prev?.assignedBranch) || myBranch || '';
@@ -24182,7 +24333,7 @@ router.put('/training/syllabus', async (req, res) => {
           base.sessions.push({ date: today, trainerId: me, trainerName: by, branch: base.doneBranch, sessionId: '', source: 'manual' });
         }
       } else if (!done) {
-        Object.assign(base, { doneAt: null, doneBy: '', doneByTrainerId: '', doneBranch: '' });
+        Object.assign(base, { doneAt: null, doneBy: '', doneByTrainerId: '', doneBranch: '', creditDay: '' });
       }
       if (Array.isArray(m.completedTopics) && !locked) {
         const prevMap = new Map((base.completedTopics || []).map((t) => [String(t.name || '').trim().toLowerCase(), t]));
@@ -24205,21 +24356,14 @@ router.put('/training/syllabus', async (req, res) => {
     }
     doc.updatedBy = by;
     await doc.save();
-    // Students of the batch follow the batch: a module done today is marked done for every
-    // student of the batch (except anyone marked Absent in today's class on that topic);
+    // A module done today is completed for the students present today (creditPresentStudents);
     // un-ticking a module removes it again where it came from the batch tracker.
     const newlyUndone = [...before.entries()].filter(([k, m]) => m.done && !doc.modules.find((x) => String(x.name || '').trim().toLowerCase() === k)?.done).map(([, m]) => m.name);
-    if (newlyDone.length || newlyUndone.length) {
+    if (newlyDone.length) await creditPresentStudents(batch, today);
+    if (newlyUndone.length) {
       const names = doc.modules.map((m) => m.name);
-      const todayAtt = await ClassAttendance.find({ batch: new RegExp(`^${escapeRegex(batch)}$`, 'i'), date: today }).select('topic records').lean().catch(() => []);
-      const absentFor = (sid, mod) => todayAtt.some((a) => String(a.topic || '').trim().toLowerCase() === mod.toLowerCase() && /absent/i.test(String((a.records || {})[sid] || '')));
       const studs = await studentsOfBatch(batch);
       for (const st of studs) {
-        const sid = st.studentId || String(st._id);
-        newlyDone.forEach((mod) => {
-          if (absentFor(sid, mod) || absentFor(String(st._id), mod)) return;
-          applyStudentModuleProgress(st, { moduleName: mod, done: true, doneBy: by, source: 'batch', totalModules: names.length });
-        });
         newlyUndone.forEach((mod) => {
           const cur = (st.studentModuleProgress || []).find((m) => String(m.moduleName || '').trim().toLowerCase() === String(mod).trim().toLowerCase());
           if (cur && cur.source === 'batch') applyStudentModuleProgress(st, { moduleName: mod, done: false, source: 'batch', totalModules: names.length });
@@ -24249,7 +24393,7 @@ router.post('/training/syllabus/complete-topics', async (req, res) => {
   try {
     const batch = tidyBatchName(req.body?.batch || '');
     if (!batch) return res.status(400).json({ error: 'batch is required' });
-    const course = tidyBatchName(req.body?.course || '');
+    const course = await syllabusCourseFor(batch, tidyBatchName(req.body?.course || ''));
     const sessionId = String(req.body?.sessionId || '').trim();
     const items = Array.isArray(req.body?.items) ? req.body.items : [];
     const key = batchMatchKey(batch);
@@ -24258,6 +24402,7 @@ router.post('/training/syllabus/complete-topics', async (req, res) => {
     if (!doc) doc = new BatchSyllabus({ batch, batchKey: key, course });
     if (!(await canSeeBatchSyllabus(req, batch, doc, course))) return res.status(403).json({ error: SYLLABUS_NOT_ALLOCATED });
 
+    if (course && looksLikeBatchName(doc.course)) doc.course = course;
     const effectiveCourse = doc.course || course;
     const published = effectiveCourse ? await publishedSyllabusFor(effectiveCourse) : { modules: [] };
     if (published.modules?.length) {
@@ -24277,6 +24422,7 @@ router.post('/training/syllabus/complete-topics', async (req, res) => {
     const myBranch = me ? await trainerBranchOf(me) : '';
     const leader = canHandOverModules(req);
     const completedNames = [];
+    const creditDay = new Date(Date.now() + IST_OFFSET_MIN * 60000).toISOString().slice(0, 10);
 
     items.forEach(({ moduleName, topicName }) => {
       const mName = String(moduleName || '').trim();
@@ -24297,6 +24443,7 @@ router.post('/training/syllabus/complete-topics', async (req, res) => {
         if (mod.topics.every((t) => doneSet.has(String(t || '').trim().toLowerCase())) && !mod.done) {
           mod.done = true;
           mod.doneAt = new Date();
+          mod.creditDay = creditDay;
           mod.doneBy = by;
           mod.doneByTrainerId = me || '';
           mod.doneBranch = (assignedTo && assignedTo === me && mod.assignedBranch) || myBranch || '';
@@ -24306,6 +24453,7 @@ router.post('/training/syllabus/complete-topics', async (req, res) => {
 
     doc.updatedBy = by;
     await doc.save();
+    await creditPresentStudents(batch, creditDay);
 
     if (sessionId && mongoose.isValidObjectId(sessionId) && completedNames.length) {
       await LiveClassSession.updateOne(
@@ -26566,6 +26714,13 @@ async function notifyTrainingLeaders(payload) {
   HEAD_OF_TRAINERS_MASTER.forEach((h) => h.name && names.add(h.name.trim()));
   for (const recipientName of names) await pushNotification({ audience: 'trainer', recipientName, ...payload });
 }
+// To every Head of Training and Trainer Manager, by name
+async function notifyMaterialManagers(payload) {
+  const users = await allUsers((u) => isActiveUser(u) && has(/department head of training|head of training|head of trainer|trainer head|training head|chief trainer|chief faculty|trainer manager|training manager|training team manager/i, u.role));
+  const names = new Set([...users.map((u) => u.name), ...HEAD_OF_TRAINERS_MASTER.map((h) => h.name)].map((n) => String(n || '').trim()).filter(Boolean));
+  for (const recipientName of names) await pushNotification({ audience: 'trainer', recipientName, ...payload });
+}
+registerLmsAccessRoutes(router, lmsAccessDeps);
 registerTrainer360Routes(router, {
   isTrainerLeader, canManageTrainingMaterials, pushNotification, notifyStudent, canSeeBatchSyllabus,
   findStudentByAnyId, findPortalStudent, studentBatchOf, batchMatchKey, courseKeyForSyllabus,
@@ -26610,6 +26765,14 @@ registerBatchStageRoutes(router, {
   syncTrainerScheduledClass, pushNotification, notifyBatch, notifyTrainingLeaders, escapeRegex
 });
 // Undo a trainer allocation sheet uploaded by mistake
+// Many students, or whole batches, to one trainer
+registerBulkHandoverRoutes(router, {
+  // The signed login only (never the x-trainer-role header)
+  canHandOver: (req) => ['training', 'admin', 'leadership'].includes(req.user?.department) && !req.user?.franchise && (isTrainerLeader(req) || syllabusLeaderRole(req)),
+  rosterTrainerFor, findStudentsByAnyIds, moveStudentIntoBatch, tellPreviousTrainers, syncActiveStageTrainer, syncTrainerScheduledClass,
+  generateBatchCode, ensureBatchSyllabusDoc, parseTimeSlotMinutes, batchMatchKey, escapeRegex, inGroups, pushNotification,
+  batchDates: async (course) => { const startDate = cdIstDate(); return { startDate, endDate: batchEndFor(startDate, await courseDaysFor(course)) }; }
+});
 registerBulkAllocationUndoRoutes(router, { canUndo: canPlanBatchStages, batchMatchKey, pushNotification, escapeRegex });
 registerOperationalWasteRoutes(router, {
   trainerScope, batchMatchKey,

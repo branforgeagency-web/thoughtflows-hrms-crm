@@ -13,5 +13,14 @@ export const byPath = (a, b) => {
   for (let i = 0; i < Math.min(x.length, y.length); i += 1) { const d = x[i].localeCompare(y[i], undefined, { numeric: true }); if (d) return d; }
   return x.length - y.length;
 };
+// The courses a folder's files show to by themselves: its own setting, else the nearest folder above.
+// folders: Map(full path → folder record). (Same rule in server/src/routes/lmsAccess.js.)
+export const accessOf = (path, folders) => {
+  for (let p = partsOf(path).join(SEP); p; p = parentOf(p)) {
+    const f = folders.get(p);
+    if (Array.isArray(f?.courses)) return { courses: f.courses, forStudents: Boolean(f.forStudents) };
+  }
+  return { courses: [], forStudents: false };
+};
 // For a <select>: deeper folders are pushed to the right
 export const optionLabel = (path) => `${'\u00A0\u00A0\u00A0\u00A0'.repeat(partsOf(path).length - 1)}📁 ${leafOf(path)}`;

@@ -29,7 +29,9 @@ const courseSyllabusSchema = new mongoose.Schema(
     allocatedTo: {
       type: [{ _id: false, trainerId: String, trainerName: String, at: Date, by: String }],
       default: []
-    }
+    },
+    // Trainers a leader took this syllabus away from: not given back automatically
+    notFor: { type: [String], default: [] }
   },
   { timestamps: true }
 );

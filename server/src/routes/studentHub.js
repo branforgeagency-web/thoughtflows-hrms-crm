@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 import Batch from '../models/Batch.js';
 import BatchSyllabus from '../models/BatchSyllabus.js';
-import { batchModules } from '../utils/courseSyllabusFor.js';
+import { batchCourse, batchModules } from '../utils/courseSyllabusFor.js';
 import ClassAttendance from '../models/ClassAttendance.js';
 import LiveClassSession from '../models/LiveClassSession.js';
 import ClassJoinRequest from '../models/ClassJoinRequest.js';
@@ -107,7 +107,7 @@ export function registerStudentHubRoutes(router, { findPortalStudent, studentBat
         key ? BatchAnnouncement.find({ batchKey: key }).sort({ createdAt: -1 }).limit(6).lean() : []
       ]);
       const slot = parseSlot(batch?.scheduledTime || st.batchTiming || '');
-      const nextModules = (await batchModules(syl, batch?.course || syl?.course || st.course)).filter((m) => !m.done).map((m) => m.name);
+      const nextModules = (await batchModules(syl, await batchCourse({ batch: batchName, saved: [batch?.course, syl?.course], students: [st.course] }))).filter((m) => !m.done).map((m) => m.name);
       const items = [];
       let moduleIdx = 0;
       for (let d = today; d <= until; d = shiftYmd(d, 1)) {
@@ -266,7 +266,7 @@ export function registerStudentHubRoutes(router, { findPortalStudent, studentBat
       if (missedTopics.length) recs.push({ title: `Catch up ${missedTopics.length} missed topic${missedTopics.length === 1 ? '' : 's'}`, detail: `${[...new Set(missedTopics)].slice(0, 4).join(', ')} — watch the class recording or request a seat in another batch's class from All India Classes.`, go: 'classes' });
       weak.slice(0, 3).forEach((w) => recs.push({ title: `Strengthen ${w.subject} (${w.pct}%)`, detail: `Practise questions on ${w.chapters.slice(0, 3).join(', ') || w.subject} and review your incorrect answers.`, go: 'test-series' }));
       if (!attempts.length) recs.push({ title: 'Take your first practice test', detail: 'Start with Level 1 Class Practice in Test Series.', go: 'test-series' });
-      const pend = (await batchModules(syl, syl?.course || st.course)).filter((m) => !m.done);
+      const pend = (await batchModules(syl, await batchCourse({ batch: studentBatchOf(st), saved: [syl?.course], students: [st.course] }))).filter((m) => !m.done);
       if (pend[0]) recs.push({ title: `Prepare for "${pend[0].name}"`, detail: 'Read the material in My Learning before the next class.', go: 'lms' });
       if (typeof st.attendancePct === 'number' && st.attendancePct < ELIGIBILITY_PCT) recs.push({ title: 'Improve attendance', detail: `You are at ${Math.round(st.attendancePct)}% — ${ELIGIBILITY_PCT}% is needed for eligibility.`, go: 'classes' });
       res.json({ additional, repeated, revisions: revisions.map((r) => ({ date: r.date, title: r.title || r.topic, trainer: r.trainerName, status: r.status })), subjects, weak, history, recommendations: recs });

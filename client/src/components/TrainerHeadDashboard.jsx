@@ -162,6 +162,7 @@ const TopicClassesPanel = lazyPart(() => import('./trainer360/TopicClassesPanel'
 const NationalCalendarPanel = lazyPart(() => import('./trainer360/NationalCalendarPanel'));
 const BrandforgeSharePanel = lazyPart(() => import('./BrandforgeSharePanel'));
 const MyLearning = lazyPart(() => import('./trainer360/MyLearning'));
+const BulkHandoverModal = lazyPart(() => import('./BulkHandoverModal'), { modal: true });
 const BulkTrainerAllocationModal = lazyPart(() => import('./BulkTrainerAllocationModal'), { modal: true });
 const StudentLifecyclePanel = lazyPart(() => import('./trainer360/academics/StudentLifecyclePanel'));
 const RepeatedClassesPanel = lazyPart(() => import('./trainer360/academics/RepeatedClassesPanel'));
@@ -304,6 +305,7 @@ export default function TrainerHeadDashboard({
   const [loginSelectedIds, setLoginSelectedIds] = useState([]); // Students by Branch: ticked for Copy logins
   const [bulkAllocatingOpen, setBulkAllocatingOpen] = useState(false);
   const [sheetAllocOpen, setSheetAllocOpen] = useState(false);
+  const [bulkHandover, setBulkHandover] = useState(null); // ticked student ids ([] = none) while the window is open
   const [showCreateBatchModal, setShowCreateBatchModal] = useState(false);
   const [showAutoGroupModal, setShowAutoGroupModal] = useState(false);
   const [inspectBatchTarget, setInspectBatchTarget] = useState(null);
@@ -5705,6 +5707,15 @@ export default function TrainerHeadDashboard({
           {/* ================= SECTION: STUDENT HANDOVER & TRAINER ALLOCATION ================= */}
           {activeTab === 'allocation' && (
             <div className="space-y-6">
+              {!currentUser?.franchise && (
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-teal-50 border border-teal-200 rounded-2xl px-5 py-4">
+                  <div>
+                    <div className="text-sm font-extrabold text-teal-900">Bulk handover to a trainer</div>
+                    <div className="text-xs text-slate-700 mt-0.5">Give many students, or a trainer&apos;s whole batches, to another trainer at once.</div>
+                  </div>
+                  <button type="button" onClick={() => setBulkHandover([])} className="bg-[#00897b] hover:bg-[#00796b] text-white text-xs font-bold px-4 py-2.5 rounded-xl cursor-pointer">Bulk handover</button>
+                </div>
+              )}
               {canMapTrainers && (
                 <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-sky-50 to-white border border-sky-200 rounded-2xl px-5 py-4">
                   <div>
@@ -5864,6 +5875,11 @@ export default function TrainerHeadDashboard({
                         Clear
                       </button>
                       <CopyStudentLogins ids={selectedAllocationIds} />
+                      {!currentUser?.franchise && (
+                        <button type="button" onClick={() => setBulkHandover(selectedAllocationIds)} className="px-3.5 py-1.5 rounded-lg bg-white border border-teal-600 text-teal-800 font-bold hover:bg-teal-50 cursor-pointer">
+                          Hand over to a trainer
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => openAllocation(scopedStudents.filter((s) => selectedAllocationIds.includes(s.studentId || s._id)), false)}
@@ -6238,6 +6254,16 @@ export default function TrainerHeadDashboard({
         </div>
       )}
       {/* ================= MODAL: ALLOCATE STUDENT(S) TO TRAINER & BATCH ================= */}
+      {bulkHandover && (
+        <BulkHandoverModal
+          students={scopedStudents.filter((s) => !/dropped|discontinued|refund|withdrawn|cancelled/i.test(`${s.statusGroup || ''} ${s.status || ''}`))}
+          batches={scopedBatches}
+          trainers={batchTrainerOptions}
+          selectedIds={bulkHandover}
+          onClose={() => setBulkHandover(null)}
+          onDone={() => { setSelectedAllocationIds([]); loadDashboardData(); }}
+        />
+      )}
       <BulkTrainerAllocationModal
         isOpen={sheetAllocOpen}
         onClose={() => setSheetAllocOpen(false)}

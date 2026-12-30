@@ -19,6 +19,7 @@ import {
   FolderPlus,
   FolderInput,
   ArrowLeft,
+  GraduationCap,
   GripVertical,
   Pencil,
   Users,
@@ -45,8 +46,9 @@ import {
 } from '../services/api';
 import { isAmplifyStorageConfigured, uploadTrainingMaterialFile } from '../services/amplifyStorage';
 import LmsMaterialViewer from './LmsMaterialViewer';
+import LmsAccess, { CourseTag, FolderCoursesModal } from './LmsAccess';
 import { PDF_MAX_MB, VIDEO_ACCEPT, VIDEO_MAX_MB, extOf, fileProblem, isVideoFile, mimeOf } from '../utils/lmsUpload';
-import { byPath, isInOrUnder, isInside, joinPath, leafOf, optionLabel, parentOf, partsOf } from '../utils/folderPath';
+import { accessOf, byPath, isInOrUnder, isInside, joinPath, leafOf, optionLabel, parentOf, partsOf } from '../utils/folderPath';
 
 const CATEGORIES = [
   'General',
@@ -179,6 +181,7 @@ export default function TrainingLibraryMaterials({
   const [newFolderName, setNewFolderName] = useState('');
   const [renamingFolder, setRenamingFolder] = useState(null);
   const [renameFolderValue, setRenameFolderValue] = useState('');
+  const [coursesFor, setCoursesFor] = useState(null); // folder whose courses are being chosen
   const [moveFor, setMoveFor] = useState(null);
   const [moveTargetFolder, setMoveTargetFolder] = useState('');
   const [moveNewFolder, setMoveNewFolder] = useState(''); // optional: a new folder inside the chosen one
@@ -336,7 +339,7 @@ export default function TrainingLibraryMaterials({
       flash(
         chosen.length
           ? `${n === 1 ? `"${allocateFor.label}"` : `${n} files`} allocated to ${chosen.length} trainer${chosen.length === 1 ? '' : 's'}`
-          : `${n === 1 ? `"${allocateFor.label}"` : `${n} files`} is now hidden from all trainers`
+          : `${n === 1 ? `"${allocateFor.label}"` : `${n} files`} is no longer allocated to single trainers`
       );
       setAllocateFor(null);
       onChanged?.();
@@ -356,6 +359,9 @@ export default function TrainingLibraryMaterials({
     return Array.from(byName.values()).sort((a, b) => byPath(a.name, b.name));
   }, [folders, materials]);
   const folderOf = (m) => String(m.folder || '').trim();
+  const folderMap = useMemo(() => new Map(folders.map((f) => [f.name, f])), [folders]);
+  const courseAccess = (path) => accessOf(path, folderMap);
+  const reachesTrainers = (m) => allocationCount(m) > 0 || courseAccess(folderOf(m)).courses.length > 0;
   const filesUnder = (path) => materials.filter((m) => isInOrUnder(folderOf(m), path)); // with its sub-folders
   const shownFolders = allFolders.filter((f) => parentOf(f.name) === (activeFolder || '')).sort(byOrder);
 
@@ -604,7 +610,7 @@ export default function TrainingLibraryMaterials({
     if (activeTab === 'Videos' && !isVideo(m)) return false;
     if (activeTab === 'Pinned' && !(m.pinnedBy || []).includes(myId)) return false;
     if (activeTab === 'My uploads' && m.uploaderId !== myId) return false;
-    if (activeTab === 'Not allocated' && allocationCount(m) > 0) return false;
+    if (activeTab === 'Not allocated' && reachesTrainers(m)) return false;
     if (!['All', 'PPT Decks', 'PDFs', 'Videos', 'Pinned', 'My uploads', 'Not allocated'].includes(activeTab) && m.category !== activeTab) return false;
     if (isSearching) {
       const q = searchQuery.toLowerCase();
@@ -690,11 +696,11 @@ export default function TrainingLibraryMaterials({
     ? [
         ['TOTAL MATERIALS', materials.length],
         ['PPT DECKS', pptCount],
-        ['ALLOCATED', materials.filter((m) => allocationCount(m) > 0).length],
-        ['NOT ALLOCATED', materials.filter((m) => allocationCount(m) === 0).length]
+        ['ALLOCATED', materials.filter(reachesTrainers).length],
+        ['NOT ALLOCATED', materials.filter((m) => !reachesTrainers(m)).length]
       ]
     : [
-        ['ALLOCATED TO ME', materials.length],
+        ['MY FILES', materials.length],
         ['PPT DECKS', pptCount],
         ['ASSIGNED TO BATCHES', materials.filter((m) => (m.assignments || []).some((a) => myBatchNames.has(a.batch))).length],
         ['PINNED', materials.filter((m) => (m.pinnedBy || []).includes(myId)).length]
@@ -765,12 +771,12 @@ export default function TrainingLibraryMaterials({
                 Make all PPTs animated
               </button>
               <span className="px-3 py-1 rounded-full bg-[#e6f7f5] text-[#00897b] text-xs font-semibold">
-                Visible to trainers only after you allocate
+                Link folders to courses to show files automatically
               </span>
             </div>
           </div>
           <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200 text-xs text-slate-600 leading-relaxed">
-            Add a <strong>Canva presentation</strong>, a <strong>study material PDF</strong> or a <strong>video</strong>. Choose the folder and category, then add it. New materials are visible only to Trainer Head &amp; Manager until you <strong>Allocate</strong> them to trainers. <strong>Assign</strong> a PDF or video to a batch and its students can open it in their dashboard (view only, no download). Students never get Canva links; they see those when the trainer shares the screen in class.
+            Add a <strong>Canva presentation</strong>, a <strong>study material PDF</strong> or a <strong>video</strong>. Choose the folder and category, then add it. Files in a folder <strong>linked to a course</strong> show by themselves to the trainers who have that course&apos;s syllabus, and to its students if you allow it. For anything else, <strong>Allocate</strong> a file to single trainers or <strong>Assign</strong> it to a batch. Everything is view only, no download. Students never get Canva links; they see those when the trainer shares the screen in class.
           </div>
           <div className="border border-dashed border-[#009688]/60 bg-[#f9fdfd] rounded-2xl p-4 sm:p-5 space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -903,7 +909,7 @@ export default function TrainingLibraryMaterials({
             <div>
               <h2 className="text-sm sm:text-base font-extrabold tracking-tight">LMS Presentation &amp; Study Library</h2>
               <p className="text-xs text-slate-300 mt-0.5">
-PPT decks and course materials allocated to you by your Trainer Head &amp; Manager. Click <strong>Open &amp; View</strong> to present inside the dashboard.
+Files of your courses, and files your Trainer Head &amp; Manager gave you. Click <strong>Open &amp; View</strong> to present inside the dashboard.
               </p>
             </div>
           </div>
@@ -913,6 +919,8 @@ PPT decks and course materials allocated to you by your Trainer Head &amp; Manag
           </span>
         </div>
       )}
+
+      <LmsAccess canManage={canManage} materials={materials} onChanged={onChanged} />
 
       {/* LMS Library Catalog */}
       <div className="space-y-5">
@@ -984,6 +992,7 @@ PPT decks and course materials allocated to you by your Trainer Head &amp; Manag
               </React.Fragment>
             ))}
             <span className="text-[11px] font-medium text-slate-500">({filtered.length} files)</span>
+            {canManage && <CourseTag access={courseAccess(activeFolder)} onClick={() => setCoursesFor(activeFolder)} />}
           </nav>
         )}
         {!isSearching && activeTab === 'All' && (shownFolders.length > 0 || canManage) && (
@@ -1062,6 +1071,7 @@ PPT decks and course materials allocated to you by your Trainer Head &amp; Manag
                                 </div>
                               </div>
                             </button>
+                            {canManage && <div className="mt-2"><CourseTag access={courseAccess(folder.name)} onClick={() => setCoursesFor(folder.name)} /></div>}
                             {canManage && (
                               <div className="flex items-center justify-end gap-1 mt-2 pt-1.5 border-t border-slate-100 opacity-70 group-hover:opacity-100">
                                 {folderKeys.length > 1 && <span title="Drag to change the order" className="mr-auto">{grip}</span>}
@@ -1078,6 +1088,15 @@ PPT decks and course materials allocated to you by your Trainer Head &amp; Manag
                                   className="p-1 rounded hover:bg-slate-100 text-slate-400 hover:text-teal-700 disabled:opacity-30 cursor-pointer"
                                 >
                                   <Users className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setCoursesFor(folder.name)}
+                                  title="Courses of this folder"
+                                  aria-label={`Courses of folder ${leafOf(folder.name)}`}
+                                  className="p-1 rounded hover:bg-slate-100 text-slate-400 hover:text-teal-700 cursor-pointer"
+                                >
+                                  <GraduationCap className="w-3 h-3" />
                                 </button>
                                 <button
                                   type="button"
@@ -1126,7 +1145,7 @@ PPT decks and course materials allocated to you by your Trainer Head &amp; Manag
             {materials.length === 0
               ? canManage
                 ? 'No PPTs or materials uploaded yet. Upload one above to share across all trainer dashboards.'
-                : 'No PPTs or materials have been allocated to you yet. Your Trainer Head or Manager will allocate files to you.'
+                : 'There are no files for your courses yet. Use “Request a file” above if you need one.'
               : activeFolder !== null
               ? shownFolders.length > 0 && activeTab === 'All' && !isSearching
                 ? `No files directly in "${leafOf(activeFolder)}". Open a folder above to see its files.`
@@ -1198,7 +1217,7 @@ PPT decks and course materials allocated to you by your Trainer Head &amp; Manag
                         onClick={() => openAllocate([m], m.title)}
                         title={(m.allocatedTrainers || []).map((a) => a.name).join(', ') || 'Not allocated to any trainer'}
                         className={`mt-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border cursor-pointer ${
-                          allocationCount(m) > 0
+                          reachesTrainers(m)
                             ? 'bg-teal-50 text-teal-800 border-teal-200 hover:bg-teal-100'
                             : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
                         }`}
@@ -1206,13 +1225,15 @@ PPT decks and course materials allocated to you by your Trainer Head &amp; Manag
                         <UserCheck className="w-3 h-3" />
                         <span>
                           {allocationCount(m) === 0
-                            ? 'Not allocated · Head & Manager only'
+                            ? (reachesTrainers(m) ? 'Add single trainers' : 'Not allocated · Head & Manager only')
                             : allocationCount(m) <= 2
                             ? (m.allocatedTrainers || []).map((a) => a.name).join(', ')
                             : `${allocationCount(m)} trainers`}
                         </span>
                       </button>
                     )}
+                    {canManage && courseAccess(folderOf(m)).courses.length > 0 && <div className="mt-2"><CourseTag access={courseAccess(folderOf(m))} /></div>}
+                    {!canManage && 'viaCourse' in m && <p className="text-[11px] text-slate-600 mt-2">{m.viaCourse ? 'From your course' : 'Allocated to you'}</p>}
                     {myAssignments.length > 0 && (
                       <p className="text-[10px] text-teal-700 font-semibold mt-2">
                         Assigned: {myAssignments.map((a) => a.batch).join(', ')}
@@ -1502,6 +1523,10 @@ PPT decks and course materials allocated to you by your Trainer Head &amp; Manag
           </div>
         );
       })()}
+      {canManage && coursesFor && (
+        <FolderCoursesModal key={coursesFor} folder={coursesFor} folders={folderMap} onClose={() => setCoursesFor(null)}
+          onSaved={async (msg) => { setCoursesFor(null); flash(msg); await loadFolders(); onChanged?.(); }} />
+      )}
       {canManage && moveFor && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
           <div className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-100 space-y-4">

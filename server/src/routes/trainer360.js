@@ -5,7 +5,7 @@ import Batch from '../models/Batch.js';
 import BatchSyllabus from '../models/BatchSyllabus.js';
 import CourseSyllabus from '../models/CourseSyllabus.js';
 import { moduleMatcher } from '../utils/moduleMatch.js';
-import { batchModules } from '../utils/courseSyllabusFor.js';
+import { batchCourse, batchModules } from '../utils/courseSyllabusFor.js';
 import ClassAttendance from '../models/ClassAttendance.js';
 import LiveClassSession from '../models/LiveClassSession.js';
 import TrainerAssessment from '../models/TrainerAssessment.js';
@@ -140,10 +140,10 @@ export function registerTrainer360Routes(router, deps) {
     const names = [...new Set(students.map((s) => studentBatchOf(s)).filter(Boolean))];
     const syl = await BatchSyllabus.findOne({ batchKey }).lean();
     if (syl?.batch) names.push(syl.batch);
-    const course = syl?.course || students[0]?.course || '';
+    const course = await batchCourse({ batch: names[0] || '', saved: [syl?.course], students: students.map((s) => s.course) });
     const modules = (await batchModules(syl, course)).map((m) => ({
       name: m.name, done: Boolean(m.done), doneAt: m.doneAt || null,
-      doneBy: m.doneBy || '', doneByTrainerId: m.doneByTrainerId || '', doneBranch: m.doneBranch || '',
+      doneBy: m.doneBy || '', doneByTrainerId: m.doneByTrainerId || '', doneBranch: m.doneBranch || '', creditDay: m.done ? m.creditDay || '' : '',
       assignedTrainerName: m.assignedTrainerName || '', sessions: (m.sessions || []).map((x) => ({ ...x }))
     }));
     const [attendance, tests, marks] = await Promise.all([
@@ -185,7 +185,9 @@ export function registerTrainer360Routes(router, deps) {
           cell = { status: 'completed', source: 'record' };
         } else {
           let present = null, taken = false;
-          for (const s of m.sessions) {
+          // Finished under the rule "present that day": only that day counts
+          const days = m.creditDay ? [m.sessions.find((s) => s.date === m.creditDay) || { date: m.creditDay, trainerId: m.doneByTrainerId, trainerName: m.doneBy }] : m.sessions;
+          for (const s of days) {
             for (const a of attOn(s.date)) {
               const r = recOf(a);
               if (!r) continue;
@@ -198,7 +200,10 @@ export function registerTrainer360Routes(router, deps) {
             cell = { status: m.done ? 'completed' : 'in_progress', date: present.date, by: present.trainerName || '' };
             if (present.trainerId && st.trainerId && present.trainerId !== st.trainerId) cell.otherTrainer = true;
           } else if (taken) {
-            cell = { status: 'missed', dates: m.sessions.map((s) => s.date) };
+            cell = { status: 'missed', dates: days.map((s) => s.date) };
+          } else if (m.creditDay) {
+            // Attendance of that day not taken yet for this student (or they joined later)
+            cell = m.creditDay >= istYmd(new Date(Date.now() - 2 * 864e5)) ? { status: 'in_progress', waiting: true } : { status: 'not_started' };
           } else if (m.done) {
             cell = { status: 'completed', unverified: true, by: m.doneBy || '' };
             if (m.doneByTrainerId && st.trainerId && m.doneByTrainerId !== st.trainerId) cell.otherTrainer = true;
