@@ -123,6 +123,9 @@ const statusBadge = (sessionStatus, leaveType = '', row = null) => {
   if (sessionStatus === 'Week Off') {
     return <span title="Week off in the roster" className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-sky-100 text-sky-800">Week Off</span>;
   }
+  if (sessionStatus === 'Holiday') {
+    return <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-violet-100 text-violet-800">Holiday</span>;
+  }
   if (sessionStatus === 'In Progress') {
     return <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">Logged in</span>;
   }

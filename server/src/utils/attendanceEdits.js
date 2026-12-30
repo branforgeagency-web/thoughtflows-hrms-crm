@@ -31,7 +31,7 @@ const logoutOf = (a) => a?.logoutTime || a?.workEndTime || null;
 
 // Days without work. Set earlier in the day, they stop applying when the person really
 // logs in after that.
-export const isOffStatus = (status) => ['A', 'WO', 'L'].includes(status);
+export const isOffStatus = (status) => ['A', 'WO', 'H', 'L'].includes(status);
 // The status Admin set
 export function editStatus(edit, rec) {
   if (!edit?.status) return '';
@@ -70,12 +70,12 @@ export function applyEditToRow(row, edit, today) {
   if (!isActiveEdit(edit)) return row;
   const status = editStatus(edit, row);
   if (isOffStatus(status)) {
-    const leave = status !== 'A';
+    const leave = status === 'WO' || status === 'L';
     return {
       ...row, checkIn: '', checkOut: '', loginTime: null, workStartTime: null, logoutTime: null, workEndTime: null,
-      loginLocation: null, loginAddress: '', logoutLocation: null, logoutAddress: '', status: leave ? 'leave' : 'absent',
+      loginLocation: null, loginAddress: '', logoutLocation: null, logoutAddress: '', status: leave ? 'leave' : status === 'H' ? 'holiday' : 'absent',
       breakStartedAt: null, breakLog: [], breakMinutes: 0, breakMinutesTotal: 0, calculatedWorkingMinutes: 0, workingMinutes: 0, hoursWorked: 0,
-      durationText: '—', sessionStatus: leave ? 'On Leave' : 'Absent', leaveInfo: leave ? leaveInfoOf(edit, row) : null, edited: true
+      durationText: '—', sessionStatus: leave ? 'On Leave' : status === 'H' ? 'Holiday' : 'Absent', leaveInfo: leave ? leaveInfoOf(edit, row) : null, edited: true
     };
   }
   const out = { ...applyEditToRecord(row, edit, row.date), edited: true };

@@ -25,7 +25,7 @@ export const CODE_STYLE = {
 };
 
 // Attendance edit values: 'A', 'WO', 'L:ML', 'HL:LOP'… A day without work has no login, logout or late
-export const isOff = (status) => ['A', 'WO', 'L'].includes(String(status || '').split(':')[0]);
+export const isOff = (status) => ['A', 'WO', 'H', 'L'].includes(String(status || '').split(':')[0]);
 
 export const LEAVE_STATUS = {
   pending_head: { label: 'Waiting for head', cls: 'bg-amber-100 text-amber-800' },

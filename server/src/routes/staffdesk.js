@@ -252,7 +252,7 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
     // What Admin set comes before leave, roster and login
     const forced = editStatus(edit, recorded);
     if (isOffStatus(forced)) return {
-      ...out, code: forced, label: forced === 'A' ? 'Absent' : forced === 'WO' ? 'Week off' : `${edit.leaveType} leave`, login: null, logout: null, loginMin: null, logoutMin: null, minutes: 0, breakMinutes: 0, late: false, lateBy: 0, loginAddress: '', loginMap: '', logoutAddress: '',
+      ...out, code: forced, label: forced === 'A' ? 'Absent' : forced === 'WO' ? 'Week off' : forced === 'H' ? ctx.holidays.get(date) || 'Holiday' : `${edit.leaveType} leave`, login: null, logout: null, loginMin: null, logoutMin: null, minutes: 0, breakMinutes: 0, late: false, lateBy: 0, loginAddress: '', loginMap: '', logoutAddress: '',
       leaveType: forced === 'L' ? edit.leaveType : ''
     };
     // The other half counts as worked, also without a login
@@ -492,7 +492,7 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
     usedTypes.forEach((code) => { if (code && !types.some((t) => t.code === code)) types.push({ code, name: `${code} leave` }); }); // removed from the policy since
     const nameOf = (t) => t.name.replace(/\s*\([^)]*\)\s*$/, '') || t.code; // without the explanation in brackets
     return [
-      ['P', 'Present'], ['HD', 'Half day'], ['A', 'Absent'], ['WO', 'Week off'],
+      ['P', 'Present'], ['HD', 'Half day'], ['A', 'Absent'], ['WO', 'Week off'], ['H', 'Holiday'],
       ...types.map((t) => [`L:${t.code}`, `${nameOf(t)} (${t.code}), ${isMedicalLeave(t.code) ? 'paid' : 'unpaid'}`]),
       ...types.map((t) => [`HL:${t.code}`, `Half-day ${nameOf(t)} (${t.code}), ${isMedicalLeave(t.code) ? 'paid' : 'unpaid'}`])
     ];
