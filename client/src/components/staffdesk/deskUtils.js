@@ -24,6 +24,9 @@ export const CODE_STYLE = {
   '': { label: '', cls: 'bg-white text-slate-300 border-slate-100' }
 };
 
+// Attendance edit values: 'A', 'WO', 'L:ML', 'HL:LOP'… A day without work has no login, logout or late
+export const isOff = (status) => ['A', 'WO', 'L'].includes(String(status || '').split(':')[0]);
+
 export const LEAVE_STATUS = {
   pending_head: { label: 'Waiting for head', cls: 'bg-amber-100 text-amber-800' },
   pending_hr: { label: 'Waiting for HR', cls: 'bg-orange-100 text-orange-800' },

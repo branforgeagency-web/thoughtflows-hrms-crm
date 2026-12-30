@@ -29,12 +29,14 @@ export async function loadAttendanceEdits(from, to) {
 const loginOf = (a) => a?.loginTime || a?.workStartTime || null;
 const logoutOf = (a) => a?.logoutTime || a?.workEndTime || null;
 
-// The status Admin set. "Absent" set earlier in the day stops applying when the
-// person really logs in after that.
+// Days without work. Set earlier in the day, they stop applying when the person really
+// logs in after that.
+export const isOffStatus = (status) => ['A', 'WO', 'L'].includes(status);
+// The status Admin set
 export function editStatus(edit, rec) {
   if (!edit?.status) return '';
   const login = loginOf(rec);
-  if (edit.status === 'A' && login && edit.editedAt && new Date(login) > new Date(edit.editedAt)) return '';
+  if (isOffStatus(edit.status) && login && edit.editedAt && new Date(login) > new Date(edit.editedAt)) return '';
   return edit.status;
 }
 
@@ -54,16 +56,26 @@ export function applyEditToRecord(rec, edit, date) {
 
 const durationText = (m) => { const h = Math.floor(m / 60), mi = m % 60; return `${h} hr${h === 1 ? '' : 's'} ${mi} min${mi === 1 ? '' : 's'}`; };
 
+const LEAVE_NAMES = { ML: 'Medical Leave (ML)', LOP: 'Loss of Pay (LOP)' };
+const leaveInfoOf = (edit, row) => {
+  const name = LEAVE_NAMES[edit.leaveType] || `Leave (${edit.leaveType})`;
+  return {
+    _id: `edit-${edit._id}`, requestedBy: row.employeeName || '', branchName: row.branchName || '', leaveType: edit.status === 'WO' ? 'Week Off' : edit.status === 'HL' ? `Half Day ${name}` : name,
+    leaveFrom: row.date, leaveTo: row.date, description: edit.note || '', status: 'approved', source: 'edit'
+  };
+};
+
 // One row of the HR / trainer attendance lists with the edit applied
 export function applyEditToRow(row, edit, today) {
   if (!isActiveEdit(edit)) return row;
   const status = editStatus(edit, row);
-  if (status === 'A') {
+  if (isOffStatus(status)) {
+    const leave = status !== 'A';
     return {
       ...row, checkIn: '', checkOut: '', loginTime: null, workStartTime: null, logoutTime: null, workEndTime: null,
-      loginLocation: null, loginAddress: '', logoutLocation: null, logoutAddress: '', status: 'absent',
+      loginLocation: null, loginAddress: '', logoutLocation: null, logoutAddress: '', status: leave ? 'leave' : 'absent',
       breakStartedAt: null, breakLog: [], breakMinutes: 0, breakMinutesTotal: 0, calculatedWorkingMinutes: 0, workingMinutes: 0, hoursWorked: 0,
-      durationText: '—', sessionStatus: 'Absent', leaveInfo: null, edited: true
+      durationText: '—', sessionStatus: leave ? 'On Leave' : 'Absent', leaveInfo: leave ? leaveInfoOf(edit, row) : null, edited: true
     };
   }
   const out = { ...applyEditToRecord(row, edit, row.date), edited: true };
@@ -84,7 +96,7 @@ export function applyEditToRow(row, edit, today) {
   } else if (login) {
     out.sessionStatus = 'Logout missing'; out.calculatedWorkingMinutes = 0; out.durationText = '—';
   }
-  if (status === 'HD') { out.sessionStatus = 'Half Day'; out.leaveInfo = null; }
+  if (status === 'HD' || status === 'HL') { out.sessionStatus = 'Half Day'; out.leaveInfo = status === 'HL' ? leaveInfoOf(edit, row) : null; }
   if (status === 'P') {
     if (!['Completed', 'In Progress'].includes(out.sessionStatus)) out.sessionStatus = 'Present';
     out.leaveInfo = null;

@@ -11,7 +11,9 @@ const attendanceEditSchema = new mongoose.Schema(
     // false when another employee has the same name: then only the email may match
     nameUnique: { type: Boolean, default: false },
     date: { type: String, required: true }, // YYYY-MM-DD
-    status: { type: String, enum: ['', 'P', 'HD', 'A'], default: '' },
+    // Present · Half day · Absent · Week off · Leave · Half-day leave (leaveType = code of the leave policy)
+    status: { type: String, enum: ['', 'P', 'HD', 'A', 'WO', 'L', 'HL'], default: '' },
+    leaveType: { type: String, default: '' },
     loginMin: { type: Number, default: null }, // minutes after midnight, IST
     logoutMin: { type: Number, default: null },
     breakMinutes: { type: Number, default: null },
@@ -21,7 +23,7 @@ const attendanceEditSchema = new mongoose.Schema(
     editedBy: { type: String, default: '' },
     editedAt: { type: Date, default: null },
     history: {
-      type: [{ _id: false, by: String, byEmail: String, at: Date, action: String, status: String, loginMin: Number, logoutMin: Number, breakMinutes: Number, late: String, note: String }],
+      type: [{ _id: false, by: String, byEmail: String, at: Date, action: String, status: String, leaveType: String, loginMin: Number, logoutMin: Number, breakMinutes: Number, late: String, note: String }],
       default: []
     }
   },

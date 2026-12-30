@@ -364,7 +364,7 @@ export function registerPayrollRoutes(router, { me, dayContext, dayStatus, deptO
         return { code: x.code || '', late: false, minutes: x.minutes || 0, leaveType: x.leaveType || '', unpaid: Boolean(x.unpaid), login: Boolean(x.login || x.worked), pendingLeave: '', blank: Boolean(x.blank), eodNotDone: /NOT\s*DONE/i.test(x.eod || '') };
       }
       const s = dayStatus(emp, d, ctx, now);
-      return { code: s.code, late: s.late, minutes: s.minutes, leaveType: s.leaveType, unpaid: Boolean(s.unpaid), login: Boolean(s.login), pendingLeave: s.pendingLeave,
+      return { code: s.code, late: s.late, minutes: s.minutes, leaveType: s.leaveType, unpaid: Boolean(s.unpaid), login: Boolean(s.login || s.halfWorked), pendingLeave: s.pendingLeave,
         ...(s.partTime ? { date: d, payMinutes: s.payMinutes, plannedMinutes: s.plannedMinutes, logoutMissing: s.logoutMissing } : {}) };
     });
     // Days before joining are not paid

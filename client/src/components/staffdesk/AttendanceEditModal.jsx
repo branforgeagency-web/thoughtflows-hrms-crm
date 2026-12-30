@@ -1,16 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { X, RotateCcw } from 'lucide-react';
 import { getAttendanceEdit, saveAttendanceEdit } from '../../services/api';
-import { prettyDate, fmtMin, errMsg, CODE_STYLE } from './deskUtils';
+import { prettyDate, fmtMin, errMsg, CODE_STYLE, isOff } from './deskUtils';
 
 const has = (v) => v !== null && v !== undefined;
 const toInput = (m) => (has(m) ? `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}` : '');
-const STATUS = [['', 'Automatic'], ['P', 'Present'], ['HD', 'Half day'], ['A', 'Absent']];
 const LATE = [['', 'Automatic'], ['yes', 'Late'], ['no', 'Not late']];
 const describe = (h) => {
   if (h.action === 'restored') return 'restored the automatic record';
   const parts = [
-    h.status && CODE_STYLE[h.status]?.label, has(h.loginMin) && `login ${fmtMin(h.loginMin)}`, has(h.logoutMin) && `logout ${fmtMin(h.logoutMin)}`,
+    h.status && `${CODE_STYLE[h.status.split(':')[0]]?.label}${h.status.includes(':') ? ` (${h.status.split(':')[1]})` : ''}`, has(h.loginMin) && `login ${fmtMin(h.loginMin)}`, has(h.logoutMin) && `logout ${fmtMin(h.logoutMin)}`,
     has(h.breakMinutes) && `break ${h.breakMinutes} min`, h.late && (h.late === 'yes' ? 'late' : 'not late')
   ].filter(Boolean);
   return parts.length ? `set ${parts.join(', ')}` : 'went back to the automatic values';
@@ -62,7 +61,10 @@ export default function AttendanceEditModal({ target, onClose, onSaved }) {
       onSaved(saved);
     } catch (e) { setError(errMsg(e)); setBusy(false); }
   };
-  const absent = form?.status === 'A';
+  const absent = isOff(form?.status);
+  const leave = String(form?.status || '').includes(':');
+  const choices = data?.choices || [];
+  const leaveTypes = choices.filter(([k]) => k.includes(':'));
   const auto = data?.automatic;
   const field = 'mt-1 w-full px-3 py-2 rounded-lg border border-slate-200 text-sm bg-white disabled:bg-slate-100 disabled:text-slate-400';
 
@@ -82,7 +84,8 @@ export default function AttendanceEditModal({ target, onClose, onSaved }) {
             <div className="px-3 py-2 rounded-lg bg-slate-50 text-xs text-slate-600">
               Automatic record: <b>{auto.label || 'No record'}</b> · login {fmtMin(auto.loginMin) || '—'} · logout {fmtMin(auto.logoutMin) || '—'} · break {auto.breakMinutes} min{auto.late ? ` · late ${auto.lateBy} min` : ''}
             </div>
-            <Choice label="Attendance" options={STATUS} value={form.status} onChange={(v) => set('status', v)} />
+            <Choice label="Attendance" options={[['', 'Automatic'], ...choices.filter(([k]) => !k.includes(':')), ...(leaveTypes.length ? [['leave', 'Leave']] : [])]} value={leave ? 'leave' : form.status} onChange={(v) => set('status', v === 'leave' ? (leave ? form.status : leaveTypes[0][0]) : v)} />
+            {leave && <label className="block text-xs font-bold text-slate-600">Type of leave<select value={form.status} onChange={(e) => set('status', e.target.value)} className={field}>{leaveTypes.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <label className="text-xs font-bold text-slate-600">Login<input type="time" disabled={absent} value={absent ? '' : form.login} onChange={(e) => set('login', e.target.value)} className={field} /></label>
               <label className="text-xs font-bold text-slate-600">Logout<input type="time" disabled={absent} value={absent ? '' : form.logout} onChange={(e) => set('logout', e.target.value)} className={field} /></label>

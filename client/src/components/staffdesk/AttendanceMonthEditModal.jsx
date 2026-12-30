@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { X, RotateCcw } from 'lucide-react';
 import { getAttendanceMonthEdit, saveAttendanceMonthEdit } from '../../services/api';
-import { prettyDate, errMsg, CODE_STYLE } from './deskUtils';
+import { prettyDate, errMsg, CODE_STYLE, isOff } from './deskUtils';
 
 const has = (v) => v !== null && v !== undefined;
 const toInput = (m) => (has(m) ? `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}` : '');
@@ -17,6 +17,14 @@ const formOf = (d) => {
 };
 const same = (x, y) => KEYS.every((k) => x[k] === y[k]);
 const field = 'px-2 py-1.5 rounded-lg border border-slate-200 text-xs bg-white disabled:bg-slate-100 disabled:text-slate-400';
+
+// Present, half day, absent, week off, then the leave types of the leave policy
+const Choices = ({ list = [] }) => (
+  <>
+    {list.filter(([k]) => !k.includes(':')).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+    <optgroup label="Leave">{list.filter(([k]) => k.includes(':')).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</optgroup>
+  </>
+);
 
 // Admin edits one employee's whole month. target: { email, name, month }
 export default function AttendanceMonthEditModal({ target, onClose, onSaved }) {
@@ -91,9 +99,9 @@ export default function AttendanceMonthEditModal({ target, onClose, onSaved }) {
           <>
             <div className="px-5 py-3 border-b border-slate-100 flex flex-wrap items-end gap-2 text-xs font-bold text-slate-600">
               <span className="pb-2">{ticked.size ? `${ticked.size} day${ticked.size === 1 ? '' : 's'} ticked. Set:` : 'Tick days below to set them together:'}</span>
-              <label>Attendance<select value={fill.status} onChange={(e) => setFill({ ...fill, status: e.target.value })} className={`${field} block mt-1`}><option value="">No change</option><option value="P">Present</option><option value="HD">Half day</option><option value="A">Absent</option></select></label>
-              <label>Login<input type="time" disabled={fill.status === 'A'} value={fill.login} onChange={(e) => setFill({ ...fill, login: e.target.value })} className={`${field} block mt-1`} /></label>
-              <label>Logout<input type="time" disabled={fill.status === 'A'} value={fill.logout} onChange={(e) => setFill({ ...fill, logout: e.target.value })} className={`${field} block mt-1`} /></label>
+              <label>Attendance<select value={fill.status} onChange={(e) => setFill({ ...fill, status: e.target.value })} className={`${field} block mt-1 max-w-[260px]`}><option value="">No change</option><Choices list={data.choices} /></select></label>
+              <label>Login<input type="time" disabled={isOff(fill.status)} value={fill.login} onChange={(e) => setFill({ ...fill, login: e.target.value })} className={`${field} block mt-1`} /></label>
+              <label>Logout<input type="time" disabled={isOff(fill.status)} value={fill.logout} onChange={(e) => setFill({ ...fill, logout: e.target.value })} className={`${field} block mt-1`} /></label>
               <button type="button" disabled={!ticked.size || !(fill.status || fill.login || fill.logout)} onClick={applyFill} className="px-3 py-2 rounded-lg bg-indigo-600 text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">Apply to ticked days</button>
             </div>
             <div className="flex-1 overflow-auto">
@@ -107,7 +115,7 @@ export default function AttendanceMonthEditModal({ target, onClose, onSaved }) {
                 <tbody>
                   {days.map((d) => {
                     const f = forms[d.date];
-                    const absent = f.status === 'A';
+                    const absent = isOff(f.status);
                     const name = prettyDate(d.date, { weekday: 'short', day: 'numeric', month: 'short' });
                     const isChanged = !same(f, formOf(d));
                     const input = (k, type, extra = {}) => <input type={type} aria-label={`${k === 'breakMinutes' ? 'Break' : k === 'login' ? 'Login' : 'Logout'}, ${name}`} disabled={absent} value={absent ? '' : f[k]} onChange={(e) => patch([d.date], { [k]: e.target.value })} {...extra} className={`${field} ${extra.className || ''}`} />;
@@ -117,7 +125,7 @@ export default function AttendanceMonthEditModal({ target, onClose, onSaved }) {
                           <td className="pl-5 pr-2 py-1.5"><input type="checkbox" aria-label={`Tick ${name}`} checked={ticked.has(d.date)} onChange={() => tick(d.date)} className="accent-indigo-600" /></td>
                           <td className="px-2 py-1.5 whitespace-nowrap font-semibold text-slate-800">{name}</td>
                           <td className="px-2 py-1.5 whitespace-nowrap"><span className={`inline-block px-1.5 py-0.5 rounded-md border font-bold ${CODE_STYLE[d.code]?.cls || ''}`}>{d.label || '—'}</span>{d.edit && <div className="text-[11px] text-indigo-700" title={d.edit.note}>Edited by {d.edit.editedBy || 'Admin'}</div>}</td>
-                          <td className="px-2 py-1.5"><select aria-label={`Attendance, ${name}`} value={f.status} onChange={(e) => patch([d.date], { status: e.target.value })} className={field}><option value="">Automatic{d.automatic.label ? ` (${d.automatic.label})` : ''}</option><option value="P">Present</option><option value="HD">Half day</option><option value="A">Absent</option></select></td>
+                          <td className="px-2 py-1.5"><select aria-label={`Attendance, ${name}`} value={f.status} onChange={(e) => patch([d.date], { status: e.target.value })} className={`${field} max-w-[190px]`}><option value="">Automatic{d.automatic.label ? ` (${d.automatic.label})` : ''}</option><Choices list={data.choices} /></select></td>
                           <td className="px-2 py-1.5">{input('login', 'time')}</td>
                           <td className="px-2 py-1.5">{input('logout', 'time')}</td>
                           <td className="px-2 py-1.5">{input('breakMinutes', 'number', { min: 0, max: 720, step: 1, className: 'w-16' })}</td>

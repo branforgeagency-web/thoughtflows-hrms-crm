@@ -14,8 +14,8 @@ import AuditLog from '../models/AuditLog.js';
 import Payslip from '../models/Payslip.js';
 import ClassAttendance from '../models/ClassAttendance.js';
 import SalaryStructure from '../models/SalaryStructure.js';
-import { loadAttendanceEdits, applyEditToRecord, editStatus, isActiveEdit } from '../utils/attendanceEdits.js';
-import { registerPayrollRoutes, payrollAccess, isPayrollAdmin } from './payroll.js';
+import { loadAttendanceEdits, applyEditToRecord, editStatus, isActiveEdit, isOffStatus } from '../utils/attendanceEdits.js';
+import { registerPayrollRoutes, payrollAccess, isPayrollAdmin, isMedicalLeave } from './payroll.js';
 import { registerHrPortalRoutes } from './hrportal.js';
 
 // ============================================================================
@@ -241,17 +241,22 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
       let worked = mins;
       // Marked Present / Half day by Admin without times → the planned hours / half of them
       if (!mins && cap && status === 'P') worked = cap;
-      if (!mins && cap && status === 'HD') worked = Math.round(cap / 2);
-      if (status === 'A') worked = 0;
+      if (!mins && cap && (status === 'HD' || status === 'HL')) worked = Math.round(cap / 2);
+      if (isOffStatus(status)) worked = 0;
       Object.assign(out, {
         partTime: true, plannedMinutes: cap, payMinutes: cap ? Math.min(worked, cap) : worked,
-        logoutMissing: Boolean(login && !logout && !worked && status !== 'A' && date < now.date)
+        logoutMissing: Boolean(login && !logout && !worked && !isOffStatus(status) && date < now.date)
       });
     }
     const working = Boolean(login && !logout);
-    // Present / Half day / Absent set by Admin comes before leave, roster and login
+    // What Admin set comes before leave, roster and login
     const forced = editStatus(edit, recorded);
-    if (forced === 'A') return { ...out, code: 'A', label: 'Absent', login: null, logout: null, loginMin: null, logoutMin: null, minutes: 0, breakMinutes: 0, late: false, lateBy: 0, loginAddress: '', loginMap: '', logoutAddress: '', leaveType: '' };
+    if (isOffStatus(forced)) return {
+      ...out, code: forced, label: forced === 'A' ? 'Absent' : forced === 'WO' ? 'Week off' : `${edit.leaveType} leave`, login: null, logout: null, loginMin: null, logoutMin: null, minutes: 0, breakMinutes: 0, late: false, lateBy: 0, loginAddress: '', loginMap: '', logoutAddress: '',
+      leaveType: forced === 'L' ? edit.leaveType : ''
+    };
+    // The other half counts as worked, also without a login
+    if (forced === 'HL') return { ...out, code: 'HL', label: `Half-day ${edit.leaveType}`, leaveType: edit.leaveType, halfWorked: true };
     if (forced === 'HD') return { ...out, code: 'HD', label: 'Half day', leaveType: '' };
     if (forced === 'P') return { ...out, code: 'P', label: working && date === now.date ? 'Working' : 'Present', working: working && date === now.date, leaveType: '' };
     if (lr && !lr.halfDay) return { ...out, code: 'L', label: `${lr.leaveType} leave` };
@@ -481,9 +486,22 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
     return { m, emp, nameKey, nameUnique: employees.filter((e) => rosterNameKey(e.name) === nameKey).length === 1 };
   }
 
+  // What Admin can set for a day: [value, label]. Leave values carry the type: "L:ML", "HL:LOP"
+  function editChoices(policy, usedTypes = []) {
+    const types = [...policy.types];
+    usedTypes.forEach((code) => { if (code && !types.some((t) => t.code === code)) types.push({ code, name: `${code} leave` }); }); // removed from the policy since
+    const nameOf = (t) => t.name.replace(/\s*\([^)]*\)\s*$/, '') || t.code; // without the explanation in brackets
+    return [
+      ['P', 'Present'], ['HD', 'Half day'], ['A', 'Absent'], ['WO', 'Week off'],
+      ...types.map((t) => [`L:${t.code}`, `${nameOf(t)} (${t.code}), ${isMedicalLeave(t.code) ? 'paid' : 'unpaid'}`]),
+      ...types.map((t) => [`HL:${t.code}`, `Half-day ${nameOf(t)} (${t.code}), ${isMedicalLeave(t.code) ? 'paid' : 'unpaid'}`])
+    ];
+  }
+  const choiceOf = (doc) => (doc.leaveType ? `${doc.status}:${doc.leaveType}` : doc.status);
+
   // What is stored for one corrected day: only the values that differ from the automatic record
-  function editFields(b, auto, date) {
-    const set = { status: '', loginMin: null, logoutMin: null, breakMinutes: null, breakBase: 0, late: '' };
+  function editFields(b, auto, date, choices) {
+    const set = { status: '', leaveType: '', loginMin: null, logoutMin: null, breakMinutes: null, breakBase: 0, late: '' };
     if (b.reset) return set;
     const time = (v, label) => {
       if (v === '' || v === null || v === undefined) return null;
@@ -491,10 +509,10 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
       if (!t) throw httpErr(400, `Enter a valid ${label} time`);
       return Number(t[1]) * 60 + Number(t[2]);
     };
-    if (!['', 'P', 'HD', 'A'].includes(b.status || '')) throw httpErr(400, 'Choose Present, Half day or Absent');
+    if (b.status && !choices.some(([k]) => k === b.status)) throw httpErr(400, 'Choose an attendance option from the list.');
     if (!['', 'yes', 'no'].includes(b.late || '')) throw httpErr(400, 'Choose a valid late option');
-    set.status = b.status || '';
-    if (set.status === 'A') return set;
+    [set.status, set.leaveType = ''] = String(b.status || '').split(':');
+    if (isOffStatus(set.status)) return set;
     const login = time(b.login, 'login'), logout = time(b.logout, 'logout');
     const noBreak = b.breakMinutes === '' || b.breakMinutes === null || b.breakMinutes === undefined;
     const brk = noBreak ? null : Number(b.breakMinutes);
@@ -511,7 +529,7 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
     if (set.breakMinutes !== null && inMin !== null && outMin !== null && brkMin > outMin - inMin) throw httpErr(400, 'Break is longer than the time between login and logout.');
     return set;
   }
-  const editOut = (doc) => (isActiveEdit(doc) ? { status: doc.status, loginMin: doc.loginMin, logoutMin: doc.logoutMin, breakMinutes: doc.breakMinutes, late: doc.late, note: doc.note, editedBy: doc.editedBy, editedAt: doc.editedAt } : null);
+  const editOut = (doc) => (isActiveEdit(doc) ? { status: choiceOf(doc), loginMin: doc.loginMin, logoutMin: doc.logoutMin, breakMinutes: doc.breakMinutes, late: doc.late, note: doc.note, editedBy: doc.editedBy, editedAt: doc.editedAt } : null);
   const payrollNoteFor = (month, slip, sheet) => (slip && slip.status !== 'draft'
     ? `The ${month} payslip is already ${slip.status}, so this edit will not change it.`
     : sheet ? `The ${month} payroll uses the uploaded attendance sheet for this employee, so this edit will not change the salary.`
@@ -531,8 +549,8 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
     const view = {
       employee: { email: emp.email, name: emp.name, role: emp.role, branch: emp.branch, deptLabel: DEPT_LABEL[emp.dept] || emp.dept },
       day: dayStatus(emp, date, ctx), automatic: dayStatus(emp, date, { ...ctx, edits: null }),
-      edit: editOut(doc),
-      history: [...(doc?.history || [])].reverse().slice(0, 10), payrollNote
+      edit: editOut(doc), choices: editChoices(ctx.policy, [doc?.leaveType]),
+      history: [...(doc?.history || [])].reverse().slice(0, 10).map((h) => ({ ...h, status: choiceOf(h) })), payrollNote
     };
     return { view, loaded: { ctx, slip, sheet } };
   }
@@ -552,7 +570,7 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
       const { m, emp, nameKey, nameUnique } = await editTarget(req, b.email, date);
       const before = await editView(emp, date);
       const { automatic: auto, edit: existing } = before.view;
-      const set = editFields(b, auto, date);
+      const set = editFields(b, auto, date, before.view.choices);
       if (!b.reset && !isActiveEdit(set) && !existing) throw httpErr(400, 'Nothing has been changed.');
       const note = String(b.note || '').trim().slice(0, 300);
       const at = new Date();
@@ -601,13 +619,13 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
       });
     }
     const { emp } = t;
-    return { ...t, month, days, employee: { email: emp.email, name: emp.name, role: emp.role, branch: emp.branch, deptLabel: DEPT_LABEL[emp.dept] || emp.dept }, payrollNote: payrollNoteFor(month, slip, sheet) };
+    return { ...t, month, days, choices: editChoices(ctx.policy, docs.map((d) => d.leaveType)), employee: { email: emp.email, name: emp.name, role: emp.role, branch: emp.branch, deptLabel: DEPT_LABEL[emp.dept] || emp.dept }, payrollNote: payrollNoteFor(month, slip, sheet) };
   }
 
   router.get('/staff-desk/attendance-edit/month', async (req, res) => {
     try {
-      const { month, days, employee, payrollNote } = await monthTarget(req, req.query.email, req.query.month);
-      res.json({ month, days, employee, payrollNote });
+      const { month, days, choices, employee, payrollNote } = await monthTarget(req, req.query.email, req.query.month);
+      res.json({ month, days, choices, employee, payrollNote });
     } catch (e) { fail(res, e); }
   });
 
@@ -616,7 +634,7 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
   router.put('/staff-desk/attendance-edit/month', async (req, res) => {
     try {
       const b = req.body || {};
-      const { m, emp, nameKey, nameUnique, month, days, employee, payrollNote } = await monthTarget(req, b.email, b.month);
+      const { m, emp, nameKey, nameUnique, month, days, choices, employee, payrollNote } = await monthTarget(req, b.email, b.month);
       const dayBy = new Map(days.map((d) => [d.date, d]));
       const note = String(b.note || '').trim().slice(0, 300);
       const at = new Date();
@@ -626,7 +644,7 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
         const day = dayBy.get(date);
         if (!day) throw httpErr(400, `${date || 'A day'} cannot be edited in ${month}.`);
         try {
-          const set = editFields(x, day.automatic, date);
+          const set = editFields(x, day.automatic, date, choices);
           const active = isActiveEdit(set);
           if (!active && !day.edit) continue; // same as the automatic record
           const { breakBase, ...change } = set;
@@ -641,7 +659,7 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
               upsert: true
             }
           });
-          log.push(`${date.slice(8)} ${day.label || 'No record'} → ${active ? { P: 'Present', HD: 'Half day', A: 'Absent' }[set.status] || 'times changed' : 'automatic'}`);
+          log.push(`${date.slice(8)} ${day.label || 'No record'} → ${active ? choices.find(([k]) => k === choiceOf(set))?.[1] || 'times changed' : 'automatic'}`);
         } catch (e) {
           if (e.status !== 400) throw e;
           wrong[date] = e.message;
