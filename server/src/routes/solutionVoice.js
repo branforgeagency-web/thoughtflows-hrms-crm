@@ -11,8 +11,11 @@ const err = (status, message) => Object.assign(new Error(message), { status });
 // The question is always read from the database, never taken from the browser. A student
 // gets it only where the solution is already shown to them: a test they have submitted with
 // published results, or a question their trainer shared with them.
-async function findQuestion({ source, id, index }, user) {
+async function findQuestion({ source, id, index }, req, courseQuestion) {
+  const user = req.user;
   if (!mongoose.isValidObjectId(id)) throw err(404, 'Question not found');
+  // Topic tests of Courses & Tests keep their own rules on who may see an answer (courseLearning.js)
+  if (source === 'attempt' || source === 'topic') return courseQuestion(req, { source, id, index });
   let studentId = '';
   if (user?.department === 'student') {
     studentId = String(user.studentId || '').trim();
@@ -38,12 +41,12 @@ async function findQuestion({ source, id, index }, user) {
   throw err(400, 'Question not found');
 }
 
-export function registerSolutionVoiceRoutes(router) {
-  // { source: 'test' | 'bank', id, index?, lang, start } → { status: ready | working | failed, url?, text?, error? }
+export function registerSolutionVoiceRoutes(router, { courseQuestion }) {
+  // { source: 'test' | 'bank' | 'attempt' | 'topic', id, index?, lang, start } → { status: ready | working | failed, url?, text?, error? }
   router.post('/voice/solution', async (req, res) => {
     try {
       const { lang = 'en', start = false } = req.body || {};
-      const question = await findQuestion(req.body || {}, req.user);
+      const question = await findQuestion(req.body || {}, req, courseQuestion);
       const isStudent = req.user?.department === 'student';
       res.json(await solutionVoice({ question, lang: String(lang), start: Boolean(start), isStudent, userKey: String(req.user?.studentId || req.user?.email || req.user?.sub || '') }));
     } catch (e) {

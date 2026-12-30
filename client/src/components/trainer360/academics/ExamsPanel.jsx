@@ -78,7 +78,7 @@ export default function ExamsPanel({ kind = 'practice', team = false, onOpen }) 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Tabs value={tab} onChange={setTab} tabs={[{ id: 'students', label: 'Students', count: data?.students?.length }, { id: 'tests', label: mock ? 'Mock exams' : 'Tests', count: data?.tests?.length }]} />
         <div className="flex gap-2">
-          {onOpen && <Btn tone="light" onClick={() => onOpen(mock ? 'assessments' : 'test_series')}>{mock ? 'Create a mock exam' : 'Allocate levels in Test Series'}</Btn>}
+          {onOpen && <Btn tone="light" onClick={() => onOpen(mock ? 'assessments' : 'course_builder')}>{mock ? 'Create a mock exam' : 'Courses & Tests'}</Btn>}
           <Btn tone="light" onClick={reload} disabled={loading}>{loading ? 'Loading…' : 'Refresh'}</Btn>
         </div>
       </div>

@@ -126,6 +126,7 @@ import { newPasswordLink, registerStudentPasswordLinkRoutes } from '../utils/stu
 import { HANDED_TO_TRAINING, TRAINING_FIELDS, trainingStudents, fits } from '../utils/trainingStudents.js';
 import { registerBulkAllocationUndoRoutes } from './bulkAllocationUndo.js';
 import { registerBulkHandoverRoutes } from './bulkHandover.js';
+import { registerCourseBuilderRoutes } from './courseBuilder.js';
 import { registerBatchStageRoutes, buildStages, syncActiveStageTrainer, batchStageHooks } from './batchStages.js';
 import TopicClassPlan from '../models/TopicClassPlan.js';
 import { registerTrainingModuleRoutes } from './trainingModules.js';
@@ -25747,6 +25748,10 @@ function bankFilterQuery(p = {}) {
   if (str(p.subject)) q.subject = str(p.subject);
   if (str(p.topic) === '__none__') q.topic = { $in: ['', null] };
   else if (str(p.topic)) q.topic = str(p.topic);
+  // Opened from Course → Subject → Topic: the same name in capitals or small letters
+  const sameName = (v) => new RegExp(`^\\s*${str(v).split(/\s+/).map(escapeRegex).join('\\s+')}\\s*$`, 'i');
+  if (str(p.courseTopic)) q.topic = sameName(p.courseTopic);
+  if (str(p.courseSubject)) q.subject = sameName(p.courseSubject);
   if (str(p.difficulty)) q.difficulty = str(p.difficulty);
   if (str(p.importBatch)) q.importBatch = str(p.importBatch);
   if (p.qType === 'True/False') q.qType = 'True/False';
@@ -26773,6 +26778,21 @@ registerBulkHandoverRoutes(router, {
   generateBatchCode, ensureBatchSyllabusDoc, parseTimeSlotMinutes, batchMatchKey, escapeRegex, inGroups, pushNotification,
   batchDates: async (course) => { const startDate = cdIstDate(); return { startDate, endDate: batchEndFor(startDate, await courseDaysFor(course)) }; }
 });
+// Course → Module → Topic → Test → Questions for every course (Admin) and My Courses (Student Portal)
+const signedOnly = (req) => ({ user: req.user, headers: {}, body: {}, query: {}, hrTeamNames: req.hrTeamNames }); // never the x-trainer-role header
+const topicTests = registerCourseBuilderRoutes(router, {
+  safeHtml, htmlText, hasContent, findStudentByAnyId, escapeRegex,
+  materialViewDenied: (req, doc) => materialViewDenied(req, doc),
+  trainingRole: (req) => {
+    const r = signedOnly(req);
+    if (r.user?.department !== 'training') return '';
+    if (isIndividualTrainerUser(r)) return 'trainer';
+    // A plain trainer login without a trainer record is nobody's leader
+    if (/^\s*(part.?time\s+)?(trainer|faculty)s?\s*$/i.test(r.user.role || '') && !syllabusLeaderRole(r)) return '';
+    return isTrainerHeadUser(r) || isTrainerManagerUser(r) || isTrainerTLUser(r) ? 'leader' : '';
+  },
+  studentConds: async (req) => (await studentRoleScope(signedOnly(req), {})).andConditions
+});
 registerBulkAllocationUndoRoutes(router, { canUndo: canPlanBatchStages, batchMatchKey, pushNotification, escapeRegex });
 registerOperationalWasteRoutes(router, {
   trainerScope, batchMatchKey,
@@ -27551,7 +27571,7 @@ router.get('/meetings/:id/people', async (req, res) => {
 // Allowed when the token was issued as room admin, or — for meetings — when the
 // caller became host / co-host after joining (host handed over mid-meeting).
 registerLiveRoomRoutes(router);
-registerSolutionVoiceRoutes(router);
+registerSolutionVoiceRoutes(router, topicTests);
 
 router.post('/live/moderate', async (req, res) => {
   try {

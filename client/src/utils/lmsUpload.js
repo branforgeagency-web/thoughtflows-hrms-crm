@@ -37,3 +37,26 @@ export async function fileProblem(file, kind) {
   const why = await videoProblem(file);
   return why ? `"${file.name}" ${why}. Convert it to MP4 (H.264) and try again.` : '';
 }
+// Length of a video in seconds, 0 when it can't be read
+export const videoSeconds = (file) => new Promise((done) => {
+  const v = document.createElement('video');
+  const url = URL.createObjectURL(file);
+  const end = (n) => { clearTimeout(t); URL.revokeObjectURL(url); done(Number.isFinite(n) ? Math.round(n) : 0); };
+  const t = setTimeout(() => end(0), 10000);
+  v.preload = 'metadata';
+  v.onloadedmetadata = () => end(v.duration);
+  v.onerror = () => end(0);
+  v.src = url;
+});
+// Straight from the browser to S3 with a signed link. abort: { current } gets a function that stops it
+export const sendToS3 = (url, file, onProgress, abort) => new Promise((resolve, reject) => {
+  const xhr = new XMLHttpRequest();
+  xhr.open('PUT', url);
+  xhr.setRequestHeader('Content-Type', mimeOf(file));
+  xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100)); };
+  xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`File storage refused the upload (HTTP ${xhr.status}). Try again.`)));
+  xhr.onerror = () => reject(new Error('The upload stopped. Check your internet and try again.'));
+  xhr.onabort = () => reject(Object.assign(new Error('Upload cancelled.'), { cancelled: true }));
+  if (abort) abort.current = () => xhr.abort();
+  xhr.send(file);
+});

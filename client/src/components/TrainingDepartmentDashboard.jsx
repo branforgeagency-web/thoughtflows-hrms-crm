@@ -190,7 +190,7 @@ const TRAINER_NAV = [
   { key: 'teaching', label: 'Teaching', icon: NAV_ICONS.teaching, items: [
     { id: 'batch_desk', label: 'Syllabus', icon: NAV_ICONS.syllabus, tabs: [['batch_desk', 'My Batch Syllabus'], ['course_syllabus', 'My Course Syllabus']] },
     { id: 'library', label: 'PPTs and materials', icon: NAV_ICONS.materials, tabs: [['library', 'Materials'], ['ppt_approval', 'Submit PPT for Approval'], ['study_materials', 'Given to Batches']] },
-    { id: 'assessments', label: 'Tests', icon: NAV_ICONS.tests, tabs: [['assessments', 'Assessments'], ['test_series', 'Test Series'], ['question_submit', 'Propose Questions']] }
+    { id: 'course_builder', label: 'Tests', icon: NAV_ICONS.tests, tabs: [['course_builder', 'Courses & Tests'], ['assessments', 'Assessments'], ['question_submit', 'Propose Questions']] }
   ] },
   { key: 'me', label: 'Me', icon: NAV_ICONS.me, items: [
     { id: 'profile', label: 'Profile and pay', icon: NAV_ICONS.pay, tabs: [['profile', 'Profile'], ['payslips', 'Payslips'], ['my_documents', 'My Documents']] },
@@ -218,7 +218,7 @@ const TrainerPerformanceRanking = lazyPart(() => import('./TrainerPerformanceRan
 const TrainerBatchDesk = lazyPart(() => import('./TrainerBatchDesk'));
 const CourseSyllabusBoard = lazyPart(() => import('./CourseSyllabusBoard'));
 const OnlineTestBuilder = lazyPart(() => import('./OnlineTestBuilder'));
-const TestSeriesManager = lazyPart(() => import('./TestSeriesManager'));
+const CourseBuilder = lazyPart(() => import('./courses/CourseBuilder'));
 const TrainingPlacementPrep = lazyPart(() => import('./TrainingPlacementPrep'));
 const TrainingShiftAvailability = lazyPart(() => import('./TrainingShiftAvailability'));
 const TrainerStudentDesk = lazyPart(() => import('./TrainerStudentDesk'));
@@ -248,7 +248,7 @@ export default function TrainingDepartmentDashboard({
   theme = 'classic',
   onBackToRoles
 }) {
-  useEffect(() => preloadParts([TrainingLibraryMaterials, SchedulingCalendar, StudentLifecyclePanel, RepeatedClassesPanel, TrainerHoursScorecard, TrainerPerformanceRanking, TrainerBatchDesk, CourseSyllabusBoard, OnlineTestBuilder, TestSeriesManager, TrainingPlacementPrep, TrainingShiftAvailability, TrainerStudentDesk, ClassSessionRoom, UtilizationDashboard, HrAttendanceLeavesSection, MeetingsPanel, MockInterviewDesk, StudentSyllabusMap, TfConnect, RevisionRecoveryDesk, TrainerEodPanel, TopicClassesPanel, NationalCalendarPanel, BrandforgeSharePanel, MyLearning, BatchDetailModal, CreateBatchModal]), []);
+  useEffect(() => preloadParts([TrainingLibraryMaterials, SchedulingCalendar, StudentLifecyclePanel, RepeatedClassesPanel, TrainerHoursScorecard, TrainerPerformanceRanking, TrainerBatchDesk, CourseSyllabusBoard, OnlineTestBuilder, TrainingPlacementPrep, TrainingShiftAvailability, TrainerStudentDesk, ClassSessionRoom, UtilizationDashboard, HrAttendanceLeavesSection, MeetingsPanel, MockInterviewDesk, StudentSyllabusMap, TfConnect, RevisionRecoveryDesk, TrainerEodPanel, TopicClassesPanel, NationalCalendarPanel, BrandforgeSharePanel, MyLearning, BatchDetailModal, CreateBatchModal]), []);
 
   // ---- Trainer identity: the Trainer roster record (admin-managed) is the source of truth ----
   const [trainerProfile, setTrainerProfile] = useState(null);
@@ -361,7 +361,7 @@ export default function TrainingDepartmentDashboard({
   const [activeNav, setActiveNav] = useState(() => {
     try {
       const saved = sessionStorage.getItem('thoughtflows_trainer_faculty_nav') || 'home';
-      if (saved === 'question_bank') return 'test_series'; // it is a tab inside Test Series
+      if (saved === 'test_series' || saved === 'question_bank') return 'course_builder'; // replaced by Courses & Tests
       // Sections removed from the menu open Home instead
       // Alerts now arrive as notifications; Six Sigma runs for the leaders only
       return ['codivia', 'training_modules', 'trainer_master', 'student_master', 'student_attendance', 'academic_analytics', 'training_alerts', 'operational_waste'].includes(saved) ? 'home' : saved;
@@ -1969,6 +1969,7 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'class_recordings' && 'Class Recordings'}
               {activeNav === 'batch_desk' && 'My Batch Syllabus'}
               {activeNav === 'course_syllabus' && 'My Course Syllabus'}
+              {activeNav === 'course_builder' && 'Courses & Tests'}
               {activeNav === 'attendance' && 'Attendance'}
               {activeNav === 'demos' && 'Demos'}
               {activeNav === 'doubts' && 'Student Doubt Box'}
@@ -1976,7 +1977,6 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'batches' && 'My Batches'}
               {activeNav === 'students' && 'My Students'}
               {activeNav === 'assessments' && 'Assessment Desk'}
-              {activeNav === 'test_series' && 'Test Series · Mock & Practice Tests'}
               {activeNav === 'library' && 'LMS · PPT & Materials'}
               {activeNav === 'student_desk' && 'Student Submissions & Requests'}
               {activeNav === 'placement' && 'Student Job-Ready Status & Placement Desk'}
@@ -1994,6 +1994,7 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'mock_interviews' && 'Send your students to another trainer for a mock interview · interview students other trainers send you'}
               {activeNav === 'class_recordings' && 'Classes you recorded with the Record button · watch only'}
               {activeNav === 'batch_desk' && 'Mark what you taught · batch announcements · class recordings'}
+              {activeNav === 'course_builder' && 'Study materials, videos and tests of every topic · your students and their results'}
               {activeNav === 'course_syllabus' && 'Syllabi allocated to you by the Head of Training or your Trainer Manager · view only'}
               {activeNav === 'attendance' && `My login attendance & my students' daily attendance · ${trainerBranch}`}
               {activeNav === 'demos' && 'HR–allocated demos'}
@@ -2002,7 +2003,6 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'batches' && `${batches.length} active batches · ${myStudents.length} students`}
               {activeNav === 'students' && 'Allocated students · module-wise'}
               {activeNav === 'assessments' && 'Weekly tests · mock exams · rationale'}
-              {activeNav === 'test_series' && 'Course-wide mock tests for students'}
               {activeNav === 'library' && 'Coding books · PPTs · LMS'}
               {activeNav === 'student_desk' && 'Assignments, resumes, video intros · mock interview & 1-on-1 requests'}
               {activeNav === 'placement' && "Evaluate 4-pillar readiness: Technical, Assessments, Communication, and Interview Prep · CCCP sync"}
@@ -2010,7 +2010,7 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'payslips' && 'Your payslips. Only you and Payroll can see them'}
               {activeNav === 'skills' && 'L1 Assistant · L2 Regular · L3 Senior · L4 Lead. You can be allocated to a subject only at L2 or above.'}
               {activeNav === 'shift' && `${trainerShift} · Max load protection`}
-              {activeNav !== 'home' && activeNav !== 'attendance' && activeNav !== 'allocation' && activeNav !== 'session_room' && activeNav !== 'batch_desk' && activeNav !== 'demos' && activeNav !== 'doubts' && activeNav !== 'scorecard' && activeNav !== 'incentives' && activeNav !== 'batches' && activeNav !== 'students' && activeNav !== 'assessments' && activeNav !== 'library' && activeNav !== 'placement' && activeNav !== 'profile' && activeNav !== 'payslips' && activeNav !== 'skills' && activeNav !== 'shift' && !['class_recordings', 'my_calendar', 'meetings', 'mock_interviews', 'course_syllabus', 'test_series', 'student_desk'].includes(activeNav) && !T360_NAV.some((n) => n.id === activeNav) && `Thoughtflows Medical Coding Academy · ${trainerBranch}`}
+              {activeNav !== 'home' && activeNav !== 'course_builder' && activeNav !== 'attendance' && activeNav !== 'allocation' && activeNav !== 'session_room' && activeNav !== 'batch_desk' && activeNav !== 'demos' && activeNav !== 'doubts' && activeNav !== 'scorecard' && activeNav !== 'incentives' && activeNav !== 'batches' && activeNav !== 'students' && activeNav !== 'assessments' && activeNav !== 'library' && activeNav !== 'placement' && activeNav !== 'profile' && activeNav !== 'payslips' && activeNav !== 'skills' && activeNav !== 'shift' && !['class_recordings', 'my_calendar', 'meetings', 'mock_interviews', 'course_syllabus', 'test_series', 'student_desk'].includes(activeNav) && !T360_NAV.some((n) => n.id === activeNav) && `Thoughtflows Medical Coding Academy · ${trainerBranch}`}
               {T360_NAV.find((n) => n.id === activeNav)?.sub}
             </p>
           </div>
@@ -4097,7 +4097,6 @@ export default function TrainingDepartmentDashboard({
           )}
 
           {/* ================= TAB: ASSESSMENTS ================= */}
-          {activeNav === 'test_series' && <TestSeriesManager />}
           {activeNav === 'assessments' && (() => {
             const scoresOf = (t) => assessmentScores[t.id] || {};
             const hasScores = (t) => Object.keys(scoresOf(t)).length > 0;
@@ -4537,6 +4536,7 @@ export default function TrainingDepartmentDashboard({
           {activeNav === 'batch_desk' && (
             <TrainerBatchDesk batches={batches} trainers={trainerRoster} />
           )}
+          {activeNav === 'course_builder' && <CourseBuilder />}
           {activeNav === 'course_syllabus' && <CourseSyllabusBoard readOnly roleType="trainer" courseOptions={batches.map((b) => b.course).filter(Boolean)} />}
 
           {/* ================= TAB: STUDENT SUBMISSIONS & REQUESTS ================= */}

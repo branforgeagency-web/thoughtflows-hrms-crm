@@ -3457,3 +3457,49 @@ export const commitBulkTrainerAllocation = async (rows) => {
 
 // Solution of a question explained aloud → { status: 'ready' | 'working' | 'failed', url, text, error }
 export const getSolutionVoice = async (body) => (await api.post('/voice/solution', body)).data;
+
+// ---- Course Builder: Course → Subject → Topic → PDFs, videos, test. A subject is a "module" in the API ----
+const cb = async (method, path, data, config = {}) => (await api.request({ method, url: `/course-builder${path}`, data, timeout: 120000, ...(method === 'get' ? { skipCache: true } : {}), ...config })).data;
+export const getBuilderCourses = () => cb('get', '/courses');
+export const createBuilderCourse = (body) => cb('post', '/courses', body);
+export const createCoursesFromPortal = (codes) => cb('post', '/courses/from-portal', { codes });
+export const getBuilderCourse = (id) => cb('get', `/courses/${id}`);
+export const importTrainingSyllabus = (id) => cb('post', `/courses/${id}/import`);
+export const addBuilderModules = (courseId, name) => cb('post', `/courses/${courseId}/modules`, { name });
+export const addBuilderTopics = (moduleId, name) => cb('post', `/modules/${moduleId}/topics`, { name });
+// kind: 'courses' | 'modules' | 'topics' | 'tests'
+export const updateBuilderItem = (kind, id, body) => cb('put', `/${kind}/${id}`, body);
+export const deleteBuilderItem = (kind, id, confirm = false) => cb('delete', `/${kind}/${id}`, undefined, confirm ? { params: { confirm: 1 } } : {});
+export const orderBuilderItems = (kind, parentId, ids) => cb('put', `/${kind}/${parentId}/order`, { ids });
+export const getBuilderTest = (id) => cb('get', `/tests/${id}`);
+export const addBuilderQuestion = (testId, q) => cb('post', `/tests/${testId}/questions`, q);
+export const updateBuilderQuestion = (id, q) => cb('put', `/questions/${id}`, q);
+export const deleteBuilderQuestions = (testId, ids) => cb('post', `/tests/${testId}/questions/delete`, { ids });
+export const bulkAddBuilderQuestions = (testId, questions) => cb('post', `/tests/${testId}/questions/bulk`, { questions });
+export const getCourseBankCounts = (courseId) => cb('get', `/courses/${courseId}/bank`);
+export const getBuilderBankTopics = () => cb('get', '/bank-topics');
+export const copyBankQuestions = (testId, from) => cb('post', `/tests/${testId}/questions/from-bank`, from); // { topic, count } | { ids } | { importBatch }
+export const getBuilderStudents = (courseId, params) => cb('get', `/courses/${courseId}/students`, undefined, { params });
+export const setBuilderStudents = (courseId, body) => cb('post', `/courses/${courseId}/students`, body);
+// PDFs and videos of a topic. kind: 'pdf' | 'video'
+export const getTopicContents = (topicId) => cb('get', `/topics/${topicId}/contents`);
+export const topicUploadLink = (topicId, body) => cb('post', `/topics/${topicId}/contents/upload`, body);
+export const addTopicContent = (topicId, body) => cb('post', `/topics/${topicId}/contents`, body);
+export const orderTopicContents = (topicId, kind, ids) => cb('put', `/topics/${topicId}/contents/order`, { kind, ids });
+export const updateTopicContent = (id, body) => cb('put', `/contents/${id}`, body);
+export const deleteTopicContent = (id) => cb('delete', `/contents/${id}`);
+export const openTopicContent = (id) => cb('get', `/contents/${id}/open`);
+export const getContentLibrary = (kind, q) => cb('get', '/library', undefined, { params: { kind, q } });
+export const getCourseReports = (params) => cb('get', '/reports', undefined, { params });
+export const getCourseTopicReport = (courseId, params) => cb('get', `/courses/${courseId}/topic-report`, undefined, { params });
+export const getCourseStudent = (courseId, studentId) => cb('get', `/courses/${courseId}/students/${encodeURIComponent(studentId)}`);
+export const getStaffAttempt = (id) => cb('get', `/attempts/${id}`);
+// ---- My Courses (Student Portal) ----
+export const getMyCourses = async () => (await api.get('/student-portal/my-courses', { skipCache: true })).data;
+export const getMyCourse = async (id) => (await api.get(`/student-portal/my-courses/${id}`, { skipCache: true })).data;
+export const openMyContent = async (id) => (await api.get(`/student-portal/topic-contents/${id}`, { skipCache: true })).data;
+export const saveContentProgress = async (id, body) => (await api.post(`/student-portal/topic-contents/${id}/progress`, body)).data;
+export const startTopicTest = async (testId) => (await api.post(`/student-portal/topic-tests/${testId}/start`)).data;
+export const getTopicAttempt = async (id) => (await api.get(`/student-portal/topic-attempts/${id}`, { skipCache: true })).data;
+export const saveTopicAnswers = async (id, answers) => (await api.post(`/student-portal/topic-attempts/${id}/save`, { answers })).data;
+export const submitTopicTest = async (id, answers) => (await api.post(`/student-portal/topic-attempts/${id}/submit`, { answers })).data;

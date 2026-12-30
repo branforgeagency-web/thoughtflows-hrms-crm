@@ -5,15 +5,17 @@ import ShareQuestionsModal from './ShareQuestionsModal';
 import {
   getQuestionBankMeta, getQuestionBank, deleteBankQuestion, setBankMarking, resolveBankQuestion,
   bulkUploadQuestions, getQuestionImports, undoQuestionImport, bankBulkAction,
-  getTestSeriesList, createTestSeries, addTestToSeries, updateTestSeries
+  getBuilderCourses, copyBankQuestions
 } from '../services/api';
 import { readSpreadsheet, parseCsv } from './spreadsheetReader';
 import RichText, { htmlToText } from './RichText';
 import { parseQuestionText as parseFullQuestionFormat } from '../utils/questionPaste';
 import { readWordQuestions } from '../utils/wordQuestions';
 import QuestionEditor, { LANGUAGES } from './QuestionEditor';
+import CourseFlow, { NO_PLACE } from './courses/CourseFlow';
+import AddToTopicTest, { TopicPicker, addedText } from './courses/TopicPicker';
 
-// Question Bank: every Test Series question in one list (paged on the server,
+// Question Bank: every question in one list (paged on the server,
 // so 19,000+ questions stay quick), filtered by test, subject, topic, type,
 // language, text and reported. Add / Edit open the full-page question editor.
 // fixedTestId + onBack: opened from Test List → Action → Questions.
@@ -124,7 +126,7 @@ export function parseAnyQuestionText(text, defaults = {}) {
 // ---------- Bulk upload (Excel / CSV / text) ----------
 // Column headers are matched loosely, e.g. "Question", "Option A".."Option E",
 // "Answer" (A–E, 1–5 or the option text), "Solution", "Subject", "Topic",
-// "Marks", "Negative Marks", "Difficulty", "Language", "Hint", "Type", "Test ID".
+// "Marks", "Negative Marks", "Difficulty", "Language", "Hint", "Type".
 const COLS = [
   ['q', /^(question|questions|question text|question details|q)$/],
   ['a', /^(option ?a|opt ?a|a|option ?1|choice ?a)$/],
@@ -144,15 +146,16 @@ const COLS = [
   ['language', /^(language|lang)$/],
   ['hint', /^(hint)$/],
   ['qType', /^(type|question type|qtype)$/],
-  ['testCode', /^(test ?id|test ?code)$/]
+  // Course Builder's template: why each wrong option is wrong
+  ...['a', 'b', 'c', 'd'].map((l) => [`why${l}`, new RegExp(`^why (option )?${l}( is)?( wrong)?$`)])
 ];
 // Plain cell text with < or > would be read as formatting — keep it as text
 const cellHtml = (v) => (/[<>]/.test(v) ? `<span>${v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>')}</span>` : v);
 const norm = (h) => String(h || '').toLowerCase().replace(/[_.]/g, ' ').replace(/\s+/g, ' ').trim();
-const TEMPLATE = 'Question,Option A,Option B,Option C,Option D,Option E,Answer,Solution,Subject,Topic,Marks,Negative Marks,Difficulty,Language,Hint,Type,Test ID\n'
-  + '"The phalanx is a:",Ligament,Tendon,Bone,Muscle,,C,"A phalanx is a digital bone found in the fingers and toes.",MOCK TEST,Anatomy,1,0,Easy,English,DOCQ,MCQ,\n';
+const TEMPLATE = 'Question,Option A,Option B,Option C,Option D,Option E,Answer,Solution,Subject,Topic,Marks,Negative Marks,Difficulty,Language,Hint,Type\n'
+  + '"The phalanx is a:",Ligament,Tendon,Bone,Muscle,,C,"A phalanx is a digital bone found in the fingers and toes.",MOCK TEST,Anatomy,1,0,Easy,English,DOCQ,MCQ\n';
 
-function rowsToQuestions(rows) {
+export function rowsToQuestions(rows) {
   const h = rows.findIndex((r) => (r || []).some((x) => String(x).trim()));
   if (h < 0 || rows.length < h + 2) return { questions: [], skipped: [], mapped: [] };
   const header = rows[h].map(norm);
@@ -189,14 +192,15 @@ function rowsToQuestions(rows) {
       rationale: cellHtml(cell('rationale')), subject: cell('subject'), topic: cell('topic'),
       marks: numOr(cell('marks'), 1), negMarks: Math.abs(numOr(cell('negMarks'), 0)), bonusMarks: numOr(cell('bonusMarks'), 0),
       difficulty: diff ? diff[0].toUpperCase() + diff.slice(1) : '', language: cell('language') || 'English', hint: cell('hint'),
-      qType: isTF ? 'True/False' : 'MCQ', testCode: cell('testCode').toUpperCase()
+      qType: isTF ? 'True/False' : 'MCQ',
+      ...(['a', 'b', 'c', 'd'].some((l) => cell(`why${l}`)) ? { whyWrong: ['a', 'b', 'c', 'd'].map((l) => cellHtml(cell(`why${l}`))) } : {})
     });
   });
   return { questions, skipped, mapped };
 }
 
 // A question whose right answer is not marked is left out and listed, never saved with "A" as its answer
-function checkAnswers(list, from = 0, where = '') {
+export function checkAnswers(list, from = 0, where = '') {
   const questions = [];
   const skipped = [];
   list.forEach(({ answerFound, ...q }, i) => {
@@ -248,15 +252,16 @@ const downloadCsv = (name, lines) => {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 };
 
-function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, onDone }) {
+function BulkUploadModal({ at, onClose, onDone }) {
   const [parsed, setParsed] = useState(null); // { questions, skipped, mapped, source }
   const [parseError, setParseError] = useState('');
   const [reading, setReading] = useState(false);
   const [text, setText] = useState('');
-  const [target, setTarget] = useState(initialTestId && initialTestId !== 'none' ? initialTestId : '');
+  const [toTest, setToTest] = useState(false); // also copy them into a topic test
+  const [topicTest, setTopicTest] = useState(null);
   // Details every uploaded question gets (asked before uploading)
   const [d, setD] = useState({
-    topic: '', subject: 'ANATOMY AND PHYSIOLOGY', qType: 'MCQ', language: 'English',
+    topic: at?.topic.toUpperCase() || '', subject: at?.subject.toUpperCase() || 'ANATOMY AND PHYSIOLOGY', qType: 'MCQ', language: 'English',
     marks: 1, negMarks: 0, bonusMarks: 0, difficulty: '', hint: '', keepTopic: false, keepSubject: false
   });
   const uniq = (key) => [...new Set((parsed?.questions || []).map((q) => String(q[key] || '').trim()).filter(Boolean))];
@@ -265,7 +270,7 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
   const fileHas = (col) => (parsed?.mapped || []).includes(col);
   // Fill the form from the file: one topic/subject → prefill it; several (many files) → keep each one's own
   useEffect(() => {
-    if (!parsed) return;
+    if (!parsed || at) return; // opened from a topic of a course: that topic stays
     setD((x) => ({
       ...x,
       topic: fileTopics.length === 1 ? fileTopics[0].toUpperCase() : (fileTopics.length ? '' : x.topic),
@@ -282,38 +287,6 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
   const [progress, setProgress] = useState(null); // { done, total, inserted, errors }
   const [finished, setFinished] = useState(null);
   const busy = Boolean(progress && !finished);
-  const hasTestCol = Boolean(parsed?.questions.some((q) => q.testCode));
-  const targetTest = tests.find((t) => t.id === target);
-  const room = targetTest ? Math.max(0, maxPerTest - targetTest.questionCount) : Infinity;
-  // "New course & test": make (or reuse) a Test Series course named after the file's
-  // subject, add one test with these questions, and publish it for students
-  const isNew = target === '__new__';
-  const fileSubject = (parsed?.questions || []).find((q) => q.topic || q.subject)?.topic || (parsed?.questions || []).find((q) => q.subject)?.subject || '';
-  const [nc, setNc] = useState({ course: '', test: '', duration: 120, publish: true });
-  // Files split into phases (Class Practice / Exam 1 / Exam 2) → one test per phase
-  const phases = [];
-  (parsed?.questions || []).forEach((q) => {
-    if (!q.phase) return;
-    const p = phases.find((x) => x.name === q.phase);
-    if (p) p.count += 1; else phases.push({ name: q.phase, count: 1 });
-  });
-  const byPhase = target === '__phases__';
-  useEffect(() => {
-    if (!parsed) return;
-    const subj = fileSubject;
-    const n = parsed.questions.length;
-    setNc((x) => ({
-      ...x,
-      course: x.course || subj,
-      test: x.test || (subj ? `${subj} — ${n} Questions` : ''),
-      duration: Math.min(300, Math.max(5, n))
-    }));
-    const hasPhases = new Set(parsed.questions.map((q) => q.phase).filter(Boolean)).size > 1;
-    if (hasPhases && !parsed.multi) setTarget('__phases__');
-    else if (subj && !target && !parsed.multi) setTarget('__new__');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [parsed]);
-
   const onFile = async (fileList) => {
     const files = [...(fileList || [])];
     if (!files.length) return;
@@ -375,54 +348,8 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
   };
 
   const upload = async () => {
-    let testId = target;
-    let newSeriesId = '';
     if (detailsMissing) { setParseError(detailsMissing); return; }
-    const phaseTests = {}; // phase name → test id
-    if (byPhase) {
-      const courseName = nc.course.trim();
-      if (!courseName) { setParseError('Give the course a name.'); return; }
-      const tooBig = phases.find((p) => p.count > maxPerTest);
-      if (tooBig) { setParseError(`${tooBig.name} has ${tooBig.count} questions — a test holds up to ${maxPerTest}.`); return; }
-      try {
-        setParseError('');
-        setProgress({ done: 0, total: parsed.questions.length, inserted: 0, errors: [] });
-        const list0 = await getTestSeriesList();
-        const existing = (list0?.series || []).find((x) => String(x.name || '').trim().toLowerCase() === courseName.toLowerCase());
-        const series = existing || await createTestSeries({ name: courseName, description: phases.map((p) => `${p.name}: ${p.count}`).join(' · ') });
-        newSeriesId = series.id || series._id;
-        for (const p of phases) {
-          // Class Practice = Level 1 · Exam 1 = Level 2 · Exam 2 = Level 3 (trainers allocate them level by level)
-          const level = /class\s*practice/i.test(p.name) ? 1 : /exam\s*0*1\b/i.test(p.name) ? 2 : /exam\s*0*2\b/i.test(p.name) ? 3 : 0;
-          const test = await addTestToSeries(newSeriesId, { name: `${courseName} — ${p.name}`, durationMin: Math.min(300, Math.max(5, p.count)), topic: courseName, level });
-          phaseTests[p.name] = test.id;
-        }
-      } catch (e) {
-        setProgress(null);
-        setParseError(`Could not create the course / tests: ${errOf(e)}`);
-        return;
-      }
-    }
-    if (isNew) {
-      const courseName = nc.course.trim();
-      const testName = nc.test.trim();
-      if (!courseName || !testName) { setParseError('Give the course and the test a name.'); return; }
-      if (parsed.questions.length > maxPerTest) { setParseError(`A test holds up to ${maxPerTest} questions — this file has ${parsed.questions.length}. Split it into parts.`); return; }
-      try {
-        setParseError('');
-        setProgress({ done: 0, total: parsed.questions.length, inserted: 0, errors: [] });
-        const list0 = await getTestSeriesList();
-        const existing = (list0?.series || []).find((x) => String(x.name || '').trim().toLowerCase() === courseName.toLowerCase());
-        const series = existing || await createTestSeries({ name: courseName, description: `${parsed.questions.length} questions` });
-        newSeriesId = series.id || series._id;
-        const test = await addTestToSeries(newSeriesId, { name: testName, durationMin: Number(nc.duration) || 120, topic: courseName });
-        testId = test.id;
-      } catch (e) {
-        setProgress(null);
-        setParseError(`Could not create the course / test: ${errOf(e)}`);
-        return;
-      }
-    }
+    if (toTest && !topicTest) { setParseError('Choose the course, subject and topic of the test.'); return; }
     // The form's details go on every question; a spreadsheet column (Marks, Difficulty, Hint…) wins where the row fills it
     const own = (q, key, col) => fileHas(col || key) && q[key] !== '' && q[key] != null;
     const list = parsed.questions.map((q) => ({
@@ -440,31 +367,22 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
     const importBatch = `IMP-${Date.now().toString(36).toUpperCase()}`;
     const state = { done: 0, total: list.length, inserted: 0, errors: [...parsed.skipped] };
     setProgress({ ...state });
-    // One group per destination test (one per phase, or a single group)
-    const groups = byPhase
-      ? phases.map((p) => ({ testId: phaseTests[p.name], items: list.filter((q) => q.phase === p.name) }))
-        .concat([{ testId: '', items: list.filter((q) => !q.phase) }])
-      : [{ testId: hasTestCol ? '' : (['__new__', '__phases__'].includes(testId) ? '' : testId), items: list }];
-    for (const g of groups) {
-      for (let i = 0; i < g.items.length; i += CHUNK) {
-        const chunk = g.items.slice(i, i + CHUNK).map(({ phase, file, ...q }) => q);
-        try {
-          const res = await bulkUploadQuestions({ questions: chunk, testId: g.testId, importBatch });
-          state.inserted += res.inserted || 0;
-          state.errors.push(...(res.errors || []));
-        } catch (e) {
-          chunk.forEach((q) => state.errors.push({ row: q.row, error: `Upload failed: ${errOf(e)}` }));
-        }
-        state.done = Math.min(list.length, state.done + chunk.length);
-        setProgress({ ...state });
+    for (let i = 0; i < list.length; i += CHUNK) {
+      const chunk = list.slice(i, i + CHUNK).map(({ phase, file, ...q }) => q);
+      try {
+        const res = await bulkUploadQuestions({ questions: chunk, importBatch });
+        state.inserted += res.inserted || 0;
+        state.errors.push(...(res.errors || []));
+      } catch (e) {
+        chunk.forEach((q) => state.errors.push({ row: q.row, error: `Upload failed: ${errOf(e)}` }));
       }
+      state.done = Math.min(list.length, state.done + chunk.length);
+      setProgress({ ...state });
     }
     state.errors.sort((a, b) => a.row - b.row);
-    if ((isNew || byPhase) && newSeriesId && nc.publish && state.inserted > 0) {
-      try { await updateTestSeries(newSeriesId, { status: 'Published' }); state.published = true; } catch (e) { state.publishError = errOf(e); }
+    if (toTest && state.inserted) {
+      try { state.inTest = addedText(await copyBankQuestions(topicTest.testId, { importBatch }), state.inserted, topicTest.name); } catch (e) { state.testError = `Saved in the Question Bank, but not in ${topicTest.name}: ${errOf(e)}`; }
     }
-    if (isNew || byPhase) state.createdCourse = nc.course.trim();
-    if (byPhase) state.phaseTests = phases.map((p) => `${nc.course.trim()} — ${p.name} (${p.count})`);
     setFinished({ ...state, importBatch });
     onDone?.();
   };
@@ -493,8 +411,8 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
                 </label>
                 <div className="rounded-xl border border-slate-200 p-4 text-xs text-slate-600 space-y-2">
                   <div className="font-bold text-slate-800">Excel / CSV columns</div>
-                  <div>Question · Option A–E · Answer (A–E) · Solution · Subject · Topic · Marks · Negative Marks · Difficulty · Language · Hint · Type · Test ID</div>
-                  <div className="text-slate-500">Only Question, Option A, Option B and Answer are required. Fill <b>Test ID</b> (e.g. TST2503FBB6) to put each row straight into that test.</div>
+                  <div>Question · Option A–E · Answer (A–E) · Solution · Subject · Topic · Marks · Negative Marks · Difficulty · Language · Hint · Type</div>
+                  <div className="text-slate-500">Only Question, Option A, Option B and Answer are required.</div>
                   <button type="button" onClick={() => downloadCsv('question-upload-template.csv', [TEMPLATE.trim()])} className="inline-flex items-center gap-1 font-bold text-teal-700 hover:underline"><Download className="w-3.5 h-3.5" />Excel / CSV template</button>
                   <div className="pt-2 border-t border-slate-100"><b className="text-slate-800">Word:</b> number each question, put options a–d below it, then <b>ANS: c</b> and <b>Solution: …</b> A table with the columns above also works.</div>
                   <button type="button" onClick={downloadWordTemplate} className="inline-flex items-center gap-1 font-bold text-teal-700 hover:underline"><Download className="w-3.5 h-3.5" />Word template</button>
@@ -538,62 +456,11 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
                   )}
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <label className="block text-xs font-bold text-slate-600 sm:col-span-2">Put these questions in
-                      {hasTestCol ? (
-                        <div className="mt-1 px-3 py-2 rounded-lg bg-sky-50 text-sky-800 text-xs font-semibold">Each row goes to the test in its <b>Test ID</b> column (rows without one stay in the Question Bank).</div>
-                      ) : (
-                        <select value={target} onChange={(e) => setTarget(e.target.value)} className={inp}>
-                          {phases.length > 1 && !parsed.multi && (
-                            <option value="__phases__">＋ New course · one test per phase ({phases.map((p) => `${p.name} ${p.count}`).join(' · ')})</option>
-                          )}
-                          <option value="__new__">＋ New course &amp; test (from this file)</option>
-                          <option value="">Question Bank only (add to tests later)</option>
-                          {tests.map((t) => <option key={t.id} value={t.id} disabled={t.questionCount >= maxPerTest}>{t.name}{t.seriesName ? ` — ${t.seriesName}` : ''} · {t.questionCount}/{maxPerTest}</option>)}
-                        </select>
-                      )}
-                    </label>
-                    {byPhase && !hasTestCol && (
-                      <div className="sm:col-span-2 p-3 rounded-xl border border-teal-200 bg-teal-50/60 space-y-2">
-                        <label className="block text-xs font-bold text-slate-600">Course name (shown to students)
-                          <input value={nc.course} onChange={(e) => setNc({ ...nc, course: e.target.value })} className={inp} placeholder="e.g. RESPIRATORY SYSTEM" />
-                        </label>
-                        <div className="text-xs font-bold text-slate-700">Tests that will be created</div>
-                        <ul className="text-xs text-slate-700 space-y-0.5">
-                          {phases.map((p, i) => {
-                            const lv = /class\s*practice/i.test(p.name) ? 1 : /exam\s*0*1\b/i.test(p.name) ? 2 : /exam\s*0*2\b/i.test(p.name) ? 3 : 0;
-                            return <li key={p.name}>{i + 1}. {nc.course.trim() || 'Course'} — {p.name} · <b>{p.count}</b> questions · {Math.min(300, Math.max(5, p.count))} min{lv ? <b className="text-sky-700"> · Level {lv}</b> : ''}</li>;
-                          })}
-                        </ul>
-                        <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
-                          <input type="checkbox" checked={nc.publish} onChange={(e) => setNc({ ...nc, publish: e.target.checked })} />
-                          Publish the course for students right away
-                        </label>
-                        <p className="text-[11px] text-teal-900">If a course with this name already exists, these tests are added to it. Time limits can be changed later under Test List → Edit test.</p>
-                      </div>
-                    )}
-                    {isNew && !hasTestCol && (
-                      <div className="sm:col-span-2 p-3 rounded-xl border border-teal-200 bg-teal-50/60 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <label className="block text-xs font-bold text-slate-600">Course name (shown to students)
-                          <input value={nc.course} onChange={(e) => setNc({ ...nc, course: e.target.value })} className={inp} placeholder="e.g. DIGESTIVE SYSTEM" />
-                        </label>
-                        <label className="block text-xs font-bold text-slate-600">Test name
-                          <input value={nc.test} onChange={(e) => setNc({ ...nc, test: e.target.value })} className={inp} placeholder="e.g. Digestive System — 120 Questions" />
-                        </label>
-                        <label className="block text-xs font-bold text-slate-600">Time limit (minutes)
-                          <input type="number" min={5} max={300} value={nc.duration} onChange={(e) => setNc({ ...nc, duration: e.target.value })} className={inp} />
-                        </label>
-                        <label className="flex items-center gap-2 text-xs font-bold text-slate-700 mt-5 cursor-pointer">
-                          <input type="checkbox" checked={nc.publish} onChange={(e) => setNc({ ...nc, publish: e.target.checked })} />
-                          Publish the course for students right away
-                        </label>
-                        <p className="sm:col-span-2 text-[11px] text-teal-900">If a course with this name already exists, the new test is added to it. The course is open to all admitted students unless you pick student courses for it under <b>Courses</b>.</p>
-                      </div>
-                    )}
-                    {targetTest && parsed.questions.length > room && (
-                      <div className="sm:col-span-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
-                        {targetTest.name} has room for {room} more (a test holds up to {maxPerTest}). The first {room} will be added; the rest will be reported as errors. Choose "Question Bank only" to keep all {parsed.questions.length.toLocaleString('en-IN')}.
-                      </div>
-                    )}
+                    <div className="sm:col-span-2 space-y-3">
+                      <label className="flex items-center gap-2 text-sm font-bold text-slate-800 cursor-pointer"><input type="checkbox" checked={toTest} onChange={(e) => { setToTest(e.target.checked); setTopicTest(null); }} className="w-4 h-4 accent-teal-700" />Also add them to a topic test</label>
+                      <p className="text-[11px] text-slate-500">All questions are saved in the Question Bank. A topic test holds up to 200 questions with four options each.</p>
+                      {toTest && <TopicPicker onPick={setTopicTest} start={at} />}
+                    </div>
                     <div className="sm:col-span-2 p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 space-y-3">
                       <div>
                         <div className="text-sm font-extrabold text-slate-900">Question details <span className="text-rose-600">*</span></div>
@@ -677,11 +544,7 @@ function BulkUploadModal({ tests, maxPerTest, testId: initialTestId, onClose, on
               {!finished && <p className="text-[11px] text-slate-500">Keep this window open until it finishes.</p>}
               {finished && (
                 <div className="space-y-3">
-                  {finished.createdCourse && (
-                    <div className="p-2.5 rounded-xl bg-teal-50 border border-teal-200 text-xs text-teal-900 font-semibold">
-                      Course <b>{finished.createdCourse}</b> now has {finished.phaseTests ? `${finished.phaseTests.length} tests (${finished.phaseTests.join(' · ')})` : 'the test'} with these questions{finished.published ? ' and is published — students can see it in Test Series.' : finished.publishError ? ` — could not publish: ${finished.publishError}` : ' (not published yet — publish it under Courses).'}
-                    </div>
-                  )}
+                  {(finished.inTest || finished.testError) && <div className={`p-2.5 rounded-xl border text-xs font-semibold ${finished.testError ? 'bg-rose-50 border-rose-200 text-rose-700' : 'bg-teal-50 border-teal-200 text-teal-900'}`}>{finished.testError || finished.inTest}</div>}
                   <div className="grid grid-cols-2 gap-2 text-center">
                     <div className="rounded-xl bg-emerald-50 p-3"><div className="text-2xl font-extrabold text-emerald-700">{finished.inserted.toLocaleString('en-IN')}</div><div className="text-[11px] font-semibold text-emerald-800">questions saved</div></div>
                     <div className={`rounded-xl p-3 ${finished.errors.length ? 'bg-rose-50' : 'bg-slate-50'}`}><div className={`text-2xl font-extrabold ${finished.errors.length ? 'text-rose-700' : 'text-slate-400'}`}>{finished.errors.length.toLocaleString('en-IN')}</div><div className="text-[11px] font-semibold text-slate-600">rows not saved</div></div>
@@ -821,6 +684,7 @@ function TopicCards({ topics, total, loading, onOpen, onAll }) {
   );
 }
 
+const atFilter = (at) => (at ? { courseTopic: at.topic, ...(at.repeated ? { courseSubject: at.subject } : {}) } : {});
 export default function TestQuestionBank({ canManage: canManageProp, fixedTestId = '', onBack }) {
   const [meta, setMeta] = useState(null);
   const [rows, setRows] = useState([]);
@@ -829,18 +693,35 @@ export default function TestQuestionBank({ canManage: canManageProp, fixedTestId
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
   const [saving, setSaving] = useState(false);
-  const [f, setF] = useState({ limit: 10, page: 1, testId: fixedTestId, subject: '', topic: '', qType: '', language: 'English', search: '', reported: false });
+  const [f, setF] = useState({ limit: 10, page: 1, testId: fixedTestId, subject: '', topic: '', qType: '', language: 'English', search: '', reported: false, at: null }); // at: { course, subject, topic, repeated } opened from a course
   const [searchText, setSearchText] = useState('');
   // Landing view: topic cards; a card (or "View all") opens the question table
   const [view, setView] = useState(fixedTestId ? 'list' : 'cards');
-  const openTopic = (topic) => { setSearchText(''); setF((x) => ({ ...x, page: 1, topic, subject: '', qType: '', language: '', search: '', reported: false, testId: '' })); setView('list'); };
-  const backToCards = () => { setSearchText(''); setF((x) => ({ ...x, page: 1, topic: '', subject: '', qType: '', language: 'English', search: '', reported: false, testId: '' })); setView('cards'); };
+  // The landing goes Course → Subject → Topic; the topic cards stay as the second choice.
+  // null = still finding out whether there are courses this person may see
+  const [by, setBy] = useState(null); // 'course' | 'topic'
+  const [hasCourses, setHasCourses] = useState(false);
+  const [canAddToTest, setCanAddToTest] = useState(false); // Admin, Head, Manager, Team Lead
+  const [place, setPlace] = useState(NO_PLACE);
+  useEffect(() => {
+    if (fixedTestId) return;
+    getBuilderCourses().then((d) => { setHasCourses(d.courses.length > 0); setCanAddToTest(Boolean(d.canEdit)); setBy(d.courses.length ? 'course' : 'topic'); }).catch(() => setBy('topic'));
+  }, [fixedTestId]);
+  const openAt = ({ action, ...at }) => {
+    setSearchText('');
+    setF((x) => ({ ...x, page: 1, topic: '', subject: '', qType: '', language: '', search: '', reported: false, testId: '', at }));
+    if (action === 'view') { setRows([]); setView('list'); }
+    if (action === 'add') setEditor({ initial: { defaults: { subject: at.subject.toUpperCase(), topic: at.topic.toUpperCase(), language: 'English' } } });
+    if (action === 'upload') setImporting(true);
+  };
+  const openTopic = (topic) => { setSearchText(''); setF((x) => ({ ...x, page: 1, topic, subject: '', qType: '', language: '', search: '', reported: false, testId: '', at: null })); setView('list'); };
+  const backToCards = () => { setSearchText(''); setF((x) => ({ ...x, page: 1, topic: '', subject: '', qType: '', language: 'English', search: '', reported: false, testId: '', at: null })); setView('cards'); };
   const [editor, setEditor] = useState(null); // { initial } — full-page add / edit
   const [importing, setImporting] = useState(false);
   const [scheme, setScheme] = useState(null);
   const [expanded, setExpanded] = useState([]); // question ids with the solution open
   const [selected, setSelected] = useState([]); // question ids ticked for bulk actions
-  const [moveTo, setMoveTo] = useState('');
+  const [toTopicTest, setToTopicTest] = useState(false);
   const [uploadsOpen, setUploadsOpen] = useState(false);
   const [sharingOpen, setSharingOpen] = useState(false);
   const [labelForm, setLabelForm] = useState(null); // { topic, subject, qType } — set on ticked / all matching
@@ -855,7 +736,7 @@ export default function TestQuestionBank({ canManage: canManageProp, fixedTestId
     try {
       const data = await getQuestionBank({
         page: f.page, limit: f.limit, testId: f.testId || undefined, subject: f.subject || undefined, topic: f.topic || undefined,
-        qType: f.qType || undefined, language: f.language || undefined, search: f.search || undefined, reported: f.reported ? 'true' : undefined
+        qType: f.qType || undefined, language: f.language || undefined, search: f.search || undefined, reported: f.reported ? 'true' : undefined, ...atFilter(f.at)
       });
       setRows(data?.rows || []);
       setTotal(data?.total || 0);
@@ -898,10 +779,9 @@ export default function TestQuestionBank({ canManage: canManageProp, fixedTestId
   const bulk = async (action) => {
     if (!selected.length) return;
     if (action === 'delete' && !window.confirm(`Delete ${selected.length} selected question(s)? This cannot be undone.`)) return;
-    if (action === 'assign' && !moveTo) { setError('Pick the test to add the selected questions to.'); return; }
-    const ok = await run(() => bankBulkAction({ ids: selected, action, testId: moveTo }),
-      action === 'delete' ? `${selected.length} question(s) deleted` : action === 'assign' ? `✓ ${selected.length} question(s) added to the test` : `${selected.length} question(s) moved to the Question Bank`);
-    if (ok) { setSelected([]); setMoveTo(''); }
+    const ok = await run(() => bankBulkAction({ ids: selected, action }),
+      action === 'delete' ? `${selected.length} question(s) deleted` : `${selected.length} question(s) moved to the Question Bank`);
+    if (ok) setSelected([]);
   };
   useEffect(() => { setSelected([]); }, [f]);
   const pageIds = rows.map((r) => r.question._id);
@@ -913,13 +793,13 @@ export default function TestQuestionBank({ canManage: canManageProp, fixedTestId
         meta={meta}
         initial={editor.initial}
         testId={f.testId === 'none' ? '' : f.testId}
-        onCancel={() => { setEditor(null); refresh(); }}
+        onCancel={() => { setEditor(null); if (view === 'cards') setF((x) => ({ ...x, at: null })); refresh(); }}
         onSaved={() => { flash('✓ Question saved'); loadMeta(); }}
       />
     );
   }
 
-  const anyFilter = f.testId || f.subject || f.topic || f.qType || f.search || f.reported || (f.language && f.language !== 'English');
+  const anyFilter = f.at || f.testId || f.subject || f.topic || f.qType || f.search || f.reported || (f.language && f.language !== 'English');
   const chip = 'px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:outline-none focus:border-teal-500 focus:bg-white min-w-0';
 
   return (
@@ -946,9 +826,9 @@ export default function TestQuestionBank({ canManage: canManageProp, fixedTestId
             <div>
               <div className="flex items-center gap-2">
                 {view === 'list' && !onBack && (
-                  <button type="button" onClick={backToCards} className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-bold text-slate-600 hover:bg-slate-50"><ArrowLeft className="w-3.5 h-3.5" />All topics</button>
+                  <button type="button" onClick={backToCards} className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-bold text-slate-600 hover:bg-slate-50"><ArrowLeft className="w-3.5 h-3.5" />{f.at ? f.at.course : 'All topics'}</button>
                 )}
-                <div className="text-base font-extrabold text-slate-900">{view === 'cards' ? 'Question Bank' : f.topic === '__none__' ? 'No topic' : f.topic || 'Question List'}</div>
+                <div className="text-base font-extrabold text-slate-900">{view === 'cards' ? 'Question Bank' : f.at ? f.at.topic : f.topic === '__none__' ? 'No topic' : f.topic || 'Question List'}</div>
               </div>
               <div className="text-xs text-slate-500">
                 {view === 'cards' ? <><b className="text-slate-800">{(meta?.total || 0).toLocaleString('en-IN')}</b> questions in <b className="text-slate-800">{(meta?.topics || []).length}</b> topic{(meta?.topics || []).length === 1 ? '' : 's'}</> : <><b className="text-slate-800">{total.toLocaleString('en-IN')}</b> question{total === 1 ? '' : 's'}</>}{view === 'cards' ? '' : anyFilter ? ` match (of ${(meta?.total || 0).toLocaleString('en-IN')})` : ''} · {(meta?.unassigned || 0).toLocaleString('en-IN')} not in any test · {tests.length} test{tests.length === 1 ? '' : 's'} · {subjects.length} subject{subjects.length === 1 ? '' : 's'}
@@ -968,7 +848,7 @@ export default function TestQuestionBank({ canManage: canManageProp, fixedTestId
               <button type="button" onClick={() => setImporting(true)}
                 className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-teal-200 bg-teal-50 text-xs font-bold text-teal-800 hover:bg-teal-100"><FileSpreadsheet className="w-4 h-4" />Bulk Upload</button>
               <button type="button"
-                onClick={() => setEditor({ initial: { defaults: { subject: f.subject, topic: f.topic === '__none__' ? '' : f.topic, language: f.language || 'English' } } })}
+                onClick={() => setEditor({ initial: { defaults: { subject: f.at ? f.at.subject.toUpperCase() : f.subject, topic: f.at ? f.at.topic.toUpperCase() : f.topic === '__none__' ? '' : f.topic, language: f.language || 'English' } } })}
                 className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#009688] hover:bg-[#00897b] text-white text-xs font-bold disabled:opacity-50"><Plus className="w-4 h-4" />Add</button>
             </div>
           )}
@@ -982,11 +862,11 @@ export default function TestQuestionBank({ canManage: canManageProp, fixedTestId
             </select>
           </label>
           <select value={f.testId} disabled={Boolean(onBack)} onChange={(e) => set({ testId: e.target.value })} className={chip}>
-            <option value="">All Tests</option>
-            <option value="none">Not in any test (bank only)</option>
+            <option value="">All questions</option>
+            <option value="none">Not in an old test</option>
             {tests.map((t) => <option key={t.id} value={t.id}>{t.name}{t.seriesName ? ` — ${t.seriesName}` : ''} ({t.questionCount})</option>)}
           </select>
-          <select value={f.subject} onChange={(e) => set({ subject: e.target.value, topic: '' })} className={chip}>
+          {!f.at && <><select value={f.subject} onChange={(e) => set({ subject: e.target.value, topic: '' })} className={chip}>
             <option value="">All Subject</option>
             {subjects.map((x) => <option key={x}>{x}</option>)}
           </select>
@@ -994,7 +874,7 @@ export default function TestQuestionBank({ canManage: canManageProp, fixedTestId
             <option value="">All Topics</option>
             <option value="__none__">No topic</option>
             {topics.map((x) => <option key={x}>{x}</option>)}
-          </select>
+          </select></>}
           <select value={f.qType} onChange={(e) => set({ qType: e.target.value })} className={chip}>
             <option value="">Question Type</option>
             <option value="MCQ">MCQ</option>
@@ -1023,7 +903,12 @@ export default function TestQuestionBank({ canManage: canManageProp, fixedTestId
         )}
       </div>
 
-      {view === 'cards' ? (
+      {view === 'cards' && hasCourses && (
+        <div className="flex gap-2" role="group" aria-label="Show the Question Bank">
+          {[['course', 'By course'], ['topic', 'By topic']].map(([k, l]) => <button key={k} type="button" aria-pressed={by === k} onClick={() => setBy(k)} className={`px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer ${by === k ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-300'}`}>{l}</button>)}
+        </div>
+      )}
+      {view === 'cards' && by !== 'topic' ? (by === 'course' && !importing && <CourseFlow place={place} setPlace={setPlace} canAdd={canManage} onBank={openAt} />) : view === 'cards' ? (
         <TopicCards topics={meta?.topics} total={meta?.total} loading={!meta} onOpen={openTopic} onAll={() => openTopic('')} />
       ) : (<>
 
@@ -1033,10 +918,10 @@ export default function TestQuestionBank({ canManage: canManageProp, fixedTestId
           const labels = { topic: labelForm.topic.trim(), subject: labelForm.subject.trim(), qType: labelForm.qType };
           if (!selected.length && !anyFilter) { setError('Pick a filter first (test, subject, topic or search) or tick questions — so the whole bank is not changed by mistake.'); return; }
           if (!window.confirm(`Set ${[labels.topic && `Topic = ${labels.topic}`, labels.subject && `Subject = ${labels.subject}`, labels.qType && `Type = ${labels.qType}`].filter(Boolean).join(', ')} on ${scope}?`)) return;
-          const filter = { testId: f.testId, subject: f.subject, topic: f.topic, qType: f.qType, language: f.language, search: f.search, reported: f.reported };
+          const filter = { testId: f.testId, subject: f.subject, topic: f.topic, qType: f.qType, language: f.language, search: f.search, reported: f.reported, ...atFilter(f.at) };
           if (await run(() => bankBulkAction({ action: 'relabel', ids: selected, filter, labels }), '✓ Topic / Subject updated')) {
             setLabelForm(null); setSelected([]);
-            setF((x) => ({ ...x, page: 1, subject: labels.subject || x.subject, topic: labels.topic || x.topic }));
+            setF((x) => (x.at ? { ...x, page: 1 } : { ...x, page: 1, subject: labels.subject || x.subject, topic: labels.topic || x.topic }));
           }
         };
         return (
@@ -1074,14 +959,10 @@ export default function TestQuestionBank({ canManage: canManageProp, fixedTestId
               <button type="button" onClick={() => setSharingOpen(true)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-500 hover:bg-indigo-400 text-white cursor-pointer">
                 <Send className="w-3.5 h-3.5" />Share to Students
               </button>
+              {canAddToTest && <button type="button" onClick={() => setToTopicTest(true)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-teal-500 hover:bg-teal-400 text-white cursor-pointer"><FolderInput className="w-3.5 h-3.5" />Add to topic test</button>}
               {canManage && (
                 <>
-                  <select value={moveTo} onChange={(e) => setMoveTo(e.target.value)} className="ml-2 px-2 py-1.5 rounded-lg text-xs text-slate-800 bg-white max-w-[260px]">
-                    <option value="">Add to test…</option>
-                    {tests.map((t) => <option key={t.id} value={t.id} disabled={t.questionCount >= (meta?.maxPerTest || 200)}>{t.name}{t.seriesName ? ` — ${t.seriesName}` : ''} · {t.questionCount}/{meta?.maxPerTest || 200}</option>)}
-                  </select>
-                  <button type="button" disabled={saving || !moveTo} onClick={() => bulk('assign')} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-teal-500 hover:bg-teal-400 text-white disabled:opacity-40"><FolderInput className="w-3.5 h-3.5" />Add</button>
-                  <button type="button" disabled={saving} onClick={() => bulk('unassign')} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white/10 hover:bg-white/20"><FolderOutput className="w-3.5 h-3.5" />Remove from test</button>
+                  <button type="button" disabled={saving} onClick={() => bulk('unassign')} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white/10 hover:bg-white/20"><FolderOutput className="w-3.5 h-3.5" />Remove from old test</button>
                   <button type="button" disabled={saving} onClick={() => bulk('delete')} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-rose-600 hover:bg-rose-500"><Trash2 className="w-3.5 h-3.5" />Delete</button>
                 </>
               )}
@@ -1099,7 +980,7 @@ export default function TestQuestionBank({ canManage: canManageProp, fixedTestId
         <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-12 text-center">
           <FileQuestion className="w-9 h-9 text-slate-300 mx-auto mb-2" />
           <div className="text-sm font-bold text-slate-700">{anyFilter ? 'No question matches these filters' : 'No questions yet'}</div>
-          <p className="text-xs text-slate-500 mt-1">{anyFilter ? 'Try clearing a filter.' : tests.length ? 'Click Add Question, or Import to paste many at once.' : 'Add a test first in Test List, then add its questions here.'}</p>
+          <p className="text-xs text-slate-500 mt-1">{anyFilter ? 'Try clearing a filter.' : 'Use Add, or Bulk Upload to add many at once.'}</p>
         </div>
       )}
 
@@ -1206,10 +1087,11 @@ export default function TestQuestionBank({ canManage: canManageProp, fixedTestId
       </>)}
 
       {importing && (
-        <BulkUploadModal tests={tests} maxPerTest={meta?.maxPerTest || 200} testId={f.testId}
-          onClose={() => { setImporting(false); refresh(); }} onDone={refresh} />
+        <BulkUploadModal at={f.at}
+          onClose={() => { setImporting(false); if (view === 'cards') setF((x) => ({ ...x, at: null })); refresh(); }} onDone={refresh} />
       )}
       {uploadsOpen && <UploadsPanel onClose={() => setUploadsOpen(false)} onChanged={() => { flash('Upload removed'); refresh(); }} />}
+      {toTopicTest && <AddToTopicTest ids={selected} start={f.at} onClose={() => setToTopicTest(false)} onDone={(text) => { setToTopicTest(false); setSelected([]); flash(`✓ ${text}`); }} />}
       {sharingOpen && (
         <ShareQuestionsModal
           questionIds={selected}

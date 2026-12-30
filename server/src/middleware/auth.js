@@ -340,6 +340,9 @@ const STUDENT_RULES = [
   ['GET', /^\/demos\/mine$/, (req, u) => { req.query.email = u.email; }],
   // Online tests and doubt follow-ups — the routes pin everything to the signed-in student
   ['GET', /^\/student-portal\/test-series$/],
+  // My Courses: assigned courses and their topic tests (routes/courseBuilder.js pins them to the signed-in student)
+  ['GET', /^\/student-portal\/(my-courses(\/[^/]+)?|topic-attempts\/[^/]+|topic-contents\/[^/]+)$/],
+  ['POST', /^\/student-portal\/(topic-contents\/[^/]+\/progress|topic-tests\/[^/]+\/start|topic-attempts\/[^/]+\/(save|submit))$/],
   ['GET', /^\/student-portal\/tests\/[^/]+\/leaderboard$/],
   ['GET', /^\/student-portal\/tests\/[^/]+$/],
   ['POST', /^\/student-portal\/tests\/[^/]+\/(start|save|submit|reallocate)$/],

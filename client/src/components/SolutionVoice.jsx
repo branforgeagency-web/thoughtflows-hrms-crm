@@ -28,6 +28,7 @@ const takeOver = (me) => {
 
 // Voice icon with a language choice, shown at the end of a solution.
 // question: { source: 'test', id: testId, index } or { source: 'bank', id: questionId }
+//   topic tests: { source: 'attempt', id: attemptId, index: questionId } or { source: 'topic', id: questionId }
 export default function SolutionVoice({ question, solution, trainerAudioUrl = '' }) {
   const [lang, setLang] = useState(savedLang);
   const [state, setState] = useState('idle'); // idle | loading | playing | paused

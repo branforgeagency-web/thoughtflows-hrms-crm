@@ -141,8 +141,8 @@ export default function QuestionEditor({ meta, initial, testId: initialTestId, o
         {/* LEFT: options */}
         <div className="bg-white rounded border border-slate-200 p-3.5 space-y-3 lg:sticky lg:top-2">
           <div className="text-xs font-semibold text-slate-700 pb-2 border-b border-slate-200">Question Options</div>
-          <div>
-            <Label>Test</Label>
+          {initial?.testId && <div>
+            <Label>Old test</Label>
             <select value={testId} onChange={(e) => setTestId(e.target.value)} className={inp}>
               <option value="">No test — keep in Question Bank</option>
               {tests.map((t) => {
@@ -150,7 +150,7 @@ export default function QuestionEditor({ meta, initial, testId: initialTestId, o
                 return <option key={t.id} value={t.id} disabled={full}>{t.name}{t.seriesName ? ` — ${t.seriesName}` : ''}{t.testCode ? ` (${t.testCode})` : ''} · {t.questionCount}/{meta?.maxPerTest || 200}{full ? ' FULL' : ''}</option>;
               })}
             </select>
-          </div>
+          </div>}
           <div>
             <Label>Language</Label>
             <select value={f.language} onChange={(e) => set({ language: e.target.value })} className={inp}>

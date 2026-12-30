@@ -151,6 +151,7 @@ const ClassSessionRoom = lazyPart(() => import('./ClassSessionRoom'));
 const TeamRosterBoard = lazyPart(() => import('./TeamRosterBoard'));
 const UtilizationDashboard = lazyPart(() => import('./UtilizationDashboard'));
 const HrAttendanceLeavesSection = lazyPart(() => import('./HrAttendanceLeavesSection'));
+const CourseBuilder = lazyPart(() => import('./courses/CourseBuilder'));
 const TestSeriesManager = lazyPart(() => import('./TestSeriesManager'));
 const TestQuestionBank = lazyPart(() => import('./TestQuestionBank'));
 const StudentSyllabusMap = lazyPart(() => import('./trainer360/StudentSyllabusMap'));
@@ -173,7 +174,7 @@ const MyPayslips = React.lazy(() => import('./staffdesk/MyPayslips'));
 const TRAINER_TO_HEAD_NAV = {
   home: 'overview', students: 'branches', my_calendar: 'national_calendar', scorecard: 'performance_ranking',
   incentives: 'hours_scorecard', placement: 'mastery_lab', student_desk: 'doubts', library: 'lms_library',
-  assessments: 'question_bank', attendance: 'trainer_attendance', batch_desk: 'syllabus'
+  assessments: 'course_builder', attendance: 'trainer_attendance', batch_desk: 'syllabus'
 };
 
 export default function TrainerHeadDashboard({
@@ -197,10 +198,12 @@ export default function TrainerHeadDashboard({
     }
   });
 
-  // Old links to the separate Question Bank page open Test Series (it has the Question Bank tab)
+  // Tests → Courses & Tests replaced Test Series and the Question Bank page (2026-12-30). Bank questions
+  // are copied into a topic with its Bulk upload. The franchise login has no Courses & Tests
+  // and keeps Test Series, with the Question Bank as a tab in it
   useEffect(() => {
-    if (activeTab === 'question_bank' && roleType !== 'tl') setActiveTab('test_series');
-  }, [activeTab, roleType]);
+    if (!currentUser?.franchise) { if (activeTab === 'test_series' || activeTab === 'question_bank') setActiveTab('course_builder'); } else if (activeTab === 'course_builder' || (activeTab === 'question_bank' && roleType !== 'tl')) setActiveTab('test_series');
+  }, [activeTab, roleType, currentUser?.franchise]);
 
   // Corner popups (meeting invites) ask to open Meetings
   useEffect(() => {
@@ -2054,9 +2057,8 @@ export default function TrainerHeadDashboard({
     { key: 'teaching', label: 'Teaching', icon: NAV_ICONS.teaching, items: [
       { id: 'course_syllabus', label: 'Syllabus', icon: NAV_ICONS.syllabus, tabs: [['course_syllabus', canManageSyllabus ? 'Create & Publish' : 'Published Syllabi'], ['syllabus', `Batch Progress · ${syllabusReport.completionRate}%`]] },
       { id: 'lms_library', label: 'PPTs and materials', icon: NAV_ICONS.materials, alert: pendingPptCount, tabs: [['lms_library', 'Materials'], ['ppt_approval', 'PPT Approvals'], ['study_materials', 'Given to Batches']] },
-      // The Question Bank is a tab inside Test Series; Team Leads have no Test Series, so they open it here
-      roleType === 'tl'
-        ? { id: 'question_bank', label: 'Tests', icon: NAV_ICONS.tests, tabs: [['question_bank', 'Question Bank'], ['question_approval', 'Question Approvals']] }
+      !currentUser?.franchise
+        ? { id: 'course_builder', label: 'Tests', icon: NAV_ICONS.tests, tabs: [['course_builder', 'Courses & Tests'], ['question_approval', 'Question Approvals']] }
         : { id: 'test_series', label: 'Tests', icon: NAV_ICONS.tests, tabs: [['test_series', 'Test Series'], ['question_approval', 'Question Approvals']] },
       // Only leaders have these
       { id: 'mapping', label: 'Trainer team', icon: NAV_ICONS.team, tabs: [['mapping', 'Trainer Mapping'], ['trainer_team', 'Trainers per Student'], ['trainer_docs', 'Trainer Documents'], ['pods', 'Subject Pods'], ['experts', 'Expert Network']] },
@@ -2098,6 +2100,7 @@ export default function TrainerHeadDashboard({
       case 'batches': return 'Batch-Wise Details & Performance';
       case 'syllabus': return 'Syllabus Completion Report';
       case 'course_syllabus': return 'Course Syllabus';
+      case 'course_builder': return 'Courses & Tests';
       case 'meetings': return 'Meetings';
       case 'team_meetings': return 'Team Meetings';
       case 'mock_interviews': return 'Cross-Trainer Mock Interviews';
@@ -4206,6 +4209,7 @@ export default function TrainerHeadDashboard({
           )}
 
           {/* ================= SECTION 4: SYLLABUS COMPLETION REPORT ================= */}
+          {activeTab === 'course_builder' && !currentUser?.franchise && <CourseBuilder />}
           {activeTab === 'course_syllabus' && (
             <CourseSyllabusBoard
               roleType={roleType}
@@ -5615,8 +5619,8 @@ export default function TrainerHeadDashboard({
             </div>
           )}
           {/* ================= SECTION: TEST SERIES (course-wide mock tests) ================= */}
-          {activeTab === 'test_series' && <TestSeriesManager />}
-          {activeTab === 'question_bank' && <TestQuestionBank />}
+          {activeTab === 'test_series' && currentUser?.franchise && <TestSeriesManager />}
+          {activeTab === 'question_bank' && currentUser?.franchise && <TestQuestionBank />}
           {activeTab === 'class_recordings' && <ClassRecordingsPanel leaderView />}
           {activeTab === 'syllabus_map' && <StudentSyllabusMap isLeader />}
           {activeTab === 'tf_connect' && <TfConnect isLeader myStudents={scopedStudents} />}

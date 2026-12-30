@@ -219,6 +219,14 @@ export async function getObjectBuffer(key, bucket = s3Bucket()) {
   return Buffer.concat(chunks);
 }
 
+// First bytes of a stored file, to check what it really is without reading it all
+export async function getObjectStart(key, bytes = 1024) {
+  const out = await s3().send(new GetObjectCommand({ Bucket: s3Bucket(), Key: key, Range: `bytes=0-${bytes - 1}` }));
+  const chunks = [];
+  for await (const c of out.Body) chunks.push(c);
+  return Buffer.concat(chunks);
+}
+
 // { size, lastModified } when the object exists in the bucket, else null
 // Is this object really in the bucket? { exists: true, size } · { exists: false } only when
 // S3 answers "not found" · { exists: null, error } when we could not tell (network, permissions)

@@ -91,6 +91,7 @@ const BookNewDemoModal = lazyPart(() => import('./BookNewDemoModal'), { modal: t
 const StudentMessages = lazyPart(() => import('./StudentMessages'));
 const StudentNetwork = lazyPart(() => import('./tfconnect/StudentNetwork'));
 const StudentMockInterviews = lazyPart(() => import('./StudentMockInterviews'));
+const MyCourses = lazyPart(() => import('./courses/MyCourses'));
 const MySyllabus = lazyPart(() => import('./syllabus/MySyllabus'));
 const SharedQuestionBankSets = lazyPart(() => import('./SharedQuestionBankSets'));
 const RevisionProgrammes = lazyPart(() => import('./StudentCareerHub'), { name: 'RevisionProgrammes' });
@@ -282,11 +283,11 @@ const TRAINER_CRITERIA = [
   { k: 'engagement', label: 'Kept the class engaging' }
 ];
 // Notification type → portal section
-const NOTIF_NAV = { social: 'network', dm: 'messages', request_course_enrollment: 'store', module: 'my-syllabus', announcement: 'dashboard', recording: 'classes', exam: 'certification', payment: 'payments', doubt: 'trainers', handover: 'trainers', assessment: 'lms', score: 'lms', material: 'lms', submission: 'lms', live: 'classes', attendance: 'classes', class_request: 'course-calendar', feedback_request: 'classes', mock_interview: 'mock-interviews', mock_interview_result: 'mock-interviews', ticket: 'help', syllabus: 'placement-prep', recommendation: 'placement-prep', referral: 'membership', request: 'dashboard', placement: 'certification', job: 'certification', connect: 'connect', convocation: 'convocation', offer: 'store', agreement: 'agreements' };
+const NOTIF_NAV = { social: 'network', dm: 'messages', request_course_enrollment: 'store', module: 'my-syllabus', my_course: 'my-courses', announcement: 'dashboard', recording: 'classes', exam: 'certification', payment: 'payments', doubt: 'trainers', handover: 'trainers', assessment: 'lms', score: 'lms', material: 'lms', submission: 'lms', live: 'classes', attendance: 'classes', class_request: 'course-calendar', feedback_request: 'classes', mock_interview: 'mock-interviews', mock_interview_result: 'mock-interviews', ticket: 'help', syllabus: 'placement-prep', recommendation: 'placement-prep', referral: 'membership', request: 'dashboard', placement: 'certification', job: 'certification', connect: 'connect', convocation: 'convocation', offer: 'store', agreement: 'agreements' };
 
 // ============================================================================
 export default function StudentPortalDashboard({ onClose, currentUser, onLogout }) {
-  useEffect(() => preloadParts([LmsMaterialViewer, StudentSchedule, CourseCalendar, TfConnect, StudentOnlineTest, StudentDocuments, StudentTestSeries, BookNewDemoModal, StudentMessages, StudentNetwork, StudentMockInterviews, MySyllabus, SharedQuestionBankSets, RevisionProgrammes, MockSlotBooking, CertificationCenter, PlacementHub, StoreExtras, FeeExtras, ReferralExtras, StudentPolicies, NotificationSettings, ConnectedPortals, MyRevision]), []);
+  useEffect(() => preloadParts([LmsMaterialViewer, StudentSchedule, CourseCalendar, TfConnect, StudentOnlineTest, StudentDocuments, StudentTestSeries, BookNewDemoModal, StudentMessages, StudentNetwork, StudentMockInterviews, MySyllabus, MyCourses, SharedQuestionBankSets, RevisionProgrammes, MockSlotBooking, CertificationCenter, PlacementHub, StoreExtras, FeeExtras, ReferralExtras, StudentPolicies, NotificationSettings, ConnectedPortals, MyRevision]), []);
   useFileToken(); // keeps file links (downloads / audio) signed with a fresh short-lived token
   const [activeNav, setActiveNav] = useState('dashboard');
   const [portal, setPortal] = useState(null);
@@ -813,6 +814,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
   const navItems = [
     { category: 'CORE & LEARNING', items: [
       { id: 'dashboard', label: 'My Dashboard', icon: Home },
+      { id: 'my-courses', label: 'My Courses', icon: BookOpen },
       { id: 'my-syllabus', label: 'My Syllabus', icon: CheckCircle2 },
       { id: 'lms', label: 'My Learning', icon: BookOpen, aliases: ['test-series', 'revision'] },
       { id: 'classes', label: 'All India Classes', icon: Calendar, aliases: ['schedule', 'course-calendar'] },
@@ -3551,6 +3553,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
               <TfConnect asStudent />
             </div>
           )}
+          {activeNav === 'my-courses' && <MyCourses />}
           {activeNav === 'my-syllabus' && <MySyllabus modules={displaySylModules} pct={d.effectiveSylPct} course={st.course} batch={d.batch} trainerName={trainer?.trainerName || st.trainerName} go={go} />}
           {activeNav === 'revision' && (
             <div className="space-y-5">

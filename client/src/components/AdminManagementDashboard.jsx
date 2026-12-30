@@ -67,6 +67,8 @@ import ChatReportsDesk from './ChatReportsDesk';
 // Exact Academy Roles matching User screenshot
 // Payroll is available only here (no other dashboard)
 const PayrollDesk = React.lazy(() => import('./staffdesk/PayrollDesk'));
+// Course → Subject → Topic → PDFs, videos and test of every course, and who has it
+const CourseBuilder = React.lazy(() => import('./courses/CourseBuilder'));
 const AdminAttendanceSheet = React.lazy(() => import('./staffdesk/AdminAttendanceSheet'));
 const ACADEMY_ROLES = [
   'HR',
@@ -1088,6 +1090,17 @@ export default function AdminManagementDashboard({
           </button>
 
           <button
+            onClick={() => setActiveModule('course-builder')}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
+              activeModule === 'course-builder'
+                ? 'bg-teal-700 text-white shadow-sm'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            <BookOpen className="w-4 h-4" /> Courses & Tests
+          </button>
+
+          <button
             onClick={() => setActiveModule('schedules')}
             className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
               activeModule === 'schedules'
@@ -1165,6 +1178,9 @@ export default function AdminManagementDashboard({
               <PayrollDesk />
             </div>
           </React.Suspense>
+        )}
+        {activeModule === 'course-builder' && (
+          <React.Suspense fallback={<div className="p-8 text-center text-sm text-slate-600">Opening Courses &amp; Tests…</div>}><CourseBuilder /></React.Suspense>
         )}
         {activeModule === 'student-policies' && <AdminStudentPolicies />}
         {activeModule === 'chat-reports' && <ChatReportsDesk />}
