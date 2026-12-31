@@ -18,7 +18,7 @@ import CourseFeeRate from '../models/CourseFeeRate.js';
 import { DEFAULT_COURSE_FEE_RATES } from '../constants/courses.js';
 import Approval from '../models/Approval.js';
 import Escalation from '../models/Escalation.js';
-import TeamMember from '../models/TeamMember.js';
+import TeamMember, { teamDataVersion } from '../models/TeamMember.js';
 import Attendance from '../models/Attendance.js';
 import CollegePartner from '../models/CollegePartner.js';
 import CorporatePartner from '../models/CorporatePartner.js';
@@ -13789,9 +13789,21 @@ router.post('/admin/audit-logs', async (req, res) => {
 // Admin → User Accounts. Only the columns the table shows, and the list is kept in
 // memory until any user changes (see userDataVersion) or 2 minutes pass.
 let adminUsersCache = null; // { version, at, data }
+// A trainer's Online (work from home) / Offline (academy) setting has one home, the Team Roster
+// record. User Accounts reads and writes that one, so both screens and attendance always agree.
+const WORK_MODES = ['', 'wfh', 'academy'];
+const isTrainingAccount = (u) => dashboardOf(u) === 'training';
+const workModesByName = async () => new Map((await TeamMember.find({ departmentCode: 'ACAD', workMode: { $in: ['wfh', 'academy'] } }).select('name workMode').lean()).map((m) => [normName(m.name), m.workMode]));
+async function saveWorkMode(user, workMode, oldName = '') {
+  let m = await TeamMember.findOne({ name: exactNameRx(user.name) });
+  // A corrected name keeps its roster: the record is renamed, not made again
+  if (!m && oldName && normName(oldName) !== normName(user.name)) m = await TeamMember.findOne({ name: exactNameRx(oldName) });
+  if (m) await TeamMember.findByIdAndUpdate(m._id, { name: user.name, workMode });
+  else await TeamMember.create({ name: user.name, role: user.role || 'TRAINER', departmentCode: 'ACAD', branchName: user.branch || 'Unassigned', workMode });
+}
 router.get('/admin/users', async (req, res) => {
   try {
-    const version = userDataVersion();
+    const version = `${userDataVersion()}|${teamDataVersion()}`;
     if (adminUsersCache && adminUsersCache.version === version && Date.now() - adminUsersCache.at < 2 * 60000) {
       return res.json(adminUsersCache.data);
     }
@@ -13799,7 +13811,9 @@ router.get('/admin/users', async (req, res) => {
       .select('name username email password phone role department branch managedBranches status lastLogin avatarBg managerName createdAt')
       .sort({ createdAt: -1 })
       .lean();
+    const modes = await workModesByName();
     const formatted = users.map(u => ({
+      ...(isTrainingAccount(u) ? { workMode: modes.get(normName(u.name)) || '' } : {}),
       id: u._id.toString(),
       _id: u._id.toString(),
       name: u.name,
@@ -13835,7 +13849,8 @@ function cleanManagedBranches(list, home) {
 
 router.post('/admin/users', async (req, res) => {
   try {
-    const { name, username, email, phone, password, role, department, branch, status, avatarBg, managerId, managerName, managedBranches } = req.body;
+    const { name, username, email, phone, password, role, department, branch, status, avatarBg, managerId, managerName, managedBranches, workMode } = req.body;
+    if (workMode !== undefined && !WORK_MODES.includes(workMode)) return res.status(400).json({ error: 'Choose Online (WFH) or Offline (Academy).' });
     const cleanUsername = String(username || '').trim().toLowerCase();
     const isWiseAppUser = /wiseapp/i.test(String(role || '')) || /wiseapp/i.test(String(department || ''));
     const rawEmail = String(email || '').trim().toLowerCase();
@@ -13877,7 +13892,9 @@ router.post('/admin/users', async (req, res) => {
       managerName: managerName || ''
     });
     await user.save();
+    if (workMode && isTrainingAccount(user)) await saveWorkMode(user, workMode);
     res.status(201).json({
+      ...(isTrainingAccount(user) ? { workMode: workMode || '' } : {}),
       id: user._id.toString(),
       _id: user._id.toString(),
       name: user.name,
@@ -13903,6 +13920,10 @@ router.put('/admin/users/:id', async (req, res) => {
     const { id } = req.params;
     const update = { ...req.body };
     delete update._id;
+    const { workMode } = update;
+    delete update.workMode;
+    if (workMode !== undefined && !WORK_MODES.includes(workMode)) return res.status(400).json({ error: 'Choose Online (WFH) or Offline (Academy).' });
+    const oldName = workMode !== undefined && mongoose.isValidObjectId(id) ? (await User.findById(id).select('name').lean())?.name || '' : '';
     if ('managedBranches' in update) update.managedBranches = cleanManagedBranches(update.managedBranches, update.branch);
     if ('password' in update) {
       if (!update.password || String(update.password).trim().length === 0) return res.status(400).json({ error: 'Password cannot be empty' });
@@ -13916,7 +13937,9 @@ router.put('/admin/users/:id', async (req, res) => {
       user = await User.findOneAndUpdate({ email: req.body.email }, update, { new: true });
     }
     if (!user) return res.status(404).json({ error: 'User not found' });
+    if (workMode !== undefined && isTrainingAccount(user)) await saveWorkMode(user, workMode, oldName);
     res.json({
+      ...(workMode !== undefined && isTrainingAccount(user) ? { workMode } : {}),
       id: user._id.toString(),
       _id: user._id.toString(),
       name: user.name,

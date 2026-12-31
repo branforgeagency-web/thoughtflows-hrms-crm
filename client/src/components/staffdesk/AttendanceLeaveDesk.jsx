@@ -65,14 +65,14 @@ const EditButton = ({ row, onEdit }) => (
 const EditedTag = ({ row }) => (row.edited ? <div className="text-[11px] font-semibold text-indigo-700">Edited by {row.editedBy || 'Admin'}</div> : null);
 
 const isTrainer = (r) => r.dept === 'training';
-// Admin's Attendance Sheet: academy, online (WFH) and part-time trainers each on their own list.
-// view: { group, mode, setGroup, setMode }, kept while switching between the three views
-const inView = (view, r) => !view || view.group === 'all' || (isTrainer(r) && groupFits(view.group, view.mode, r.role, r.workMode));
+// Admin's Attendance Sheet: online and offline trainers each on their own list.
+// view: { group, setGroup }, kept while switching between the three views
+const inView = (view, r) => !view || view.group === 'all' || (isTrainer(r) && groupFits(view.group, r.workMode));
 const modeColumn = (view) => (view ? [{ label: 'Works from', get: (r) => (isTrainer(r) ? WORK_MODES.find(([k]) => k === r.workMode)?.[1] || 'Not set' : '') }] : []);
 const ModeTag = ({ view, row }) => (view && isTrainer(row) ? <div className="mt-1"><WorkModeBadge mode={row.workMode} /></div> : null);
 
 function useFilters(allRows, view = null) {
-  const rows = useMemo(() => allRows.filter((r) => inView(view, r)), [allRows, view?.group, view?.mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rows = useMemo(() => allRows.filter((r) => inView(view, r)), [allRows, view?.group]); // eslint-disable-line react-hooks/exhaustive-deps
   const [q, setQ] = useState('');
   const [dept, setDept] = useState('');
   const [branch, setBranch] = useState('');
@@ -101,7 +101,7 @@ function useFilters(allRows, view = null) {
   );
   const people = useMemo(() => (view ? [...new Map(allRows.map((r) => [r.email, r])).values()] : []), [allRows, Boolean(view)]); // eslint-disable-line react-hooks/exhaustive-deps
   const groups = view && people.some(isTrainer) ? (
-    <AttendanceGroups people={people.filter(isTrainer)} others={people.filter((r) => !isTrainer(r)).length} group={view.group} mode={view.mode} onGroup={view.setGroup} onMode={view.setMode} />
+    <AttendanceGroups people={people.filter(isTrainer)} others={people.filter((r) => !isTrainer(r)).length} group={view.group} onGroup={view.setGroup} />
   ) : null;
   return { filtered, bar, groups };
 }

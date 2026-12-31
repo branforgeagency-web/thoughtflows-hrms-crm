@@ -28,7 +28,7 @@ function Filter({ label, children }) {
 
 // Trainers' month from their own login / logout, leave, week offs, holidays and Admin's
 // corrections: the same rules as the Attendance Sheet used for payroll.
-export default function TrainerMonthlyAttendance({ onlyIds = null, group = 'all', mode = 'all' }) {
+export default function TrainerMonthlyAttendance({ onlyIds = null, group = 'all' }) {
   const [month, setMonth] = useState(monthKey());
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
@@ -55,8 +55,8 @@ export default function TrainerMonthlyAttendance({ onlyIds = null, group = 'all'
 
   const rows = useMemo(() => {
     const allowed = onlyIds && new Set(onlyIds);
-    return (data?.rows || []).filter((r) => (!allowed || r.ids.some((id) => allowed.has(id))) && groupFits(group, mode, r.role, r.workMode));
-  }, [data, onlyIds, group, mode]);
+    return (data?.rows || []).filter((r) => (!allowed || r.ids.some((id) => allowed.has(id))) && groupFits(group, r.workMode));
+  }, [data, onlyIds, group]);
   const branches = useMemo(() => [...new Set(rows.map((r) => r.branch).filter(Boolean))].sort(), [rows]);
   const shifts = useMemo(() => [...new Set(rows.map((r) => r.shift).filter(Boolean))].sort(), [rows]);
   const q = f.search.trim().toLowerCase();

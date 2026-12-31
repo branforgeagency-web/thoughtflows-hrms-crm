@@ -62,6 +62,7 @@ import TrainerScheduleEditor from './TrainerScheduleEditor';
 import AdminDashboardViewer from './AdminDashboardViewer';
 import SpeedMonitor from './SpeedMonitor';
 import { AdminStudentPolicies } from './StudentPolicies';
+import { WorkModeBadge, WorkModeChoice } from './WorkMode';
 import ChatReportsDesk from './ChatReportsDesk';
 
 // Exact Academy Roles matching User screenshot
@@ -181,6 +182,9 @@ const dashboardOfUser = (u) => {
   if (r.includes('student') || r.includes('scholar') || d.includes('student')) return 'student';
   return 'leadership';
 };
+// Students and employees are listed apart in User Accounts
+const isStudentAccount = (u) => /^\s*student\s*$/i.test(u?.role || '') || dashboardOfUser(u) === 'student';
+const isTrainerRole = (role) => /^(part.?time )?trainer$/i.test(String(role || '').trim());
 // User Accounts kept in memory while the app is open, so reopening Admin shows them at once
 // (refreshed in the background). Never stored in the browser: the list includes passwords.
 let adminUsersMemo = null;
@@ -398,6 +402,7 @@ export default function AdminManagementDashboard({
     // Trainer-only fields — shown when role === 'Trainer' and used to
     // seed the Trainer roster (Demo Booking eligibility engine)
     trainerId: '',
+    workMode: '', // 'wfh' online · 'academy' offline
     expertCourse: 'CPC',
     trainerLanguages: [],
     shiftStart: '06:00',
@@ -422,6 +427,7 @@ export default function AdminManagementDashboard({
     password: '',
     status: 'Active',
     trainerId: '',
+    workMode: '',
     expertCourse: 'CPC',
     trainerLanguages: ['English'],
     experienceType: '',
@@ -439,6 +445,7 @@ export default function AdminManagementDashboard({
   // User Accounts Search, Role Filter & Pagination (10 datas per page)
   const [userSearchQuery, setUserSearchQuery] = useState('');
   const [userRoleFilter, setUserRoleFilter] = useState('All');
+  const [userTab, setUserTab] = useState('employees'); // 'employees' | 'students'
   const [userPage, setUserPage] = useState(1);
 
   // Branch Setup Search & State Filter
@@ -579,6 +586,10 @@ export default function AdminManagementDashboard({
     const isTrainerAccount = newUserForm.role === 'TRAINER' || newUserForm.role === 'PART TIME TRAINER';
 
     if (isTrainerAccount) {
+      if (!newUserForm.workMode) {
+        showToast('⚠️ Choose Online (WFH) or Offline (Academy) for this trainer.');
+        return;
+      }
       if (newUserForm.trainerLanguages.length === 0) {
         showToast('⚠️ Please select at least one language taught.');
         return;
@@ -607,7 +618,8 @@ export default function AdminManagementDashboard({
       managerName: newUserForm.role === 'HR' ? (newUserForm.managerName || '') : '',
       status: 'Active',
       lastLogin: 'Never',
-      avatarBg: 'bg-indigo-600'
+      avatarBg: 'bg-indigo-600',
+      ...(isTrainerAccount ? { workMode: newUserForm.workMode } : {})
     };
 
     // Save to MongoDB
@@ -657,6 +669,10 @@ export default function AdminManagementDashboard({
     }
 
     setUsers([newUser, ...users]);
+    setUserTab(isStudentAccount(newUser) ? 'students' : 'employees');
+    setUserRoleFilter('All');
+    setUserPage(1);
+    if (isTrainerAccount) notifyDataUpdate('team');
     // New staff appear in Leadership's team roster / branch counts
     notifyDataUpdate('users');
 
@@ -680,6 +696,7 @@ export default function AdminManagementDashboard({
       managedBranches: [],
       password: '',
       trainerId: '',
+      workMode: '',
       expertCourse: 'CPC',
       trainerLanguages: [],
       shiftStart: '06:00',
@@ -754,6 +771,7 @@ export default function AdminManagementDashboard({
       password: '',
       status: u.status || 'Active',
       trainerId: u.trainerId || '',
+      workMode: u.workMode || '',
       expertCourse: u.expertCourse || 'CPC',
       trainerLanguages: Array.isArray(u.languages) && u.languages.length ? u.languages : ['English'],
       experienceType: u.experienceType || '',
@@ -822,6 +840,7 @@ export default function AdminManagementDashboard({
       if (editUserForm.password && editUserForm.password.trim()) {
         payload.password = editUserForm.password.trim();
       }
+      if (isTrainerAccount) payload.workMode = editUserForm.workMode || '';
 
       const res = await axios.put(`/api/admin/users/${userId}`, payload);
       const updatedUser = res.data;
@@ -852,6 +871,7 @@ export default function AdminManagementDashboard({
         });
         notifyDataUpdate('trainers');
       }
+      if (isTrainerAccount) { notifyDataUpdate('team'); notifyDataUpdate('attendance'); }
 
       setUsers(prev => prev.map(u => (u.id === userId || u._id === userId) ? { ...u, ...updatedUser } : u));
       notifyDataUpdate('users');
@@ -1671,7 +1691,10 @@ export default function AdminManagementDashboard({
         {/* ========================================================================= */}
         {activeModule === 'users' && (() => {
           const q = userSearchQuery.trim().toLowerCase();
-          const filteredUsers = users.filter((u) => {
+          const onStudents = userTab === 'students';
+          const tabUsers = users.filter((u) => isStudentAccount(u) === onStudents);
+          const studentCount = onStudents ? tabUsers.length : users.length - tabUsers.length;
+          const filteredUsers = tabUsers.filter((u) => {
             const matchesSearch =
               !q ||
               u.name?.toLowerCase().includes(q) ||
@@ -1680,7 +1703,7 @@ export default function AdminManagementDashboard({
               u.role?.toLowerCase().includes(q) ||
               u.department?.toLowerCase().includes(q) ||
               u.branch?.toLowerCase().includes(q);
-            const matchesRole = userRoleFilter === 'All' || 
+            const matchesRole = onStudents || userRoleFilter === 'All' || 
               u.role === userRoleFilter ||
               ((userRoleFilter === 'DEPARTMENT HEAD OF TRAINING' || userRoleFilter === 'HEAD OF TRAINER') && /department head of training|head of trainer|trainer head/i.test(u.role || '')) ||
               ((userRoleFilter === 'TRAINING TEAM LEAD' || userRoleFilter === 'TRAINING TL') && /training team lead|trainer team lead|training tl|trainer tl/i.test(u.role || '')) ||
@@ -1698,6 +1721,16 @@ export default function AdminManagementDashboard({
 
           return (
             <div className="space-y-5">
+              {/* Employees and students, each on their own list */}
+              <div role="group" aria-label="Employees or students" className="flex flex-wrap gap-2">
+                {[['employees', 'Employees', users.length - studentCount], ['students', 'Students', studentCount]].map(([k, label, n]) => (
+                  <button key={k} type="button" aria-pressed={userTab === k} onClick={() => { setUserTab(k); setUserRoleFilter('All'); setUserSearchQuery(''); setUserPage(1); }}
+                    className={`px-5 py-2.5 rounded-xl border text-sm font-bold cursor-pointer ${userTab === k ? 'bg-[#1d63ed] text-white border-[#1d63ed]' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}>
+                    {label} ({n.toLocaleString('en-IN')})
+                  </button>
+                ))}
+              </div>
+
               {/* Table Top Controls & Create Account Button */}
               <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/90 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                 <div>
@@ -1706,14 +1739,14 @@ export default function AdminManagementDashboard({
                       👤
                     </span>
                     <h3 className="text-lg sm:text-xl font-black text-[#1e293b] tracking-tight">
-                      Registered Academy User Accounts
+                      {onStudents ? 'Student Accounts' : 'Employee Accounts'}
                     </h3>
                     <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-purple-100 text-purple-800">
-                      {filteredUsers.length} of {users.length} Accounts
+                      {filteredUsers.length} of {tabUsers.length} Accounts
                     </span>
                   </div>
                   <p className="text-xs text-slate-500 font-medium mt-1">
-                    Manage login credentials, designated roles, and branch assignments across all campuses (10 per page).
+                    {onStudents ? 'Student portal logins (10 per page).' : 'Manage login credentials, designated roles, and branch assignments across all campuses (10 per page).'}
                   </p>
                 </div>
 
@@ -1747,7 +1780,7 @@ export default function AdminManagementDashboard({
                   </div>
 
                   {/* Role Filter */}
-                  <div className="relative shrink-0">
+                  {!onStudents && <div className="relative shrink-0">
                     <select
                       value={userRoleFilter}
                       onChange={(e) => {
@@ -1756,21 +1789,23 @@ export default function AdminManagementDashboard({
                       }}
                       className="h-10 pl-3.5 pr-8 rounded-xl border border-slate-200 bg-slate-50/50 hover:bg-white text-xs text-slate-800 focus:outline-none focus:border-blue-500 shadow-2xs font-medium cursor-pointer transition-all appearance-none"
                     >
-                      <option value="All">All Roles ({users.length})</option>
-                      {ACADEMY_ROLES.map((r) => (
+                      <option value="All">All Roles ({tabUsers.length})</option>
+                      {ACADEMY_ROLES.filter((r) => r !== 'Student').map((r) => (
                         <option key={r} value={r}>
                           {roleLabel(r)}
                         </option>
                       ))}
                     </select>
                     <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none stroke-[2.5]" />
-                  </div>
+                  </div>}
 
                   {/* The User-Requested "Create Account" Button */}
                   <button
                     type="button"
                     onClick={() => {
                       setIsRoleDropdownOpen(false);
+                      // Opened from the student list: a student login
+                      if (onStudents !== (newUserForm.role === 'Student')) setNewUserForm((f) => ({ ...f, role: onStudents ? 'Student' : 'HR', department: ROLE_TO_DEPARTMENT[onStudents ? 'Student' : 'HR'] }));
                       setShowAddUserModal(true);
                     }}
                     className="h-10 px-4 sm:px-5 rounded-xl bg-[#1d63ed] hover:bg-blue-700 text-white font-extrabold text-xs shadow-md hover:shadow-lg transition-all flex items-center gap-2 cursor-pointer active:scale-95 shrink-0"
@@ -1835,7 +1870,7 @@ export default function AdminManagementDashboard({
                               <span className="text-3xl">🔍</span>
                               <div className="font-bold text-slate-800 text-sm">No accounts found</div>
                               <p className="text-xs text-slate-400 max-w-sm">
-                                No registered user matches "{userSearchQuery || userRoleFilter}". Try resetting your filters or create a new account.
+                                {userSearchQuery || userRoleFilter !== 'All' ? `No ${onStudents ? 'student' : 'employee'} matches "${userSearchQuery || roleLabel(userRoleFilter)}". Clear the filters, or look in the other list.` : `No ${onStudents ? 'student' : 'employee'} accounts yet.`}
                               </p>
                               <div className="flex items-center gap-2.5 mt-2">
                                 {(userSearchQuery || userRoleFilter !== 'All') && (
@@ -1894,6 +1929,7 @@ export default function AdminManagementDashboard({
                               <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-purple-50 text-purple-700 border border-purple-200/60">
                                 {roleLabel(u.role)}
                               </span>
+                              {isTrainerRole(u.role) && <div className="mt-1.5"><WorkModeBadge mode={u.workMode} /></div>}
                             </td>
                             <td className="p-4 text-slate-700 font-medium">{u.department}</td>
                             <td className="p-4 text-slate-500">
@@ -2016,7 +2052,7 @@ export default function AdminManagementDashboard({
                     Showing <span className="font-extrabold text-slate-900">{startCount}</span> to{' '}
                     <span className="font-extrabold text-slate-900">{endCount}</span> of{' '}
                     <span className="font-extrabold text-slate-900">{filteredUsers.length}</span> accounts
-                    {filteredUsers.length !== users.length && ` (filtered from ${users.length} total)`}
+                    {filteredUsers.length !== tabUsers.length && ` (filtered from ${tabUsers.length} total)`}
                   </div>
 
                   {/* Pagination Controls */}
@@ -3106,6 +3142,13 @@ export default function AdminManagementDashboard({
                   </p>
 
                   <div>
+                    <span className="text-[#2563eb] font-extrabold text-[11px] tracking-wider uppercase mb-1.5 block">
+                      ONLINE / OFFLINE TRAINER *
+                    </span>
+                    <WorkModeChoice value={newUserForm.workMode} onChange={(workMode) => setNewUserForm({ ...newUserForm, workMode })} />
+                  </div>
+
+                  <div>
                     <label className="text-[#2563eb] font-extrabold text-[11px] tracking-wider uppercase mb-1.5 block">
                       TRAINER ID
                     </label>
@@ -3493,6 +3536,13 @@ export default function AdminManagementDashboard({
                   <p className="text-[11px] font-extrabold text-blue-700 uppercase tracking-wider flex items-center gap-1.5">
                     <Award className="w-3.5 h-3.5" /> Trainer Details {editUserForm.role === 'PART TIME TRAINER' ? '(Part Time)' : ''}
                   </p>
+
+                  <div>
+                    <span className="text-[#2563eb] font-extrabold text-[11px] tracking-wider uppercase mb-1.5 block">
+                      ONLINE / OFFLINE TRAINER
+                    </span>
+                    <WorkModeChoice value={editUserForm.workMode} onChange={(workMode) => setEditUserForm({ ...editUserForm, workMode })} />
+                  </div>
 
                   <div>
                     <label className="text-[#2563eb] font-extrabold text-[11px] tracking-wider uppercase mb-1.5 block">

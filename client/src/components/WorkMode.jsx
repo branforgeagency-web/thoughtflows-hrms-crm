@@ -13,6 +13,24 @@ export function WorkModeBadge({ mode }) {
   return <span className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded-md border whitespace-nowrap ${cls}`}>{label}</span>;
 }
 
+// In the account forms (Admin → User Accounts). Trainer Attendance is split by this
+export function WorkModeChoice({ value, onChange }) {
+  const HINT = { wfh: 'Works from home', academy: 'Works at the academy' };
+  return (
+    <>
+      <div role="radiogroup" aria-label="Online or offline trainer" className="grid grid-cols-2 gap-2">
+        {WORK_MODES.map(([k, label]) => (
+          <button key={k} type="button" role="radio" aria-checked={value === k} onClick={() => onChange(k)}
+            className={`px-3 py-2.5 rounded-xl border text-left text-sm font-bold cursor-pointer ${value === k ? LOOK[k][1] : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'}`}>
+            {value === k ? '✓ ' : ''}{label}<span className="block text-[11px] font-medium text-slate-600">{HINT[k]}</span>
+          </button>
+        ))}
+      </div>
+      <p className="text-[11px] text-slate-600 mt-1.5">{value ? 'Attendance shows this trainer in that list.' : 'Not chosen yet. Attendance shows this trainer only in the full list.'}</p>
+    </>
+  );
+}
+
 // value: '' = nothing chosen yet. onPick(mode)
 export function WorkModePicker({ value, name, disabled, onPick }) {
   return (
@@ -30,44 +48,26 @@ export function WorkModePicker({ value, name, disabled, onPick }) {
 
 export const modeFits = (filter, mode) => filter === 'all' || (filter === 'none' ? !mode : mode === filter);
 
-// Attendance is kept apart: academy trainers · online trainers · part-time trainers. Everyone is in one group:
-// part-time trainers are always in their own, wherever they work from.
-const isPartTime = (role) => /part.?time/i.test(String(role || ''));
-export const groupOf = (role, mode) => (isPartTime(role) ? 'part_time' : mode || 'none');
-export const GROUPS = {
-  all: 'All trainers', academy: 'Academy trainers (Offline)', wfh: 'Online trainers (WFH)', part_time: 'Part-time trainers', none: 'Not set'
-};
-// group: a key of GROUPS · mode: only inside Part-time (all, wfh, academy, none)
-export const groupFits = (group, mode, role, workMode) => group === 'all' || group === 'trainers'
-  || (groupOf(role, workMode) === group && (group !== 'part_time' || modeFits(mode, workMode)));
+// Attendance lists: everyone · online trainers · offline trainers (part-time trainers are in the one they work in)
+export const GROUPS = { all: 'All trainers', wfh: 'Online trainers', academy: 'Offline trainers' };
+export const groupFits = (group, workMode) => group === 'all' || workMode === group;
 
-// people: [{ role, workMode }]
+// people: the trainers, [{ workMode }]
 // others: number of employees outside training, on Admin's sheet of the whole company (undefined = trainers only)
-export function AttendanceGroups({ people, others, group, mode, onGroup, onMode }) {
-  const company = others !== undefined;
-  const count = (g, m = 'all') => people.filter((p) => groupFits(g, m, p.role, p.workMode)).length;
-  const keys = Object.keys(GROUPS).filter((k) => k !== 'none' || count('none') > 0 || group === 'none');
-  if (company) keys.splice(1, 0, 'trainers');
-  const label = (k) => (!company ? GROUPS[k] : k === 'all' ? 'All employees' : k === 'trainers' ? GROUPS.all : k === 'none' ? 'Trainers not set' : GROUPS[k]);
+export function AttendanceGroups({ people, others, group, onGroup }) {
+  const count = (k) => people.filter((p) => groupFits(k, p.workMode)).length;
+  const unmarked = people.filter((p) => !p.workMode).length;
   return (
     <div className="space-y-2">
       <div role="group" aria-label="Whose attendance" className="flex flex-wrap gap-2">
-        {keys.map((k) => (
-          <button key={k} type="button" aria-pressed={group === k} onClick={() => { onGroup(k); onMode('all'); }}
+        {Object.keys(GROUPS).map((k) => (
+          <button key={k} type="button" aria-pressed={group === k} onClick={() => onGroup(k)}
             className={`px-4 py-2 rounded-xl border text-sm font-bold cursor-pointer ${group === k ? 'bg-[#0f212d] text-white border-[#0f212d]' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}>
-            {label(k)} <span className="opacity-75">({company && k === 'all' ? people.length + others : count(k)})</span>
+            {k === 'all' && others !== undefined ? 'All employees' : GROUPS[k]} <span className="opacity-75">({count(k) + (k === 'all' ? others || 0 : 0)})</span>
           </button>
         ))}
       </div>
-      {group === 'part_time' && (
-        <div role="group" aria-label="Part-time trainers: online or offline" className="flex flex-wrap gap-1.5">
-          {[['all', 'All part-time'], ...WORK_MODES, ...(count('part_time', 'none') ? [['none', 'Not set']] : [])].map(([k, label]) => (
-            <button key={k} type="button" aria-pressed={mode === k} onClick={() => onMode(k)}
-              className={`px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer ${mode === k ? 'bg-teal-50 text-teal-900 border-teal-600' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}>{label} ({count('part_time', k)})</button>
-          ))}
-        </div>
-      )}
-      {group === 'none' && <p className="text-xs text-amber-800">Choose Online (WFH) or Offline (Academy) for these trainers in Shifts &amp; Week-offs, and they move to their own list.</p>}
+      {unmarked > 0 && <p className="text-xs text-amber-800">{unmarked} trainer{unmarked === 1 ? ' is' : 's are'} not marked Online or Offline yet, so {unmarked === 1 ? 'this trainer shows' : 'they show'} only in the first list. Admin can set it in User Accounts, the Head in Shifts &amp; Week-offs.</p>}
     </div>
   );
 }

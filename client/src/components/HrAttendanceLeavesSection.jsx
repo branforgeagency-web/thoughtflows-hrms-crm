@@ -164,7 +164,7 @@ export default function HrAttendanceLeavesSection({
   canDecideLeaves = false,
   canRelieve = false,
   teamView = false, // any HR's view-only "who is working / on leave" list (all branches)
-  view = null, // training: { group, mode, setGroup, setMode } when the monthly table below follows the same choice
+  view = null, // training: { group, setGroup } when the monthly table below follows the same choice
   dept = 'hr' // 'hr' | 'training' — the same desk for trainers (Head / Manager / TL / trainers)
 }) {
   const isTraining = dept === 'training';
@@ -174,10 +174,9 @@ export default function HrAttendanceLeavesSection({
   const [pickDate, setPickDate] = useState(today);
   const [branchFilter, setBranchFilter] = useState('all');
   const [search, setSearch] = useState('');
-  // Academy, online (WFH) and part-time trainers each have their own list
+  // Online and offline trainers each have their own list
   const [ownGroup, setOwnGroup] = useState('all');
-  const [ownMode, setOwnMode] = useState('all');
-  const { group, mode, setGroup, setMode } = view || { group: ownGroup, mode: ownMode, setGroup: setOwnGroup, setMode: setOwnMode };
+  const { group, setGroup } = view || { group: ownGroup, setGroup: setOwnGroup };
   const [leaveFilter, setLeaveFilter] = useState('all'); // 'all' | 'pending' | 'approved' | 'rejected'
   const [data, setData] = useState({ attendance: [], leaves: [], branches: [], summary: {}, people: [] });
   const [loading, setLoading] = useState(true);
@@ -238,15 +237,15 @@ export default function HrAttendanceLeavesSection({
   const q = search.trim().toLowerCase();
   const visibleAttendance = useMemo(() => (
     data.attendance.filter((r) => {
-      if (isTraining && !groupFits(group, mode, r.staffRole, r.workMode)) return false;
+      if (isTraining && !groupFits(group, r.workMode)) return false;
       if (!q) return true;
       return [r.employeeName, r.branchName, r.staffRole, r.sessionStatus]
         .some((v) => String(v || '').toLowerCase().includes(q));
     })
-  ), [data.attendance, q, isTraining, group, mode]);
+  ), [data.attendance, q, isTraining, group]);
   // Names of the chosen group (null = everyone), for the leave list
   const groupNames = useMemo(() => (isTraining && group !== 'all'
-    ? new Set(data.people.filter((p) => groupFits(group, mode, p.role, p.workMode)).map((p) => nameKey(p.name))) : null), [isTraining, group, mode, data.people]);
+    ? new Set(data.people.filter((p) => groupFits(group, p.workMode)).map((p) => nameKey(p.name))) : null), [isTraining, group, data.people]);
 
   // "2 Week Off · 1 Sick Leave" under the On Leave count
   const leaveBreakdown = useMemo(() => {
@@ -431,7 +430,7 @@ export default function HrAttendanceLeavesSection({
           </div>
         </div>
 
-        {isTraining && <AttendanceGroups people={data.people} group={group} mode={mode} onGroup={setGroup} onMode={setMode} />}
+        {isTraining && <AttendanceGroups people={data.people} group={group} onGroup={setGroup} />}
 
         {/* Summary KPI Strip */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
