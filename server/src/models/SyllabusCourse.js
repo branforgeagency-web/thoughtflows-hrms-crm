@@ -11,6 +11,7 @@ const syllabusCourseSchema = new mongoose.Schema(
     packageId: { type: mongoose.Schema.Types.ObjectId, ref: 'CoursePackage', default: null }, // null = made before packages, not placed yet
     name: { type: String, required: true, trim: true },
     nameKey: { type: String, required: true }, // name without case / extra spaces: no course twice
+    forCourses: { type: [String], default: [] }, // portal courses whose students get it by their fees; empty = by its own name
     code: { type: String, default: '', trim: true },
     description: { type: String, default: '' },
     duration: { type: String, default: '' }, // as the academy says it: "45 days"

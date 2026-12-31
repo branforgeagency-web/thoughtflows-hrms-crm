@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowDown, ArrowUp, BookOpen, ChevronDown, ChevronRight, Clock, Copy, Download, Eye, EyeOff, FileQuestion, FileText, FolderInput, Package, Pencil, Play, Plus, Search, Trash2, Upload, Users } from 'lucide-react';
+import { ArrowLeft, ArrowDown, ArrowUp, BookOpen, ChevronDown, ChevronRight, Clock, Copy, Download, Eye, EyeOff, FileQuestion, FileText, FolderInput, Package, Pencil, Play, Plus, Search, Trash2, Upload, Users, X } from 'lucide-react';
 import {
   getBuilderCourses, createBuilderCourse, createCoursesFromPortal, getBuilderCourse, importTrainingSyllabus, addBuilderModules, addBuilderTopics,
   updateBuilderItem, deleteBuilderItem, orderBuilderItems, duplicateBuilderItem, saveCoursePackage, deleteCoursePackage, moveCoursesToPackage
@@ -45,7 +45,7 @@ export default function CourseBuilder() {
   const enter = (id) => { setPackId(id); setQ(''); setError(''); setMessage(''); };
   const done = (text) => { setBox(''); setMessage(text); load(); };
 
-  if (openId) return <CourseEditor id={openId} canEdit={canEdit} packs={packs} courses={data?.courses || []} packId={pack && pack.id !== NO_PACKAGE ? pack.id : ''} backTo={pack?.name || 'All packages'} onBack={() => { setOpenId(''); load(); }} />;
+  if (openId) return <CourseEditor feeCourses={data?.feeCourses || []} id={openId} canEdit={canEdit} packs={packs} courses={data?.courses || []} packId={pack && pack.id !== NO_PACKAGE ? pack.id : ''} backTo={pack?.name || 'All packages'} onBack={() => { setOpenId(''); load(); }} />;
 
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const hit = (text) => words.every((w) => text.toLowerCase().includes(w));
@@ -66,11 +66,11 @@ export default function CourseBuilder() {
         <div className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="text-lg font-black text-slate-900 break-words">{pack.name}</h2>
-            {real ? pack.description && <p className="text-xs text-slate-600 mt-1 whitespace-pre-line">{pack.description}</p> : <p className="text-xs text-slate-600 mt-1">These courses were made before packages. Open a package and use &ldquo;Move courses here&rdquo; to place them. Students keep them as they are.</p>}
+            {real ? pack.description && <p className="text-xs text-slate-600 mt-1 whitespace-pre-line">{pack.description}</p> : <p className="text-xs text-slate-600 mt-1">These courses were made before packages. Click Edit name to make this a package with all of them, or open another package and use &ldquo;Move courses here&rdquo;. Students keep them as they are.</p>}
             <p className="text-xs text-slate-600 mt-1">{plural(own.length, 'course')}</p>
-            {canEdit && real && <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs font-bold mt-3">
-              <button type="button" onClick={() => setBox('editPackage')} className="text-teal-800 underline underline-offset-2 cursor-pointer">Edit package</button>
-              {!own.length && <button type="button" onClick={removePack} className="text-rose-700 underline underline-offset-2 cursor-pointer">Delete package</button>}
+            {canEdit && <div className="flex flex-wrap gap-2 mt-3">
+              <Btn onClick={() => setBox('editPackage')}><Pencil className="w-4 h-4" />Edit name</Btn>
+              {real && !own.length && <Btn tone="danger" onClick={removePack}><Trash2 className="w-4 h-4" />Delete package</Btn>}
             </div>}
           </div>
           {canEdit && real && (
@@ -86,10 +86,10 @@ export default function CourseBuilder() {
         <CourseCards list={list} onOpen={(id) => { setMessage(''); setOpenId(id); }} onCopy={canEdit ? setCopying : null} />
         {copying && <Duplicate kind="courses" item={copying} packs={packs} packId={real ? pack.id : ''} onClose={() => setCopying(null)} onDone={(text) => { setCopying(null); done(text); }} />}
         {!list.length && <Empty title={own.length ? 'No course matches.' : 'No courses in this package yet'}>{!own.length && canEdit && real ? 'Create a course such as CCS here, then add its subjects, topics and tests.' : ''}</Empty>}
-        {box === 'new' && <CourseForm packageId={pack.id} packageName={pack.name} onClose={() => setBox('')} onDone={(r) => { setBox(''); setMessage(''); setOpenId(r.id); }} />}
+        {box === 'new' && <CourseForm feeCourses={data.feeCourses} packageId={pack.id} packageName={pack.name} onClose={() => setBox('')} onDone={(r) => { setBox(''); setMessage(''); setOpenId(r.id); }} />}
         {box === 'portal' && <PortalCourses packageId={pack.id} packageName={pack.name} list={data.portalCourses} onClose={() => setBox('')} onDone={load} />}
         {box === 'move' && <MoveCourses pack={pack} courses={others} packs={packs} onClose={() => setBox('')} onDone={(r) => done(`${plural(r.moved, 'course')} moved to ${pack.name}.`)} />}
-        {box === 'editPackage' && <PackageForm pack={pack} onClose={() => setBox('')} onDone={() => done('Package saved.')} />}
+        {box === 'editPackage' && <PackageForm pack={pack} onClose={() => setBox('')} onDone={async (r) => { setBox(''); await load(); if (r.id) enter(r.id); setMessage('Package saved.'); }} />}
       </div>
     );
   }
@@ -101,7 +101,7 @@ export default function CourseBuilder() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-xl font-black text-slate-800">Courses &amp; Tests</h2>
-          <p className="text-xs text-slate-600 mt-0.5">{data && !canEdit ? 'Published courses with their study materials, videos and tests. Allocate a course to your students and see their progress.' : 'First create a package. Inside it create the courses, such as CCS, and in each course its subjects, topics and tests.'}</p>
+          <p className="text-xs text-slate-600 mt-0.5">{data && !canEdit ? 'Published courses with their study materials, videos and tests. Students get them automatically by the fee they paid. Open a course to see their progress.' : 'First create a package. Inside it create the courses, such as CCS, and in each course its subjects, topics and tests.'}</p>
         </div>
         {canEdit && tab === 'courses' && <Btn tone="main" onClick={() => setBox('package')}><Plus className="w-4 h-4" />New package</Btn>}
       </div>
@@ -120,12 +120,12 @@ export default function CourseBuilder() {
               return (
                 <div key={p.id} className="relative flex">
                 <button type="button" onClick={() => enter(p.id)} className={`flex-1 min-w-0 flex flex-col items-stretch justify-start text-left border hover:border-teal-600 rounded-2xl p-4 cursor-pointer ${p.id === NO_PACKAGE ? 'bg-amber-50 border-amber-200' : 'bg-white border-slate-200'}`}>
-                  <span className="flex items-start gap-2 pr-8"><Package className="w-5 h-5 text-teal-700 shrink-0" /><span className="text-sm font-extrabold text-slate-900 break-words min-w-0">{p.name}</span></span>
+                  <span className={`flex items-start gap-2 ${canEdit ? 'pr-28 min-h-8' : ''}`}><Package className="w-5 h-5 text-teal-700 shrink-0" /><span className="text-sm font-extrabold text-slate-900 break-words min-w-0">{p.name}</span></span>
                   {p.description && <span className="text-xs text-slate-600 mt-1 line-clamp-2">{p.description}</span>}
                   <span className="text-xs text-slate-700 mt-2">{plural(own.length, 'course')}{canEdit && own.length ? ` · ${live} published` : ''}</span>
                   {own.length > 0 && <span className="text-xs text-slate-600 mt-0.5 break-words">{own.slice(0, 4).map((c) => c.name).join(', ')}{own.length > 4 ? ` and ${own.length - 4} more` : ''}</span>}
                 </button>
-                {canEdit && p.id !== NO_PACKAGE && <IconBtn label={`Edit package ${p.name}`} onClick={() => setEditing(p)} className="absolute top-3 right-3"><Pencil className="w-4 h-4" /></IconBtn>}
+                {canEdit && <Btn aria-label={`Edit name of ${p.name}`} onClick={() => setEditing(p)} className="absolute top-3 right-3 !px-2.5 !py-1.5"><Pencil className="w-3.5 h-3.5" />Edit name</Btn>}
                 </div>
               );
             })}
@@ -148,7 +148,7 @@ const CourseCards = ({ list, onOpen, onCopy }) => (
         {c.duration && <div className="text-xs text-slate-600 mt-1">{c.duration}</div>}
         <div className="text-xs text-slate-700 mt-2">{plural(c.modules, 'subject')} · {plural(c.topics, 'topic')}</div>
         <div className="text-xs text-slate-600 mt-0.5">{plural(c.pdfs, 'PDF')} · {plural(c.videos, 'video')} · {plural(c.questions, 'question')}</div>
-        {c.students !== null && <div className="text-xs font-semibold text-teal-800 mt-1">{plural(c.students, 'student')} allocated</div>}
+        {c.students !== null && <div className="text-xs font-semibold text-teal-800 mt-1">{plural(c.students, 'student')}</div>}
       </button>
       {onCopy && <IconBtn label={`Duplicate ${c.name}`} onClick={() => onCopy(c)} className="absolute bottom-3 right-3"><Copy className="w-4 h-4" /></IconBtn>}
       </div>
@@ -199,15 +199,16 @@ function Duplicate({ kind, item, packs, packId, courses = [], courseId, moduleId
 }
 
 function PackageForm({ pack, onClose, onDone }) {
-  const [f, setF] = useState({ name: pack?.name || '', description: pack?.description || '' });
+  const loose = pack?.id === NO_PACKAGE; // naming it makes a real package of its courses
+  const [f, setF] = useState({ name: loose ? '' : pack?.name || '', description: pack?.description || '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const save = async () => {
     setBusy(true); setError('');
-    try { await onDone(await saveCoursePackage(pack?.id, f)); } catch (e) { setError(errOf(e)); setBusy(false); }
+    try { await onDone(await (loose ? saveCoursePackage('', { ...f, adopt: true }) : saveCoursePackage(pack?.id, f))); } catch (e) { setError(errOf(e)); setBusy(false); }
   };
   return (
-    <Modal title={pack ? 'Edit package' : 'New package'} sub={pack ? '' : 'The courses are created inside the package.'} onClose={onClose} busy={busy} footer={<><Btn onClick={onClose} disabled={busy}>Cancel</Btn><Btn tone="main" disabled={busy || !f.name.trim()} onClick={save}>{busy ? 'Saving…' : pack ? 'Save' : 'Create package'}</Btn></>}>
+    <Modal title={pack ? 'Edit package name' : 'New package'} sub={loose ? 'It becomes a package with all the courses in it now.' : pack ? '' : 'The courses are created inside the package.'} onClose={onClose} busy={busy} footer={<><Btn onClick={onClose} disabled={busy}>Cancel</Btn><Btn tone="main" disabled={busy || !f.name.trim()} onClick={save}>{busy ? 'Saving…' : pack ? 'Save' : 'Create package'}</Btn></>}>
       <Note>{error}</Note>
       <label className="block text-xs font-bold text-slate-700">Package name<input autoFocus value={f.name} maxLength={100} placeholder="For example: Inpatient" onChange={(e) => setF({ ...f, name: e.target.value })} className={`${field} mt-1`} /></label>
       <label className="block text-xs font-bold text-slate-700">Description (optional)<textarea rows={2} value={f.description} maxLength={500} onChange={(e) => setF({ ...f, description: e.target.value })} className={`${field} mt-1`} /></label>
@@ -239,8 +240,8 @@ function MoveCourses({ pack, courses, packs, onClose, onDone }) {
   );
 }
 
-function CourseForm({ course, packageId, packageName, onClose, onDone }) {
-  const [f, setF] = useState({ name: course?.name || '', code: course?.code || '', description: course?.description || '', duration: course?.duration || '' });
+function CourseForm({ feeCourses = [], course, packageId, packageName, onClose, onDone }) {
+  const [f, setF] = useState({ name: course?.name || '', code: course?.code || '', description: course?.description || '', duration: course?.duration || '', forCourses: course?.forCourses || [] });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const save = async () => {
@@ -253,6 +254,13 @@ function CourseForm({ course, packageId, packageName, onClose, onDone }) {
       <label className="block text-xs font-bold text-slate-700">Course name<input autoFocus value={f.name} maxLength={160} placeholder="For example: CCS" onChange={(e) => setF({ ...f, name: e.target.value })} className={`${field} mt-1`} /></label>
       <label className="block text-xs font-bold text-slate-700">Duration (optional)<input value={f.duration} maxLength={60} placeholder="For example: 45 days" onChange={(e) => setF({ ...f, duration: e.target.value })} className={`${field} mt-1`} /></label>
       <label className="block text-xs font-bold text-slate-700">Short code (optional)<input value={f.code} maxLength={60} onChange={(e) => setF({ ...f, code: e.target.value })} className={`${field} mt-1`} /></label>
+      <div className="text-xs font-bold text-slate-700">Students who get it by their fees
+        <p className="font-normal text-slate-600 mt-0.5">{f.forCourses.length ? 'Students admitted to these courses:' : 'Students admitted to the course with this same name. Choose the courses here when the name is different.'}</p>
+        <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+          {f.forCourses.map((x) => <span key={x} className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-lg bg-teal-50 border border-teal-200 text-teal-900">{x}<button type="button" aria-label={`Remove ${x}`} onClick={() => setF({ ...f, forCourses: f.forCourses.filter((y) => y !== x) })} className="p-0.5 rounded hover:bg-teal-100 cursor-pointer"><X className="w-3.5 h-3.5" /></button></span>)}
+          <select value="" aria-label="Add an admitted course" onChange={(e) => e.target.value && setF({ ...f, forCourses: [...f.forCourses, e.target.value] })} className={`${field} !w-auto max-w-full`}><option value="">Add a course</option>{feeCourses.filter((x) => !f.forCourses.includes(x.code)).map((x) => <option key={x.code} value={x.code}>{x.code}</option>)}</select>
+        </div>
+      </div>
       <label className="block text-xs font-bold text-slate-700">Description for students (optional)<textarea rows={3} value={f.description} maxLength={1000} onChange={(e) => setF({ ...f, description: e.target.value })} className={`${field} mt-1`} /></label>
     </Modal>
   );
@@ -307,7 +315,7 @@ function PortalCourses({ packageId, packageName, list: given, onClose, onDone })
 }
 
 // ---------------------------------------------------------------- one course
-function CourseEditor({ id, canEdit, packs, courses, packId, backTo, onBack }) {
+function CourseEditor({ feeCourses, id, canEdit, packs, courses, packId, backTo, onBack }) {
   const [c, setC] = useState(null);
   const [open, setOpen] = useState(new Set()); // ids of open subjects
   const had = useRef(0);
@@ -359,7 +367,7 @@ function CourseEditor({ id, canEdit, packs, courses, packId, backTo, onBack }) {
       <IconBtn label={`Move ${item.name} up`} disabled={busy || i === 0} onClick={() => move(parentKind, parentId, list, i, -1)}><ArrowUp className="w-4 h-4" /></IconBtn>
       <IconBtn label={`Move ${item.name} down`} disabled={busy || i === list.length - 1} onClick={() => move(parentKind, parentId, list, i, 1)}><ArrowDown className="w-4 h-4" /></IconBtn>
       <PublishBtn on={item.published} name={item.name} disabled={busy} onClick={() => publish(kind, item)} />
-      <IconBtn label={`Rename ${item.name}`} disabled={busy} onClick={() => setBox({ type: 'rename', kind, item })}><Pencil className="w-4 h-4" /></IconBtn>
+      <IconBtn label={`Edit ${item.name}`} disabled={busy} onClick={() => setBox({ type: 'rename', kind, item })}><Pencil className="w-4 h-4" /></IconBtn>
       <IconBtn label={`Duplicate ${item.name}`} disabled={busy} onClick={() => setBox({ type: 'copy', kind, item, moduleId: kind === 'topics' ? parentId : '' })}><Copy className="w-4 h-4" /></IconBtn>
       <IconBtn label={`Delete ${item.name}`} disabled={busy} onClick={() => remove(kind, item)} className="hover:!text-rose-700"><Trash2 className="w-4 h-4" /></IconBtn>
     </>
@@ -376,7 +384,7 @@ function CourseEditor({ id, canEdit, packs, courses, packId, backTo, onBack }) {
           </div>
           <div className="flex flex-wrap gap-2">
             <Btn onClick={() => setBox({ type: 'preview' })}><Eye className="w-4 h-4" />Preview</Btn>
-            <Btn onClick={() => setBox({ type: 'students' })}><Users className="w-4 h-4" />Allocate students</Btn>
+            <Btn onClick={() => setBox({ type: 'students' })}><Users className="w-4 h-4" />Students</Btn>
             {canEdit && <Btn tone={c.published ? 'light' : 'main'} disabled={busy} onClick={() => publish('courses', c)}>{c.published ? 'Unpublish course' : 'Publish course'}</Btn>}
           </div>
         </div>
@@ -386,6 +394,7 @@ function CourseEditor({ id, canEdit, packs, courses, packId, backTo, onBack }) {
           <button type="button" disabled={busy} onClick={() => run(() => importTrainingSyllabus(id), (r) => (r.modules || r.topics ? `Added ${plural(r.modules, 'subject')} and ${plural(r.topics, 'topic')} from the training syllabus.` : 'Everything in the training syllabus is already here.'))} className={`text-teal-800 ${link}`}>Copy missing topics from the training syllabus</button>
           <button type="button" disabled={busy} onClick={() => remove('courses', c)} className={`text-rose-700 ${link}`}>Delete course</button>
         </div>}
+        <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">{c.feeOn ? <><b>Opens by the fee paid.</b> {c.folders.map((x) => `${x.label} ${x.need}%`).join(' · ')}. Topics outside these folders open at 100%.</> : <><b>No exam folders yet.</b> This course is given automatically only when the fee is fully paid. Add topics named Class Practice, Assessment Level 1 and so on to open it in steps.</>} Given to students of: {c.givenTo.join(', ')}.</div>
         {canEdit && empty > 0 && <Note tone="warn">{`${plural(empty, 'test')} without questions. Students see these topics, but a test opens only after you add questions.`}</Note>}
       </div>
       <Note>{error}</Note><Note tone="ok">{message}</Note>
@@ -414,7 +423,7 @@ function CourseEditor({ id, canEdit, packs, courses, packId, backTo, onBack }) {
                     <li key={t.id} className="flex flex-wrap items-center gap-1 pl-9 pr-3 py-2">
                       <div className="flex-1 min-w-[160px]">
                         <div className={`text-sm font-semibold break-words ${t.published ? 'text-slate-900' : 'text-slate-500'}`}>{t.name}</div>
-                        <div className="text-xs text-slate-600">{t.published ? '' : 'Topic hidden · '}{t.test?.published ? '' : 'Test hidden · '}{t.test?.questions ? `${testTimeLabel(t.test)} · pass ${t.test.passPct}%` : <><span className="text-amber-800 font-semibold">Test has no questions yet</span>{t.test && t.test.durationMin !== 0 ? ` · ${testTimeLabel(t.test)}` : ''}</>}</div>
+                        <div className="text-xs text-slate-600">{c.feeOn && <><b className={t.folderName ? 'text-teal-800' : 'text-amber-800'}>{t.folderName || 'No exam folder'}, from {t.opensAt}%</b> · </>}{t.published ? '' : 'Topic hidden · '}{t.test?.published ? '' : 'Test hidden · '}{t.test?.questions ? `${testTimeLabel(t.test)} · pass ${t.test.passPct}%` : <><span className="text-amber-800 font-semibold">Test has no questions yet</span>{t.test && t.test.durationMin !== 0 ? ` · ${testTimeLabel(t.test)}` : ''}</>}</div>
                       </div>
                       <div className="flex flex-wrap gap-1">
                         <Btn aria-label={`Study materials of ${t.name}`} onClick={() => setBox({ type: 'topic', topic: t, start: 'pdf' })}><FileText className="w-4 h-4" />{plural(t.pdfs, 'PDF')}</Btn>
@@ -427,7 +436,7 @@ function CourseEditor({ id, canEdit, packs, courses, packId, backTo, onBack }) {
                     </li>
                   ))}
                 </ul>
-                {canEdit && <div className="pl-9 pr-3 pt-3"><Btn onClick={() => setBox({ type: 'add', kind: 'topics', parentId: m.id, where: m.name })}><Plus className="w-4 h-4" />Add topics</Btn></div>}
+                {canEdit && <div className="pl-9 pr-3 pt-3 flex flex-wrap gap-2"><Btn onClick={() => setBox({ type: 'add', kind: 'topics', parentId: m.id, where: m.name })}><Plus className="w-4 h-4" />Add topics</Btn>{c.folders.some((x) => !m.topics.some((t) => t.folderName === x.label)) && <Btn disabled={busy} onClick={() => run(() => addBuilderTopics(m.id, c.folders.filter((x) => !m.topics.some((t) => t.folderName === x.label)).map((x) => x.label).join('\n')), (r) => `${plural(r.added, 'exam folder')} added to ${m.name}.`)}><Plus className="w-4 h-4" />Add exam folders</Btn>}</div>}
               </div>
             )}
           </section>
@@ -435,9 +444,9 @@ function CourseEditor({ id, canEdit, packs, courses, packId, backTo, onBack }) {
       })}
 
       {box?.type === 'add' && <AddNames {...box} onClose={() => setBox(null)} onDone={(r) => { if (box.kind === 'topics') setOpen((o) => new Set(o).add(box.parentId)); saved(`${plural(r.added, box.kind === 'modules' ? 'subject' : 'topic')} added${box.kind === 'topics' ? ', each with its own test' : ''}.${r.existing ? ` ${r.existing} already there.` : ''}`); }} />}
-      {box?.type === 'rename' && <Rename {...box} onClose={() => setBox(null)} onDone={() => saved()} />}
+      {box?.type === 'rename' && <Rename folders={c.folders} {...box} onClose={() => setBox(null)} onDone={() => saved()} />}
       {box?.type === 'copy' && <Duplicate kind={box.kind} item={box.item} packs={packs} packId={packId} courses={courses} courseId={id} moduleId={box.moduleId} onClose={() => setBox(null)} onDone={saved} />}
-      {box?.type === 'course' && <CourseForm course={c} onClose={() => setBox(null)} onDone={() => saved()} />}
+      {box?.type === 'course' && <CourseForm feeCourses={feeCourses} course={c} onClose={() => setBox(null)} onDone={() => saved()} />}
       {box?.type === 'preview' && <Preview course={c} onClose={() => setBox(null)} />}
       {box?.type === 'students' && <CourseStudents course={c} onClose={() => setBox(null)} />}
       {box?.type === 'time' && <TestTimeModal topic={box.topic} onClose={() => setBox(null)} onDone={() => saved('Test time updated.')} />}
@@ -464,20 +473,22 @@ function AddNames({ kind, parentId, where, onClose, onDone }) {
   );
 }
 
-function Rename({ kind, item, onClose, onDone }) {
+function Rename({ folders = [], kind, item, onClose, onDone }) {
   const [name, setName] = useState(item.name);
+  const [folder, setFolder] = useState(item.folder || '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const save = async (e) => {
     e?.preventDefault();
     if (busy || !name.trim()) return;
     setBusy(true); setError('');
-    try { await updateBuilderItem(kind, item.id, { name }); onDone(); } catch (x) { setError(errOf(x)); setBusy(false); }
+    try { await updateBuilderItem(kind, item.id, { name, folder }); onDone(); } catch (x) { setError(errOf(x)); setBusy(false); }
   };
   return (
-    <Modal title={kind === 'topics' ? 'Rename topic' : 'Rename subject'} sub={kind === 'topics' ? 'Its test is renamed too.' : ''} onClose={onClose} busy={busy} footer={<><Btn onClick={onClose} disabled={busy}>Cancel</Btn><Btn tone="main" disabled={busy || !name.trim()} onClick={() => save()}>{busy ? 'Saving…' : 'Save'}</Btn></>}>
+    <Modal title={kind === 'topics' ? 'Edit topic' : 'Edit subject'} sub={kind === 'topics' ? 'Its test is renamed too.' : ''} onClose={onClose} busy={busy} footer={<><Btn onClick={onClose} disabled={busy}>Cancel</Btn><Btn tone="main" disabled={busy || !name.trim()} onClick={() => save()}>{busy ? 'Saving…' : 'Save'}</Btn></>}>
       <Note>{error}</Note>
       <form onSubmit={save}><input autoFocus value={name} maxLength={160} onChange={(e) => setName(e.target.value)} aria-label="Name" className={field} /></form>
+      <label className="block text-xs font-bold text-slate-700">Exam folder<select value={folder} onChange={(e) => setFolder(e.target.value)} className={`${field} mt-1`}><option value="">By its name</option>{folders.map((x) => <option key={x.key} value={x.key}>{x.label} (opens at {x.need}% of the fee)</option>)}</select></label>
     </Modal>
   );
 }

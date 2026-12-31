@@ -127,6 +127,7 @@ import { HANDED_TO_TRAINING, TRAINING_FIELDS, trainingStudents, fits } from '../
 import { registerBulkAllocationUndoRoutes } from './bulkAllocationUndo.js';
 import { registerBulkHandoverRoutes } from './bulkHandover.js';
 import { registerCourseBuilderRoutes } from './courseBuilder.js';
+import { foldersOpenedByFee, startFeeAccessWorker } from '../utils/feeAccess.js';
 import { registerSyllabusMasterRoutes } from './syllabusMaster.js';
 import { dayInfo, moduleMeta } from '../utils/syllabusPlan.js';
 import { registerBatchStageRoutes, buildStages, syncActiveStageTrainer, batchStageHooks } from './batchStages.js';
@@ -8956,6 +8957,12 @@ async function notifyPackagesOpened(before, st) {
       });
     }
   } catch (e) { console.warn('[test packages] fee notice:', e.message); }
+  // Courses & Tests: the course is given and its exam folders open by the fee paid
+  try {
+    for (const x of await foldersOpenedByFee(before, feeSnapshot(st))) {
+      await notifyStudent(st.studentId, { type: 'my_course', title: `Opened for you: ${x.course}`.slice(0, 180), message: `${x.folders.join(', ')} ${x.folders.length > 1 ? 'are' : 'is'} open now in My Courses.`, createdBy: 'System' });
+    }
+  } catch (e) { console.warn('[fee access] after payment:', e.message); }
 }
 
 // Correct a wrongly entered paid amount (Edit Admitted Student). Money still moves
@@ -26801,6 +26808,8 @@ createFollowUpReminders({
 }).start();
 // Registration Form PDFs → S3: backfill every admitted student, refresh changed ones (every 5 min)
 startRegistrationFormSweeper();
+// Courses & Tests by the fee paid (50 / 75 / 100 %): catches imports, bulk uploads and new courses
+startFeeAccessWorker(() => mongoose.connection.readyState === 1);
 // Automatic alerts & decision rules (recommend only — never auto-cancel a class)
 registerTrainingAlertRoutes(router, {
   trainerScope, batchMatchKey, notifyStudent, notifyTrainingLeaders,

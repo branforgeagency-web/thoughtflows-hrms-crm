@@ -35,7 +35,7 @@ export default function StudentProgress({ courseId, studentId, onClose }) {
             <dl className="mt-3 grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
               {[['Subjects', `${p.subjectsDone} of ${p.subjectsTotal}`], ['Topics', `${p.topicsDone} of ${p.topicsTotal}`], ['PDFs opened', `${p.pdfsOpened} of ${p.pdfs}`], ['Videos watched', `${p.videosDone} of ${p.videos}`], ['Tests passed', `${p.testsPassed} of ${p.tests}`]].map(([l, v]) => <div key={l}><dt className="text-slate-600">{l}</dt><dd className="font-bold text-slate-900 text-sm">{v}</dd></div>)}
             </dl>
-            <p className="text-xs text-slate-600 mt-3">{[`Allocated ${dayText(d.assignedAt)}${d.assignedBy ? ` by ${d.assignedBy}` : ''}`, d.expiresOn ? `expires ${dayText(d.expiresOn)}` : '', p.lastAt ? `last activity ${dayText(p.lastAt)}` : 'no activity yet'].filter(Boolean).join(' · ')}</p>
+            <p className="text-xs text-slate-600 mt-3">{[`Allocated ${dayText(d.assignedAt)}${d.assignedBy ? ` by ${d.assignedBy}` : ''}`, `${d.feePct}% of the fee paid`, d.expiresOn ? `expires ${dayText(d.expiresOn)}` : '', p.lastAt ? `last activity ${dayText(p.lastAt)}` : 'no activity yet'].filter(Boolean).join(' · ')}</p>
           </div>
           {help.length > 0 && <Note tone="warn">{`Needs help with: ${help.map((t) => `${t.name} (best ${t.best}%)`).join(', ')}`}</Note>}
           {d.subjects.map((s, i) => (
@@ -46,7 +46,7 @@ export default function StudentProgress({ courseId, studentId, onClose }) {
                   <li key={t.id} className="px-3 py-2.5 flex gap-2.5 text-sm">
                     {t.completed ? <CheckCircle2 className="w-4 h-4 mt-0.5 text-emerald-600 shrink-0" aria-label="Completed" /> : <Circle className="w-4 h-4 mt-0.5 text-slate-400 shrink-0" aria-label="Not completed" />}
                     <div className="min-w-0 flex-1">
-                      <div className="font-semibold break-words">{t.name}{t.needsHelp && <span className="ml-2 text-xs font-bold text-amber-800">Needs help</span>}</div>
+                      <div className="font-semibold break-words">{t.name}{t.needsHelp && <span className="ml-2 text-xs font-bold text-amber-800">Needs help</span>}{t.lockedUntil && <span className="ml-2 text-xs font-semibold text-slate-600">Locked until {t.lockedUntil}% paid</span>}</div>
                       {t.contents.map((c, k) => <div key={k} className="flex items-start gap-1.5 text-xs text-slate-600 mt-0.5">{c.kind === 'pdf' ? <FileText className="w-3.5 h-3.5 mt-px shrink-0" /> : <Play className="w-3.5 h-3.5 mt-px shrink-0" />}<span className="min-w-0 break-words">{c.title}: {!c.lastAt ? 'not opened' : c.measured ? `watched ${c.pct}%` : `opened ${c.opens > 1 ? plural(c.opens, 'time') : dayText(c.lastAt)}`}</span></div>)}
                       {t.hasTest || t.attempts.length ? <div className="flex flex-wrap gap-x-3 text-xs mt-0.5">{t.attempts.length ? t.attempts.map((a) => <button key={a.id} type="button" onClick={() => see(a)} className={`font-bold underline underline-offset-2 cursor-pointer ${a.passed ? 'text-emerald-800' : 'text-rose-700'}`}>Attempt {a.number}: {a.score}/{a.maxScore} ({a.pct}%)</button>) : <span className="text-slate-600">Test not taken</span>}</div> : <div className="text-xs text-slate-600 mt-0.5">Test not open</div>}
                     </div>

@@ -3,6 +3,7 @@ import { RefreshCw, X } from 'lucide-react';
 
 // Small shared pieces of the Course Builder and My Courses
 export const errOf = (e) => e?.response?.data?.error || e?.message || 'Something went wrong. Try again.';
+export const feeText = (need) => (need >= 100 ? 'Opens when the course fee is fully paid' : `Opens when ${need}% of the course fee is paid`);
 export const LETTERS = 'ABCD';
 export const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export const field = 'block w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white text-slate-900 focus:outline-none focus:border-teal-600';

@@ -14,6 +14,6 @@ export default function StudentFilters({ value, onChange, lists, children }) {
     </div>
   );
 }
-const STATUS = { active: ['Active', 'bg-emerald-100 text-emerald-800'], suspended: ['Suspended', 'bg-amber-100 text-amber-900'], expired: ['Expired', 'bg-rose-100 text-rose-800'], upcoming: ['Starts later', 'bg-sky-100 text-sky-800'], revoked: ['Revoked', 'bg-slate-200 text-slate-700'] };
+const STATUS = { active: ['Active', 'bg-emerald-100 text-emerald-800'], suspended: ['Suspended', 'bg-amber-100 text-amber-900'], expired: ['Expired', 'bg-rose-100 text-rose-800'], upcoming: ['Starts later', 'bg-sky-100 text-sky-800'], waiting: ['Waiting for fee', 'bg-amber-100 text-amber-900'], revoked: ['Revoked', 'bg-slate-200 text-slate-700'] };
 export const STATUS_OPTIONS = Object.entries(STATUS).map(([k, [l]]) => [k, l]);
-export const StatusChip = ({ status }) => (STATUS[status] ? <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold ${STATUS[status][1]}`}>{STATUS[status][0]}</span> : <span className="text-slate-600">Not allocated</span>);
+export const StatusChip = ({ status }) => (STATUS[status] ? <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold ${STATUS[status][1]}`}>{STATUS[status][0]}</span> : <span className="text-slate-600">Not yet</span>);

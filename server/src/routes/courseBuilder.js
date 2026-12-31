@@ -14,6 +14,7 @@ import BankQuestion from '../models/BankQuestion.js';
 import CourseFeeRate from '../models/CourseFeeRate.js';
 import Notification from '../models/Notification.js';
 import AuditLog from '../models/AuditLog.js';
+import { FOLDERS, folderOf, ruleOf, givenTo, isFolder, syncAll, syncSafely } from '../utils/feeAccess.js';
 import { publishedSyllabusFor } from '../utils/courseSyllabusFor.js';
 import { isPayrollAdmin as isAdmin } from './payroll.js';
 import { registerCourseContentRoutes, removeFiles } from './courseContent.js';
@@ -277,14 +278,16 @@ export function registerCourseBuilderRoutes(router, d) {
       countBy(TopicContent, { ...q, kind: 'pdf' }, 'topicId'), countBy(TopicContent, { ...q, kind: 'video' }, 'topicId')
     ]);
     const testOf = new Map(tests.map((t) => [String(t.topicId), t]));
+    const fee = ruleOf(modules, topics);
     return {
+      feeOn: fee.on, feeMin: fee.min, folders: FOLDERS.map(({ key, label, need }) => ({ key, label, need })), forCourses: course.forCourses || [], givenTo: await givenTo(course),
       id: String(course._id), name: course.name, code: course.code, description: course.description, duration: course.duration || '', published: course.published,
       modules: modules.map((m) => ({
-        id: String(m._id), name: m.name, published: m.published,
+        id: String(m._id), name: m.name, published: m.published, folder: m.folder || '',
         topics: topics.filter((t) => String(t.moduleId) === String(m._id)).map((t) => {
           const x = testOf.get(String(t._id));
           const n = x ? counts.get(String(x._id)) || 0 : 0;
-          return { id: String(t._id), name: t.name, published: t.published, pdfs: pdfs.get(String(t._id)) || 0, videos: videos.get(String(t._id)) || 0, test: x && { id: String(x._id), name: x.name, published: x.published, questions: n, durationMin: x.durationMin, minutes: minutesFor(x, n), passPct: x.passPct } };
+          return { id: String(t._id), name: t.name, published: t.published, folder: t.folder || '', folderName: folderOf(t, m)?.label || '', opensAt: fee.topics.get(String(t._id)).need, pdfs: pdfs.get(String(t._id)) || 0, videos: videos.get(String(t._id)) || 0, test: x && { id: String(x._id), name: x.name, published: x.published, questions: n, durationMin: x.durationMin, minutes: minutesFor(x, n), passPct: x.passPct } };
         })
       }))
     };
@@ -311,6 +314,7 @@ export function registerCourseBuilderRoutes(router, d) {
       packages: packages.filter((p) => canEdit || filled.has(String(p._id))).map((p) => ({ id: String(p._id), name: p.name, description: p.description })),
       courses: courses.map((c) => { const id = String(c._id); return { id, packageId: packageOf(c), name: c.name, code: c.code, duration: c.duration || '', published: c.published, pdfs: pdfs.get(id) || 0, videos: videos.get(id) || 0, modules: modules.get(id) || 0, topics: topics.get(id) || 0, questions: questions.get(id) || 0, students: canEdit ? students.get(id) || 0 : null }; }),
       // Courses the portal already sells / teaches and that have no syllabus here yet
+      feeCourses: !canEdit ? [] : rates.map((r) => ({ code: r.code, name: r.name })),
       portalCourses: !canEdit ? [] : rates.filter((r) => !have.has(keyOf(r.name)) && !have.has(keyOf(r.code))).map((r) => ({ code: r.code, name: r.name, category: r.category }))
     });
   }));
@@ -338,8 +342,10 @@ export function registerCourseBuilderRoutes(router, d) {
     const data = await packageBody(req);
     const last = await CoursePackage.findOne({}).sort({ order: -1 }).select('order').lean();
     const p = await CoursePackage.create({ ...data, order: (last?.order || 0) + 1, createdBy: who(req) });
-    audit(req, 'Course package created', p.name);
-    res.status(201).json({ id: String(p._id) });
+    // adopt: the "Not in a package" card was given a name, so its courses come along
+    const moved = req.body?.adopt === true ? (await SyllabusCourse.updateMany({ packageId: null, ...LIVE }, { $set: { packageId: p._id, updatedBy: who(req) } })).matchedCount : 0;
+    audit(req, 'Course package created', moved ? `${p.name}: ${plural(moved, 'course')}` : p.name);
+    res.status(201).json({ id: String(p._id), moved });
   }));
   router.put('/course-builder/packages/:id', build(async (req, res) => {
     const p = await packageFor(req.params.id);
@@ -365,13 +371,14 @@ export function registerCourseBuilderRoutes(router, d) {
     res.json({ ok: true });
   }));
 
+  const forCoursesOf = (v) => [...new Set((Array.isArray(v) ? v : []).map((x) => cleanName(x)).filter(Boolean))].slice(0, 60);
   router.post('/course-builder/courses', build(async (req, res) => {
     const pack = await packageFor(req.body?.packageId);
     const name = cleanName(req.body?.name);
     if (!name) throw httpErr(400, 'Enter the course name.');
     const taken = await takenBy(name);
     if (taken) throw httpErr(409, taken);
-    const doc = await SyllabusCourse.create({ packageId: pack._id, name, nameKey: keyOf(name), code: cleanName(req.body?.code), duration: cleanName(req.body?.duration).slice(0, 60), description: String(req.body?.description || '').trim().slice(0, 1000), createdBy: who(req), updatedBy: who(req) });
+    const doc = await SyllabusCourse.create({ packageId: pack._id, forCourses: forCoursesOf(req.body?.forCourses), name, nameKey: keyOf(name), code: cleanName(req.body?.code), duration: cleanName(req.body?.duration).slice(0, 60), description: String(req.body?.description || '').trim().slice(0, 1000), createdBy: who(req), updatedBy: who(req) });
     audit(req, 'Course syllabus created', `${pack.name}: ${name}`);
     res.status(201).json({ id: String(doc._id) });
   }));
@@ -435,6 +442,8 @@ export function registerCourseBuilderRoutes(router, d) {
         if (await Model.exists({ ...scope, nameKey: keyOf(name), _id: { $ne: doc._id } })) throw httpErr(409, `"${name}" already exists${kind === 'course' ? '' : kind === 'subject' ? ' in this course' : ' in this subject'}.`);
         doc.name = name; doc.nameKey = keyOf(name);
       }
+      if (kind !== 'course' && 'folder' in b) { if (!isFolder(b.folder)) throw httpErr(400, 'Choose an exam folder from the list.'); doc.folder = b.folder; }
+      if (kind === 'course' && 'forCourses' in b) doc.forCourses = forCoursesOf(b.forCourses);
       if (kind === 'course' && 'code' in b) doc.code = cleanName(b.code);
       if (kind === 'course' && 'duration' in b) doc.duration = cleanName(b.duration).slice(0, 60);
       if (kind === 'course' && 'description' in b) doc.description = String(b.description || '').trim().slice(0, 1000);
@@ -446,9 +455,11 @@ export function registerCourseBuilderRoutes(router, d) {
       // The test follows its topic's name: the same test, never a second one
       if (kind === 'topic' && 'name' in b) await TopicTest.updateOne({ topicId: doc._id }, { $set: { name: testNameOf(doc.name) } });
       if (opened) {
+        await syncAll({ force: true }).catch((e) => console.warn('[fee access]', e.message)); // students whose fees open it
         const ids = (await StudentCourse.find({ courseId: doc._id, active: true }).select('studentId').lean()).map((x) => x.studentId);
         await tellStudents(doc, ids, who(req));
       }
+      if (!opened) syncSafely({ force: true }); // names, folders and publishing decide who gets what
       if (typeof b.published === 'boolean' && kind === 'course') audit(req, b.published ? 'Course syllabus published' : 'Course syllabus unpublished', doc.name);
       res.json({ ok: true });
     }));

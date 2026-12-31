@@ -3,10 +3,10 @@ import { ArrowLeft, BookOpen, CheckCircle2, ChevronDown, ChevronRight, Circle, F
 import { getMyCourses, getMyCourse, openMyContent, saveContentProgress } from '../../services/api';
 import ContentViewer from './ContentViewer';
 import TopicTestPlayer from './TopicTestPlayer';
-import { Bar, Btn, Loading, Note, Tabs, dayText, errOf, plural, sizeText, timeText } from './ui';
+import { Bar, Btn, Loading, Note, Tabs, dayText, errOf, feeText, plural, sizeText, timeText } from './ui';
 
 // Student Portal → My Courses: course cards → subjects → topics → Study Materials · Videos · Test
-const LOCKED = { suspended: () => 'Paused by the academy. Ask your trainer or the office.', expired: (c) => `Your access ended on ${dayText(c.expiresOn)}. Ask the office to extend it.`, upcoming: (c) => `Opens on ${dayText(c.startsOn)}` };
+const LOCKED = { suspended: () => 'Paused by the academy. Ask your trainer or the office.', expired: (c) => `Your access ended on ${dayText(c.expiresOn)}. Ask the office to extend it.`, upcoming: (c) => `Opens on ${dayText(c.startsOn)}`, fee: (c) => `${feeText(c.opensAt)}. You have paid ${c.paidPct}% so far.` };
 export default function MyCourses() {
   const [list, setList] = useState(null);
   const [openId, setOpenId] = useState('');
@@ -17,7 +17,7 @@ export default function MyCourses() {
   if (openId) return <Course id={openId} onBack={() => { setOpenId(''); load(); }} />;
   if (error && !list) return <div className="space-y-3"><Note>{error}</Note><Btn onClick={load}>Try again</Btn></div>;
   if (!list) return <Loading>Loading your courses…</Loading>;
-  if (!list.length) return <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center"><BookOpen className="w-8 h-8 text-teal-600 mx-auto" /><h3 className="text-base font-bold text-slate-900 mt-3">No course allocated yet</h3><p className="text-sm text-slate-600 mt-1">When the academy allocates a course to you, its study materials, videos and tests appear here.</p></div>;
+  if (!list.length) return <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center"><BookOpen className="w-8 h-8 text-teal-600 mx-auto" /><h3 className="text-base font-bold text-slate-900 mt-3">No course allocated yet</h3><p className="text-sm text-slate-600 mt-1">Your course appears here by itself, and its folders open as you pay your course fee.</p></div>;
   return (
     <div className="space-y-4 max-w-6xl pb-12">
       <Note>{error}</Note>
@@ -52,7 +52,9 @@ function Course({ id, onBack }) {
   useEffect(() => { load(); }, [load]);
   if (!c) return <div className="space-y-3"><Btn onClick={onBack}><ArrowLeft className="w-4 h-4" />My Courses</Btn>{error ? <><Note>{error}</Note><Btn onClick={load}>Try again</Btn></> : <Loading>Opening your course…</Loading>}</div>;
 
-  const all = c.modules.flatMap((m) => m.topics.map((t) => ({ t, m })));
+  const all = c.modules.flatMap((m) => m.topics.filter((t) => !t.locked).map((t) => ({ t, m })));
+  const locked = c.modules.flatMap((m) => m.topics.filter((t) => t.locked));
+  const nextStep = locked.length ? Math.min(...locked.map((t) => t.opensAt)) : 0;
   const at = all.findIndex((x) => x.t.id === topicId);
   if (at >= 0) {
     const go = (i) => { setTopicId(all[i].t.id); setOpen((o) => ({ ...o, [all[i].m.id]: true })); window.scrollTo?.({ top: 0 }); };
@@ -71,6 +73,7 @@ function Course({ id, onBack }) {
         <Bar pct={c.pct} label="Course progress" className="mt-4" />
         <div className="flex flex-wrap items-center justify-between gap-3 mt-3"><p className="text-xs text-slate-600">A topic is completed when you pass its test. Without a test: when you have opened all its PDFs and watched its videos.</p>{next && <Btn tone="main" onClick={() => { setTopicId(next.t.id); setOpen({ ...open, [next.m.id]: true }); }}>{c.topicsDone ? 'Continue' : 'Start'}: {next.t.name}</Btn>}</div>
       </div>
+      {nextStep > 0 && <Note tone="warn">{`You have paid ${c.paidPct}% of your course fee. ${nextStep >= 100 ? 'The locked folders open when it is fully paid.' : `More folders open at ${nextStep}%, and all of them when it is fully paid.`}`}</Note>}
       {!c.modules.length && <p className="text-sm text-slate-600">Subjects will be added soon.</p>}
       {c.modules.map((m) => {
         const isOpen = open[m.id] ?? m.id === (next?.m.id || c.modules[0].id);
@@ -85,13 +88,18 @@ function Course({ id, onBack }) {
             </button>
             {isOpen && (
               <ul className="border-t border-slate-100 divide-y divide-slate-100">
-                {m.topics.map((t) => (
+                {m.topics.map((t) => (t.locked ? (
+                  <li key={t.id} className="flex items-center gap-3 px-4 py-3 bg-slate-50">
+                    <Lock className="w-5 h-5 text-slate-500 shrink-0" aria-label="Locked" />
+                    <span className="flex-1 min-w-0"><span className="block text-sm font-semibold text-slate-700 break-words">{t.name}</span><span className="block text-xs text-slate-600">{feeText(t.opensAt)}{t.best !== null && <b> · Your best score so far {t.best}%</b>}</span></span>
+                  </li>
+                ) : (
                   <li key={t.id}><button type="button" onClick={() => { setOpen({ ...open, [m.id]: true }); setTopicId(t.id); }} className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-slate-50 cursor-pointer">
                     {t.completed ? <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" aria-label="Completed" /> : <Circle className="w-5 h-5 text-slate-400 shrink-0" aria-label="Not completed" />}
                     <span className="flex-1 min-w-0"><span className="block text-sm font-semibold text-slate-900 break-words">{t.name}</span><span className="block text-xs text-slate-600">{about(t)}{t.running ? <b className="text-amber-800"> · Test running</b> : t.best !== null && <b className={t.completed ? 'text-emerald-700' : 'text-amber-800'}> · Best {t.best}%</b>}</span></span>
                     <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
                   </button></li>
-                ))}
+                )))}
                 {!m.topics.length && <li className="px-4 py-3 text-sm text-slate-600">Topics will be added soon.</li>}
               </ul>
             )}

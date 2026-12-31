@@ -12,13 +12,15 @@ import TopicTestAttempt from '../models/TopicTestAttempt.js';
 import TopicTestAnswer from '../models/TopicTestAnswer.js';
 import Student from '../models/Student.js';
 import { contentView, openContent } from './courseContent.js';
+import { gateFor, lockedText, rulesFor, syncAll, syncSafely, syncStudent } from '../utils/feeAccess.js';
 
 // ============================================================================
 // Who has a course, how far they are, and the student's side of it
-//   Staff   /course-builder/courses/:id/students   allocate, suspend, revoke, dates
+//   Staff   /course-builder/courses/:id/students   who has it, suspend, revoke, give back, dates
 //           /course-builder/reports...             progress and results
 //   Student /student-portal/my-courses...          own courses, files, videos, tests
-// One allocation opens everything published in the course. Nothing is given topic by topic.
+// Students get a course by the fee they paid, and its exam folders open at 50 / 75 / 100 % (utils/feeAccess.js).
+// Nobody allocates by hand; staff can suspend, revoke, give back and set dates. A student's requests all pass gateFor before anything is sent.
 //
 // A topic is completed when its test is passed. A topic whose test is not open yet is
 // completed when all its PDFs and videos were opened / watched. A topic with neither
@@ -35,17 +37,18 @@ const openNow = () => ({
   active: true, suspended: { $ne: true },
   $and: [{ $or: [{ startsOn: { $in: ['', null] } }, { startsOn: { $lte: today() } }] }, { $or: [{ expiresOn: { $in: ['', null] } }, { expiresOn: { $gte: today() } }] }]
 });
-const statusOf = (a) => (!a.active ? 'revoked' : a.suspended ? 'suspended' : a.expiresOn && a.expiresOn < today() ? 'expired' : a.startsOn && a.startsOn > today() ? 'upcoming' : 'active');
+const statusOf = (a) => (!a.active ? (a.autoOff ? 'waiting' : 'revoked') : a.suspended ? 'suspended' : a.expiresOn && a.expiresOn < today() ? 'expired' : a.startsOn && a.startsOn > today() ? 'upcoming' : 'active');
 const STATUS_FILTER = {
   active: () => openNow(),
   suspended: () => ({ active: true, suspended: true }),
   expired: () => ({ active: true, suspended: { $ne: true }, expiresOn: { $nin: ['', null], $lt: today() } }),
   upcoming: () => ({ active: true, suspended: { $ne: true }, startsOn: { $gt: today() } }),
-  revoked: () => ({ active: false })
+  waiting: () => ({ active: false, autoOff: true }), // closed again by the fee rule
+  revoked: () => ({ active: false, autoOff: { $ne: true } })
 };
 
 export function registerCourseLearningRoutes(router, d) {
-  const { wrap, build, view, roleOf, studentScope, viewCourse, who, audit, tellStudents, countBy, minutesFor, httpErr, isId, oid, plural, LIVE, MAX_QUESTIONS, escapeRegex, findStudentByAnyId } = d;
+  const { wrap, build, view, roleOf, studentScope, viewCourse, who, audit, countBy, minutesFor, httpErr, isId, oid, plural, LIVE, MAX_QUESTIONS, escapeRegex, findStudentByAnyId } = d;
 
   // ---------------------------------------------------------------- course + progress
   // What students can use in these courses → Map(courseId → { modules: [{ topics: [{ test, contents }] }], topics })
@@ -127,7 +130,9 @@ export function registerCourseLearningRoutes(router, d) {
   // ---------------------------------------------------------------- finding students
   const NOT_LEFT = { statusGroup: { $not: /dropped|discontinued|refund/i } };
   const HAS_ID = { studentId: { $nin: ['', null] } };
-  const studentFields = 'studentId name phone email course branch batchName trainerName';
+  const studentFields = 'studentId name phone email course branch batchName trainerName courseFee paidAmount feeStatus statusGroup';
+  // Staff see how much of the fee is paid in %, never the amounts
+  const feeView = (s, rule, a) => { const g = gateFor(s, rule); return { feePct: g.pct, auto: Boolean(a?.auto), openFolders: g.courseOpen ? g.labels() : [] }; };
   const person = (s) => ({ name: s.name, phone: s.phone || '', email: s.email || '', course: s.course || '', branch: s.branch || '', batch: s.batchName || '', trainer: s.trainerName || '' });
   // ?q= name / mobile / email / ID · ?course= &branch= &batch= &trainer= as written on the student
   function matchOf(f = {}) {
@@ -151,6 +156,7 @@ export function registerCourseLearningRoutes(router, d) {
   // ---------------------------------------------------------------- allocation
   router.get('/course-builder/courses/:id/students', view(async (req, res) => {
     const course = await viewCourse(req);
+    await syncSafely();
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const scope = await studentScope(req);
     const show = String(req.query.show || 'all');
@@ -171,26 +177,28 @@ export function registerCourseLearningRoutes(router, d) {
     const ids = list.map((s) => s.studentId);
     const rows = new Map((await StudentCourse.find({ courseId: course._id, studentId: { $in: ids } }).lean()).map((a) => [a.studentId, a]));
     const outs = await outlines([course._id]);
+    const rule = (await rulesFor([course._id])).get(String(course._id));
     const progress = await progressOf(outs, [...rows.keys()]);
     res.json({
       total, page, pages: Math.max(1, Math.ceil(total / PAGE)), assignedCount, filters,
       students: list.map((s) => {
         const a = rows.get(s.studentId);
-        return { studentId: s.studentId, ...person(s), status: a ? statusOf(a) : '', startsOn: a?.startsOn || '', expiresOn: a?.expiresOn || '', assignedBy: a?.assignedBy || '', assignedAt: a?.assignedAt || null, ...(a ? { progress: totals(progress(s.studentId, course._id)) } : {}) };
+        return { studentId: s.studentId, ...person(s), ...feeView(s, rule, a), status: a ? statusOf(a) : '', startsOn: a?.startsOn || '', expiresOn: a?.expiresOn || '', assignedBy: a?.assignedBy || '', assignedAt: a?.assignedAt || null, ...(a ? { progress: totals(progress(s.studentId, course._id)) } : {}) };
       })
     });
   }));
 
   // { action, studentIds } or { action, match: { q, course, branch, batch, trainer } } for everyone found
-  // action: assign | dates (with startsOn, expiresOn) · suspend | activate | revoke
+  // action: dates (with startsOn, expiresOn) · suspend | activate | revoke | restore. Nobody is allocated here: the fee paid does it
   router.post('/course-builder/courses/:id/students', view(async (req, res) => {
     const course = await viewCourse(req);
     const by = who(req);
     const b = req.body || {};
-    const action = String(b.action || 'assign');
-    if (!['assign', 'dates', 'suspend', 'activate', 'revoke'].includes(action)) throw httpErr(400, 'Unknown action.');
+    const action = String(b.action || '');
+    if (action === 'assign') throw httpErr(400, 'Courses are given automatically by the fee paid. Nobody has to be allocated by hand. Refresh the page.');
+    if (!['dates', 'suspend', 'activate', 'revoke', 'restore'].includes(action)) throw httpErr(400, 'Unknown action.');
     const startsOn = String(b.startsOn || ''), expiresOn = String(b.expiresOn || '');
-    if (action === 'assign' || action === 'dates') {
+    if (action === 'dates') {
       if ((startsOn && !isDay(startsOn)) || (expiresOn && !isDay(expiresOn))) throw httpErr(400, 'Choose valid dates.');
       if (expiresOn && expiresOn < (startsOn || today())) throw httpErr(400, startsOn ? 'The expiry date is before the start date.' : 'The expiry date has already passed.');
       if (expiresOn && expiresOn < today()) throw httpErr(400, 'The expiry date has already passed.');
@@ -204,28 +212,23 @@ export function registerCourseLearningRoutes(router, d) {
     if (!filter) throw httpErr(400, 'Select at least one student.');
     const ids = [...new Set((await Student.find({ $and: [filter, ...await studentScope(req)] }).select('studentId').lean()).map((s) => s.studentId))];
     if (!ids.length) throw httpErr(404, 'None of these students are on your list.');
+    if (action === 'restore') { // taken back by staff earlier: the fee rule decides again
+      const r = await StudentCourse.updateMany({ courseId: course._id, studentId: { $in: ids }, active: false }, { $set: { autoOff: true, auto: true } });
+      await syncAll({ force: true });
+      audit(req, 'Course given back', `${course.name}: ${plural(r.matchedCount, 'student')}`);
+      return res.json({ changed: await StudentCourse.countDocuments({ courseId: course._id, studentId: { $in: ids }, active: true }) });
+    }
     const mine = { courseId: course._id, studentId: { $in: ids }, active: true };
-    if (action !== 'assign') {
-      const set = { dates: { startsOn, expiresOn }, suspend: { suspended: true }, activate: { suspended: false }, revoke: { active: false, suspended: false, removedBy: by, removedAt: new Date() } }[action];
-      const r = await StudentCourse.updateMany(mine, { $set: set });
-      audit(req, `Course ${{ dates: 'dates changed', suspend: 'suspended', activate: 'activated', revoke: 'revoked' }[action]}`, `${course.name}: ${plural(r.matchedCount, 'student')}`);
-      return res.json({ changed: r.matchedCount });
-    }
-    const already = new Set((await StudentCourse.find(mine).select('studentId').lean()).map((x) => x.studentId));
-    const fresh = ids.filter((id) => !already.has(id));
-    if (fresh.length) {
-      await StudentCourse.bulkWrite(fresh.map((studentId) => ({
-        updateOne: { filter: { courseId: course._id, studentId }, update: { $set: { active: true, suspended: false, startsOn, expiresOn, assignedBy: by, assignedAt: new Date(), removedBy: '', removedAt: null } }, upsert: true }
-      })), { ordered: false });
-      if (course.published) await tellStudents(course, fresh, by);
-      audit(req, 'Course assigned to students', `${course.name}: ${plural(fresh.length, 'student')}`);
-    }
-    return res.json({ assigned: fresh.length, already: already.size });
+    const set = { dates: { startsOn, expiresOn }, suspend: { suspended: true }, activate: { suspended: false }, revoke: { autoOff: false, active: false, suspended: false, removedBy: by, removedAt: new Date() } }[action];
+    const r = await StudentCourse.updateMany(mine, { $set: set });
+    audit(req, `Course ${{ dates: 'dates changed', suspend: 'suspended', activate: 'activated', revoke: 'revoked' }[action]}`, `${course.name}: ${plural(r.matchedCount, 'student')}`);
+    return res.json({ changed: r.matchedCount });
   }));
 
   // ---------------------------------------------------------------- reports
   // One row for each student and course. ?courseId= &status= + the student filters
   router.get('/course-builder/reports', view(async (req, res) => {
+    await syncSafely();
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const scope = await studentScope(req);
     const match = matchOf(req.query);
@@ -301,17 +304,18 @@ export function registerCourseLearningRoutes(router, d) {
     if (!a) throw httpErr(404, 'This course is not allocated to this student.');
     const outs = await outlines([course._id]);
     const p = (await progressOf(outs, [st.studentId]))(st.studentId, course._id);
+    const gate = gateFor(st, (await rulesFor([course._id])).get(String(course._id)));
     const others = await StudentCourse.find({ studentId: st.studentId }).lean();
     const names = new Map((await SyllabusCourse.find({ _id: { $in: others.map((x) => x.courseId) }, ...LIVE }).select('name').lean()).map((c) => [String(c._id), c.name]));
     res.json({
       student: { studentId: st.studentId, ...person(st) }, course: { id: String(course._id), name: course.name }, status: statusOf(a), startsOn: a.startsOn || '', expiresOn: a.expiresOn || '', assignedBy: a.assignedBy, assignedAt: a.assignedAt,
-      progress: totals(p), courses: others.filter((x) => names.has(String(x.courseId))).map((x) => ({ id: String(x.courseId), name: names.get(String(x.courseId)), status: statusOf(x) })),
+      feePct: gate.pct, auto: Boolean(a.auto), progress: totals(p), courses: others.filter((x) => names.has(String(x.courseId))).map((x) => ({ id: String(x.courseId), name: names.get(String(x.courseId)), status: statusOf(x) })),
       subjects: outs.get(String(course._id)).modules.map((m) => ({
         name: m.name,
         topics: m.topics.map((t) => {
           const s = p.topics.get(t.id);
           return {
-            id: t.id, name: t.name, completed: s.completed, countable: s.countable, best: s.best, passPct: t.test?.passPct || null, hasTest: Boolean(t.test), needsHelp: Boolean(s.taken.length && !s.passed),
+            id: t.id, name: t.name, ...(({ open, need }) => (open ? {} : { lockedUntil: need }))(gate.topic(t.id)), completed: s.completed, countable: s.countable, best: s.best, passPct: t.test?.passPct || null, hasTest: Boolean(t.test), needsHelp: Boolean(s.taken.length && !s.passed),
             attempts: s.taken.map(tryView), contents: s.files.map(({ c, v }) => ({ title: c.title, kind: c.kind, opens: v?.opens || 0, pct: v?.pct || 0, done: Boolean(v?.done), measured: c.kind === 'video' && c.source !== 'link', lastAt: v?.lastAt || null }))
           };
         })
@@ -331,6 +335,19 @@ export function registerCourseLearningRoutes(router, d) {
     if (!st?.studentId) throw httpErr(403, 'Please sign in with your student account.');
     await fn(req, res, st);
   });
+  // What the student may open in a course, or null. Every student request about a course goes through here.
+  async function openCourse(st, courseId) {
+    if (!isId(courseId)) return null;
+    const [row, course] = await Promise.all([StudentCourse.findOne({ courseId, studentId: st.studentId, ...openNow() }).lean(), SyllabusCourse.exists({ _id: courseId, published: true, ...LIVE })]);
+    return row && course ? { row, gate: gateFor(st, (await rulesFor([oid(courseId)])).get(String(courseId))) } : null;
+  }
+  // The topic is in an exam folder that the fee paid has opened
+  async function needTopic(st, courseId, topicId, missing) {
+    const x = await openCourse(st, courseId);
+    if (!x) throw missing;
+    const t = x.gate.topic(topicId);
+    if (!x.gate.courseOpen || !t.open) throw httpErr(403, lockedText(t.need));
+  }
   const hasCourse = async (st, courseId) => Boolean(await StudentCourse.exists({ courseId, studentId: st.studentId, ...openNow() })) && Boolean(await SyllabusCourse.exists({ _id: courseId, published: true, ...LIVE }));
 
   // Marks an attempt from its own saved copy of the questions. Only the first caller finishes it.
@@ -374,36 +391,56 @@ export function registerCourseLearningRoutes(router, d) {
 
   // Cards: every course given to me, also the ones closed for now (name and reason only)
   router.get('/student-portal/my-courses', student(async (req, res, st) => {
+    const theirs = await syncStudent(st).catch((e) => { console.warn('[fee access]', e.message); return []; });
     const mine = await StudentCourse.find({ studentId: st.studentId, active: true }).lean();
     const courses = mine.length ? await SyllabusCourse.find({ _id: { $in: mine.map((x) => x.courseId) }, published: true, ...LIVE }).sort({ order: 1, name: 1 }).lean() : [];
     const packs = courses.some((c) => c.packageId) ? new Map((await CoursePackage.find({ _id: { $in: courses.map((c) => c.packageId).filter(Boolean) } }).select('name').lean()).map((p) => [String(p._id), p.name])) : new Map();
     const giveOf = new Map(mine.map((x) => [String(x.courseId), x]));
-    const open = courses.filter((c) => statusOf(giveOf.get(String(c._id))) === 'active');
+    const rules = await rulesFor(courses.map((c) => c._id));
+    const gates = new Map(courses.map((c) => [String(c._id), gateFor(st, rules.get(String(c._id)))]));
+    // Their course, but too little paid to open any of it yet. One that staff took back is not shown.
+    const waiting = theirs.filter((c) => !giveOf.has(String(c._id)));
+    const taken = new Set(waiting.length ? (await StudentCourse.find({ studentId: st.studentId, active: false, autoOff: { $ne: true } }).select('courseId').lean()).map((x) => String(x.courseId)) : []);
+    const later = waiting.filter((c) => !taken.has(String(c._id)));
+    const laterRules = later.length ? await rulesFor(later.map((c) => c._id)) : new Map();
+    const feeCard = (g) => ({ status: 'fee', paidPct: g.pct, opensAt: g.opensAt });
+    const open = courses.filter((c) => statusOf(giveOf.get(String(c._id))) === 'active' && gates.get(String(c._id)).courseOpen);
     const outs = await outlines(open.map((c) => c._id));
     const progress = open.length ? await progressOf(outs, [st.studentId]) : null;
-    res.json(courses.map((c) => {
+    res.json([...courses.map((c) => {
       const a = giveOf.get(String(c._id));
       const status = statusOf(a);
       const card = { id: String(c._id), name: c.name, packageName: packs.get(String(c.packageId)) || '', status, startsOn: a.startsOn || '', expiresOn: a.expiresOn || '' };
       if (status !== 'active') return card;
-      const { modules } = studentTree(outs.get(card.id), progress(st.studentId, card.id));
+      const gate = gates.get(card.id);
+      if (!gate.courseOpen) return { ...card, ...feeCard(gate) };
+      const { modules } = studentTree(outs.get(card.id), progress(st.studentId, card.id), gate);
       const all = modules.flatMap((m) => m.topics).filter((t) => t.countable);
       const done = all.filter((t) => t.completed).length;
       return { ...card, code: c.code, description: c.description, duration: c.duration || '', subjects: modules.length, topicsTotal: all.length, topicsDone: done, pct: all.length ? Math.round((done / all.length) * 100) : 0 };
-    }));
+    }), ...later.map((c) => ({ id: String(c._id), name: c.name, packageName: c.packageName, ...feeCard(gateFor(st, laterRules.get(String(c._id)))) }))]);
   }));
 
   // A result the academy has not released does not show through ticks or percentages either
-  function studentTree(out, p) {
+  // A locked folder is only a name and the scores already earned: no files, no test, no answers.
+  function studentTree(out, p, gate) {
     return {
       modules: out.modules.map((m) => ({
         id: m.id, name: m.name,
         topics: m.topics.map((t) => {
           const s = p.topics.get(t.id);
           const hidden = t.test?.release === 'hidden';
+          const running = s.all.some((a) => a.status === 'in_progress');
+          const lock = gate.topic(t.id);
+          if (!lock.open) {
+            return {
+              id: t.id, name: t.name, countable: s.countable, completed: s.completed && !hidden, best: hidden ? null : s.best, locked: !running, opensAt: lock.need, contents: [],
+              test: running ? t.test : null, attemptsLeft: null, running, attempts: s.taken.map((a) => (hidden ? { id: String(a._id), number: a.number, submittedAt: a.submittedAt, hidden: true } : { ...tryView(a), locked: true }))
+            };
+          }
           const left = t.test?.maxAttempts ? Math.max(0, t.test.maxAttempts - s.taken.length) : null;
           return {
-            id: t.id, name: t.name, countable: s.countable, completed: s.completed && !hidden, best: hidden ? null : s.best, test: t.test, attemptsLeft: left, running: s.all.some((a) => a.status === 'in_progress'),
+            id: t.id, name: t.name, countable: s.countable, completed: s.completed && !hidden, best: hidden ? null : s.best, test: t.test, attemptsLeft: left, running,
             attempts: s.taken.map((a) => (hidden ? { id: String(a._id), number: a.number, submittedAt: a.submittedAt, hidden: true } : tryView(a))),
             contents: s.files.map(({ c, v }) => { const { published, ...x } = contentView(c); return { ...x, opened: Boolean(v), done: Boolean(v?.done), pct: v?.pct || 0, position: v?.position || 0 }; })
           };
@@ -412,19 +449,25 @@ export function registerCourseLearningRoutes(router, d) {
     };
   }
   router.get('/student-portal/my-courses/:id', student(async (req, res, st) => {
-    if (!isId(req.params.id) || !await hasCourse(st, req.params.id)) throw httpErr(404, 'This course is not open for you.');
+    await syncStudent(st).catch((e) => console.warn('[fee access]', e.message));
+    const mineNow = await openCourse(st, req.params.id);
+    if (!mineNow) throw httpErr(404, 'This course is not open for you.');
+    if (!mineNow.gate.courseOpen) throw httpErr(403, lockedText(mineNow.gate.opensAt));
     const [course, a] = await Promise.all([SyllabusCourse.findById(req.params.id).lean(), StudentCourse.findOne({ courseId: req.params.id, studentId: st.studentId }).lean()]);
     const outs = await outlines([course._id]);
-    const { modules } = studentTree(outs.get(String(course._id)), (await progressOf(outs, [st.studentId]))(st.studentId, course._id));
+    const { modules } = studentTree(outs.get(String(course._id)), (await progressOf(outs, [st.studentId]))(st.studentId, course._id), mineNow.gate);
     const all = modules.flatMap((m) => m.topics).filter((t) => t.countable);
     const done = all.filter((t) => t.completed).length;
-    res.json({ id: String(course._id), name: course.name, description: course.description, duration: course.duration || '', expiresOn: a.expiresOn || '', modules, topicsTotal: all.length, topicsDone: done, pct: all.length ? Math.round((done / all.length) * 100) : 0 });
+    res.json({ id: String(course._id), name: course.name, description: course.description, duration: course.duration || '', expiresOn: a.expiresOn || '', paidPct: mineNow.gate.pct, modules, topicsTotal: all.length, topicsDone: done, pct: all.length ? Math.round((done / all.length) * 100) : 0 });
   }));
 
   // A PDF or video of my course: every level above it must be published too
   async function myContent(req, st) {
     const c = isId(req.params.id) ? await TopicContent.findOne({ _id: req.params.id, published: true, ...LIVE }).lean() : null;
-    if (!c || !await hasCourse(st, c.courseId) || !await SyllabusModule.exists({ _id: c.moduleId, published: true, ...LIVE }) || !await SyllabusTopic.exists({ _id: c.topicId, published: true, ...LIVE })) throw httpErr(404, 'This file is not in your courses.');
+    const none = httpErr(404, 'This file is not in your courses.');
+    if (!c) throw none;
+    await needTopic(st, c.courseId, c.topicId, none);
+    if (!await SyllabusModule.exists({ _id: c.moduleId, published: true, ...LIVE }) || !await SyllabusTopic.exists({ _id: c.topicId, published: true, ...LIVE })) throw none;
     return c;
   }
   router.get('/student-portal/topic-contents/:id', student(async (req, res, st) => {
@@ -457,6 +500,7 @@ export function registerCourseLearningRoutes(router, d) {
     const running = await TopicTestAttempt.findOne({ testId: test._id, studentId: st.studentId, status: 'in_progress' }).lean();
     if (running && !timeOver(running)) return res.json(await attemptView(running));
     if (running) await finish(running, true);
+    await needTopic(st, test.courseId, test.topicId, httpErr(404, 'This test is not in your courses.')); // a test already running may be finished
     const [mod, topic, questions, last, taken] = await Promise.all([
       SyllabusModule.exists({ _id: test.moduleId, published: true, ...LIVE }), SyllabusTopic.exists({ _id: test.topicId, published: true, ...LIVE }),
       TopicQuestion.find({ testId: test._id }).sort({ order: 1, _id: 1 }).lean(),
@@ -487,7 +531,13 @@ export function registerCourseLearningRoutes(router, d) {
 
   async function ownAttempt(req, st, id = req.params.id) {
     const a = isId(id) ? await TopicTestAttempt.findOne({ _id: id, studentId: st.studentId }).lean() : null;
-    if (!a || !await hasCourse(st, a.courseId)) throw httpErr(404, 'This attempt was not found in your courses.');
+    const none = httpErr(404, 'This attempt was not found in your courses.');
+    if (!a) throw none;
+    // A running test can be finished even when the fee record changed meanwhile. Answers of a finished
+    // one open only while its folder is open; the score stays in the list.
+    if (a.status === 'in_progress') {
+      if (!await hasCourse(st, a.courseId) && !await StudentCourse.exists({ courseId: a.courseId, studentId: st.studentId, autoOff: true })) throw none;
+    } else await needTopic(st, a.courseId, a.topicId, none);
     return a;
   }
   // { answers: { questionId: 0–3 | -1 } }
