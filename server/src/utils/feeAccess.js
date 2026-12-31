@@ -1,7 +1,7 @@
 // Courses & Tests by the fee paid: nobody allocates anything by hand.
 //   50 % paid → Class Practice · 75 % → + Assessment Level 1 · 100 % → every folder
 //
-// The exam folders are the topics (or whole subjects) of a course. Which folder one is comes from its
+// The exam folders are the topics (or whole subjects) of a course, or a whole course ("CCS Class Practice"). Which folder one is comes from its
 // name ("Class Practice", "Assessment Level 1" …) or from what the training team chose for it.
 // A course without any exam folder opens at 100 %. There is no manual allocation: students who were
 // allocated by hand before this rule keep their record and follow the same steps.
@@ -23,10 +23,11 @@ import { FEE_FIELDS, paidPct, feePaidStudents } from './testPackages.js';
 import { courseSyllabusKeys } from './courseSyllabusFor.js';
 import { outsideFranchise } from './franchiseScope.js';
 
+// Spelling slips count too: "Class Practise", "Assisment", "Assesment"
 export const FOLDERS = [
   { key: 'practice', label: 'Class Practice', need: 50, rx: /class[\s_-]*(room[\s_-]*)?practi[cs]e/i },
-  { key: 'level1', label: 'Assessment Level 1', need: 75, rx: /assess?ments?\b[\s:_\u2013-]*(level|lvl|l)?[\s:_\u2013-]*(1|i|one)\b|\b(level|lvl)[\s:_\u2013-]*1\b.*assess/i },
-  { key: 'level2', label: 'Assessment Level 2', need: 100, rx: /assess?ments?\b[\s:_\u2013-]*(level|lvl|l)?[\s:_\u2013-]*(2|ii|two)\b|\b(level|lvl)[\s:_\u2013-]*2\b.*assess/i },
+  { key: 'level1', label: 'Assessment Level 1', need: 75, rx: /as{1,2}[eia]s{1,2}m[ea]nts?\b[\s:_\u2013-]*(level|lvl|l)?[\s:_\u2013-]*(1|i|one)\b|\b(level|lvl)[\s:_\u2013-]*1\b.*assess/i },
+  { key: 'level2', label: 'Assessment Level 2', need: 100, rx: /as{1,2}[eia]s{1,2}m[ea]nts?\b[\s:_\u2013-]*(level|lvl|l)?[\s:_\u2013-]*(2|ii|two)\b|\b(level|lvl)[\s:_\u2013-]*2\b.*assess/i },
   { key: 'practice_exam', label: 'Practice Exam', need: 100, rx: /practice[\s_-]*(exam|test)/i },
   { key: 'mock', label: 'Mock Exam', need: 100, rx: /\bmock\b/i }
 ];
@@ -36,22 +37,23 @@ const byKey = new Map(FOLDERS.map((f) => [f.key, f]));
 const LIVE = { archivedAt: null };
 export const isFolder = (v) => v === '' || byKey.has(v);
 const inName = (name) => FOLDERS.find((f) => f.rx.test(String(name || ''))) || null;
-// The nearest one counts: chosen for the topic, its name, chosen for the subject, its name
-export const folderOf = (topic, mod) => byKey.get(topic?.folder) || inName(topic?.name) || byKey.get(mod?.folder) || inName(mod?.name) || null;
+// The nearest one counts: chosen for the topic, its name, chosen for the subject, its name, the course name
+export const folderOf = (topic, mod, courseName = '') => byKey.get(topic?.folder) || inName(topic?.name) || byKey.get(mod?.folder) || inName(mod?.name) || inName(courseName) || null;
 
 // A course's folders → { on, min, topics: Map(topicId → { need, label }) }. min = where the course opens
-export function ruleOf(modules, topics) {
+export function ruleOf(modules, topics, courseName = '') {
   const mods = new Map(modules.map((m) => [String(m._id), m]));
-  const list = topics.filter((t) => mods.has(String(t.moduleId))).map((t) => [String(t._id), folderOf(t, mods.get(String(t.moduleId)))]);
-  const on = list.some(([, f]) => f);
+  const list = topics.filter((t) => mods.has(String(t.moduleId))).map((t) => [String(t._id), folderOf(t, mods.get(String(t.moduleId)), courseName)]);
+  const whole = inName(courseName); // also when nothing is added inside yet
+  const on = Boolean(whole) || list.some(([, f]) => f);
   const map = new Map(list.map(([id, f]) => [id, { need: f?.need ?? FULL, label: f?.label || '' }]));
-  return { on, topics: map, min: on ? Math.min(...[...map.values()].map((x) => x.need)) : FULL };
+  return { on, topics: map, min: map.size && on ? Math.min(...[...map.values()].map((x) => x.need)) : whole?.need ?? FULL };
 }
 export async function rulesFor(courseIds) {
   const q = { courseId: { $in: courseIds }, published: true, ...LIVE };
-  const [modules, topics] = await Promise.all([SyllabusModule.find(q).select('courseId name folder').lean(), SyllabusTopic.find(q).select('courseId moduleId name folder').lean()]);
+  const [courses, modules, topics] = await Promise.all([SyllabusCourse.find({ _id: { $in: courseIds } }).select('name').lean(), SyllabusModule.find(q).select('courseId name folder').lean(), SyllabusTopic.find(q).select('courseId moduleId name folder').lean()]);
   const of = (list, id) => list.filter((x) => String(x.courseId) === String(id));
-  return new Map(courseIds.map((id) => [String(id), ruleOf(of(modules, id), of(topics, id))]));
+  return new Map(courseIds.map((id) => [String(id), ruleOf(of(modules, id), of(topics, id), courses.find((c) => String(c._id) === String(id))?.name)]));
 }
 
 const reached = (pct, need) => pct + 1e-6 >= need;

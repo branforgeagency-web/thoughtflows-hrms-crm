@@ -278,17 +278,17 @@ export function registerCourseBuilderRoutes(router, d) {
       countBy(TopicContent, { ...q, kind: 'pdf' }, 'topicId'), countBy(TopicContent, { ...q, kind: 'video' }, 'topicId')
     ]);
     const testOf = new Map(tests.map((t) => [String(t.topicId), t]));
-    const fee = ruleOf(modules, topics);
+    const fee = ruleOf(modules, topics, course.name);
     return {
       feeOn: fee.on, feeMin: fee.min, folders: FOLDERS.map(({ key, label, need }) => ({ key, label, need })), forCourses: course.forCourses || [], givenTo: await givenTo(course),
-      audience: await audienceOf(course, ruleOf(modules.filter((m) => m.published), topics.filter((t) => t.published))),
+      audience: await audienceOf(course, ruleOf(modules.filter((m) => m.published), topics.filter((t) => t.published), course.name)),
       id: String(course._id), name: course.name, code: course.code, description: course.description, duration: course.duration || '', published: course.published,
       modules: modules.map((m) => ({
         id: String(m._id), name: m.name, published: m.published, folder: m.folder || '',
         topics: topics.filter((t) => String(t.moduleId) === String(m._id)).map((t) => {
           const x = testOf.get(String(t._id));
           const n = x ? counts.get(String(x._id)) || 0 : 0;
-          return { id: String(t._id), name: t.name, published: t.published, folder: t.folder || '', folderName: folderOf(t, m)?.label || '', opensAt: fee.topics.get(String(t._id)).need, pdfs: pdfs.get(String(t._id)) || 0, videos: videos.get(String(t._id)) || 0, test: x && { id: String(x._id), name: x.name, published: x.published, questions: n, durationMin: x.durationMin, minutes: minutesFor(x, n), passPct: x.passPct } };
+          return { id: String(t._id), name: t.name, published: t.published, folder: t.folder || '', folderName: folderOf(t, m, course.name)?.label || '', opensAt: fee.topics.get(String(t._id)).need, pdfs: pdfs.get(String(t._id)) || 0, videos: videos.get(String(t._id)) || 0, test: x && { id: String(x._id), name: x.name, published: x.published, questions: n, durationMin: x.durationMin, minutes: minutesFor(x, n), passPct: x.passPct } };
         })
       }))
     };
