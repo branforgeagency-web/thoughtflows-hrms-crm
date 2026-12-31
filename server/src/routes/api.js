@@ -9,7 +9,7 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import Department from '../models/Department.js';
 import Branch from '../models/Branch.js';
-import User, { userDataVersion } from '../models/User.js';
+import User, { userDataVersion, staffDataVersion } from '../models/User.js';
 import StudentLead from '../models/StudentLead.js';
 import Student from '../models/Student.js';
 import Demo from '../models/Demo.js';
@@ -309,10 +309,40 @@ router.use((req, res, next) => {
 // Re-read them from the User record (cached 60s) so a changed role or branch applies at
 // once — e.g. a Branch Head is always pinned to their current branch.
 const liveUserCache = new Map(); // key → { at, doc }
+// Is the login's own account still there and active? Asked once a minute per account.
+const openAccounts = new Map(); // user id → { at, open }
+async function accountStillOpen(u) {
+  const id = String(u.sub || '');
+  if (!/^[0-9a-f]{24}$/i.test(id)) return true; // built-in desks have no account record
+  const hit = openAccounts.get(id);
+  if (hit && Date.now() - hit.at < 60000) return hit.open;
+  const doc = await outsideFranchise(() => User.findById(id).select('status active').lean().exec());
+  const open = Boolean(doc) && !/inactive|disabled|suspended|relieved/i.test(doc.status || '');
+  if (openAccounts.size > 5000) openAccounts.clear();
+  openAccounts.set(id, { at: Date.now(), open });
+  return open;
+}
+router.use((req, res, next) => {
+  if (req.method !== 'GET' && /^\/(admin\/users|students)/i.test(req.path)) {
+    res.on('finish', () => { openAccounts.clear(); if (/^\/admin\/users/i.test(req.path)) liveUserCache.clear(); });
+  }
+  next();
+});
 router.use(async (req, res, next) => {
   if (req.path === '/health' || req.path === '/auth/file-token') return next();
   try {
     const u = req.user;
+    // An account that was relieved, disabled or deleted stops working at once, not when its 7-day login
+    // ends. (Admin looking at somebody's desk is Admin's own session, so that is left alone.)
+    if (u && !req.adminViewer && !(await accountStillOpen(u))) {
+      return res.status(401).json({ error: 'This account is no longer active. Please contact Admin.', code: 'AUTH_EXPIRED' });
+    }
+    if (u && u.department === 'training' && !u.trainerId && /^trainer|part/i.test(String(u.trainerRole || ''))) {
+      // Signed in before the trainer had a roster record: link it, or their tests and batches are saved without an owner
+      const t = await rosterTrainerFor(u.sub).catch(() => null);
+      if (t?.trainerId) req.user = { ...u, trainerId: t.trainerId };
+      return next();
+    }
     if (!u || u.studentId || u.trainerId) return next();
     const key = String(u.sub || u.email || '').toLowerCase();
     if (!key) return next();
@@ -3247,11 +3277,18 @@ const dashboardOf = (u) => mapRoleOrDeptToDashboard(u?.role, u?.department).depa
 
 // Master data is inserted once (tracked in AppSetting) — after that Admin owns
 // it, so a branch Admin deletes is not re-created on the next request.
+const seeding = new Map(); // key → running fill
 async function seedOnce(key, fn) {
   const done = await AppSetting.findOne({ key }).lean();
   if (done) return;
-  await fn();
-  await AppSetting.updateOne({ key }, { $set: { value: true } }, { upsert: true });
+  // Several pages opening together on a new database: one of them fills it, the others wait
+  if (!seeding.has(key)) {
+    seeding.set(key, (async () => {
+      await fn();
+      await AppSetting.updateOne({ key }, { $set: { value: true } }, { upsert: true });
+    })().finally(() => seeding.delete(key)));
+  }
+  await seeding.get(key);
 }
 
 let branchCache = { at: 0, list: [] };
@@ -3318,10 +3355,7 @@ const getBranchManagerBranch = (req) => branchShort(req.user?.branch || '');
 // Trainer Role Scoping Helpers
 const isTrainerHeadUser = (req) => {
   const u = req.user;
-  const headerRole = String(req.headers?.['x-trainer-role'] || '').toLowerCase();
-  const bodyRole = String(req.body?.userRole || req.body?.trainerRole || '').toLowerCase();
-  if (headerRole === 'head' || headerRole === 'trainer_head' || bodyRole === 'head' || bodyRole === 'trainer_head') return true;
-  if (!u) return false;
+  if (!u) return false; // the signed login only: a role sent with the request could be typed by anyone
   return (
     u.trainerRole === 'head' ||
     u.role === 'Department Head of Training' ||
@@ -3342,8 +3376,6 @@ const isTrainerManagerUser = (req) => {
   }
   const role = String(u.role || '').toLowerCase();
   const trainerRole = String(u.trainerRole || '').toLowerCase();
-  const headerRole = String(req.headers?.['x-trainer-role'] || '').toLowerCase();
-  const bodyRole = String(req.body?.userRole || req.body?.trainerRole || '').toLowerCase();
   const email = String(u.email || '').toLowerCase();
   return (
     trainerRole === 'manager' ||
@@ -3351,9 +3383,7 @@ const isTrainerManagerUser = (req) => {
     role.includes('trainer manager') ||
     role.includes('training manager') ||
     role.includes('training team manager') ||
-    email.includes('.manager@') ||
-    headerRole === 'manager' ||
-    bodyRole === 'manager'
+    email.includes('.manager@')
   );
 };
 
@@ -6313,6 +6343,14 @@ async function ensureStaffNamesLoaded() {
 const invalidateStaffNames = () => { staffNameCache.at = 0; refreshStaffNames(); };
 refreshStaffNames();
 
+// First names that two HR staff have ("pavithra"): only for these must a one-word owner name be told
+// apart by branch. The HR desks get the list at sign-in (client utils/hrNameMatch.js).
+const sharedHrFirstNames = () => {
+  const people = new Map();
+  staffNameCache.staff.forEach((x) => people.set(x.words[0], (people.get(x.words[0]) || new Set()).add(`${x.compact}::${x.branchKey}`)));
+  return [...people].filter(([, who]) => who.size > 1).map(([first]) => first);
+};
+
 // Check whether any OTHER HR staff member owns a loose token:
 //   'free'   — nobody else in HR shares it (safe without branch check)
 //   'branch' — another HR shares it ONLY in a DIFFERENT branch (detect by branch)
@@ -6675,7 +6713,8 @@ async function branchHrNames(branch) {
   const key = short.toLowerCase();
   if (!key) return [];
   const hit = branchHrCache.get(key);
-  if (hit && Date.now() - hit.at < 60000) return hit.names;
+  const version = staffDataVersion(); // a new, moved or relieved HR counts at once
+  if (hit && hit.version === version && Date.now() - hit.at < 60000) return hit.names;
   const bRx = new RegExp(escapeRegex(short), 'i');
   const [users, team] = await Promise.all([
     User.find({ $and: [HR_STAFF, ACTIVE_USER, { branch: bRx }] }).select('name role').lean(),
@@ -6685,7 +6724,7 @@ async function branchHrNames(branch) {
   const names = Array.from(new Set([...users, ...team]
     .filter((u) => !isDeptHeadRole(u.role) && !heads.has(normName(u.name)))
     .map((u) => String(u.name || '').trim()).filter(Boolean)));
-  branchHrCache.set(key, { at: Date.now(), names });
+  branchHrCache.set(key, { at: Date.now(), version, names });
   return names;
 }
 // Branch to scope this request to: a Branch Head is always pinned to their own
@@ -6709,7 +6748,8 @@ async function branchLeadOwnerNames(branch) {
   const key = short.toLowerCase();
   if (!key) return [];
   const hit = branchLeadOwnerCache.get(key);
-  if (hit && Date.now() - hit.at < 60000) return hit.names;
+  const version = staffDataVersion();
+  if (hit && hit.version === version && Date.now() - hit.at < 60000) return hit.names;
   const bRx = new RegExp(escapeRegex(short), 'i');
   const [hrs, heads] = await Promise.all([
     branchHrNames(branch),
@@ -6722,7 +6762,7 @@ async function branchLeadOwnerNames(branch) {
     seen.add(k);
     return true;
   });
-  branchLeadOwnerCache.set(key, { at: Date.now(), names });
+  branchLeadOwnerCache.set(key, { at: Date.now(), version, names });
   return names;
 }
 // ---- Admitted students on a Branch Head / Business Lead desk ----
@@ -6735,7 +6775,8 @@ async function branchStudentOwnerNames(branch) {
   const key = short.toLowerCase();
   if (!key) return [];
   const hit = branchStudentOwnerCache.get(key);
-  if (hit && Date.now() - hit.at < 60000) return hit.names;
+  const version = staffDataVersion();
+  if (hit && hit.version === version && Date.now() - hit.at < 60000) return hit.names;
   const bRx = new RegExp(escapeRegex(short), 'i');
   const [owners, leads] = await Promise.all([
     branchLeadOwnerNames(branch),
@@ -6748,7 +6789,7 @@ async function branchStudentOwnerNames(branch) {
     seen.add(k);
     return true;
   });
-  branchStudentOwnerCache.set(key, { at: Date.now(), names });
+  branchStudentOwnerCache.set(key, { at: Date.now(), version, names });
   return names;
 }
 // Every HR / Branch Head / Business Lead with a branch (any branch)
@@ -7724,11 +7765,21 @@ router.get('/students/:id', async (req, res) => {
     });
     if (!student) return res.status(404).json({ error: 'Student not found' });
     if (!ownsStudent(req, student)) return res.status(403).json(NOT_YOURS);
+    // Another trainer's student (mock interview, cover class): the learning record, not contacts and fees
+    if (isIndividualTrainerUser(req) && !byDatabaseScope(req) && !trainerOwnsStudent(req, student)) {
+      const o = student.toObject();
+      PRIVATE_STUDENT_FIELDS.forEach((k) => { delete o[k]; });
+      return res.json({ ...o, limited: true });
+    }
     res.json(student);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
+const PRIVATE_STUDENT_FIELDS = ['phone', 'whatsappNumber', 'additionalNumber', 'alternatePhone', 'phoneKeys', 'email', 'emailKey', 'address', 'fatherName', 'dob',
+  'facebookId', 'instaId', 'courseFee', 'paidAmount', 'pendingBalance', 'feeStatus', 'feeAmount', 'feeBeforeOffer', 'feeOfferName', 'feeOfferDiscount', 'examFee',
+  'examTransactionId', 'paymentMethod', 'paymentPlan', 'paymentReference', 'paymentPayerName', 'paymentBank', 'paymentApp', 'paymentDateTime', 'paymentProofKey',
+  'nextDueDate', 'receipts', 'feeReminderLog', 'documents', 'registrationForm', 'agreements'];
 
 // TF + 6 unambiguous chars, e.g. TFK7M3QX
 function generateStudentPassword() {
@@ -9029,6 +9080,10 @@ router.post('/students/:id/payments', async (req, res) => {
     if (mode && !/cash/i.test(String(mode)) && !String(reference || '').trim()) {
       return res.status(400).json({ error: `Enter the transaction ID for ${mode}` });
     }
+    // The same transaction ID twice on one student is the same payment entered twice
+    const refKey = (v) => String(v || '').replace(/\s+/g, '').toLowerCase();
+    const twice = refKey(reference) && !/cash/i.test(String(mode)) && (st.receipts || []).find((r) => refKey(r.reference) === refKey(reference));
+    if (twice) return res.status(409).json({ error: `Transaction ID ${String(reference).trim()} is already recorded on receipt ${twice.receiptNo || ''} (₹${(Number(twice.amount) || 0).toLocaleString('en-IN')}).` });
     const balance = Math.max(0, (Number(st.courseFee) || 0) - (Number(st.paidAmount) || 0));
     if (Number(st.courseFee) > 0 && amt > balance) {
       return res.status(400).json({ error: `Amount is more than the pending balance of ₹${balance.toLocaleString('en-IN')}` });
@@ -10736,6 +10791,11 @@ router.post('/leads', async (req, res) => {
     if (!payload.enquiryMonth) {
       payload.enquiryMonth = monthKeyFromDateStr(payload.enquiryDate) || currentMonthKey();
     }
+    // A number nobody can call is a typing mistake (foreign numbers with their country code are fine)
+    for (const [k, label] of [['phone', 'mobile'], ['whatsappNumber', 'WhatsApp']]) {
+      const digits = String(payload[k] || '').replace(/\D/g, '');
+      if (String(payload[k] || '').trim() && !normalizeMobile(payload[k]) && (digits.length < 8 || digits.length > 15)) return res.status(400).json({ error: `Enter a valid ${label} number.` });
+    }
 
     // Check for duplicate enquiry by mobile number and/or email ID (leads only — separate from admitted students)
     const dup = await checkDuplicateRegistration({
@@ -11042,25 +11102,10 @@ router.get('/leads/:id/whatsapp', async (req, res) => {
     if (!lead) return res.status(404).json({ error: 'Lead not found' });
     if (!ownsLead(req, lead)) return res.status(403).json(NOT_YOURS);
 
-    // If first time, initialize with authentic initial student inquiry
-    if (!lead.whatsappMessages || lead.whatsappMessages.length === 0) {
-      const course = lead.course || 'CPC - Certified Professional Coder';
-      const initialMsgs = [
-        {
-          id: `wa-init-${Date.now()}`,
-          sender: 'student',
-          senderName: lead.fullName || 'Student',
-          text: `Hi ThoughtFlows Academy, I am interested in joining the ${course} course. Can you please share the syllabus, fees, and next batch timings?`,
-          time: new Date(Date.now() - 3600000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          status: 'read',
-          createdAt: new Date(Date.now() - 3600000)
-        }
-      ];
-      lead.whatsappMessages = initialMsgs;
-      await lead.save();
-    }
-
-    res.json({ messages: lead.whatsappMessages, student: lead });
+    // Only messages that were really sent. (Opening this used to write a made-up first message from the
+    // student, "wa-init-…"; the ones saved earlier are left out here and stay untouched in the database.)
+    const real = (lead.whatsappMessages || []).filter((m) => !String(m.id || '').startsWith('wa-init-'));
+    res.json({ messages: real, student: lead });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -11102,7 +11147,7 @@ router.post('/leads/:id/whatsapp', async (req, res) => {
     res.json({
       success: true,
       sentMessage: newMsg,
-      messages: lead.whatsappMessages
+      messages: lead.whatsappMessages.filter((m) => !String(m.id || '').startsWith('wa-init-'))
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -11541,7 +11586,7 @@ router.get('/trainer/settings', async (req, res) => {
         trainers = trainers.filter((t) => allowed.includes(t.trainerId));
       }
     }
-    res.json(trainers);
+    res.json(withoutPay(req, trainers));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -11624,8 +11669,7 @@ router.post('/trainer/settings/:id/leaves', async (req, res) => {
 function isTrainerLeaveApprover(req) {
   const u = req.user || {};
   return ['admin', 'leadership'].includes(u.department) || ['Admin', 'Super Admin'].includes(u.role)
-    || isTrainerHeadUser(req) || isTrainerManagerUser(req) || isTrainerTLUser(req)
-    || ['head', 'manager', 'tl', 'trainer_head', 'trainer_manager'].includes(String(req.headers?.['x-trainer-role'] || '').toLowerCase());
+    || isTrainerHeadUser(req) || isTrainerManagerUser(req) || isTrainerTLUser(req);
 }
 
 // Bell notification to the trainer's TL, Manager and every Department Head of Training
@@ -12896,10 +12940,20 @@ router.get('/auth/departments', (req, res) => {
   res.json(DEPARTMENT_PORTALS);
 });
 
+// Pay and incentive amounts on trainer records: Admin, Leadership, training leaders and the trainer themself
+const withoutPay = (req, list) => {
+  if (isOrgWideViewer(req) || isTrainerHeadUser(req) || isTrainerManagerUser(req)) return list;
+  const me = String(req.user?.trainerId || ''); const mail = String(req.user?.email || '').toLowerCase();
+  return list.map((t) => {
+    if ((me && t.trainerId === me) || (mail && String(t.email || '').toLowerCase() === mail)) return t;
+    const { variablePayBase, demoIncentive, admissionIncentive, ...rest } = t;
+    return rest;
+  });
+};
 router.get('/auth/trainers', async (req, res) => {
   try {
     const trainers = await Trainer.find({ active: { $ne: false } }).lean();
-    res.json(trainers);
+    res.json(withoutPay(req, trainers));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -12980,11 +13034,14 @@ router.get('/auth/trainer-credentials', async (req, res) => {
       color: '#0284c7'
     }));
 
+    // Not signed in, or a student: no email addresses or phone numbers
+    const staff = req.user && normalizeDept(req.user.department, req.user.role) !== 'student';
+    const open = (list) => (staff ? list : list.map(({ email, phone, ...rest }) => rest));
     res.json({
-      head,
-      managers,
-      teamLeads,
-      faculty
+      head: open(head),
+      managers: open(managers),
+      teamLeads: open(teamLeads),
+      faculty: open(faculty)
     });
   } catch (err) {
     res.status(500).json({ error: err.message, head: [], managers: [], teamLeads: [], faculty: [] });
@@ -13190,7 +13247,8 @@ router.post('/auth/login', async (req, res) => {
   const grant = (user, message) => {
     const mismatch = cardMismatch(user);
     if (mismatch) return res.status(403).json({ success: false, message: mismatch });
-    return res.json({ success: true, message, user: { ...user, token: signToken(user) } });
+    const sharedHrNames = ['hr', 'admin', 'leadership'].includes(user.department) ? sharedHrFirstNames() : undefined;
+    return res.json({ success: true, message, user: { ...user, sharedHrNames, token: signToken(user) } });
   };
 
   // Attach the signed-in trainer's roster record (Trainer collection) so the
@@ -13242,7 +13300,11 @@ router.post('/auth/login', async (req, res) => {
     }
     if (branchAcc) {
       const envKey = `BRANCH_${branchAcc.code.replace(/\W/g, '_').toUpperCase()}_PASSWORD`;
-      const expectedPass = process.env[envKey] || branchAcc.defaultPass || `${branchAcc.branch}@123`;
+      // BRANCH_DEFAULT_PASSWORDS=off switches off the guessable "<Branch>@123" passwords: a branch desk then
+      // opens only with the password set in Branch Setup or in BRANCH_<CODE>_PASSWORD.
+      const fallback = `${branchAcc.branch}@123`;
+      const given = process.env[envKey] || branchAcc.defaultPass || fallback;
+      const expectedPass = String(process.env.BRANCH_DEFAULT_PASSWORDS || '').toLowerCase() === 'off' && given === fallback ? '' : given;
       const { ok } = await checkPassword(password, expectedPass);
       if (!ok) return deny('Invalid password for this branch manager account.');
       return grant({
@@ -13288,7 +13350,12 @@ router.post('/auth/login', async (req, res) => {
         await dbUser.save().catch(() => {});
 
         const mapping = mapRoleOrDeptToDashboard(dbUser.role, dbUser.department);
-        const rosterFields = mapping.department === 'training' ? dropUndefined(await trainerRosterFields(dbUser.email || normalizedEmail, dbUser.name)) : {};
+        let rosterFields = mapping.department === 'training' ? dropUndefined(await trainerRosterFields(dbUser.email || normalizedEmail, dbUser.name)) : {};
+        // First sign-in of a new trainer: make their roster record now, so nothing they save is without an owner
+        if (mapping.department === 'training' && !rosterFields.trainerId && !LEADER_ROLE_RX.test(dbUser.role || '')) {
+          await rosterTrainerFor(dbUser._id).catch(() => null);
+          rosterFields = dropUndefined(await trainerRosterFields(dbUser.email || normalizedEmail, dbUser.name));
+        }
         let studentId;
         if (mapping.department === 'student') {
           // Returning students have several admissions on one email — use the latest
@@ -13364,9 +13431,11 @@ router.post('/auth/login', async (req, res) => {
       const dept = DEPARTMENT_PORTALS[deptKey];
       const envKey = deptKey === 'admin' ? 'ADMIN_PASSWORD' : `${deptKey.toUpperCase()}_PORTAL_PASSWORD`;
       const fallbackPass = `${deptKey.charAt(0).toUpperCase() + deptKey.slice(1)}@123`;
-      const envMatches = process.env[envKey] ? (await checkPassword(password, process.env[envKey])).ok : false;
-      const fallbackMatches = (await checkPassword(password, fallbackPass)).ok;
-      if (!envMatches && !fallbackMatches) return deny();
+      // The guessable default ("Admin@123") is for a developer's own machine only: never once a password
+      // is set for this account, and never on the live server.
+      const expected = process.env[envKey] || (process.env.NODE_ENV === 'production' ? '' : fallbackPass);
+      if (!expected) console.warn(`[login] ${envKey} is not set, so the built-in "${deptKey}" login is switched off.`);
+      if (!expected || !(await checkPassword(password, expected)).ok) return deny();
       return grant({
         id: `usr_${dept.id}`,
         name: dept.userName,
@@ -13898,6 +13967,7 @@ router.post('/admin/users', async (req, res) => {
       managerName: managerName || ''
     });
     await user.save();
+    invalidateStaffNames(); // a new HR can be given enquiries at once
     if (workMode && isTrainingAccount(user)) await saveWorkMode(user, workMode);
     res.status(201).json({
       ...(isTrainingAccount(user) ? { workMode: workMode || '' } : {}),
@@ -14024,6 +14094,12 @@ const isTrainerLeader = (req) => {
     role.includes('tl')
   );
 };
+// Whole names only, spacing / dots ignored ("Aruna Shree" = "arunashree"). A part of a name is another
+// person: "Priyanka" must never open "Bhanu Priyanka"'s students.
+const sameTrainerName = (a, b) => {
+  const key = (v) => normName(v).replace(/[^a-z0-9]/g, '');
+  return Boolean(key(a)) && key(a) === key(b);
+};
 const trainerOwnsStudent = (req, st) => {
   if (!req.user) return false;
   if (!isTrainerReq(req) || isTrainerLeader(req)) return true;
@@ -14033,11 +14109,10 @@ const trainerOwnsStudent = (req, st) => {
   const myId = String(req.user?._id || req.user?.id || '').trim();
   const myName = String(req.user?.name || req.user?.userName || '').trim().toLowerCase();
   const stTrainerId = String(st.trainerId || '').trim();
-  const stTrainerName = String(st.trainerName || st.trainer || '').trim().toLowerCase();
 
   if (me && stTrainerId && stTrainerId === me) return true;
   if (myId && stTrainerId && stTrainerId === myId) return true;
-  if (myName && stTrainerName && (stTrainerName === myName || stTrainerName.includes(myName) || myName.includes(stTrainerName))) return true;
+  if (sameTrainerName(myName, st.trainerName || st.trainer)) return true;
   if (!st.trainerId && st.handoverStatus === 'Sent to Training') return true;
 
   return false;
@@ -14051,11 +14126,10 @@ const trainerOwnsRecord = (req, rec) => {
   const myId = String(req.user?._id || req.user?.id || '').trim();
   const myName = String(req.user?.name || req.user?.userName || '').trim().toLowerCase();
   const recTrainerId = String(rec.trainerId || '').trim();
-  const recTrainerName = String(rec.trainerName || rec.trainer || '').trim().toLowerCase();
 
   if (me && recTrainerId && recTrainerId === me) return true;
   if (myId && recTrainerId && recTrainerId === myId) return true;
-  if (myName && recTrainerName && (recTrainerName === myName || recTrainerName.includes(myName) || myName.includes(recTrainerName))) return true;
+  if (sameTrainerName(myName, rec.trainerName || rec.trainer)) return true;
 
   const sessTId = sessionTrainerId(req);
   if (sessTId && recTrainerId && recTrainerId === sessTId) return true;
@@ -14454,7 +14528,16 @@ async function recomputeAssessmentScores(studentKeys) {
 // GET Assessments
 router.get('/trainer/assessments', async (req, res) => {
   try {
-    const query = req.query.trainerId ? { trainerId: req.query.trainerId } : {};
+    let query = req.query.trainerId ? { trainerId: String(req.query.trainerId) } : {};
+    // A trainer sees their own tests and those of the batches they teach, not everybody's scores
+    if (isTrainerReq(req) && !isTrainerLeader(req) && !byDatabaseScope(req)) {
+      const me = myTrainerId(req);
+      const [mine, run] = await Promise.all([
+        me ? Student.distinct('batchName', { trainerId: me }) : [],
+        me ? Batch.distinct('batchName', { $or: [{ trainerId: me }, { 'stages.trainerId': me }] }) : []
+      ]);
+      query = { $or: [{ trainerId: me || '-' }, { trainerName: exactNameRx(req.user?.name || '-') }, { batch: { $in: [...new Set([...mine, ...run])].filter(Boolean) } }] };
+    }
     const list = await TrainerAssessment.find(query).sort({ createdAt: -1 });
     res.json(list.map(formatAssessment));
   } catch (e) {
@@ -14836,7 +14919,8 @@ router.post('/trainer/attendance', async (req, res) => {
       const topicModule = sylDoc ? moduleMatcher((sylDoc.modules || []).map((m) => m.name)).one(cleanTopic) : '';
       const existingIndex = topicModule ? sylDoc.modules.findIndex((m) => m.name === topicModule) : -1;
       const by = trainerName || req.user?.name || 'Trainer';
-      let matchedModuleName = cleanTopic;
+      // A topic that is not in the batch's syllabus ("Doubt session") is not a completed module
+      let matchedModuleName = sylDoc?.modules?.length ? '' : cleanTopic;
       if (sylDoc && existingIndex >= 0) {
         const mod = sylDoc.modules[existingIndex];
         matchedModuleName = mod.name;
@@ -14870,7 +14954,7 @@ router.post('/trainer/attendance', async (req, res) => {
       for (const [k, status] of Object.entries(records)) {
         const st = await findStudentByAnyId(k);
         if (!st) continue;
-        if (status === 'Present' || status === 'Late') {
+        if (matchedModuleName && (status === 'Present' || status === 'Late')) {
           applyStudentModuleProgress(st, {
             moduleName: matchedModuleName,
             done: true,
@@ -14878,6 +14962,8 @@ router.post('/trainer/attendance', async (req, res) => {
             source: 'attendance',
             totalModules: totalMods
           });
+          // Percentage = modules of this batch's syllabus done, not every topic text ever typed
+          if (sylDoc?.modules?.length) recomputeStudentSyllabusPct(st, sylDoc.modules.map((m) => m.name));
           await st.save().catch(() => {});
         }
       }
@@ -16699,6 +16785,11 @@ router.get('/batches/:id', async (req, res) => {
     if (isIndividualTrainerUser(req) && String(batchDoc.trainerId) !== String(req.user.trainerId)) {
       return res.status(403).json(NOT_YOUR_BATCH);
     }
+    // The roster holds mobile numbers, emails and fees: the training team, Admin and Leadership only
+    if (!isTrainerReq(req) && !isOrgWideViewer(req)) {
+      const who = isScopedHr(req) || isScopedBranchManager(req) || req.hrTeamNames ? students.filter((s) => ownsStudent(req, s)) : [];
+      students = who;
+    }
 
     const trainer = batchDoc.trainerId ? await Trainer.findOne({ trainerId: batchDoc.trainerId }).lean() : null;
     const stats = await buildBatchRosterStats(batchDoc.batchName, batchDoc.course, students);
@@ -17717,17 +17808,10 @@ router.post('/students/:id/handover', async (req, res) => {
 // that would (and previously did) authorize every ordinary trainer, not just the heads.
 export const isHeadOfTrainerUser = async (req) => {
   const u = req.user;
-  const headerRole = String(req.headers?.['x-trainer-role'] || '').toLowerCase();
-  const bodyRole = String(req.body?.userRole || req.body?.trainerRole || '').toLowerCase();
-  if (
-    headerRole === 'head' || headerRole === 'manager' || headerRole === 'trainer_head' || headerRole === 'trainer_manager' ||
-    bodyRole === 'head' || bodyRole === 'manager' || bodyRole === 'trainer_head' || bodyRole === 'trainer_manager'
-  ) {
-    return true;
-  }
-  if (!u) {
-    return ['head', 'manager', 'tl'].includes(headerRole);
-  }
+  // The signed login only. A role sent in the request (header / body) used to be believed, so any
+  // trainer could act as Head of Trainer.
+  if (!u) return false;
+  if (['head', 'manager', 'tl'].includes(String(u.trainerRole || '').toLowerCase())) return true;
   // Admin & Leadership always have full authority
   if (['admin', 'leadership'].includes(u.department) || ['Admin', 'Super Admin'].includes(u.role)) {
     return true;
@@ -17743,9 +17827,7 @@ export const isHeadOfTrainerUser = async (req) => {
     role.includes('lead') ||
     role.includes('chief') ||
     role.includes('director') ||
-    role.includes('tl') ||
-    headerRole === 'head' ||
-    headerRole === 'manager'
+    role.includes('tl')
   ) {
     return true;
   }

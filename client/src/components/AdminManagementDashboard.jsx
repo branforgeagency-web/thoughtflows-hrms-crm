@@ -1379,8 +1379,9 @@ export default function AdminManagementDashboard({
                     </p>
                   </div>
                   <div className="mt-4 pt-2 flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-400 tracking-wider">
-                      SOON
+                    <span className="flex items-center gap-1.5 text-xs font-extrabold text-[#10b981]">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#10b981] animate-pulse" />
+                      • LIVE
                     </span>
                     <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-emerald-600 transition-colors" />
                   </div>
@@ -1428,8 +1429,9 @@ export default function AdminManagementDashboard({
                     </p>
                   </div>
                   <div className="mt-4 pt-2 flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-400 tracking-wider">
-                      SOON
+                    <span className="flex items-center gap-1.5 text-xs font-extrabold text-[#10b981]">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#10b981] animate-pulse" />
+                      • LIVE
                     </span>
                     <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-slate-700 transition-colors" />
                   </div>

@@ -280,6 +280,9 @@ export function registerTrainerHomeRoutes(router, deps) {
         ...batches.filter((b) => !['completed', 'archived'].includes(bStatus(b))).map((b) => b.batchName),
         ...students.filter((s) => s.batchName && !s.syllabusCompleted).map((s) => s.batchName)
       ])];
+      // Students grouped by batch once (it used to search every student for every batch: seconds for a whole team)
+      const studentsBy = new Map();
+      students.forEach((s) => { if (!s.batchName) return; const k = keyOf(s.batchName); if (!studentsBy.has(k)) studentsBy.set(k, []); studentsBy.get(k).push(s); });
       const syl = activeBatchNames.length ? await BatchSyllabus.find({ batchKey: { $in: activeBatchNames.map(keyOf) } }).select('batchKey modules.done').lean() : [];
       const sylByKey = new Map(syl.map((d) => [d.batchKey, d]));
       const delivery = activeBatchNames.map((name) => {
@@ -287,7 +290,7 @@ export function registerTrainerHomeRoutes(router, deps) {
         const mods = d?.modules || [];
         let pct = mods.length ? Math.round((mods.filter((m) => m.done).length / mods.length) * 100) : null;
         if (pct === null) {
-          const st = students.filter((s) => keyOf(s.batchName) === keyOf(name));
+          const st = studentsBy.get(keyOf(name)) || [];
           pct = st.length ? Math.round(st.reduce((t, s) => t + (s.syllabusCompleted ? 100 : Number(s.syllabusProgressPct) || 0), 0) / st.length) : 0;
         }
         const b = batchByKey.get(keyOf(name));
@@ -298,7 +301,7 @@ export function registerTrainerHomeRoutes(router, deps) {
           const expected = ((now - startOf(b.startDate)) / (startOf(bEnd) - startOf(b.startDate))) * 100;
           behind = pct < expected - 20;
         }
-        return { batch: name, pct, behind, students: students.filter((s) => keyOf(s.batchName) === keyOf(name)).length };
+        return { batch: name, pct, behind, students: (studentsBy.get(keyOf(name)) || []).length };
       }).sort((a, b) => b.pct - a.pct).slice(0, 15);
 
       res.json({

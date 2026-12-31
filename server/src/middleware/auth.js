@@ -95,8 +95,9 @@ const PUBLIC_ROUTES = [
   // One-time "set your password" link from the student login email (the link's code is checked in the route)
   ['POST', /^\/auth\/student-link\/(check|set)$/],
   ['GET', /^\/auth\/departments$/],
-  ['GET', /^\/auth\/trainer-credentials$/],
   ['GET', /^\/departments$/],
+  // Org chart on the Trainers page before sign-in: names, roles and branches only (the route leaves out contacts)
+  ['GET', /^\/auth\/trainer-credentials$/],
   ['GET', /^\/stats(\/(students|leads|today))?$/],
   ['GET', /^\/hr\/hub-summary$/],
   ['POST', /^\/calls\/knowlarity\/webhook$/],
@@ -123,6 +124,21 @@ const PUBLIC_ROUTES = [
   // Host tools, polls, groups inside a live room: checked with the person's own LiveKit token (routes/liveRoom.js)
   ['POST', /^\/live\/room\/[a-z-]{3,20}$/]
 ];
+
+// Login accounts (names, roles and passwords of everyone): Admin and the org-wide Leadership desk only.
+// A Branch Head / Business Lead or a department head has "head" in the role, which counts as Leadership
+// below, so without this they could read every password and make themselves an Admin.
+const ACCOUNT_ROUTES = /^\/admin\/users(\/|$)/;
+// Set-up that counts for the whole academy (branches, incentive slabs and policy): the same people
+const ACADEMY_SETUP = [
+  ['POST', /^\/branches$/], ['PUT', /^\/branches\/[^/]+$/], ['DELETE', /^\/branches\/[^/]+$/],
+  ['PUT', /^\/admin\/slabs$/], ['PUT', /^\/settings\/incentive_policy$/]
+];
+const mayManageAccounts = (u = {}) => {
+  const role = String(u.role || '');
+  if (/\badmin\b|director|founder|\bceo\b/i.test(role)) return true;
+  return ['admin', 'leadership'].includes(String(u.department || '').toLowerCase()) && !/branch|business\s*lead|\bbm\b/i.test(role);
+};
 
 // Staff routes limited to Admin / Leadership
 const ADMIN_ROUTES = [
@@ -240,6 +256,8 @@ const STAFF_RULES = [
 const READ_RULES = [
   [/^\/leads(\/(?!pipeline$)|$)/, ['hr', 'marketing', 'cccp']], // pipeline counts stay open
   [/^\/(recordings|closures|calls)(\/|$)/, ['hr']],
+  // Every student's mobile number, for the onboarding desk
+  [/^\/wiseapp\/allocations$/, ['wiseapp', 'hr', 'training']],
   // Placement Tracker and CCCP student pages hold mobile numbers, emails and fees
   [/^\/cccp\/(home|tracker|students)(\/|$)/, ['cccp']],
   // Student login (email + password) in trainer dashboards — own-student check is in the route
@@ -340,6 +358,7 @@ const STUDENT_RULES = [
   ['GET', /^\/demos\/mine$/, (req, u) => { req.query.email = u.email; }],
   // Online tests and doubt follow-ups — the routes pin everything to the signed-in student
   ['GET', /^\/student-portal\/test-series$/],
+  ['GET', /^\/student\/shared-questions$/], // question sets a trainer shared (the route pins it to the signed-in student)
   // My Courses: assigned courses and their topic tests (routes/courseBuilder.js pins them to the signed-in student)
   ['GET', /^\/student-portal\/(my-courses(\/[^/]+)?|topic-attempts\/[^/]+|topic-contents\/[^/]+)$/],
   ['POST', /^\/student-portal\/(topic-contents\/[^/]+\/progress|topic-tests\/[^/]+\/start|topic-attempts\/[^/]+\/(save|submit))$/],
@@ -527,6 +546,12 @@ export async function requireAuth(req, res, next) {
   if (normDept === 'student') {
     if (!allowStudent(req, user)) return res.status(403).json({ error: 'Not allowed for student accounts.' });
     return next();
+  }
+  if (ACCOUNT_ROUTES.test(req.path) && !mayManageAccounts(user)) {
+    return res.status(403).json({ error: 'Only Admin can open login accounts.' });
+  }
+  if (matches(ACADEMY_SETUP, req.method, req.path) && !mayManageAccounts(user)) {
+    return res.status(403).json({ error: 'Only Admin can change this. It counts for every branch.' });
   }
   if (matches(ADMIN_ROUTES, req.method, req.path) && !['admin', 'leadership'].includes(normDept)) {
     return res.status(403).json({ error: 'Only Admin / Leadership can do this.' });

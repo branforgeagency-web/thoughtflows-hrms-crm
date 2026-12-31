@@ -398,6 +398,8 @@ router.get('/allocations', async (req, res) => {
       };
     });
 
+    // Mobile numbers only for the desks that onboard students (WiseApp, Admin, Leadership)
+    if (!['wiseapp', 'admin', 'leadership'].includes(String(req.user?.department || ''))) students.forEach((s) => { delete s.phone; delete s.whatsappNumber; });
     const unallocatedStudents = students.filter((s) => !s.batchName || !s.trainerName);
 
     res.json({

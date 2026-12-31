@@ -132,7 +132,7 @@ export default function UtilizationDashboard({
       trainerProfile?.trainerName ||
       pickedIdentity?.trainerName ||
       currentLeader?.name ||
-      (roleType === 'head' ? 'Manoj' : roleType === 'manager' ? 'Keerthi' : roleType === 'tl' ? 'Ram Balaji' : 'Faculty Member')
+      (roleType === 'head' ? 'Head of Training' : roleType === 'manager' ? 'Trainer Manager' : roleType === 'tl' ? 'Team Lead' : 'Faculty Member')
     );
   }, [currentUser, trainerProfile, pickedIdentity, currentLeader, roleType]);
 

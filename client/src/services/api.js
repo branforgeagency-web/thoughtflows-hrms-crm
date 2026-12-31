@@ -2551,7 +2551,7 @@ export const uploadCommunityPoster = async (id, dataUrlOrList) => {
   const body = Array.isArray(dataUrlOrList) ? { dataUrls: dataUrlOrList } : { dataUrl: dataUrlOrList };
   return (await api.post(`/community-posts/${encodeURIComponent(id)}/poster`, body)).data;
 };
-export const getEventsFeed = async () => (await api.get('/events/feed', { skipCache: true })).data;
+export const getEventsFeed = async () => (await api.get('/events/feed')).data; // asked by the pop-up and by the events board: one request for both;
 // ---- Student ⇄ student private messages ----
 export const getDmContacts = async () => (await api.get('/student-portal/dm/contacts')).data;
 export const getDmThreads = async () => (await api.get('/student-portal/dm/threads')).data;

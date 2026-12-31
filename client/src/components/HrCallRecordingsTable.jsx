@@ -36,6 +36,17 @@ import PaginationBar from './PaginationBar';
 // Downloaded when first opened (and in the background once the page is idle)
 const UploadStudentRecordingModal = lazyPart(() => import('./UploadStudentRecordingModal'), { modal: true });
 
+// Every word of the shorter name is a word of the longer one ("Poojitha" / "Kota Poojitha").
+// Parts of a word do not count: "Sindhu" is not "Sindhuja".
+const sharesWholeName = (a, b) => {
+  const words = (v) => String(v || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const [x, y] = [words(a), words(b)];
+  if (!x.length || !y.length) return false;
+  if (x.join('') === y.join('')) return true;
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  return short.every((w) => long.includes(w));
+};
+
 export default function HrCallRecordingsTable({ currentUser, students = [], allStudents = [], leads = [], viewAll = false, scopeNames = null, aiReportMode = 'team' }) {
   useFileToken(); // keeps file links (downloads / audio) signed with a fresh short-lived token
   const [recordings, setRecordings] = useState([]);
@@ -269,7 +280,7 @@ export default function HrCallRecordingsTable({ currentUser, students = [], allS
       const recCounselor = (rec.counselorName || '').trim().toLowerCase();
       const names = scopeNames && scopeNames.length ? scopeNames.map((n) => String(n).trim().toLowerCase()).filter(Boolean) : [myName];
       const matchesCounselor = (isElevated && !(scopeNames && scopeNames.length)) || !myName ||
-        names.some((n) => recCounselor.includes(n) || n.includes(recCounselor));
+        !recCounselor || names.some((n) => sharesWholeName(recCounselor, n));
 
       return matchesSearch && matchesOutcome && matchesCounselor;
     });

@@ -51,13 +51,14 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
   useEffect(() => { if (isOpen) setAssignTo(currentUser?.name || ''); }, [isOpen, currentUser?.name]);
   // How the HR reached this enquiry — "Call" counts in the day's Calls Made (EOD)
   const [contactMode, setContactMode] = useState('');
+  const sourceRef = React.useRef(null);
   const contactModeRef = React.useRef(null);
 
   // Mode: 'single' (individual enquiry form) or 'bulk' (Google Sheet / CSV import)
   const [importMode, setImportMode] = useState(initialMode || 'single');
 
-  // Selected Source (defaulting to #21 Facebook Job Post as in screenshot)
-  const [selectedSourceId, setSelectedSourceId] = useState('s21');
+  // Nothing is chosen for the HR: a preset source was saved on every enquiry where nobody picked one
+  const [selectedSourceId, setSelectedSourceId] = useState('');
 
   // Form Fields
   const [fullName, setFullName] = useState('');
@@ -65,13 +66,13 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
   const [whatsappNumber, setWhatsappNumber] = useState('');
   const [sameAsMobile, setSameAsMobile] = useState(false);
   const [email, setEmail] = useState('');
-  const [age, setAge] = useState('24');
-  const [gender, setGender] = useState('Female');
-  const [location, setLocation] = useState('Coimbatore');
+  const [age, setAge] = useState('');
+  const [gender, setGender] = useState('');
+  const [location, setLocation] = useState('');
   const [education, setEducation] = useState('');
   const [passoutYear, setPassoutYear] = useState('');
   const [interestedCourse, setInterestedCourse] = useState('AMCT Beginner (Classroom)');
-  const [preferredBranch, setPreferredBranch] = useState(currentUser?.branch || 'Saravanampatti (CBE)');
+  const [preferredBranch, setPreferredBranch] = useState(currentUser?.branch || 'Not Mentioned');
 
   // Live duplicate check on mobile / email: who already has this candidate
   const [dupInfo, setDupInfo] = useState(null);
@@ -244,7 +245,7 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
     }
   };
 
-  const currentSelectedSource = ALL_SOURCES.find(s => s.id === selectedSourceId) || TIER_D_SOURCES[8];
+  const currentSelectedSource = ALL_SOURCES.find(s => s.id === selectedSourceId) || null;
 
   // Which footer button submitted the form: 'add' (just save) or 'demo' (save, then open Book Demo prefilled)
   const submitIntentRef = React.useRef('add');
@@ -255,6 +256,11 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
     const intent = (submitter && submitter.dataset && submitter.dataset.intent) || submitIntentRef.current || 'add';
     submitIntentRef.current = 'add';
     const wantsDemo = intent === 'demo' && typeof onBookDemo === 'function';
+    if (!currentSelectedSource) {
+      showToast('Choose where this lead came from');
+      if (sourceRef.current) sourceRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
     if (!fullName.trim()) {
       showToast('Please enter candidate full name');
       return;
@@ -378,9 +384,6 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
             </span>
           </div>
         </div>
-        <div className="mt-2 text-[10.5px] font-mono font-semibold text-emerald-600">
-          {item.volume}
-        </div>
       </button>
     );
   };
@@ -501,7 +504,7 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
             </div>
 
             {/* Tier A: Top Producers */}
-            <div className="space-y-2.5">
+            <div className="space-y-2.5" ref={sourceRef}>
               <div className="bg-emerald-50/70 border border-emerald-200/60 px-3.5 py-1.5 rounded-xl flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
@@ -509,12 +512,9 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
                     TIER A · Top Producers
                   </span>
                   <span className="text-[11px] font-mono text-emerald-800/80 hidden sm:inline">
-                    Daily bread · 70% of all leads
+                    Main channels
                   </span>
                 </div>
-                <span className="bg-emerald-600 text-white font-mono text-[11px] font-bold px-2 py-0.5 rounded-md">
-                  ~355/mo
-                </span>
               </div>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
                 {TIER_A_SOURCES.map((s) => renderSourceCard(s))}
@@ -533,9 +533,6 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
                     Reliable channels worth optimizing
                   </span>
                 </div>
-                <span className="bg-blue-600 text-white font-mono text-[11px] font-bold px-2 py-0.5 rounded-md">
-                  ~120/mo
-                </span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5">
                 {TIER_B_SOURCES.map((s) => renderSourceCard(s))}
@@ -554,9 +551,6 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
                     Weekly contribution · niche but valuable
                   </span>
                 </div>
-                <span className="bg-amber-500 text-white font-mono text-[11px] font-bold px-2 py-0.5 rounded-md">
-                  ~36/mo
-                </span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                 {TIER_C_SOURCES.map((s) => renderSourceCard(s))}
@@ -575,9 +569,6 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
                     Low volume but tracked for completeness · 20 sources
                   </span>
                 </div>
-                <span className="bg-slate-600 text-white font-mono text-[11px] font-bold px-2 py-0.5 rounded-md">
-                  ~30/mo
-                </span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5">
                 {TIER_D_SOURCES.map((s) => renderSourceCard(s, true))}
@@ -778,6 +769,7 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
                     onChange={(e) => setGender(e.target.value)}
                     className="w-full bg-slate-50/70 hover:bg-slate-50 focus:bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 outline-none focus:border-[#0e6977] transition-all font-sans cursor-pointer"
                   >
+                    <option value="">— Select —</option>
                     <option value="Female">Female</option>
                     <option value="Male">Male</option>
                     <option value="Other">Other</option>
@@ -862,6 +854,8 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
                     onChange={(e) => setPreferredBranch(e.target.value)}
                     className="w-full bg-slate-50/70 hover:bg-slate-50 focus:bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 outline-none focus:border-[#0e6977] transition-all font-sans cursor-pointer"
                   >
+                    {/* The HR's own branch is what is saved unless they pick another, so it must be visible */}
+                    {currentUser?.branch && <option value={currentUser.branch}>{currentUser.branch} (your branch)</option>}
                     <option value="Not Mentioned">Not Mentioned</option>
                     <option value="Ameerpet (Hyderabad)">Ameerpet (Hyderabad)</option>
                     <option value="Dilsukhnagar (Hyderabad)">Dilsukhnagar (Hyderabad)</option>
@@ -1003,7 +997,7 @@ function AddLeadModalContent({ isOpen, onClose, onAddLead, onBulkImported, initi
           {/* BOTTOM STICKY FOOTER */}
           <div className="sticky -bottom-5 sm:-bottom-7 -mx-5 sm:-mx-7 -mb-5 sm:-mb-7 bg-slate-50/95 backdrop-blur-md border-t border-slate-200 px-5 sm:px-7 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg z-20">
             <div className="text-xs font-mono text-slate-500">
-              Selected: <strong className="text-slate-900 font-bold">{currentSelectedSource?.name}</strong> ·{' '}
+              Selected: <strong className="text-slate-900 font-bold">{currentSelectedSource?.name || 'No source chosen yet'}</strong> ·{' '}
               <span className="text-teal-700 font-semibold">{selectedCategory}</span>
             </div>
 

@@ -1,47 +1,47 @@
 // 32 Complete Lead Sources tracked across Thoughtflows CRM
 export const TIER_A_SOURCES = [
-  { id: 's1', num: '#1', name: 'Google Calls / GMB', badge: 'GOOGLE', volume: '~180/mo · 35%' },
-  { id: 's2', num: '#2', name: 'Direct Call', badge: 'SMO TEAM', volume: '~70/mo · 14%' },
-  { id: 's3', num: '#3', name: 'Referral', badge: 'EXISTING STUDENT', volume: '~60/mo · 12%' },
-  { id: 's4', num: '#4', name: 'Justdial', badge: 'JUSTDIAL', volume: '~45/mo · 9%' }
+  { id: 's1', num: '#1', name: 'Google Calls / GMB', badge: 'GOOGLE' },
+  { id: 's2', num: '#2', name: 'Direct Call', badge: 'SMO TEAM' },
+  { id: 's3', num: '#3', name: 'Referral', badge: 'EXISTING STUDENT' },
+  { id: 's4', num: '#4', name: 'Justdial', badge: 'JUSTDIAL' }
 ];
 
 export const TIER_B_SOURCES = [
-  { id: 's5', num: '#5', name: 'WhatsApp — Direct from Student', badge: 'WHATSAPP', volume: '~38/mo · 7%' },
-  { id: 's6', num: '#6', name: 'Direct Walk-in', badge: 'BRANCH', volume: '~28/mo · 5.5%' },
-  { id: 's7', num: '#7', name: 'Instagram Chatting', badge: 'INSTAGRAM', volume: '~20/mo · 4%' },
-  { id: 's8', num: '#8', name: 'Old SMO Follow-up', badge: 'RECYCLE', volume: '~18/mo · 3.5%' },
-  { id: 's9', num: '#9', name: 'LinkedIn Chatting', badge: 'LINKEDIN', volume: '~16/mo · 3%' }
+  { id: 's5', num: '#5', name: 'WhatsApp — Direct from Student', badge: 'WHATSAPP' },
+  { id: 's6', num: '#6', name: 'Direct Walk-in', badge: 'BRANCH' },
+  { id: 's7', num: '#7', name: 'Instagram Chatting', badge: 'INSTAGRAM' },
+  { id: 's8', num: '#8', name: 'Old SMO Follow-up', badge: 'RECYCLE' },
+  { id: 's9', num: '#9', name: 'LinkedIn Chatting', badge: 'LINKEDIN' }
 ];
 
 export const TIER_C_SOURCES = [
-  { id: 's10', num: '#10', name: 'Website Enquiry Form', badge: 'DM TEAM', volume: '~14/mo · 2.7%' },
-  { id: 's11', num: '#11', name: 'Workshop', badge: 'COLLEGE VISIT', volume: '~12/mo · 2.3%' },
-  { id: 's12', num: '#12', name: 'Old Student (Repeat)', badge: 'REPEAT', volume: '~10/mo · 2%' }
+  { id: 's10', num: '#10', name: 'Website Enquiry Form', badge: 'DM TEAM' },
+  { id: 's11', num: '#11', name: 'Workshop', badge: 'COLLEGE VISIT' },
+  { id: 's12', num: '#12', name: 'Old Student (Repeat)', badge: 'REPEAT' }
 ];
 
 export const TIER_D_SOURCES = [
-  { id: 's13', num: '#13', name: 'LinkedIn Direct Call', badge: 'LINKEDIN', volume: '~6/mo' },
-  { id: 's14', num: '#14', name: 'Facebook Chatting', badge: 'FACEBOOK', volume: '~4/mo' },
-  { id: 's15', num: '#15', name: 'Email Enquiry', badge: 'EMAIL', volume: '~3/mo' },
-  { id: 's16', num: '#16', name: 'Instagram Direct Call', badge: 'INSTAGRAM', volume: '~3/mo' },
-  { id: 's17', num: '#17', name: 'Facebook Direct Call', badge: 'FACEBOOK', volume: '~2/mo' },
-  { id: 's18', num: '#18', name: 'YouTube DM', badge: 'YOUTUBE', volume: '~2/mo' },
-  { id: 's19', num: '#19', name: 'Corporate Referrals', badge: 'B2B', volume: '~2/mo' },
-  { id: 's20', num: '#20', name: 'College Bulk Demo', badge: 'COLLEGE', volume: '~2/mo' },
-  { id: 's21', num: '#21', name: 'Facebook Job Post', badge: 'FACEBOOK', volume: '<1/mo' },
-  { id: 's22', num: '#22', name: 'FB Messenger', badge: 'FACEBOOK', volume: '<1/mo' },
-  { id: 's23', num: '#23', name: 'FB Comments', badge: 'FACEBOOK', volume: '<1/mo' },
-  { id: 's24', num: '#24', name: 'Instagram Comments', badge: 'INSTAGRAM', volume: '<1/mo' },
-  { id: 's25', num: '#25', name: 'LinkedIn Comments', badge: 'LINKEDIN', volume: '<1/mo' },
-  { id: 's26', num: '#26', name: 'YouTube Comments', badge: 'YOUTUBE', volume: '<1/mo' },
-  { id: 's27', num: '#27', name: 'Google My Business', badge: 'GOOGLE', volume: '<1/mo' },
-  { id: 's28', num: '#28', name: 'Telegram', badge: 'TELEGRAM', volume: '<1/mo' },
-  { id: 's29', num: '#29', name: 'Webinars', badge: 'EVENT', volume: '<1/mo' },
-  { id: 's30', num: '#30', name: 'Job Portals (Naukri)', badge: 'JOB BOARD', volume: '<1/mo' },
-  { id: 's31', num: '#31', name: 'Consulting Firms', badge: 'B2B', volume: '<1/mo' },
-  { id: 's32', num: '#32', name: 'Pre-COVID Old Follow-up', badge: 'DORMANT', volume: '<1/mo' },
-  { id: 's33', num: '#33', name: 'Not Mentioned', badge: 'NOT MENTIONED', volume: '-' }
+  { id: 's13', num: '#13', name: 'LinkedIn Direct Call', badge: 'LINKEDIN' },
+  { id: 's14', num: '#14', name: 'Facebook Chatting', badge: 'FACEBOOK' },
+  { id: 's15', num: '#15', name: 'Email Enquiry', badge: 'EMAIL' },
+  { id: 's16', num: '#16', name: 'Instagram Direct Call', badge: 'INSTAGRAM' },
+  { id: 's17', num: '#17', name: 'Facebook Direct Call', badge: 'FACEBOOK' },
+  { id: 's18', num: '#18', name: 'YouTube DM', badge: 'YOUTUBE' },
+  { id: 's19', num: '#19', name: 'Corporate Referrals', badge: 'B2B' },
+  { id: 's20', num: '#20', name: 'College Bulk Demo', badge: 'COLLEGE' },
+  { id: 's21', num: '#21', name: 'Facebook Job Post', badge: 'FACEBOOK' },
+  { id: 's22', num: '#22', name: 'FB Messenger', badge: 'FACEBOOK' },
+  { id: 's23', num: '#23', name: 'FB Comments', badge: 'FACEBOOK' },
+  { id: 's24', num: '#24', name: 'Instagram Comments', badge: 'INSTAGRAM' },
+  { id: 's25', num: '#25', name: 'LinkedIn Comments', badge: 'LINKEDIN' },
+  { id: 's26', num: '#26', name: 'YouTube Comments', badge: 'YOUTUBE' },
+  { id: 's27', num: '#27', name: 'Google My Business', badge: 'GOOGLE' },
+  { id: 's28', num: '#28', name: 'Telegram', badge: 'TELEGRAM' },
+  { id: 's29', num: '#29', name: 'Webinars', badge: 'EVENT' },
+  { id: 's30', num: '#30', name: 'Job Portals (Naukri)', badge: 'JOB BOARD' },
+  { id: 's31', num: '#31', name: 'Consulting Firms', badge: 'B2B' },
+  { id: 's32', num: '#32', name: 'Pre-COVID Old Follow-up', badge: 'DORMANT' },
+  { id: 's33', num: '#33', name: 'Not Mentioned', badge: 'NOT MENTIONED' }
 ];
 
 export const ALL_LEAD_SOURCES = [

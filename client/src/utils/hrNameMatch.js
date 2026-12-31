@@ -24,6 +24,20 @@ export const branchesCompatible = (b1, b2) => {
   return k1 === k2 || k1.includes(k2) || k2.includes(k1);
 };
 
+// First names two HR staff share, given at sign-in. null = not known (signed in before this existed).
+let sharedFrom = ''; let sharedNames = null;
+const sharedHrNames = () => {
+  try {
+    const raw = sessionStorage.getItem('thoughtflows_user') || '';
+    if (raw !== sharedFrom) {
+      sharedFrom = raw;
+      const list = JSON.parse(raw || 'null')?.sharedHrNames;
+      sharedNames = Array.isArray(list) ? new Set(list) : null;
+    }
+  } catch (_) { sharedNames = null; }
+  return sharedNames;
+};
+
 /**
  * Match a record/sheet owner name against a dashboard user/member name,
  * disambiguating shared short/first names (e.g. "Pavithra" vs "Pavithra N")
@@ -51,16 +65,18 @@ export const matchesHrOwnerName = (
   }
 
   let nameMatched = c === m || cNoSpace === mNoSpace;
-  if (!nameMatched && c.length >= 4 && m.startsWith(c)) nameMatched = true;
-  if (!nameMatched && m.length >= 4 && c.startsWith(m)) nameMatched = true;
-  // A one-word name only stands for the FIRST name of the longer one
-  // ("Pavithra" ↔ "Pavithra N"). It never matches a later word, so
-  // "Priyanka" and "Bhanu Priyanka" stay two different people.
-  if (!nameMatched && cWords.length === 1 && cWords[0].length >= 3 && mWords[0] === cWords[0]) {
-    nameMatched = true;
+  // The very same one-word name, and no other HR has it: theirs, whichever branch the student is in
+  // (Sindhu of Gandhipuram admitting a student to Ameerpet).
+  if (nameMatched) {
+    const shared = sharedHrNames();
+    if (shared && !shared.has(cWords[0])) return true;
   }
-  if (!nameMatched && mWords.length === 1 && mWords[0].length >= 3 && cWords[0] === mWords[0]) {
-    nameMatched = true;
+  // A shorter name stands for a longer one only as its whole first word(s): "Pavithra" ↔ "Pavithra N",
+  // "Sindhu" ↔ "Sindhu S". Letters alone are not enough: "Sindhu" (Gandhipuram) is not the beginning of
+  // "Sindhuja" (Ameerpet), and "Priyanka" is not "Bhanu Priyanka".
+  if (!nameMatched) {
+    const [short, long] = cWords.length <= mWords.length ? [cWords, mWords] : [mWords, cWords];
+    nameMatched = short.join('').length >= 3 && short.every((w, k) => w === long[k]);
   }
   if (!nameMatched) return false;
 

@@ -9,31 +9,29 @@ import {
   KeyRound, 
   CheckCircle2, 
   AlertTriangle, 
-  X,
-  ShieldCheck,
-  Sparkles
+  X
 } from 'lucide-react';
 
-// Master mapping of standard branch login credentials for easy reference & quick fill
+// Login email of each branch desk. Passwords never belong here: this file is public in the browser.
 export const BRANCH_CREDENTIALS_MAP = {
-  'gandhipuram': { email: 'gandhipuram@thoughtflows.in', pass: 'Gandhipuram@123', manager: 'Sindhu S', code: 'CBE-GPM' },
-  'saravanampatti': { email: 'saravanampatti@thoughtflows.in', pass: 'Saravanampatti@123', manager: 'Gayathri B', code: 'CBE-SVM' },
-  'hopes': { email: 'hopes@thoughtflows.in', pass: 'Hopes@123', manager: 'Sruthi G', code: 'CBE-HPS' },
-  'salem': { email: 'salem@thoughtflows.in', pass: 'Salem@123', manager: 'Salem Manager', code: 'TND-SLM' },
-  'tiruppur': { email: 'tiruppur@thoughtflows.in', pass: 'Tiruppur@123', manager: 'Tiruppur Manager', code: 'CBE-TPR' },
-  'erode': { email: 'erode@thoughtflows.in', pass: 'Erode@123', manager: 'Erode Manager', code: 'CBE-ERD' },
-  'karur': { email: 'karur@thoughtflows.in', pass: 'Karur@123', manager: 'Karur Manager', code: 'CBE-KRR' },
-  'kochi': { email: 'kochi@thoughtflows.in', pass: 'Kochi@123', manager: 'Kochi Manager', code: 'KER-KOC' },
-  'trivandrum': { email: 'trivandrum@thoughtflows.in', pass: 'Trivandrum@123', manager: 'Trivandrum Manager', code: 'KER-TRV' },
-  'ameerpet': { email: 'ameerpet@thoughtflows.in', pass: 'Ameerpet@123', manager: 'Ameerpet Manager', code: 'HYD-AMP' },
-  'dilsukhnagar': { email: 'dilsukhnagar@thoughtflows.in', pass: 'Dilsukhnagar@123', manager: 'Dilsukhnagar Manager', code: 'HYD-DSN' },
-  'vijayawada': { email: 'vijayawada@thoughtflows.in', pass: 'Vijayawada@123', manager: 'Vijayawada Manager', code: 'AND-VJA' },
-  'vizag': { email: 'vizag@thoughtflows.in', pass: 'Vizag@123', manager: 'Vizag Manager', code: 'AND-VZG' },
-  'trichy': { email: 'trichy@thoughtflows.in', pass: 'Trichy@123', manager: 'Trichy Manager', code: 'TND-TRY' },
-  'tirupati': { email: 'tirupati@thoughtflows.in', pass: 'Tirupati@123', manager: 'Tirupati Manager', code: 'AND-TPT' },
-  'kollapur': { email: 'kollapur@thoughtflows.in', pass: 'Kollapur@123', manager: 'Kollapur Manager', code: 'MAH-KLP' },
-  'pune': { email: 'pune@thoughtflows.in', pass: 'Pune@123', manager: 'Pune Manager', code: 'MAH-PUN' },
-  'theni': { email: 'theni@thoughtflows.in', pass: 'Theni@123', manager: 'Theni Manager', code: 'TND-THN' }
+  'gandhipuram': { email: 'gandhipuram@thoughtflows.in', manager: 'Sindhu S', code: 'CBE-GPM' },
+  'saravanampatti': { email: 'saravanampatti@thoughtflows.in', manager: 'Gayathri B', code: 'CBE-SVM' },
+  'hopes': { email: 'hopes@thoughtflows.in', manager: 'Sruthi G', code: 'CBE-HPS' },
+  'salem': { email: 'salem@thoughtflows.in', manager: 'Salem Manager', code: 'TND-SLM' },
+  'tiruppur': { email: 'tiruppur@thoughtflows.in', manager: 'Tiruppur Manager', code: 'CBE-TPR' },
+  'erode': { email: 'erode@thoughtflows.in', manager: 'Erode Manager', code: 'CBE-ERD' },
+  'karur': { email: 'karur@thoughtflows.in', manager: 'Karur Manager', code: 'CBE-KRR' },
+  'kochi': { email: 'kochi@thoughtflows.in', manager: 'Kochi Manager', code: 'KER-KOC' },
+  'trivandrum': { email: 'trivandrum@thoughtflows.in', manager: 'Trivandrum Manager', code: 'KER-TRV' },
+  'ameerpet': { email: 'ameerpet@thoughtflows.in', manager: 'Ameerpet Manager', code: 'HYD-AMP' },
+  'dilsukhnagar': { email: 'dilsukhnagar@thoughtflows.in', manager: 'Dilsukhnagar Manager', code: 'HYD-DSN' },
+  'vijayawada': { email: 'vijayawada@thoughtflows.in', manager: 'Vijayawada Manager', code: 'AND-VJA' },
+  'vizag': { email: 'vizag@thoughtflows.in', manager: 'Vizag Manager', code: 'AND-VZG' },
+  'trichy': { email: 'trichy@thoughtflows.in', manager: 'Trichy Manager', code: 'TND-TRY' },
+  'tirupati': { email: 'tirupati@thoughtflows.in', manager: 'Tirupati Manager', code: 'AND-TPT' },
+  'kollapur': { email: 'kollapur@thoughtflows.in', manager: 'Kollapur Manager', code: 'MAH-KLP' },
+  'pune': { email: 'pune@thoughtflows.in', manager: 'Pune Manager', code: 'MAH-PUN' },
+  'theni': { email: 'theni@thoughtflows.in', manager: 'Theni Manager', code: 'TND-THN' }
 };
 
 export function getBranchCredentials(branch) {
@@ -54,10 +52,8 @@ export function getBranchCredentials(branch) {
   }
 
   // Fallback pattern
-  const cap = rawKey.charAt(0).toUpperCase() + rawKey.slice(1);
   return {
     email: `${rawKey || 'branch'}@thoughtflows.in`,
-    pass: `${cap || 'Branch'}@123`,
     manager: `${name} Manager`,
     code: branch.code || 'BRN',
     branchName: name
@@ -95,14 +91,6 @@ export default function BranchLoginModal({
   const branchCity = branch.city || '';
   const branchState = branch.state || '';
   const branchCode = branch.code || credentials?.code || 'BRN';
-
-  const handleQuickFill = () => {
-    if (credentials) {
-      setEmail(credentials.email);
-      setPassword(credentials.pass);
-      setError('');
-    }
-  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -211,31 +199,6 @@ export default function BranchLoginModal({
           <div className="text-xs text-slate-600 font-medium leading-relaxed">
             Enter login details for <strong className="text-slate-900">{branchDisplayName}</strong> branch to unlock and view its Branch Manager dashboard.
           </div>
-
-          {/* Quick Demo Credentials Pill */}
-          {credentials && (
-            <div className="p-3 rounded-2xl bg-orange-50/80 border border-orange-200/80 flex items-center justify-between gap-3 text-xs">
-              <div className="space-y-0.5 truncate">
-                <div className="flex items-center gap-1.5 text-[10px] font-bold text-orange-800 uppercase tracking-wider">
-                  <ShieldCheck className="w-3.5 h-3.5 text-orange-600" />
-                  Branch Credentials
-                </div>
-                <div className="font-mono text-[11px] text-slate-700 truncate" title={credentials.email}>
-                  {credentials.email}
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleQuickFill}
-                className="px-2.5 py-1.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold text-[11px] transition-all flex items-center gap-1 shadow-2xs whitespace-nowrap cursor-pointer active:scale-95"
-                title="Fill credentials automatically"
-              >
-                <Sparkles className="w-3 h-3 text-amber-200" />
-                Quick Fill
-              </button>
-            </div>
-          )}
 
           {error && (
             <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2 animate-fadeIn font-medium">

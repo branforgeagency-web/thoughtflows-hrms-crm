@@ -25,6 +25,7 @@ import DashboardSkeleton from './DashboardSkeleton';
 import { handedOverOnly } from '../utils/handover';
 import TrainerRoleLoginModal from './TrainerRoleLoginModal';
 import {
+  getAuthToken,
   getTrainerSettings,
   getBatches,
   getTrainingStudents,
@@ -264,7 +265,12 @@ export default function TrainersDepartmentHub({
 
   // Each tile updates as its own request lands, so the hub is usable before
   // the student list (the heaviest of the five) has finished downloading.
+  // The counts need a login, and only this landing page shows them: not asked for before sign-in (a false
+  // "0 faculty" was shown), nor behind an open desk, where all student pages were downloaded a second time.
+  const signedIn = Boolean(getAuthToken());
+  const show = (v) => (loading ? '…' : signedIn ? v : '—');
   const loadHubStats = useCallback(() => {
+    if (selectedRole || !signedIn) { setLoading(false); return; }
     getTrainerSettings().then((d) => setTrainers(Array.isArray(d) ? d : [])).catch(() => {});
     getBatches().then((d) => setBatches(Array.isArray(d) ? d : [])).catch(() => {});
     getDemos({ fields: 'status' }).then((d) => setDemos(Array.isArray(d) ? d : [])).catch(() => {});
@@ -273,7 +279,7 @@ export default function TrainersDepartmentHub({
       .then((d) => setStudents(handedOverOnly(d)))
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, []);
+  }, [selectedRole, signedIn]);
 
   useEffect(() => {
     loadHubStats();
@@ -567,19 +573,19 @@ export default function TrainersDepartmentHub({
           {/* Quick Snapshot KPIs */}
           <div className="relative z-10 grid grid-cols-2 gap-3.5">
             <div className="bg-white/10 backdrop-blur-md rounded-2xl p-4 border border-white/10">
-              <div className="text-2xl font-black text-white">{loading ? '…' : trainers.length}</div>
+              <div className="text-2xl font-black text-white">{show(trainers.length)}</div>
               <div className="text-[10px] font-bold tracking-wider text-sky-200 uppercase mt-0.5">Faculty Members</div>
             </div>
             <div className="bg-white/10 backdrop-blur-md rounded-2xl p-4 border border-white/10">
-              <div className="text-2xl font-black text-emerald-300">{loading ? '…' : activeTrainersCount}</div>
+              <div className="text-2xl font-black text-emerald-300">{show(activeTrainersCount)}</div>
               <div className="text-[10px] font-bold tracking-wider text-emerald-200 uppercase mt-0.5">Available On Duty</div>
             </div>
             <div className="bg-white/10 backdrop-blur-md rounded-2xl p-4 border border-white/10">
-              <div className="text-2xl font-black text-white">{loading ? '…' : batches.length}</div>
+              <div className="text-2xl font-black text-white">{show(batches.length)}</div>
               <div className="text-[10px] font-bold tracking-wider text-sky-200 uppercase mt-0.5">Active Batches</div>
             </div>
             <div className="bg-white/10 backdrop-blur-md rounded-2xl p-4 border border-white/10">
-              <div className="text-2xl font-black text-blue-300">{loading ? '…' : upcomingDemosCount}</div>
+              <div className="text-2xl font-black text-blue-300">{show(upcomingDemosCount)}</div>
               <div className="text-[10px] font-bold tracking-wider text-blue-200 uppercase mt-0.5">Upcoming Demos</div>
             </div>
           </div>
@@ -678,7 +684,7 @@ export default function TrainersDepartmentHub({
             <div>
               <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Live Duty Status</div>
               <div className="text-sm font-extrabold text-slate-900">
-                {loading ? '…' : `${activeTrainersCount} Faculty Active`}
+                {show(`${activeTrainersCount} Faculty Active`)}
               </div>
               <div className="text-[11px] text-slate-500">
                 {branches.length ? `Across ${branches.length} branches nationwide` : 'Across branches nationwide'}
@@ -693,7 +699,7 @@ export default function TrainersDepartmentHub({
             <div>
               <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Batches Running</div>
               <div className="text-sm font-extrabold text-slate-900">
-                {loading ? '…' : `${batches.length} Live Batches`}
+                {show(`${batches.length} Live Batches`)}
               </div>
               <div className="text-[11px] text-slate-500">
                 {Array.from(new Set(batches.map((b) => b.course).filter(Boolean))).slice(0, 5).join(', ') || 'Active courses in session'}
@@ -708,7 +714,7 @@ export default function TrainersDepartmentHub({
             <div>
               <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Upcoming Demos</div>
               <div className="text-sm font-extrabold text-slate-900">
-                {loading ? '…' : `${upcomingDemosCount} Demos Scheduled`}
+                {show(`${upcomingDemosCount} Demos Scheduled`)}
               </div>
               <div className="text-[11px] text-slate-500">Booked &amp; confirmed demos</div>
             </div>
@@ -721,7 +727,7 @@ export default function TrainersDepartmentHub({
             <div>
               <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Pending Allocations</div>
               <div className={`text-sm font-extrabold ${pendingAllocationCount > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
-                {loading ? '…' : `${pendingAllocationCount} Students Waiting`}
+                {show(`${pendingAllocationCount} Students Waiting`)}
               </div>
               <div className="text-[11px] text-slate-500">Awaiting trainer assignment</div>
             </div>
