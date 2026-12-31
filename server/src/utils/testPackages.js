@@ -25,7 +25,7 @@ const holdsTest = (test) => ({
 export const packageSections = (pkg) => (pkg?.sections?.length ? pkg.sections : [{ title: pkg?.name || '', testIds: pkg?.testIds, partPaid: false }]);
 
 // ---- access by fees ----
-export const FEE_FIELDS = 'studentId course courseFee paidAmount feeStatus statusGroup';
+export const FEE_FIELDS = 'studentId course batchName courseFee paidAmount feeStatus statusGroup';
 // Part of the course fee paid, in % (no course fee entered: only "Fully Paid" counts)
 export function paidPct(st) {
   const fee = Number(st?.courseFee) || 0;

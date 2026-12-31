@@ -395,6 +395,10 @@ function CourseEditor({ feeCourses, id, canEdit, packs, courses, packId, backTo,
           <button type="button" disabled={busy} onClick={() => remove('courses', c)} className={`text-rose-700 ${link}`}>Delete course</button>
         </div>}
         <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">{c.feeOn ? <><b>Opens by the fee paid.</b> {c.folders.map((x) => `${x.label} ${x.need}%`).join(' · ')}. Topics outside these folders open at 100%.</> : <><b>No exam folders yet.</b> This course is given automatically only when the fee is fully paid. Add topics named Class Practice, Assessment Level 1 and so on to open it in steps.</>} Given to students of: {c.givenTo.join(', ')}.</div>
+        {!c.published && <Note tone="warn">Students cannot see this course yet: it is a draft. Click Publish course.</Note>}
+        {c.audience && (c.audience.students ? (
+          <div className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs text-slate-700"><b>{plural(c.audience.students, 'student')} of this course:</b> {[`${c.audience.open} ${c.published ? 'can open it now' : 'can open it once it is published'}`, c.audience.less ? `${c.audience.less} paid less than ${c.feeMin}%, they see it locked` : '', c.audience.noFee ? `${c.audience.noFee} have no course fee entered, so it stays locked. Enter their course fee in the fee desk` : ''].filter(Boolean).join(' · ')}.</div>
+        ) : <Note tone="warn">{`No student matches this course (looked for: ${c.givenTo.join(', ')}). ${canEdit ? 'Click Edit course details and choose the admitted courses it is for.' : 'Ask the training head to choose the admitted courses it is for.'}`}</Note>)}
         {canEdit && empty > 0 && <Note tone="warn">{`${plural(empty, 'test')} without questions. Students see these topics, but a test opens only after you add questions.`}</Note>}
       </div>
       <Note>{error}</Note><Note tone="ok">{message}</Note>

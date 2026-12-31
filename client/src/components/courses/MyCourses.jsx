@@ -7,17 +7,20 @@ import { Bar, Btn, Loading, Note, Tabs, dayText, errOf, feeText, plural, sizeTex
 
 // Student Portal → My Courses: course cards → subjects → topics → Study Materials · Videos · Test
 const LOCKED = { suspended: () => 'Paused by the academy. Ask your trainer or the office.', expired: (c) => `Your access ended on ${dayText(c.expiresOn)}. Ask the office to extend it.`, upcoming: (c) => `Opens on ${dayText(c.startsOn)}`, fee: (c) => `${feeText(c.opensAt)}. You have paid ${c.paidPct}% so far.` };
-export default function MyCourses() {
+// inTests: shown on the Test Series page. onState({ count, open }) tells that page what is here
+export default function MyCourses({ course = '', inTests = false, onState }) {
   const [list, setList] = useState(null);
   const [openId, setOpenId] = useState('');
   const [error, setError] = useState('');
   const load = useCallback(() => getMyCourses().then((d) => { setList(d); setError(''); }).catch((e) => setError(errOf(e))), []);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (list) onState?.({ count: list.length, open: Boolean(openId) }); }, [list, openId, onState]);
 
   if (openId) return <Course id={openId} onBack={() => { setOpenId(''); load(); }} />;
   if (error && !list) return <div className="space-y-3"><Note>{error}</Note><Btn onClick={load}>Try again</Btn></div>;
   if (!list) return <Loading>Loading your courses…</Loading>;
-  if (!list.length) return <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center"><BookOpen className="w-8 h-8 text-teal-600 mx-auto" /><h3 className="text-base font-bold text-slate-900 mt-3">No course allocated yet</h3><p className="text-sm text-slate-600 mt-1">Your course appears here by itself, and its folders open as you pay your course fee.</p></div>;
+  if (!list.length && inTests) return null;
+  if (!list.length) return <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center"><BookOpen className="w-8 h-8 text-teal-600 mx-auto" /><h3 className="text-base font-bold text-slate-900 mt-3">No course here yet</h3><p className="text-sm text-slate-600 mt-1">{`The academy has not published ${course ? `the ${course} course` : 'your course'} here yet. It appears by itself, and its folders open as you pay your course fee.`}</p></div>;
   return (
     <div className="space-y-4 max-w-6xl pb-12">
       <Note>{error}</Note>

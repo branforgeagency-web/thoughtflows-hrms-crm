@@ -92,9 +92,9 @@ export function CreateBatchModal({
   // student list is their own allocated students (not only unallocated ones)
   lockTrainer = false
 }) {
-  const [course, setCourse] = useState('CPC');
+  const [course, setCourse] = useState('');
   const [trainerId, setTrainerId] = useState('');
-  const [scheduledTime, setScheduledTime] = useState('11:00 AM – 1:00 PM');
+  const [scheduledTime, setScheduledTime] = useState('');
   const [mode, setMode] = useState('Online');
   const [branch, setBranch] = useState('');
   const [days, setDays] = useState('Weekdays');
@@ -144,9 +144,11 @@ export function CreateBatchModal({
 
   useEffect(() => {
     if (!isOpen) return;
-    if ((lockTrainer || !trainerId) && trainers.length) {
-      setTrainerId(trainers[0].trainerId || trainers[0].id || '');
-    }
+    // Every new batch starts empty: course, time and trainer are chosen, never taken over from a default
+    setTrainerId(lockTrainer && trainers.length ? trainers[0].trainerId || trainers[0].id || '' : '');
+    setCourse('');
+    setScheduledTime('');
+    setBatchName('');
     setError('');
     setSelectedIds([]);
     setNameEdited(false);
@@ -159,7 +161,7 @@ export function CreateBatchModal({
     const tName = selectedTrainer?.trainerName || selectedTrainer?.name || '';
     if (course && scheduledTime && tName) {
       setBatchName(`${course} · ${scheduledTime} · ${tName}`);
-    }
+    } else setBatchName('');
   }, [course, scheduledTime, selectedTrainer, nameEdited]);
 
   // Only the first rows are drawn: thousands of students made every key press slow
@@ -324,9 +326,10 @@ export function CreateBatchModal({
               <input
                 value={batchName}
                 onChange={(e) => { setBatchName(e.target.value); setNameEdited(true); }}
-                placeholder="Auto-generated from course, time & trainer"
+                placeholder="Type a name, or leave it to be filled"
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold outline-none focus:border-teal-600"
               />
+              <p className="text-[11px] text-slate-500 mt-1">{nameEdited ? <>Your own name is kept. <button type="button" onClick={() => setNameEdited(false)} className="font-bold text-teal-700 underline cursor-pointer">Use the suggested name</button></> : 'Suggested from the course, time and trainer. Type here to use your own name.'}</p>
             </div>
 
             <div className="grid grid-cols-2 gap-2">
@@ -507,24 +510,22 @@ export function AutoGroupBatchModal({
   onCreated,
   flashToast
 }) {
-  const [course, setCourse] = useState('CPC');
+  const [course, setCourse] = useState('');
   const [trainerId, setTrainerId] = useState('');
-  const [scheduledTime, setScheduledTime] = useState('11:00 AM – 1:00 PM');
+  const [scheduledTime, setScheduledTime] = useState('');
   const [mode, setMode] = useState('Online');
   const [targetBatchSize, setTargetBatchSize] = useState(12);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (isOpen && !trainerId && trainers.length) {
-      setTrainerId(trainers[0].trainerId || trainers[0].id || '');
-    }
+    if (isOpen) { setCourse(''); setScheduledTime(''); setTrainerId(''); }
     setError('');
   }, [isOpen]);
 
   const matchingPending = useMemo(() => {
     const c = course.trim().toLowerCase();
-    return students.filter((s) => !s.trainerId && (!c || String(s.course || '').toLowerCase().includes(c)));
+    return students.filter((s) => !s.trainerId && c && String(s.course || '').toLowerCase().includes(c));
   }, [students, course]);
 
   if (!isOpen) return null;
@@ -535,6 +536,9 @@ export function AutoGroupBatchModal({
       setError('Course, trainer, and scheduled time are required.');
       return;
     }
+    if (!matchingPending.length) { setError('No pending students of this course.'); return; }
+    const count = matchingPending.length <= 15 ? 1 : Math.ceil(matchingPending.length / (Number(targetBatchSize) || 12));
+    if (count > 1 && !window.confirm(`This makes ${count} batches for the same trainer at the same time (${matchingPending.length} students). Continue?`)) return;
     setSaving(true);
     setError('');
     try {

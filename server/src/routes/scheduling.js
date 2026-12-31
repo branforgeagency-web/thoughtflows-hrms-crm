@@ -1,3 +1,4 @@
+import { allocatedBatchOf, classBatchOf } from '../utils/studentBatch.js';
 import mongoose from 'mongoose';
 import { randomInt } from 'crypto';
 import Trainer from '../models/Trainer.js';
@@ -441,7 +442,7 @@ export function registerSchedulingRoutes(router, deps) {
       if (to < from) [from, to] = [to, from];
       const dates = A.dateRange(from, to, 31);
       to = dates[dates.length - 1];
-      const myBatch = studentBatchOf(st);
+      const myBatch = allocatedBatchOf(st);
       const course = st.course || '';
       if (!course) return res.json({ course: '', myBatch, from, to, events: [], requests: [] });
 
@@ -524,7 +525,7 @@ export function registerSchedulingRoutes(router, deps) {
       const b = await Batch.findOne({ batchKey: A.batchKey(batchName) }).lean() || await Batch.findOne({ batchName }).lean();
       if (!b || !RUNNING.includes(norm(b.status))) throw httpErr(404, 'This batch is not running');
       if (!sameCourse(b.course, st.course)) throw httpErr(403, 'You can only join classes of your own course');
-      const myBatch = studentBatchOf(st);
+      const myBatch = allocatedBatchOf(st);
       if (myBatch && A.batchKey(myBatch) === A.batchKey(b.batchName)) throw httpErr(400, 'This is your own batch — just join from Classes');
       const occ = batchClassesOn(b, [date])[0];
       if (!occ) throw httpErr(400, 'This batch has no class on that day');
@@ -651,7 +652,7 @@ export function registerSchedulingRoutes(router, deps) {
       const dates = A.dateRange(from, to, 62);
       to = dates[dates.length - 1];
       const base = publicAppBase(req);
-      const batch = studentBatchOf(st);
+      const batch = classBatchOf(st);
       const events = [];
 
       // Batch classes (from the batch's trainer timetable) + whether this student joined

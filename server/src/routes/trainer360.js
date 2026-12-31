@@ -5,6 +5,7 @@ import Batch from '../models/Batch.js';
 import BatchSyllabus from '../models/BatchSyllabus.js';
 import CourseSyllabus from '../models/CourseSyllabus.js';
 import { moduleMatcher } from '../utils/moduleMatch.js';
+import { allocatedBatchOf } from '../utils/studentBatch.js';
 import { batchCourse, batchModules } from '../utils/courseSyllabusFor.js';
 import ClassAttendance from '../models/ClassAttendance.js';
 import LiveClassSession from '../models/LiveClassSession.js';
@@ -424,8 +425,8 @@ export function registerTrainer360Routes(router, deps) {
     if (type === 'batch' && id) {
       if (isStudent(req)) {
         const st = await portalStudent(req);
-        if (batchMatchKey(studentBatchOf(st)) !== id) throw httpErr(403, 'You can only open your own batch group.');
-        return { name: studentBatchOf(st), student: st };
+        if (batchMatchKey(allocatedBatchOf(st)) !== id) throw httpErr(403, 'You can only open your own batch group.');
+        return { name: allocatedBatchOf(st), student: st };
       }
       if (leader(req)) return { name: id };
       const students = await studentsOfTrainer(myTid(req));
@@ -525,7 +526,7 @@ export function registerTrainer360Routes(router, deps) {
     try {
       const st = await portalStudent(req);
       const groups = [];
-      const name = studentBatchOf(st);
+      const name = allocatedBatchOf(st);
       if (batchMatchKey(name)) groups.push({ key: `batch:${batchMatchKey(name)}`, type: 'batch', name, course: st.course || '' });
       if (norm(st.branch)) groups.push({ key: `branch:${norm(st.branch)}`, type: 'branch', name: `${st.branch} — branch group`, course: st.course || '' });
       if (courseFamily(st.course)) groups.push({ key: `course:${courseFamily(st.course)}`, type: 'course', name: `${st.course} — All India community`, course: st.course || '' });

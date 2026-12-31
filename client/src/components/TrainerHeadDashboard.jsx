@@ -1145,11 +1145,12 @@ export default function TrainerHeadDashboard({
   const batchWiseReport = useMemo(() => {
     const source = roleType !== 'head' && batchScopeAll ? batches : scopedBatches;
     const pool = roleType !== 'head' && batchScopeAll ? students : scopedStudents;
+    const ids = new Set(source.map((b) => String(b._id || b.id || '')));
     return source.map((b) => {
       const bKey = String(b.name || b.batchName || b.batchId || '').toLowerCase();
       const bObjId = String(b._id || b.id || '');
       const batchStudents = pool.filter(
-        (s) => (bObjId && s.batchId === bObjId) || String(s.batch || s.batchName || s.batchId || '').toLowerCase() === bKey
+        (s) => (s.batchId && ids.has(String(s.batchId)) ? s.batchId === bObjId : String(s.batch || s.batchName || s.batchId || '').toLowerCase() === bKey)
       );
       const studentsWithAtt = batchStudents.filter((s) => s.attendancePct != null || s.attendancePercentage != null || s.attendance != null);
       const avgAttendance = studentsWithAtt.length
@@ -4163,6 +4164,8 @@ export default function TrainerHeadDashboard({
                         <div><strong>Branch:</strong> {b.branch || '—'}</div>
                         <div><strong>Schedule / Timing:</strong> {b.scheduledTime || b.timing || b.batchTiming || 'Flexible / As Scheduled'}</div>
                       </div>
+
+                      {b.sameAs && <div className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2"><b>Repeated batch.</b> Same trainer, course and time as "{b.sameAs}". Open Roster &amp; Progress, delete this one and move its students there.</div>}
 
                       <div className="pt-2 border-t border-slate-200 grid grid-cols-4 gap-1.5 text-center">
                         <div className="bg-white p-2 rounded-xl border border-slate-100">

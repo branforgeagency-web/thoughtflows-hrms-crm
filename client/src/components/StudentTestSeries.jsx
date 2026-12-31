@@ -5,7 +5,7 @@ import { getMyTestSeries } from '../services/api';
 // Student Portal → Test Series. The test packages this student is enrolled in;
 // each test opens in the existing online test screen (StudentOnlineTest)
 // through onOpenTest(testId). Mocks can be retaken from the result screen.
-export default function StudentTestSeries({ onOpenTest, refreshKey = 0 }) {
+export default function StudentTestSeries({ onOpenTest, refreshKey = 0, hideEmpty = false }) {
   const [series, setSeries] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -28,6 +28,7 @@ export default function StudentTestSeries({ onOpenTest, refreshKey = 0 }) {
 
   if (loading) return <div className="py-12 text-center text-xs text-slate-500"><RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2 text-[#0d9488]" />Loading test series…</div>;
   if (error) return <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex gap-2"><AlertCircle className="w-4 h-4" />{error}</div>;
+  if (!series.length && hideEmpty) return null; // the page shows the student's course tests instead
   if (!series.length) {
     return (
       <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center">

@@ -262,7 +262,7 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
         <div className="flex items-center gap-2">
           {batches.length > 1 && (
             <select value={batch.id} onChange={(e) => setBatchId(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white">
-              {batches.map((b) => <option key={b.id} value={b.id}>{b.guest ? `🔁 ${b.name} (handover)` : b.name}</option>)}
+              {batches.map((b) => <option key={b.id} value={b.id}>{b.guest ? `🔁 ${b.name} (handover)` : b.noBatch ? `${b.name} (no batch yet)` : b.name}</option>)}
             </select>
           )}
           <button onClick={load} className="p-2 rounded-xl border border-slate-200 bg-white text-slate-500 hover:bg-slate-50" title="Refresh"><RefreshCw className="w-4 h-4" /></button>

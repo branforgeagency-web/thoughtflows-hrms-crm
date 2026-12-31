@@ -18,7 +18,8 @@ import SyllabusTopic from '../models/SyllabusTopic.js';
 import CoursePackage from '../models/CoursePackage.js';
 import CourseFeeRate from '../models/CourseFeeRate.js';
 import StudentCourse from '../models/StudentCourse.js';
-import { paidPct, feePaidStudents } from './testPackages.js';
+import Student from '../models/Student.js';
+import { FEE_FIELDS, paidPct, feePaidStudents } from './testPackages.js';
 import { courseSyllabusKeys } from './courseSyllabusFor.js';
 import { outsideFranchise } from './franchiseScope.js';
 
@@ -71,10 +72,19 @@ export const lockedText = (need) => (need >= FULL ? 'This opens when your course
 // ---- which courses belong to a student ----
 const keyOf = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const left = (st) => /dropped|discontinued|refund/i.test(st?.statusGroup || '');
-// "CPC, CPMA" counts for both; every spelling of one course is the same course; CPC is never "CPC Fast Track"
-const studentKeys = (course) => new Set([course, ...String(course || '').split(/[,+&;]/)].flatMap((c) => courseSyllabusKeys(c)));
+// "CPC, CPMA" counts for both; every spelling of one course is the same course; CPC is never "CPC Fast Track".
+// A note in brackets is not another course: "CCS (Exp in IPDRG)" is CCS. The batch counts too: a student
+// sitting in "CCS 10:00AM" gets CCS (not for AMCT, whose batch names do not say the level).
+const plain = (c) => (/fast\s*track/i.test(c) ? c : c.replace(/\([^)]*\)/g, ' ').trim());
+const studentKeys = (st) => {
+  const course = String(st?.course || '');
+  const own = [course, ...course.split(/[,+&;]/)].flatMap((c) => [c, plain(c)]).filter(Boolean).flatMap((c) => courseSyllabusKeys(c));
+  const batch = st?.batchName ? courseSyllabusKeys(st.batchName).filter((k) => !k.startsWith('amct')) : [];
+  return new Set([...own, ...batch]);
+};
 // Published courses with the portal courses they are for: those chosen by the training team, else the
-// course's own name and code, and the package name when the course itself is not a portal course.
+// course's own name and code, and the package name when the package is named after a portal course
+// (package "CCS" → everything in it is for CCS students) or the course itself is not a portal course.
 async function courseIndex() {
   const [courses, packs, rates] = await Promise.all([
     SyllabusCourse.find({ published: true, ...LIVE }).select('name code packageId forCourses').lean(),
@@ -87,7 +97,8 @@ async function courseIndex() {
 function courseNames(c, packageName, portal) {
   if (c.forCourses?.length) return c.forCourses;
   const own = [c.name, c.code].filter(Boolean);
-  return own.some((n) => portal.has(keyOf(n))) || !packageName ? own : [...own, packageName];
+  if (!packageName) return own;
+  return portal.has(keyOf(packageName)) || !own.some((n) => portal.has(keyOf(n))) ? [...own, packageName] : own;
 }
 // For the training team: whose students get this course by themselves
 export async function givenTo(course) {
@@ -97,11 +108,25 @@ export async function givenTo(course) {
 const matching = (index) => {
   const kept = new Map();
   return (st) => {
-    const k = String(st?.course || '');
-    if (!kept.has(k)) { const mine = studentKeys(k); kept.set(k, index.filter((c) => c.keys.some((x) => mine.has(x)))); }
+    const k = `${st?.course || ''}|${st?.batchName || ''}`;
+    if (!kept.has(k)) { const mine = studentKeys(st); kept.set(k, index.filter((c) => c.keys.some((x) => mine.has(x)))); }
     return kept.get(k);
   };
 };
+
+// For the training team: how many students the course is for, and why some do not see it open
+export async function audienceOf(course, rule) {
+  const names = (await givenTo(course)).map(keyOf).filter(Boolean);
+  const isFor = matching([{ keys: names }]);
+  const students = (await Student.find({ studentId: { $nin: [null, ''] } }).select(FEE_FIELDS).lean()).filter((st) => !left(st) && isFor(st).length);
+  const n = { students: students.length, open: 0, less: 0, noFee: 0 };
+  students.forEach((st) => {
+    if (reached(paidPct(st), rule.min)) n.open += 1;
+    else if (!(Number(st.courseFee) > 0)) n.noFee += 1; // no course fee entered: the % paid cannot be worked out
+    else n.less += 1;
+  });
+  return n;
+}
 
 // ---- giving and taking back ----
 async function run(students, index, rowFilter = {}) {

@@ -7,6 +7,7 @@ import StudentRequest from '../models/StudentRequest.js';
 import StudentSubmission from '../models/StudentSubmission.js';
 import Trainer from '../models/Trainer.js';
 import TrainerDoubt from '../models/TrainerDoubt.js';
+import { twinIn } from '../utils/batchTwin.js';
 import { batchCourse, looksLikeBatchName } from '../utils/courseSyllabusFor.js';
 
 // ============================================================================
@@ -91,11 +92,7 @@ export function registerBulkHandoverRoutes(router, d) {
         const theirs = target ? [] : [...steps.map((x) => x.batch), ...await Batch.find({ trainerId: trainer.trainerId, status: { $in: RUNNING } })];
         const names = new Set(); // new batches of this handover
         for (const g of groups.values()) {
-          const same = target || theirs.find((b) => {
-            const t = d.parseTimeSlotMinutes(b.scheduledTime);
-            return batchMatchKey(b.course) === batchMatchKey(g.course) && b.mode === g.mode
-              && (g.startMin === null ? batchMatchKey(b.scheduledTime) === batchMatchKey(g.time || 'Flexible') : t.startMin === g.startMin && t.endMin === g.endMin);
-          });
+          const same = target || twinIn(theirs, { course: g.course, time: g.time, mode: g.mode });
           if (same) { steps.push({ kind: 'join', batch: same, students: g.students }); continue; }
           // A free name: batches are found by their name everywhere
           const base = [g.course, g.time || 'Flexible', trainer.trainerName].filter(Boolean).join(' · ');

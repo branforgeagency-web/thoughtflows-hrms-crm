@@ -1,3 +1,4 @@
+import { allocatedBatchOf } from '../utils/studentBatch.js';
 import Student from '../models/Student.js';
 import TestAttempt from '../models/TestAttempt.js';
 import StudentRequest from '../models/StudentRequest.js';
@@ -189,7 +190,7 @@ export function registerStudentExploreRoutes(router, deps) {
       if (!st) return res.status(404).json({ error: 'Student record not found' });
       const myKey = courseKey(st.course);
       const myBranch = branchOf(st);
-      const myBatch = st.batchName || '';
+      const myBatch = allocatedBatchOf(st);
       const today = istToday();
       const yearAgo = new Date(Date.now() - 365 * 864e5);
 

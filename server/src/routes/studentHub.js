@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import Batch from '../models/Batch.js';
 import BatchSyllabus from '../models/BatchSyllabus.js';
+import { allocatedBatchOf, classBatchOf } from '../utils/studentBatch.js';
 import { batchCourse, batchModules } from '../utils/courseSyllabusFor.js';
 import ClassAttendance from '../models/ClassAttendance.js';
 import LiveClassSession from '../models/LiveClassSession.js';
@@ -83,7 +84,7 @@ export function registerStudentHubRoutes(router, { findPortalStudent, studentBat
   const fail = (res, e) => res.status(e.status || 500).json({ error: e.message });
 
   async function ownBatch(st) {
-    const name = studentBatchOf(st);
+    const name = classBatchOf(st);
     if (!name) return null;
     return Batch.findOne({ $or: [{ batchName: name }, { batchKey: batchMatchKey(name) }] }).lean();
   }
@@ -94,7 +95,7 @@ export function registerStudentHubRoutes(router, { findPortalStudent, studentBat
       const st = await me(req);
       const today = istYmd();
       const until = shiftYmd(today, 6);
-      const batchName = studentBatchOf(st);
+      const batchName = classBatchOf(st);
       const key = batchMatchKey(batchName);
       const [batch, syl, plans, joins, revisions, mocks, liveNow, anns] = await Promise.all([
         ownBatch(st),
@@ -160,7 +161,7 @@ export function registerStudentHubRoutes(router, { findPortalStudent, studentBat
       const st = await me(req);
       const days = Math.min(365, Math.max(30, parseInt(req.query.days, 10) || 120));
       const from = shiftYmd(istYmd(), -days);
-      const batchName = studentBatchOf(st);
+      const batchName = classBatchOf(st);
       const key = batchMatchKey(batchName);
       const [att, sessions, joins, revisions] = await Promise.all([
         ClassAttendance.find({ date: { $gte: from } }).select('batch date topic trainerName records').lean(),
@@ -222,7 +223,7 @@ export function registerStudentHubRoutes(router, { findPortalStudent, studentBat
   router.get('/student-portal/hub/progress', async (req, res) => {
     try {
       const st = await me(req);
-      const batchName = studentBatchOf(st);
+      const batchName = classBatchOf(st);
       const key = batchMatchKey(batchName);
       const [syl, att, attempts, revisions, joins] = await Promise.all([
         key ? BatchSyllabus.findOne({ batchKey: key }).lean() : null,
@@ -266,7 +267,7 @@ export function registerStudentHubRoutes(router, { findPortalStudent, studentBat
       if (missedTopics.length) recs.push({ title: `Catch up ${missedTopics.length} missed topic${missedTopics.length === 1 ? '' : 's'}`, detail: `${[...new Set(missedTopics)].slice(0, 4).join(', ')} — watch the class recording or request a seat in another batch's class from All India Classes.`, go: 'classes' });
       weak.slice(0, 3).forEach((w) => recs.push({ title: `Strengthen ${w.subject} (${w.pct}%)`, detail: `Practise questions on ${w.chapters.slice(0, 3).join(', ') || w.subject} and review your incorrect answers.`, go: 'test-series' }));
       if (!attempts.length) recs.push({ title: 'Take your first practice test', detail: 'Start with Level 1 Class Practice in Test Series.', go: 'test-series' });
-      const pend = (await batchModules(syl, await batchCourse({ batch: studentBatchOf(st), saved: [syl?.course], students: [st.course] }))).filter((m) => !m.done);
+      const pend = (await batchModules(syl, await batchCourse({ batch: classBatchOf(st), saved: [syl?.course], students: [st.course] }))).filter((m) => !m.done);
       if (pend[0]) recs.push({ title: `Prepare for "${pend[0].name}"`, detail: 'Read the material in My Learning before the next class.', go: 'lms' });
       if (typeof st.attendancePct === 'number' && st.attendancePct < ELIGIBILITY_PCT) recs.push({ title: 'Improve attendance', detail: `You are at ${Math.round(st.attendancePct)}% — ${ELIGIBILITY_PCT}% is needed for eligibility.`, go: 'classes' });
       res.json({ additional, repeated, revisions: revisions.map((r) => ({ date: r.date, title: r.title || r.topic, trainer: r.trainerName, status: r.status })), subjects, weak, history, recommendations: recs });
@@ -419,7 +420,7 @@ export function registerStudentHubRoutes(router, { findPortalStudent, studentBat
       const phone = String(st.phone || '').replace(/\D/g, '').slice(-10);
       const [enrolments, requests, partners] = await Promise.all([
         Student.find({ $or: [...(phone.length === 10 ? [{ phone: new RegExp(`${phone}$`) }] : []), ...(st.email ? [{ email: String(st.email).toLowerCase() }] : [])] })
-          .select('studentId course mode batchName branch registeredAt createdAt feeStatus pendingBalance syllabusProgressPct certified').lean(),
+          .select('studentId course mode batchName batchId trainerId trainerName branch registeredAt createdAt feeStatus pendingBalance syllabusProgressPct certified').lean(),
         StudentRequest.find({ studentId: st.studentId }).sort({ createdAt: -1 }).limit(200).lean(),
         CorporatePartner.find({ activeVacancies: { $gt: 0 } }).select('name city type hiring activeVacancies trainingInterest').sort({ activeVacancies: -1 }).limit(40).lean()
       ]);
@@ -458,7 +459,7 @@ export function registerStudentHubRoutes(router, { findPortalStudent, studentBat
           applications: requests.filter((r) => r.type === 'job_application').map(reqView),
           partners: partners.map((p) => ({ id: String(p._id), name: p.name, city: p.city || '', type: p.type || '', vacancies: p.activeVacancies || 0, hiring: p.hiring || '' }))
         },
-        enrolments: enrolments.map((e) => ({ studentId: e.studentId, course: e.course, mode: e.mode, batch: e.batchName || '', branch: e.branch || '', since: istYmd(e.registeredAt || e.createdAt || new Date()), feeStatus: e.feeStatus || '', progress: e.syllabusProgressPct ?? null, certified: isCert(e.certified), current: e.studentId === st.studentId })),
+        enrolments: enrolments.map((e) => ({ studentId: e.studentId, course: e.course, mode: e.mode, batch: allocatedBatchOf(e), branch: e.branch || '', since: istYmd(e.registeredAt || e.createdAt || new Date()), feeStatus: e.feeStatus || '', progress: e.syllabusProgressPct ?? null, certified: isCert(e.certified), current: e.studentId === st.studentId })),
         purchases: requests.filter((r) => r.type === 'course_enrollment').map(reqView),
         fee: { total: fee, beforeOffer: before, discount, offerName: st.feeOfferName || '', paid, pending, plan: st.paymentPlan || '', nextDueDate: st.nextDueDate || '', instalments, extensionRequests: requests.filter((r) => r.type === 'fee_query' && /extension/i.test(r.subject || '')).map(reqView) },
         referral: {
@@ -499,7 +500,7 @@ export function registerStudentHubRoutes(router, { findPortalStudent, studentBat
       const start = (batch?.startDate && String(batch.startDate).slice(0, 10)) || (st.batchDate && String(st.batchDate).slice(0, 10)) || (st.registeredAt ? istYmd(st.registeredAt) : '');
       res.json({
         terms: {
-          studentId: st.studentId, name: st.name, course: st.course, mode: st.mode, branch: st.branch || '', batch: studentBatchOf(st),
+          studentId: st.studentId, name: st.name, course: st.course, mode: st.mode, branch: st.branch || '', batch: allocatedBatchOf(st) || 'Waiting for the trainer to allocate your batch',
           admittedOn: st.registeredAt ? istYmd(st.registeredAt) : (st.createdAt ? istYmd(st.createdAt) : ''), commencement: start,
           completion: (batch?.endDate && String(batch.endDate).slice(0, 10)) || (st.courseCompletionApprovedAt ? istYmd(st.courseCompletionApprovedAt) : ''),
           completed: Boolean(st.syllabusCompleted), attendanceRequired: ELIGIBILITY_PCT

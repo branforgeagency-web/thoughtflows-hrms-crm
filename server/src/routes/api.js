@@ -128,6 +128,8 @@ import { registerBulkAllocationUndoRoutes } from './bulkAllocationUndo.js';
 import { registerBulkHandoverRoutes } from './bulkHandover.js';
 import { registerCourseBuilderRoutes } from './courseBuilder.js';
 import { foldersOpenedByFee, startFeeAccessWorker } from '../utils/feeAccess.js';
+import { RUNNING_BATCH, repeatedBatches, timeSlotKey, twinIn } from '../utils/batchTwin.js';
+import { allocatedBatchOf, classBatchOf, portalStudentView } from '../utils/studentBatch.js';
 import { registerSyllabusMasterRoutes } from './syllabusMaster.js';
 import { dayInfo, moduleMeta } from '../utils/syllabusPlan.js';
 import { registerBatchStageRoutes, buildStages, syncActiveStageTrainer, batchStageHooks } from './batchStages.js';
@@ -8946,7 +8948,7 @@ function applyFeeTotals(st) {
 }
 
 // Tell the student when a payment opened a test package (Test Packages → by fees)
-const feeSnapshot = (st) => ({ studentId: st.studentId, course: st.course, courseFee: st.courseFee, paidAmount: st.paidAmount, feeStatus: st.feeStatus, statusGroup: st.statusGroup });
+const feeSnapshot = (st) => ({ studentId: st.studentId, course: st.course, batchName: st.batchName, courseFee: st.courseFee, paidAmount: st.paidAmount, feeStatus: st.feeStatus, statusGroup: st.statusGroup });
 async function notifyPackagesOpened(before, st) {
   try {
     for (const p of await packagesOpenedByFee(before, feeSnapshot(st))) {
@@ -16373,18 +16375,23 @@ async function buildBatchRosterStats(batchName, course, students) {
 }
 
 // Helper: keep all students in a Batch linked to the exact same course, trainer, and scheduled time
-async function syncBatchStudentsConsistency(batchDoc) {
+// oldName: the name before a rename. Students saved with that name only (no batch id) must follow,
+// or the old name comes back in every list as a second batch.
+async function syncBatchStudentsConsistency(batchDoc, oldName = '') {
   if (!batchDoc) return;
   const bId = batchDoc._id.toString();
   const bKey = batchDoc.batchKey || batchMatchKey(batchDoc.batchName);
   const allCandidates = await Student.find({
     $or: [
       { batchId: bId },
-      { batchName: new RegExp(`^${escapeRegex(batchDoc.batchName)}$`, 'i') }
+      ...[...new Set([batchDoc.batchName, oldName].filter(Boolean))].map((n) => ({ batchName: new RegExp(`^\\s*${escapeRegex(n)}\\s*$`, 'i') }))
     ]
   });
+  const keys = [bKey, batchMatchKey(oldName)].filter(Boolean);
+  const otherIds = [...new Set(allCandidates.map((s) => s.batchId).filter((x) => x && x !== bId && mongoose.isValidObjectId(x)))];
+  const inOther = new Set((otherIds.length ? await Batch.find({ _id: { $in: otherIds } }).select('_id').lean() : []).map((x) => String(x._id)));
   for (const st of allCandidates) {
-    const matchesBatch = st.batchId === bId || batchMatchKey(st.batchName) === bKey;
+    const matchesBatch = st.batchId === bId || (keys.includes(batchMatchKey(st.batchName)) && !inOther.has(st.batchId));
     if (!matchesBatch) continue;
     st.batchId = bId;
     st.batchName = batchDoc.batchName;
@@ -16394,8 +16401,37 @@ async function syncBatchStudentsConsistency(batchDoc) {
     st.batchTiming = batchDoc.scheduledTime;
     if (batchDoc.mode) st.mode = batchDoc.mode;
     if (batchDoc.branch && !st.branch) st.branch = batchDoc.branch; // a student of another branch keeps their home branch
-    await st.save().catch(() => {});
+    // An old record with some other invalid field must still follow its batch
+    await st.save().catch((e) => {
+      console.warn('[batch students]', st.studentId, e.message);
+      return Student.updateOne({ _id: st._id }, { $set: { batchId: bId, batchName: st.batchName, course: st.course, trainerId: st.trainerId, trainerName: st.trainerName, batchTiming: st.batchTiming, mode: st.mode } });
+    });
   }
+}
+
+// A renamed batch keeps its history and plans: nothing may stay under the old name
+async function renameBatchRecords(oldName, oldKey, batchDoc) {
+  const name = batchDoc.batchName;
+  const key = batchDoc.batchKey;
+  const run = (label, p) => p.catch((e) => console.warn('[batch rename]', label, e.message));
+  // An untouched syllabus copy already saved under the new name would block the real one
+  if (oldKey !== key && await BatchSyllabus.exists({ batchKey: oldKey })) await run('syllabus copy', BatchSyllabus.deleteOne({ batchKey: key, 'modules.done': { $ne: true } }));
+  const both = { $set: { batch: name, batchKey: key } };
+  await Promise.all([
+    run('syllabus', BatchSyllabus.updateMany({ batchKey: oldKey }, { $set: { batch: name, batchKey: key, course: batchDoc.course, trainerId: batchDoc.trainerId, trainerName: batchDoc.trainerName } })),
+    // Trainer is left as saved: earlier classes may belong to the previous stage's trainer
+    run('attendance', ClassAttendance.updateMany({ batch: oldName }, { $set: { batch: name } })),
+    run('classes', LiveClassSession.updateMany({ batch: oldName }, { $set: { batch: name, course: batchDoc.course } })),
+    run('combined classes', LiveClassSession.updateMany({ combinedBatches: oldName }, { $set: { 'combinedBatches.$': name } })),
+    run('topic classes', TopicClassPlan.updateMany({ 'batches.batchKey': oldKey }, { $set: { 'batches.$.batch': name, 'batches.$.batchKey': key } })),
+    run('announcements', BatchAnnouncement.updateMany({ batchKey: oldKey }, both)),
+    run('covers', ClassCover.updateMany({ batchKey: oldKey }, both)),
+    run('join requests', ClassJoinRequest.updateMany({ batchKey: oldKey }, both)),
+    run('tests', TrainerAssessment.updateMany({ batch: oldName }, { $set: { batch: name, course: batchDoc.course } })),
+    run('materials', TrainingMaterial.updateMany({ 'assignments.batch': oldName }, { $set: { 'assignments.$[a].batch': name } }, { arrayFilters: [{ 'a.batch': oldName }] })),
+    run('notes', StudentClassNote.updateMany({ batch: oldName }, { $set: { batch: name } })),
+    run('notifications', Notification.updateMany({ batch: oldName }, { $set: { batch: name } }))
+  ]);
 }
 
 // Timings of running batches for the enquiry / registration forms. Also used by the public
@@ -16534,6 +16570,13 @@ router.get('/batches', async (req, res) => {
       };
     };
 
+    // A student belongs to the batch of their batch id. The saved name only counts without one:
+    // an old name must not show the same students again as another batch.
+    const docIds = new Set(batchDocs.map((b) => String(b._id)));
+    for (const [k, list] of studentsByBatchKey) {
+      const byName = list.filter((s) => !docIds.has(String(s.batchId || '')));
+      if (byName.length) studentsByBatchKey.set(k, byName); else studentsByBatchKey.delete(k);
+    }
     for (const b of batchDocs) {
       const bId = b._id.toString();
       const bKey = b.batchKey || batchMatchKey(b.batchName);
@@ -16564,6 +16607,9 @@ router.get('/batches', async (req, res) => {
       }, list));
     }
 
+    // Same trainer, course, time and days twice: say which one to keep
+    const repeats = repeatedBatches(results.filter((r) => docIds.has(r.id)));
+    results.forEach((r) => { if (repeats.has(r.id)) r.sameAs = repeats.get(r.id); });
     results.sort((a, b) => String(a.batchName || '').localeCompare(String(b.batchName || '')));
     res.json(results);
   } catch (e) {
@@ -16678,23 +16724,6 @@ async function rosterTrainerFor(id) {
   });
 }
 
-// "02:00PM- 04:00PM", "2:00 PM – 4:00 PM", "2 pm to 4pm" → "840-960" (minutes); '' if unreadable
-function timeSlotKey(t) {
-  const toks = [...String(t || '').toLowerCase().matchAll(/(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?/g)].slice(0, 2);
-  if (toks.length < 2) return '';
-  const end = toks[1];
-  const at = (tk, ap) => {
-    let h = Number(tk[1]) % 12;
-    if (ap === 'pm') h += 12;
-    return h * 60 + Number(tk[2] || 0);
-  };
-  const endMin = at(end, end[3] || '');
-  // Start without am/pm takes the end's ("2:00 – 4:00 PM"), unless that puts it after the end ("11 – 1 PM")
-  let startMin = at(toks[0], toks[0][3] || end[3] || '');
-  if (!toks[0][3] && startMin > endMin) startMin = at(toks[0], 'am');
-  return `${startMin}-${endMin}`;
-}
-
 // Delete a batch. When it has students, the caller must say where they go:
 //   ?students=pending       → back to pending allocation
 //   ?students=<batch id>    → moved into that batch
@@ -16807,9 +16836,9 @@ router.post('/batches', async (req, res) => {
     // ("02:00PM- 04:00PM" = "2:00 PM – 4:00 PM") → it is the same batch
     const slot = timeSlotKey(cleanTime);
     if (slot) {
-      const sameTrainer = await Batch.find({ trainerId: trainer.trainerId, status: { $nin: ['Completed', 'Archived'] } })
-        .select('batchName batchCode course scheduledTime').lean();
-      const twin = sameTrainer.find((b) => timeSlotKey(b.scheduledTime) === slot && batchMatchKey(b.course) === batchMatchKey(cleanCourse));
+      const sameTrainer = await Batch.find({ trainerId: trainer.trainerId, status: { $in: RUNNING_BATCH } })
+        .select('batchName batchCode course scheduledTime days mode status').lean();
+      const twin = twinIn(sameTrainer, { course: cleanCourse, time: cleanTime, days });
       if (twin) {
         return res.status(400).json({ error: `${trainer.trainerName} already has this batch: "${twin.batchName}"${twin.batchCode ? ` (${twin.batchCode})` : ''} — same course and time. Add the students to that batch instead.` });
       }
@@ -16987,12 +17016,12 @@ router.put('/batches/:id', async (req, res) => {
       trainerDoc = await Trainer.findOne({ trainerId: batchDoc.trainerId });
     }
 
+    const prevCourse = batchDoc.course;
     if (course && course.trim()) batchDoc.course = course.trim();
     if (scheduledTime && scheduledTime.trim()) batchDoc.scheduledTime = scheduledTime.trim();
     if (mode && ['Online', 'Classroom'].includes(mode)) batchDoc.mode = mode;
     if (typeof branch === 'string') batchDoc.branch = branch.trim();
     if (typeof days === 'string') batchDoc.days = days.trim();
-    const prevCourse = batchDoc.course;
     const prevStart = batchDoc.startDate;
     if (typeof startDate === 'string') batchDoc.startDate = startDate;
     if (typeof endDate === 'string') batchDoc.endDate = endDate;
@@ -17021,18 +17050,11 @@ router.put('/batches/:id', async (req, res) => {
     await batchDoc.save();
 
     // Propagate batch changes to all students so they remain linked to the same course, trainer, and scheduled time
-    await syncBatchStudentsConsistency(batchDoc);
+    await syncBatchStudentsConsistency(batchDoc, oldName);
 
     // Keep BatchSyllabus, ClassAttendance, LiveClassSession, BatchAnnouncement, TrainerAssessment aligned if batchName or course changed
     if (oldName !== batchDoc.batchName || oldKey !== batchDoc.batchKey) {
-      await Promise.all([
-        BatchSyllabus.updateMany({ batchKey: oldKey }, { $set: { batch: batchDoc.batchName, batchKey: batchDoc.batchKey, course: batchDoc.course, trainerId: batchDoc.trainerId, trainerName: batchDoc.trainerName } }).catch(() => {}),
-        // Trainer is left as saved: earlier classes may belong to the previous stage's trainer
-        ClassAttendance.updateMany({ batch: oldName }, { $set: { batch: batchDoc.batchName } }).catch(() => {}),
-        LiveClassSession.updateMany({ batch: oldName }, { $set: { batch: batchDoc.batchName, course: batchDoc.course } }).catch(() => {}),
-        BatchAnnouncement.updateMany({ batchKey: oldKey }, { $set: { batch: batchDoc.batchName, batchKey: batchDoc.batchKey } }).catch(() => {}),
-        TrainerAssessment.updateMany({ batch: oldName }, { $set: { batch: batchDoc.batchName, course: batchDoc.course } }).catch(() => {})
-      ]);
+      await renameBatchRecords(oldName, oldKey, batchDoc);
     }
     if (trainerDoc) {
       await syncTrainerScheduledClass(trainerDoc, {
@@ -17265,10 +17287,13 @@ router.post('/batches/auto-group', async (req, res) => {
     const trainer = await rosterTrainerFor(trainerId);
     if (!trainer) return res.status(404).json({ error: 'Trainer not found' });
 
+    const twin = twinIn(await Batch.find({ trainerId: trainer.trainerId, status: { $in: RUNNING_BATCH } }).select('batchName course scheduledTime days mode status').lean(), { course, time: scheduledTime, days });
+    if (twin) return res.status(400).json({ error: `${trainer.trainerName} already has "${twin.batchName}" with this course and time. Add the students to that batch instead.` });
+
     const chunkSize = Math.min(15, Math.max(10, Number(targetBatchSize) || 12));
     let pool = [];
-    if (Array.isArray(studentIds) && studentIds.length) {
-      pool = await findStudentsByAnyIds(studentIds);
+    if (Array.isArray(req.body?.studentIds)) {
+      pool = studentIds.length ? await findStudentsByAnyIds(studentIds) : []; // an empty list never means "everyone"
     } else {
       pool = await Student.find({
         $or: [{ trainerId: '' }, { trainerId: { $exists: false } }, { batchName: '' }, { batchName: { $exists: false } }],
@@ -17857,13 +17882,9 @@ router.post('/training/bulk-allocation/preview', async (req, res) => {
 
 // Find (or create) this trainer's batch for course + timing + days + mode/branch
 async function baBatchFor(trainer, g, actor) {
-  const slot = timeSlotKey(g.timing);
-  const fam = baCourseFamily(g.course);
   const open = await Batch.find({ trainerId: trainer.trainerId, status: { $in: ['Forming', 'Active'] } });
-  const hit = open.find((b) => baCourseFamily(b.course) === fam
-    && timeSlotKey(b.scheduledTime) === slot
-    && baDays(b.days) === g.days
-    && (b.mode || 'Online') === g.mode
+  const plain = (c) => String(c || '').replace(/\((ONLINE|OFFLINE|CLASSROOM|HYBRID)\)|\b(ONLINE|OFFLINE|CLASSROOM|HYBRID|COURSE)\b/gi, ' ').trim() || c;
+  const hit = open.find((b) => twinIn([{ ...b.toObject(), course: plain(b.course) }], { course: plain(g.course), time: g.timing, days: g.days, mode: g.mode })
     && (g.mode !== 'Classroom' || !g.branch || !b.branch || batchMatchKey(b.branch).startsWith(batchMatchKey(g.branch).slice(0, 4))));
   if (hit) return { batch: hit, created: false };
   const place = g.mode === 'Classroom' ? (String(g.branch || '').split('(')[0].trim() || 'Classroom') : 'Online';
@@ -18067,6 +18088,11 @@ router.post('/students/:id/allocate-trainer', async (req, res) => {
     if (!targetBatchDoc && resolvedBatchName) {
       const bKey = batchMatchKey(resolvedBatchName);
       targetBatchDoc = await Batch.findOne({ batchKey: bKey });
+      // No batch of that name, but this trainer already takes this course at this time: that is the batch
+      if (!targetBatchDoc) {
+        const theirs = await Batch.find({ trainerId: trainer.trainerId, status: { $in: RUNNING_BATCH } });
+        targetBatchDoc = twinIn(theirs, { course: effectiveCourse, time: effectiveTiming, days: st.batchType || '', mode: st.mode });
+      }
       if (!targetBatchDoc) {
         const batchCode = await generateBatchCode(effectiveCourse);
         targetBatchDoc = await Batch.create({
@@ -18667,7 +18693,7 @@ router.get('/notifications/popups', async (req, res) => {
       if (!sid) return res.json([]);
       const st = await findStudentByAnyId(sid);
       who = [{ recipientId: st?.studentId || sid }];
-      const batch = studentBatchOf(st);
+      const batch = classBatchOf(st);
       if (batch) who.push({ recipientId: '', batch });
     } else {
       const DEMO_NOTIF_TYPES = ['demo', 'demo_assignment_pending', 'demo_no_trainer_available', 'demo_outside_timing', 'demo_missed', 'demo-assigned', 'demo-reassigned', 'demo_rescheduled'];
@@ -18703,8 +18729,8 @@ router.get('/notifications', async (req, res) => {
         }
       }
       if (!sid) return res.status(400).json({ error: 'recipientId (studentId) is required' });
-      const st = await findStudentByAnyId(sid).select('studentId batchName course').lean(); // asked every 45 s by each open portal
-      const batch = studentBatchOf(st);
+      const st = await findStudentByAnyId(sid).select('studentId batchName batchId trainerId trainerName course').lean(); // asked every 45 s by each open portal
+      const batch = classBatchOf(st);
       who = [{ recipientId: st?.studentId || sid }];
       if (batch) who.push({ recipientId: '', batch });
     } else {
@@ -19242,7 +19268,7 @@ router.post('/training/materials', async (req, res) => {
 async function materialViewDenied(req, doc) {
   if (req.user?.department === 'student') {
     const st = await findStudentByAnyId(req.user.studentId || '');
-    const batch = studentBatchOf(st);
+    const batch = classBatchOf(st);
     if (['pending', 'rejected'].includes(doc.approvalStatus)) return 'This material is waiting for approval';
     if (batch && (doc.assignments || []).some((a) => a.batch === batch)) return '';
     if (st && (await studentAccessTest(st))(doc)) return ''; // of their course, or given on request
@@ -21317,7 +21343,8 @@ router.get('/student-portal/me', async (req, res) => {
     if (!st) return res.status(404).json({ error: 'No admitted student record is linked to this login. Please contact your HR counsellor.' });
 
     const key = studentKeyOf(st);
-    const batch = studentBatchOf(st);
+    const batch = classBatchOf(st);
+    const ownBatch = allocatedBatchOf(st); // what the student sees; '' = waiting for the trainer
 
     const [trainer, liveSessions, attendanceDocs, assessments, materials, doubts, submissions, requests, referrals, placements, tickets, partners] = await Promise.all([
       st.trainerId ? Trainer.findOne({ trainerId: st.trainerId }) : null,
@@ -21434,7 +21461,7 @@ router.get('/student-portal/me', async (req, res) => {
       ? await LiveClassSession.find({ batch, isLive: false, 'notes.0': { $exists: true } }).sort({ startedAt: -1 }).limit(20).select('topic trainerName startedAt notes')
       : [];
     // Weekly timetable = allocated trainer's scheduled classes for this batch
-    const timetable = (trainer?.scheduledClasses || [])
+    const timetable = (ownBatch ? trainer?.scheduledClasses || [] : [])
       .filter((c) => !c.batch || c.batch === batch)
       .map((c) => ({ name: c.name, timeSlot: c.timeSlot || '', startMin: c.startMin, endMin: c.endMin, days: c.days || trainer.workingDays || '' }))
       .sort((a, b) => (a.startMin ?? 0) - (b.startMin ?? 0));
@@ -21492,7 +21519,7 @@ router.get('/student-portal/me', async (req, res) => {
           ]
         })
       : 0;
-    const batchInfo = batch ? {
+    const batchInfo = ownBatch ? {
       id: batchDoc?._id?.toString?.() || batch,
       batchCode: batchDoc?.batchCode || '',
       batchName: batchDoc?.batchName || batch,
@@ -21608,8 +21635,8 @@ router.get('/student-portal/me', async (req, res) => {
     }
 
     res.json({
-      student: st,
-      batch,
+      student: portalStudentView(st, batchDoc),
+      batch: ownBatch,
       batchInfo,
       trainer: publicTrainer(trainer),
       liveSession: liveSessionView(live),
@@ -21663,7 +21690,7 @@ router.post('/student-portal/:id/feedback', async (req, res) => {
       if (!sess) return res.status(404).json({ error: 'Class not found' });
       // Trainers are rated once the session is completed
       if (isSessionLive(sess)) return res.status(400).json({ error: 'You can rate the trainer once the class has ended.' });
-      const myBatch = (studentBatchOf(st) || '').trim().toLowerCase();
+      const myBatch = (classBatchOf(st) || '').trim().toLowerCase();
       const sessBatch = (sess.batch || '').trim().toLowerCase();
       const batchMatches = Boolean(myBatch && sessBatch && (myBatch === sessBatch || myBatch.includes(sessBatch) || sessBatch.includes(myBatch)));
       const trainerMatches = Boolean(st.trainerId && sess.trainerId && st.trainerId === sess.trainerId);
@@ -23350,7 +23377,7 @@ router.post('/student-portal/live-class/join', async (req, res) => {
       email: req.user?.email || req.body?.email
     });
     if (!st) return res.status(404).json({ error: 'Student record not found' });
-    const ownBatch = studentBatchOf(st);
+    const ownBatch = classBatchOf(st);
     // Another batch's class (Course Calendar) → only with an approved join request for today
     const wanted = String(req.body?.targetBatch || '').trim();
     let guestRequest = null;
@@ -23400,7 +23427,7 @@ router.post('/student-portal/live-class/join', async (req, res) => {
 
 // STUDENT enters their own attendance while the class is running
 const presentAfterMinutes = registerSelfAttendanceRoutes(router, {
-  portalStudentOf, studentBatchOf, studentKeyOf, isSessionLive, sameBatch: (a, b) => sameBatch(a, b), recomputeAttendance, creditPresentStudents, lateAfterMin: LATE_AFTER_MIN
+  portalStudentOf, studentBatchOf: classBatchOf, studentKeyOf, isSessionLive, sameBatch: (a, b) => sameBatch(a, b), recomputeAttendance, creditPresentStudents, lateAfterMin: LATE_AFTER_MIN
 });
 
 // STUDENT heartbeat during live class (accumulates attendance duration)
@@ -23414,7 +23441,7 @@ router.post('/student-portal/live-class/heartbeat', async (req, res) => {
     const sessionId = req.body?.sessionId;
     const query = sessionId && mongoose.isValidObjectId(sessionId)
       ? { _id: sessionId }
-      : { batch: studentBatchOf(st), isLive: true };
+      : { batch: classBatchOf(st) || '-', isLive: true };
     const sess = await LiveClassSession.findOne(query);
     if (!sess) return res.json({ ok: false, error: 'Live session not active' });
 
@@ -26177,7 +26204,7 @@ async function loadStudentTest(req, res) {
       res.status(403).json({ error: `Level ${test.level} (${LEVEL_NAMES[test.level]}) has not been allocated to you yet — your trainer unlocks it after you pass the level before.` });
       return null;
     }
-  } else if (!sameBatch(test.batch, studentBatchOf(st))) { res.status(403).json({ error: 'This test is not for your batch.' }); return null; }
+  } else if (!sameBatch(test.batch, classBatchOf(st))) { res.status(403).json({ error: 'This test is not for your batch.' }); return null; }
   return { st, test, enrolled };
 }
 

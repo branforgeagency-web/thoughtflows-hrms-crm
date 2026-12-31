@@ -325,7 +325,7 @@ export function CourseStore({ explore, st, requests, sendRequest, busy, onBookDe
         <Card>
           <CardTitle icon="🎓" title="My courses" sub="Each course has its own batch, validity and certificate under your student ID" />
           <div className="divide-y divide-slate-100">
-            <div className="py-3 flex items-center gap-3"><div className="flex-1"><div className="text-sm font-bold">{st.course}</div><div className="text-[11px] text-slate-500">{[st.batchName, st.mode].filter(Boolean).join(' · ') || 'Batch allocation in progress'}</div></div><Pill tone="green">{st.statusGroup === 'on_hold' ? 'On hold' : 'Active'}</Pill></div>
+            <div className="py-3 flex items-center gap-3"><div className="flex-1"><div className="text-sm font-bold">{st.course}</div><div className="text-[11px] text-slate-500">{[st.batchName || 'Waiting for the trainer to allocate your batch', st.mode].filter(Boolean).join(' · ')}</div></div><Pill tone="green">{st.statusGroup === 'on_hold' ? 'On hold' : 'Active'}</Pill></div>
             {enrolReqs.flatMap((r) => (r.details?.courses || []).map((c) => (
               <div key={`${r._id}-${c.name}`} className="py-3 flex items-center gap-3">
                 <div className="flex-1 min-w-0"><div className="text-sm font-bold">{c.name}</div><div className="text-[11px] text-slate-500">Requested {fmtDate(r.createdAt)}{r.response ? ` · ${r.response}` : ''}</div></div>
@@ -889,7 +889,7 @@ export function ProfileExtras({ explore, st, requests, reloadExplore, showToast,
       </Card>
       <Card>
         <CardTitle icon="⏳" title="Course validity" />
-        <div className="py-2 flex justify-between gap-2"><div><div className="text-sm font-bold">{st.course}</div><div className="text-[11px] text-slate-500">{st.batchName || 'Batch allocation in progress'}</div></div><Pill tone="green">{st.statusGroup === 'on_hold' ? 'On hold' : 'Active'}</Pill></div>
+        <div className="py-2 flex justify-between gap-2"><div><div className="text-sm font-bold">{st.course}</div><div className="text-[11px] text-slate-500">{st.batchName || 'Waiting for the trainer to allocate your batch'}</div></div><Pill tone="green">{st.statusGroup === 'on_hold' ? 'On hold' : 'Active'}</Pill></div>
         {enrolled.map((c) => <div key={c.name} className="py-2 flex justify-between gap-2 border-t border-slate-100"><div className="text-sm font-bold">{c.name}</div><Pill tone="green">Enrolled</Pill></div>)}
         <Btn tone="light" className="mt-3" onClick={() => go('store')}>Add a course</Btn>
       </Card>

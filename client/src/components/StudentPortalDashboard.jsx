@@ -196,6 +196,7 @@ const Pill = ({ tone = 'slate', children }) => (
   <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap ${PILL[tone]}`}>{children}</span>
 );
 const HeaderStatMini = ({ value }) => <span className="text-xs font-bold text-[#483ec7] bg-indigo-50 border border-indigo-100 px-2.5 py-0.5 rounded-full">{value}</span>;
+const BATCH_WAIT = 'Waiting for the trainer to allocate your batch';
 const Row = ({ label, value, mono }) => (
   <div className="py-3 flex items-center justify-between gap-4 text-xs sm:text-sm">
     <span className="text-slate-500 font-medium">{label}</span>
@@ -310,6 +311,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
   const [stickyNotes, setStickyNotes] = useState(() => { try { return JSON.parse(localStorage.getItem(lsKey('tf-lms-sticky')) || '[]'); } catch (_) { return []; } });
   const [stickyDraft, setStickyDraft] = useState('');
   const [testId, setTestId] = useState(null); // online test being taken
+  const [courseTests, setCourseTests] = useState({ count: 0, open: false }); // own courses on the Test Series page
   const [followText, setFollowText] = useState({}); // doubt id → follow-up draft
 
   // Live class full view state (replaces modal with true full view)
@@ -933,21 +935,21 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                   </span>
                 ) : (
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-teal-400/20 text-teal-200 border border-teal-300/30">
-                    {trainer ? 'Allocated' : 'Awaiting allocation'}
+                    {d.batch ? 'Allocated' : 'Awaiting allocation'}
                   </span>
                 )}
                 <span className="text-sm sm:text-base font-bold text-white truncate">
                   {live
                     ? `${live.topic || d.batch || st.course}`
-                    : [shortCourse(st.course), d.batch].filter(Boolean).join(', ') || st.course}
+                    : [shortCourse(st.course), d.batch || BATCH_WAIT].filter(Boolean).join(', ')}
                 </span>
               </div>
               <p className="text-xs text-slate-300 mt-0.5 truncate">
                 {live
                   ? `Trainer ${live.trainerName} · Started ${new Date(live.startedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`
-                  : trainer
+                  : trainer && d.batch
                     ? [`Trainer ${trainer.trainerName}`, portal?.batchInfo?.scheduledTime || st.batchTiming, portal?.batchInfo?.mode || st.mode].filter(Boolean).join(' · ')
-                    : 'The Head of Trainer will allocate a trainer and batch shortly.'}
+                    : trainer ? `Your trainer is ${trainer.trainerName}. Your batch and class time appear here once they are allocated.` : 'Your trainer, batch and class time appear here once the Head of Training allocates them.'}
               </p>
             </div>
           </div>
@@ -1409,7 +1411,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
       <PageHeader
         title="Classes"
         sub={[
-          portal?.batchInfo?.batchName || d.batch,
+          d.batch || BATCH_WAIT,
           portal?.batchInfo?.course || st.course,
           portal?.batchInfo?.trainerName ? `Trainer: ${portal.batchInfo.trainerName}` : (trainer?.trainerName ? `Trainer: ${trainer.trainerName}` : ''),
           portal?.batchInfo?.scheduledTime || st.batchTiming,
@@ -1429,13 +1431,14 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
         ) : (
           <div className="text-xs text-slate-600 space-y-1">
             <div>{att.now?.offline ? 'Your class is running in the classroom. There is no online joining for it.' : 'No class is live right now.'}</div>
-            {(st.batchTiming || trainer?.workingDays) && <div className="text-slate-500">Regular schedule: <b>{[trainer?.workingDays, st.batchTiming].filter(Boolean).join(' · ')}</b></div>}
+            {!d.batch && <div className="text-slate-500">{BATCH_WAIT}.</div>}
+            {d.batch && (st.batchTiming || trainer?.workingDays) && <div className="text-slate-500">Regular schedule: <b>{[trainer?.workingDays, st.batchTiming].filter(Boolean).join(' · ')}</b></div>}
           </div>
         )}
       </Card>
       <Card>
-        <CardTitle icon="🗓" title="Weekly Timetable" sub={trainer ? `${trainer.trainerName}'s classes for your batch` : 'Appears once your trainer is allocated'} />
-        {timetable.length === 0 ? <Empty icon="🗓" title="No timetable published yet" text={st.batchTiming ? `Batch timing: ${st.batchTiming}` : 'Your trainer or admin adds class slots to the trainer roster.'} /> : (
+        <CardTitle icon="🗓" title="Weekly Timetable" sub={trainer && d.batch ? `${trainer.trainerName}'s classes for your batch` : 'Appears once your batch is allocated'} />
+        {timetable.length === 0 ? <Empty icon="🗓" title={d.batch ? 'No timetable published yet' : BATCH_WAIT} text={!d.batch ? 'Your class days and time appear here after that.' : st.batchTiming ? `Batch timing: ${st.batchTiming}` : 'Your trainer or admin adds class slots to the trainer roster.'} /> : (
           <div className="divide-y divide-slate-100">
             {timetable.map((c, i) => (
               <div key={`${c.name}-${i}`} className="py-3 flex items-center justify-between gap-3">
@@ -1735,7 +1738,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
   const renderTrainers = () => {
     const consults = requests.filter((r) => r.type === 'consultation');
     const roleMap = [
-      ['Primary Trainer', trainer?.trainerName || st.trainerName || 'Pending allocation', trainer?.expertCourse || st.course, trainer?.shift || st.batchTiming || 'Regular batch'],
+      ['Primary Trainer', trainer?.trainerName || st.trainerName || 'Pending allocation', trainer?.expertCourse || st.course, d.batch ? trainer?.shift || st.batchTiming || 'Regular batch' : 'Batch not allocated yet'],
       ['Secondary Trainer', st.secondaryTrainerName || portal?.batchInfo?.secondaryTrainerName || 'Academic Support Backup', 'Doubt & backup coverage', 'Daily support'],
       ['Tertiary Trainer', st.tertiaryTrainerName || portal?.batchInfo?.tertiaryTrainerName || 'Regional Faculty Pool', 'Cross-batch cover', 'On schedule'],
       ['Responsible Trainer', st.responsibleTrainerName || trainer?.trainerName || 'Head of Training', 'Syllabus & progress sign-off', 'Weekly review'],
@@ -2382,7 +2385,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
               <Row label="Course" value={st.course} />
               <Row label="Mode" value={st.mode} />
               <Row label="Branch" value={st.location} />
-              <Row label="Batch" value={st.batchName} />
+              <Row label="Batch" value={st.batchName || BATCH_WAIT} />
               <Row label="Batch start" value={st.batchDate} />
               <Row label="Admitted on" value={fmtDate(st.createdAt)} />
               <Row label="HR counsellor" value={st.hrName} />
@@ -2735,7 +2738,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                 }
               />
               <div className="divide-y divide-slate-100">
-                <Row label="Batch" value={st.batchName} />
+                <Row label="Batch" value={st.batchName || BATCH_WAIT} />
                 <Row label="Timing" value={st.batchTiming} />
                 <Row label="Mode" value={st.mode} />
                 <Row label="Trainer" value={st.trainerName} />
@@ -3419,7 +3422,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
               <p className="text-xs text-slate-500 mt-1">You can {isOfflineStudent ? 'mark your attendance' : 'join and mark your attendance'} as soon as {trainer?.trainerName || 'your trainer'} starts the class. This page checks every 30 seconds.</p>
               <div className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-3 mt-4 text-left space-y-1">
                 <div>• Course: <b>{st.course}</b></div>
-                <div>• Batch: <b>{d.batch || 'Not allocated'}</b></div>
+                <div>• Batch: <b>{d.batch || BATCH_WAIT}</b></div>
                 <div>• Timing: <b>{st.batchTiming || 'Not set'}</b></div>
               </div>
               <Btn tone="light" className="mx-auto mt-4" onClick={() => { load(true); att.reload(); }}><RefreshCw className="w-4 h-4" />Check again</Btn>
@@ -3553,7 +3556,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
               <TfConnect asStudent />
             </div>
           )}
-          {activeNav === 'my-courses' && <MyCourses />}
+          {activeNav === 'my-courses' && <MyCourses course={st.course} />}
           {activeNav === 'my-syllabus' && <MySyllabus modules={displaySylModules} pct={d.effectiveSylPct} course={st.course} batch={d.batch} trainerName={trainer?.trainerName || st.trainerName} go={go} />}
           {activeNav === 'revision' && (
             <div className="space-y-5">
@@ -3587,9 +3590,12 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
             <div className="space-y-5">
               <SubTabs items={[['lms', 'Materials & Tests', 0], ['test-series', 'Test Series', 0], ['revision', 'Revision Classes', 0]]} />
               <PageHeader title="Test Series" sub="Your test packages — take the tests any time and retake to improve" />
-              <StudentTestSeries onOpenTest={setTestId} refreshKey={testId ? 'open' : 'closed'} />
-              <SharedQuestionBankSets />
-              <ExamsHub key={testId ? 'open' : 'closed'} />
+              <MyCourses inTests onState={setCourseTests} />
+              {!courseTests.open && <>
+                <StudentTestSeries onOpenTest={setTestId} refreshKey={testId ? 'open' : 'closed'} hideEmpty={courseTests.count > 0} />
+                <SharedQuestionBankSets />
+                <ExamsHub key={testId ? 'open' : 'closed'} />
+              </>}
             </div>
           )}
           {activeNav === 'trainers' && (<>{renderTrainers()}<div className="-mt-6"><ExtraTrainers /></div></>)}

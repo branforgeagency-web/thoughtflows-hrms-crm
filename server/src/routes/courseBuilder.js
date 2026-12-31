@@ -14,7 +14,7 @@ import BankQuestion from '../models/BankQuestion.js';
 import CourseFeeRate from '../models/CourseFeeRate.js';
 import Notification from '../models/Notification.js';
 import AuditLog from '../models/AuditLog.js';
-import { FOLDERS, folderOf, ruleOf, givenTo, isFolder, syncAll, syncSafely } from '../utils/feeAccess.js';
+import { FOLDERS, folderOf, ruleOf, givenTo, audienceOf, isFolder, syncAll, syncSafely } from '../utils/feeAccess.js';
 import { publishedSyllabusFor } from '../utils/courseSyllabusFor.js';
 import { isPayrollAdmin as isAdmin } from './payroll.js';
 import { registerCourseContentRoutes, removeFiles } from './courseContent.js';
@@ -281,6 +281,7 @@ export function registerCourseBuilderRoutes(router, d) {
     const fee = ruleOf(modules, topics);
     return {
       feeOn: fee.on, feeMin: fee.min, folders: FOLDERS.map(({ key, label, need }) => ({ key, label, need })), forCourses: course.forCourses || [], givenTo: await givenTo(course),
+      audience: await audienceOf(course, ruleOf(modules.filter((m) => m.published), topics.filter((t) => t.published))),
       id: String(course._id), name: course.name, code: course.code, description: course.description, duration: course.duration || '', published: course.published,
       modules: modules.map((m) => ({
         id: String(m._id), name: m.name, published: m.published, folder: m.folder || '',

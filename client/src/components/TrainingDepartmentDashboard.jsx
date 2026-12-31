@@ -986,12 +986,15 @@ export default function TrainingDepartmentDashboard({
   const batches = React.useMemo(() => {
     const map = {};
     const spelling = {}; // "cpc morning 1 " and "CPC Morning 1" are one batch
-    [...(myBatchDocs || []).map((d) => d.batchName || d.name), ...myStudents.map((st) => st.batchName || st.course || 'Unassigned batch')].filter(Boolean).forEach((n) => {
+    // The batch record decides the name: a student still saved with an old name is not another batch
+    const nameById = new Map((myBatchDocs || []).filter((d) => d.batchCode).map((d) => [String(d.batchId || d._id || ''), d.batchName || d.name]));
+    const batchOf = (st) => nameById.get(String(st.batchId || '')) || st.batchName || st.course || 'Unassigned batch';
+    [...(myBatchDocs || []).map((d) => d.batchName || d.name), ...myStudents.map(batchOf)].filter(Boolean).forEach((n) => {
       const k = String(n).toLowerCase().replace(/[^a-z0-9]/g, '') || n;
       if (!spelling[k]) spelling[k] = n;
     });
     myStudents.forEach(st => {
-      const name = st.batchName || st.course || 'Unassigned batch';
+      const name = batchOf(st);
       const key = spelling[String(name).toLowerCase().replace(/[^a-z0-9]/g, '') || name] || name;
       if (!map[key]) {
         map[key] = {
@@ -1004,9 +1007,11 @@ export default function TrainingDepartmentDashboard({
           minStudents: 10,
           maxStudents: 15,
           modules: {},
+          noBatch: true, // until one of them has a batch: only students of this course, not a batch
           students: []
         };
       }
+      if (st.batchId || st.batchName) map[key].noBatch = false;
       if (!map[key].batchId && st.batchId) map[key].batchId = st.batchId;
       map[key].students.push(st);
       if (st.syllabusModule) map[key].modules[st.syllabusModule] = (map[key].modules[st.syllabusModule] || 0) + 1;
@@ -1026,12 +1031,14 @@ export default function TrainingDepartmentDashboard({
       if (hit) {
         if (!hit.batchId) hit.batchId = d.batchId || d._id || '';
         hit.ownedBatch = true;
+        hit.noBatch = false;
+        hit.sameAs = d.sameAs || '';
       } else {
         own.push({
           id: keyOf(d.batchName || d.name), batchId: d.batchId || d._id || '', name: d.batchName || d.name,
           course: d.course || '', timing: d.scheduledTime || d.timing || '', mode: d.mode || '',
           minStudents: d.minStudents || 10, maxStudents: d.maxStudents || 15, modules: {},
-          students: [], module: '', ownedBatch: true
+          students: [], module: '', ownedBatch: true, sameAs: d.sameAs || ''
         });
       }
     });
@@ -2000,7 +2007,7 @@ export default function TrainingDepartmentDashboard({
               {activeNav === 'demos' && 'HR–allocated demos'}
               {activeNav === 'doubts' && 'SLA–tracked'}
               {activeNav === 'scorecard' && 'Performance score & rank'}{activeNav === 'incentives' && 'Monthly class hours vs target · extra-hour incentive'}
-              {activeNav === 'batches' && `${batches.length} active batches · ${myStudents.length} students`}
+              {activeNav === 'batches' && `${batches.filter((b) => !b.noBatch).length} active batches · ${myStudents.length} students`}
               {activeNav === 'students' && 'Allocated students · module-wise'}
               {activeNav === 'assessments' && 'Weekly tests · mock exams · rationale'}
               {activeNav === 'library' && 'Coding books · PPTs · LMS'}
@@ -2826,7 +2833,7 @@ export default function TrainingDepartmentDashboard({
                         onChange={(e) => { setAttendanceBatchId(e.target.value); setAttendanceTopic(''); }}
                         className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
                       >
-                        {batches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+                        {batches.map(b => <option key={b.id} value={b.id}>{b.noBatch ? `${b.name} (no batch yet)` : b.name}</option>)}
                       </select>
                     )}
                     {attendanceList.length > 0 && isClassroomBatch(attendanceBatch) && (
@@ -3684,7 +3691,7 @@ export default function TrainingDepartmentDashboard({
                   </div>
                   <div className="flex items-center gap-3">
                     <span className="text-xs text-slate-500 font-medium">
-                      {batches.length} {batches.length === 1 ? 'batch' : 'batches'} · {myStudents.length} students
+                      {batches.filter((b) => !b.noBatch).length} {batches.filter((b) => !b.noBatch).length === 1 ? 'batch' : 'batches'} · {myStudents.length} students
                     </span>
                     <button
                       type="button"
@@ -3717,7 +3724,8 @@ export default function TrainingDepartmentDashboard({
                           </div>
                           <div className="min-w-0">
                             <div className="text-sm font-bold text-slate-900 group-hover:text-teal-700 transition-colors truncate flex items-center gap-2">
-                              {batch.name}
+                              {batch.noBatch ? `${batch.name}: students without a batch` : batch.name}
+                              {batch.noBatch && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">Not a batch yet</span>}
                               {batch.guest && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">🔁 Handover</span>}
                               {!batch.guest && batch.batchId && (
                                 <button
@@ -3730,8 +3738,10 @@ export default function TrainingDepartmentDashboard({
                               )}
                             </div>
                             <div className="text-xs text-slate-500 font-medium mt-0.5 truncate">
-                              {[batch.course, batch.module, batch.timing, batch.mode].filter(Boolean).join(' · ')}
+                              {[batch.course, batch.module, batch.noBatch ? '' : batch.timing, batch.mode].filter(Boolean).join(' · ')}
                             </div>
+                            {batch.noBatch && <div className="text-xs text-amber-800 mt-1">Click ＋ Create batch, or add these students to one of your batches.</div>}
+                            {batch.sameAs && <div className="text-xs text-amber-800 mt-1">Same course and time as "{batch.sameAs}". Ask your Team Lead or Head to delete this one and move its students there.</div>}
                           </div>
                         </div>
 
@@ -4456,7 +4466,7 @@ export default function TrainingDepartmentDashboard({
                             }}
                             className="w-full p-2.5 rounded-xl border border-slate-200 bg-white font-medium text-xs"
                           >
-                            {batches.map(b => <option key={b.id} value={b.name}>{b.name} ({b.students.length})</option>)}
+                            {batches.map(b => <option key={b.id} value={b.name}>{b.name}{b.noBatch ? ', no batch yet' : ''} ({b.students.length})</option>)}
                           </select>
                         </div>
                       </div>
