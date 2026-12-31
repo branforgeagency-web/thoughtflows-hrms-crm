@@ -1,0 +1,14 @@
+/* Icons-only side menu (☰ button), shared by every dashboard: components/SideMenu.jsx */
+.tf-side { transition: width 0.2s ease, transform 0.2s ease; }
+.tf-side.tf-mini { width: 76px !important; overflow-x: hidden; }
+.tf-side.tf-mini .tf-label { display: none !important; }
+.tf-side.tf-mini .tf-pad { padding-left: 8px !important; padding-right: 8px !important; }
+.tf-side.tf-mini .tf-center { justify-content: center !important; padding-left: 0 !important; padding-right: 0 !important; gap: 0 !important; }
+.tf-side.tf-mini .tf-item { position: relative; }
+.tf-side.tf-mini .tf-badge { position: absolute; top: 2px; right: 4px; margin: 0 !important; transform: scale(0.85); }
+.tf-side.tf-mini .tf-logo { width: 100% !important; max-width: 52px; height: auto !important; margin-left: auto; margin-right: auto; }
+.tf-side.tf-mini .tf-pad:has(> .tf-logo) { width: 100%; }
+.tf-side.tf-mini .tf-center.flex-1 { flex: 1 1 100% !important; }
+.tf-side.tf-mini .trainer-nav-pages { margin-left: 0; padding-left: 0; border-left: 0 !important; }
+@media (prefers-reduced-motion: reduce) { .tf-side { transition: none; } }
+.tf-side.tf-mini .tf-face { width: 48px !important; height: 48px !important; border-radius: 16px !important; font-size: 16px !important; }

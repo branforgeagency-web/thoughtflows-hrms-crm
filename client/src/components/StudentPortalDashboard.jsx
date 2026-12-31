@@ -1,5 +1,7 @@
 import { lazyPart, preloadParts } from '../utils/lazyPart';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import MenuSearch from './MenuSearch';
+import { useSideMenu, MenuButton } from './SideMenu';
 import useFileToken from '../hooks/useFileToken';
 import LiveClassroom from './LiveClassroom';
 import { opensInViewer } from '../utils/lmsFileTypes';
@@ -299,6 +301,7 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
   const [busy, setBusy] = useState(false);
   const [showDemoModal, setShowDemoModal] = useState(false);
   const [navOpen, setNavOpen] = useState(false); // mobile sidebar
+  const side = useSideMenu(); // ☰: full menu or only icons
   const [collapsedGroups, setCollapsedGroups] = useState({}); // expandable sidebar categories
   const [lmsQuery, setLmsQuery] = useState('');
   const [lmsFilter, setLmsFilter] = useState('All');
@@ -3441,26 +3444,31 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
   return (
     <div className="student-theme fixed inset-0 z-50 flex bg-[#f5f7fb] overflow-hidden text-slate-900 font-sans animate-fadeIn">
       {navOpen && <div className="fixed inset-0 z-[54] bg-slate-900/50 lg:hidden" onClick={() => setNavOpen(false)} />}
-      <aside className={`fixed lg:static inset-y-0 left-0 z-[55] w-72 bg-white border-r border-slate-200/90 text-slate-700 flex flex-col justify-between p-4 sm:p-5 flex-shrink-0 h-full overflow-y-auto shadow-[1px_0_0_rgba(15,23,42,0.04)] transition-transform duration-200 ${navOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0`}>
+      <aside className={`tf-side tf-pad ${side.mini ? 'tf-mini' : ''} fixed lg:static inset-y-0 left-0 z-[55] w-72 bg-white border-r border-slate-200/90 text-slate-700 flex flex-col justify-between p-4 sm:p-5 flex-shrink-0 h-full overflow-y-auto shadow-[1px_0_0_rgba(15,23,42,0.04)] transition-transform duration-200 ${navOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0`}>
         <div className="space-y-6">
-          <div className="flex items-center gap-3 px-1 pt-1">
-            <div className="h-10 px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-center flex-shrink-0"><img src="/thoughtflows-logo.png" alt="ThoughtFlows" className="h-7 w-auto object-contain" /></div>
-            <div><div className="text-sm font-black tracking-tight text-slate-900">ThoughtFlows</div><div className="text-[10px] text-[#0d9488] font-bold uppercase tracking-wider">Student 360°</div></div>
+          <div className="tf-center flex items-center gap-3 px-1 pt-1">
+            <div className="tf-pad h-10 px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-center flex-shrink-0"><img src="/thoughtflows-logo.png" alt="ThoughtFlows" className="tf-logo h-7 w-auto object-contain" /></div>
+            <div className="tf-label"><div className="text-sm font-black tracking-tight text-slate-900">ThoughtFlows</div><div className="text-[10px] text-[#0d9488] font-bold uppercase tracking-wider">Student 360°</div></div>
           </div>
-          <div className="bg-slate-50/90 border border-slate-200/80 rounded-2xl p-3 flex items-center gap-3">
+          <div className="tf-center bg-slate-50/90 border border-slate-200/80 rounded-2xl p-3 flex items-center gap-3" title={side.mini ? d.name : undefined}>
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#0d9488] to-[#0f766e] text-white font-black flex items-center justify-center flex-shrink-0 shadow-xs">{d.initials}</div>
-            <div className="min-w-0"><div className="text-sm font-bold text-slate-900 truncate">{d.name}</div><div className="text-[10px] font-mono text-[#0d9488] font-semibold truncate">{st.studentId}</div></div>
+            <div className="tf-label min-w-0"><div className="text-sm font-bold text-slate-900 truncate">{d.name}</div><div className="text-[10px] font-mono text-[#0d9488] font-semibold truncate">{st.studentId}</div></div>
           </div>
+          <MenuSearch mini={side.mini} onExpand={() => side.setMini(false)} onPick={go} listClass="space-y-1"
+            items={navItems.flatMap((g) => g.items.flatMap((it) => [
+              { id: it.id, label: it.label, section: g.category, icon: it.icon },
+              ...(it.aliases || []).filter((a) => SUB_VIEW_TITLES[a]).map((a) => ({ id: a, label: SUB_VIEW_TITLES[a], section: it.label, icon: it.icon }))
+            ]))}>
           <nav className="space-y-4">
             {navItems.map((group) => {
               const hasActive = group.items.some((i) => i.id === activeNav || (i.aliases || []).includes(activeNav));
-              const isCollapsed = Boolean(collapsedGroups[group.category]) && !hasActive;
+              const isCollapsed = Boolean(collapsedGroups[group.category]) && !hasActive && !side.mini;
               return (
                 <div key={group.category}>
                   <button
                     type="button"
                     onClick={() => setCollapsedGroups((prev) => ({ ...prev, [group.category]: !prev[group.category] }))}
-                    className="w-full flex items-center justify-between px-3 pb-1.5 text-[10px] font-bold tracking-wider text-slate-400 hover:text-slate-700 cursor-pointer"
+                    className="tf-label w-full flex items-center justify-between px-3 pb-1.5 text-[10px] font-bold tracking-wider text-slate-400 hover:text-slate-700 cursor-pointer"
                   >
                     <span>{group.category}</span>
                     {isCollapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -3471,12 +3479,12 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
                         const Icon = item.icon;
                         const active = activeNav === item.id || (item.aliases || []).includes(activeNav);
                         return (
-                          <button key={item.id} onClick={() => go(item.id)}
-                            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs sm:text-sm transition-all cursor-pointer border ${active ? 'st-nav-active font-bold' : 'border-transparent text-slate-600 hover:text-slate-950 hover:bg-slate-100/80 font-medium'}`}>
-                            <Icon className="w-4 h-4 flex-shrink-0" /><span className="truncate">{item.label}</span>
-                            {item.id === 'trainers' && newReplies.length > 0 && !active && <span className="ml-auto text-[10px] font-bold bg-[#0d9488] text-white rounded-full px-1.5">{newReplies.length}</span>}
-                            {item.id === 'network' && (dmUnread + socialRequests) > 0 && !active && <span className="ml-auto text-[10px] font-bold bg-[#0d9488] text-white rounded-full px-1.5">{dmUnread + socialRequests}</span>}
-                            {item.id === 'classes' && live && !active && <span className="ml-auto w-2 h-2 rounded-full bg-emerald-500 animate-ping" />}
+                          <button key={item.id} onClick={() => go(item.id)} title={side.mini ? item.label : undefined}
+                            className={`tf-item tf-center w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs sm:text-sm transition-all cursor-pointer border ${active ? 'st-nav-active font-bold' : 'border-transparent text-slate-600 hover:text-slate-950 hover:bg-slate-100/80 font-medium'}`}>
+                            <Icon className="w-4 h-4 flex-shrink-0" /><span className="tf-label truncate">{item.label}</span>
+                            {item.id === 'trainers' && newReplies.length > 0 && !active && <span className="tf-badge ml-auto text-[10px] font-bold bg-[#0d9488] text-white rounded-full px-1.5">{newReplies.length}</span>}
+                            {item.id === 'network' && (dmUnread + socialRequests) > 0 && !active && <span className="tf-badge ml-auto text-[10px] font-bold bg-[#0d9488] text-white rounded-full px-1.5">{dmUnread + socialRequests}</span>}
+                            {item.id === 'classes' && live && !active && <span className="tf-badge ml-auto w-2 h-2 rounded-full bg-emerald-500 animate-ping" />}
                           </button>
                         );
                       })}
@@ -3486,14 +3494,15 @@ export default function StudentPortalDashboard({ onClose, currentUser, onLogout 
               );
             })}
           </nav>
+          </MenuSearch>
         </div>
-        <button onClick={onLogout || onClose} className="mt-6 w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-slate-50 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 border border-slate-200 text-slate-600 text-xs font-bold transition cursor-pointer"><LogOut className="w-4 h-4" /><span>Logout</span></button>
+        <button onClick={onLogout || onClose} title="Logout" className="tf-center mt-6 w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-slate-50 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 border border-slate-200 text-slate-600 text-xs font-bold transition cursor-pointer"><LogOut className="w-4 h-4" /><span className="tf-label">Logout</span></button>
       </aside>
 
       <main className="flex-1 min-w-0 flex flex-col h-full overflow-hidden">
         <header className="h-16 px-3 sm:px-7 bg-white/90 backdrop-blur-xl border-b border-slate-200/80 flex items-center justify-between flex-shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <button onClick={() => setNavOpen(true)} className="lg:hidden p-2 -ml-2 rounded-xl text-slate-600 hover:bg-slate-100 cursor-pointer" aria-label="Open menu"><Menu className="w-5 h-5" /></button>
+            <MenuButton menu={side} onOpenDrawer={() => setNavOpen(true)} />
             <span className="hidden sm:block w-2 h-2 rounded-full bg-emerald-500" />
             <h2 className="text-sm sm:text-base font-extrabold text-slate-900 truncate">{navTitle}</h2>
             {d.batch && <span className="hidden sm:inline text-[10px] font-bold text-[#0f766e] bg-teal-50 border border-teal-200/80 px-2.5 py-0.5 rounded-full truncate max-w-[220px]">{d.batch}</span>}

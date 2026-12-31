@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import MenuSearch from './MenuSearch';
+import { useSideMenu, MenuButton } from './SideMenu';
 import {
   LayoutDashboard,
   PieChart,
@@ -113,13 +115,52 @@ const ROLE_TABS = [
   }
 ];
 
+// Pages of the left menu, for its search box
+const WISE_PAGES = [
+  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'courses', label: 'Courses', section: 'Misc', icon: PieChart },
+  { id: 'sub_courses', label: 'Sub Courses', section: 'Misc', icon: PieChart },
+  { id: 'subjects', label: 'Subjects', section: 'Misc', icon: PieChart },
+  { id: 'chapters', label: 'Chapters', section: 'Misc', icon: PieChart },
+  { id: 'topics', label: 'Topics', section: 'Misc', icon: PieChart },
+  { id: 'instruction_files', label: 'Instruction Files', section: 'Misc', icon: PieChart },
+  { id: 'documents', label: 'Documents', section: 'Misc', icon: PieChart },
+  { id: 'news', label: 'News', section: 'Misc', icon: PieChart },
+  { id: 'notifications', label: 'Notifications', section: 'Misc', icon: PieChart },
+  { id: 'resources', label: 'Learning Resources', section: 'Misc', icon: PieChart },
+  { id: 'attendance', label: 'Attendance', section: 'Misc', icon: PieChart },
+  { id: 'feedback', label: 'Student Feedback', section: 'Misc', icon: PieChart },
+  { id: 'students', label: 'Students', icon: Users },
+  { id: 'teachers', label: 'Teachers', icon: GraduationCap },
+  { id: 'packages', label: 'Shopping', icon: ShoppingBag },
+  { id: 'store', label: 'Store', icon: Store },
+  { id: 'exclusive_services', label: 'Exclusive Services', icon: Sparkles },
+  { id: 'centers', label: 'Center', section: 'Institute', icon: Building2 },
+  { id: 'schedules', label: 'Class Schedule', section: 'Institute', icon: Building2 },
+  { id: 'allocations', label: 'Class Allocation', section: 'Institute', icon: Building2 },
+  { id: 'sop', label: 'WiseApp SOP Guide', section: 'Institute', icon: Building2 },
+  { id: 'questions', label: 'Questions', section: 'Manage Questions', icon: HelpCircle },
+  { id: 'passages', label: 'Passages', section: 'Manage Questions', icon: HelpCircle },
+  { id: 'instruction_parts', label: 'Instructions Parts', section: 'Manage Questions', icon: HelpCircle },
+  { id: 'reported_questions', label: 'Reported Questions', section: 'Manage Questions', icon: HelpCircle },
+  { id: 'tests', label: 'Test', section: 'Manage Test', icon: BarChart3 },
+  { id: 'subjective_tests', label: 'Subjective Test', section: 'Manage Test', icon: BarChart3 },
+  { id: 'test_series', label: 'Test Series', section: 'Manage Test', icon: BarChart3 },
+  { id: 'reports', label: 'All Reports', section: 'Manage Test', icon: BarChart3 },
+  { id: 'videos', label: 'Videos', section: 'Manage Videos', icon: Video },
+  { id: 'video_series', label: 'Video Series', section: 'Manage Videos', icon: Video },
+  { id: 'live_videos', label: 'Manage Live Videos', icon: Radio },
+  { id: 'pdfs', label: 'Manage PDFs', icon: FileText },
+  { id: 'packages', label: 'Manage Packages/Batches', icon: Layers }
+];
+
 export default function WiseAppDashboard({
   onClose,
   currentUser,
   onLogout,
   onSwitchDepartment
 }) {
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const side = useSideMenu(0); // ☰: full menu or only icons
   const [activePage, setActivePage] = useState('dashboard');
   const [expandedGroups, setExpandedGroups] = useState({
     misc: false,
@@ -264,8 +305,13 @@ export default function WiseAppDashboard({
   const userDisplayName = currentUser?.name || currentUser?.userName || 'WiseApp Coordinator';
   const currentRoleInfo = ROLE_TABS.find((r) => r.id === activeRoleTab) || ROLE_TABS[1];
 
+  // Icons only: a group has no room for its pages, so clicking it brings the names back, opened
+  const openGroup = (g) => {
+    if (side.mini) { side.setMini(false); if (!expandedGroups[g]) toggleGroup(g); } else toggleGroup(g);
+  };
+
   const navItemClass = (pageId) =>
-    `w-full flex items-center justify-between px-4 py-2.5 text-[13px] transition-colors cursor-pointer text-left ${
+    `tf-center w-full flex items-center justify-between px-4 py-2.5 text-[13px] transition-colors cursor-pointer text-left ${
       activePage === pageId
         ? 'bg-[#f1f5f9] text-slate-900 font-bold border-l-[3px] border-l-[#00a65a]'
         : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-medium border-l-[3px] border-l-transparent'
@@ -276,14 +322,7 @@ export default function WiseAppDashboard({
       {/* Top Navbar */}
       <header className="h-12 bg-white border-b border-slate-200 flex items-center justify-between px-3 sm:px-4 shrink-0 z-30">
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => setSidebarOpen(!sidebarOpen)}
-            className="p-1.5 rounded hover:bg-slate-100 text-slate-600 cursor-pointer"
-            title="Toggle Navigation"
-          >
-            <Menu className="w-4 h-4" />
-          </button>
+          <MenuButton menu={side} />
           <div className="flex items-center gap-2">
             <span className="w-6 h-6 rounded bg-[#00a65a] text-white font-extrabold text-xs flex items-center justify-center shadow-xs">
               W
@@ -329,14 +368,13 @@ export default function WiseAppDashboard({
       {/* Body Shell: Sidebar + Main Canvas */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* Left Navigation Sidebar */}
-        {sidebarOpen && (
-          <aside className="w-60 bg-white border-r border-slate-200 flex flex-col shrink-0 overflow-y-auto">
+          <aside className={`tf-side ${side.mini ? 'tf-mini' : ''} w-60 bg-white border-r border-slate-200 flex flex-col shrink-0 overflow-y-auto`}>
             {/* User Panel */}
-            <div className="p-3.5 border-b border-slate-100 flex items-center gap-3">
+            <div className="tf-center p-3.5 border-b border-slate-100 flex items-center gap-3">
               <div className="w-10 h-10 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-500 shrink-0">
                 <User className="w-5 h-5" />
               </div>
-              <div className="min-w-0">
+              <div className="tf-label min-w-0">
                 <div className="text-xs font-bold text-slate-800 truncate">{userDisplayName}</div>
                 <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-0.5">
                   <span className="w-2 h-2 rounded-full bg-[#00a65a]" />
@@ -345,30 +383,32 @@ export default function WiseAppDashboard({
               </div>
             </div>
 
-            <div className="px-4 py-2.5 text-[10px] font-bold tracking-wider text-slate-400 uppercase bg-slate-50/70 border-b border-slate-100">
+            <div className="tf-label px-4 py-2.5 text-[10px] font-bold tracking-wider text-slate-400 uppercase bg-slate-50/70 border-b border-slate-100">
               MAIN NAVIGATION
             </div>
 
+            <MenuSearch mini={side.mini} onExpand={() => side.setMini(false)} items={WISE_PAGES} onPick={setActivePage} className="px-3 py-2" listClass="flex-1 px-2 py-1 space-y-0.5">
             <nav className="flex-1 py-1">
-              <button onClick={() => setActivePage('dashboard')} className={navItemClass('dashboard')}>
+              <button title={side.mini ? 'Dashboard' : undefined} onClick={() => setActivePage('dashboard')} className={navItemClass('dashboard')}>
                 <span className="flex items-center gap-2.5">
                   <LayoutDashboard className="w-4 h-4 text-slate-500" />
-                  <span>Dashboard</span>
+                  <span className="tf-label">Dashboard</span>
                 </span>
               </button>
 
               {/* Misc expandable — matches uploaded screenshot */}
               <button
-                onClick={() => toggleGroup('misc')}
-                className="w-full flex items-center justify-between px-4 py-2.5 text-[13px] text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-medium cursor-pointer border-l-[3px] border-l-transparent"
+                title={side.mini ? 'Misc' : undefined}
+                onClick={() => openGroup('misc')}
+                className="tf-center w-full flex items-center justify-between px-4 py-2.5 text-[13px] text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-medium cursor-pointer border-l-[3px] border-l-transparent"
               >
                 <span className="flex items-center gap-2.5">
                   <PieChart className="w-4 h-4 text-slate-500" />
-                  <span>Misc</span>
+                  <span className="tf-label">Misc</span>
                 </span>
-                {expandedGroups.misc ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronLeft className="w-3.5 h-3.5" />}
+                {expandedGroups.misc ? <ChevronDown className="tf-label w-3.5 h-3.5" /> : <ChevronLeft className="tf-label w-3.5 h-3.5" />}
               </button>
-              {expandedGroups.misc && (
+              {expandedGroups.misc && !side.mini && (
                 <div className="bg-[#f8fafc] py-1 space-y-0.5 text-[12.5px]">
                   {[
                     ['courses', 'Courses'],
@@ -398,53 +438,54 @@ export default function WiseAppDashboard({
                 </div>
               )}
 
-              <button onClick={() => setActivePage('students')} className={navItemClass('students')}>
+              <button title={side.mini ? 'Students' : undefined} onClick={() => setActivePage('students')} className={navItemClass('students')}>
                 <span className="flex items-center gap-2.5">
                   <Users className="w-4 h-4 text-slate-500" />
-                  <span>Students</span>
+                  <span className="tf-label">Students</span>
                 </span>
               </button>
 
-              <button onClick={() => setActivePage('teachers')} className={navItemClass('teachers')}>
+              <button title={side.mini ? 'Teachers' : undefined} onClick={() => setActivePage('teachers')} className={navItemClass('teachers')}>
                 <span className="flex items-center gap-2.5">
                   <GraduationCap className="w-4 h-4 text-slate-500" />
-                  <span>Teachers</span>
+                  <span className="tf-label">Teachers</span>
                 </span>
               </button>
 
-              <button onClick={() => setActivePage('packages')} className={navItemClass('packages')}>
+              <button title={side.mini ? 'Shopping' : undefined} onClick={() => setActivePage('packages')} className={navItemClass('packages')}>
                 <span className="flex items-center gap-2.5">
                   <ShoppingBag className="w-4 h-4 text-slate-500" />
-                  <span>Shopping</span>
+                  <span className="tf-label">Shopping</span>
                 </span>
               </button>
 
-              <button onClick={() => setActivePage('store')} className={navItemClass('store')}>
+              <button title={side.mini ? 'Store' : undefined} onClick={() => setActivePage('store')} className={navItemClass('store')}>
                 <span className="flex items-center gap-2.5">
                   <Store className="w-4 h-4 text-slate-500" />
-                  <span>Store</span>
+                  <span className="tf-label">Store</span>
                 </span>
               </button>
 
-              <button onClick={() => setActivePage('exclusive_services')} className={navItemClass('exclusive_services')}>
+              <button title={side.mini ? 'Exclusive Services' : undefined} onClick={() => setActivePage('exclusive_services')} className={navItemClass('exclusive_services')}>
                 <span className="flex items-center gap-2.5">
                   <Sparkles className="w-4 h-4 text-slate-500" />
-                  <span>Exclusive Services</span>
+                  <span className="tf-label">Exclusive Services</span>
                 </span>
               </button>
 
               {/* Institute expandable */}
               <button
-                onClick={() => toggleGroup('institute')}
-                className="w-full flex items-center justify-between px-4 py-2.5 text-[13px] text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-medium cursor-pointer border-l-[3px] border-l-transparent"
+                title={side.mini ? 'Institute' : undefined}
+                onClick={() => openGroup('institute')}
+                className="tf-center w-full flex items-center justify-between px-4 py-2.5 text-[13px] text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-medium cursor-pointer border-l-[3px] border-l-transparent"
               >
                 <span className="flex items-center gap-2.5">
                   <Building2 className="w-4 h-4 text-slate-500" />
-                  <span>Institute</span>
+                  <span className="tf-label">Institute</span>
                 </span>
-                {expandedGroups.institute ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronLeft className="w-3.5 h-3.5" />}
+                {expandedGroups.institute ? <ChevronDown className="tf-label w-3.5 h-3.5" /> : <ChevronLeft className="tf-label w-3.5 h-3.5" />}
               </button>
-              {expandedGroups.institute && (
+              {expandedGroups.institute && !side.mini && (
                 <div className="bg-[#f8fafc] py-1 space-y-0.5 text-[12.5px]">
                   {[
                     ['centers', 'Center'],
@@ -468,16 +509,17 @@ export default function WiseAppDashboard({
 
               {/* Manage Questions expandable */}
               <button
-                onClick={() => toggleGroup('questions')}
-                className="w-full flex items-center justify-between px-4 py-2.5 text-[13px] text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-medium cursor-pointer border-l-[3px] border-l-transparent"
+                title={side.mini ? 'Manage Questions' : undefined}
+                onClick={() => openGroup('questions')}
+                className="tf-center w-full flex items-center justify-between px-4 py-2.5 text-[13px] text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-medium cursor-pointer border-l-[3px] border-l-transparent"
               >
                 <span className="flex items-center gap-2.5">
                   <HelpCircle className="w-4 h-4 text-slate-500" />
-                  <span>Manage Questions</span>
+                  <span className="tf-label">Manage Questions</span>
                 </span>
-                {expandedGroups.questions ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronLeft className="w-3.5 h-3.5" />}
+                {expandedGroups.questions ? <ChevronDown className="tf-label w-3.5 h-3.5" /> : <ChevronLeft className="tf-label w-3.5 h-3.5" />}
               </button>
-              {expandedGroups.questions && (
+              {expandedGroups.questions && !side.mini && (
                 <div className="bg-[#f8fafc] py-1 space-y-0.5 text-[12.5px]">
                   {[
                     ['questions', 'Questions'],
@@ -501,16 +543,17 @@ export default function WiseAppDashboard({
 
               {/* Manage Test expandable */}
               <button
-                onClick={() => toggleGroup('tests')}
-                className="w-full flex items-center justify-between px-4 py-2.5 text-[13px] text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-medium cursor-pointer border-l-[3px] border-l-transparent"
+                title={side.mini ? 'Manage Test' : undefined}
+                onClick={() => openGroup('tests')}
+                className="tf-center w-full flex items-center justify-between px-4 py-2.5 text-[13px] text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-medium cursor-pointer border-l-[3px] border-l-transparent"
               >
                 <span className="flex items-center gap-2.5">
                   <BarChart3 className="w-4 h-4 text-slate-500" />
-                  <span>Manage Test</span>
+                  <span className="tf-label">Manage Test</span>
                 </span>
-                {expandedGroups.tests ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronLeft className="w-3.5 h-3.5" />}
+                {expandedGroups.tests ? <ChevronDown className="tf-label w-3.5 h-3.5" /> : <ChevronLeft className="tf-label w-3.5 h-3.5" />}
               </button>
-              {expandedGroups.tests && (
+              {expandedGroups.tests && !side.mini && (
                 <div className="bg-[#f8fafc] py-1 space-y-0.5 text-[12.5px]">
                   {[
                     ['tests', 'Test'],
@@ -534,16 +577,17 @@ export default function WiseAppDashboard({
 
               {/* Manage Videos expandable */}
               <button
-                onClick={() => toggleGroup('videos')}
-                className="w-full flex items-center justify-between px-4 py-2.5 text-[13px] text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-medium cursor-pointer border-l-[3px] border-l-transparent"
+                title={side.mini ? 'Manage Videos' : undefined}
+                onClick={() => openGroup('videos')}
+                className="tf-center w-full flex items-center justify-between px-4 py-2.5 text-[13px] text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-medium cursor-pointer border-l-[3px] border-l-transparent"
               >
                 <span className="flex items-center gap-2.5">
                   <Video className="w-4 h-4 text-slate-500" />
-                  <span>Manage Videos</span>
+                  <span className="tf-label">Manage Videos</span>
                 </span>
-                {expandedGroups.videos ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronLeft className="w-3.5 h-3.5" />}
+                {expandedGroups.videos ? <ChevronDown className="tf-label w-3.5 h-3.5" /> : <ChevronLeft className="tf-label w-3.5 h-3.5" />}
               </button>
-              {expandedGroups.videos && (
+              {expandedGroups.videos && !side.mini && (
                 <div className="bg-[#f8fafc] py-1 space-y-0.5 text-[12.5px]">
                   {[
                     ['videos', 'Videos'],
@@ -563,29 +607,29 @@ export default function WiseAppDashboard({
                 </div>
               )}
 
-              <button onClick={() => setActivePage('live_videos')} className={navItemClass('live_videos')}>
+              <button title={side.mini ? 'Manage Live Videos' : undefined} onClick={() => setActivePage('live_videos')} className={navItemClass('live_videos')}>
                 <span className="flex items-center gap-2.5">
                   <Radio className="w-4 h-4 text-slate-500" />
-                  <span>Manage Live Videos</span>
+                  <span className="tf-label">Manage Live Videos</span>
                 </span>
               </button>
 
-              <button onClick={() => setActivePage('pdfs')} className={navItemClass('pdfs')}>
+              <button title={side.mini ? 'Manage PDFs' : undefined} onClick={() => setActivePage('pdfs')} className={navItemClass('pdfs')}>
                 <span className="flex items-center gap-2.5">
                   <FileText className="w-4 h-4 text-slate-500" />
-                  <span>Manage PDFs</span>
+                  <span className="tf-label">Manage PDFs</span>
                 </span>
               </button>
 
-              <button onClick={() => setActivePage('packages')} className={navItemClass('packages')}>
+              <button title={side.mini ? 'Manage Packages/Batches' : undefined} onClick={() => setActivePage('packages')} className={navItemClass('packages')}>
                 <span className="flex items-center gap-2.5">
                   <Layers className="w-4 h-4 text-slate-500" />
-                  <span>Manage Packages/Batches</span>
+                  <span className="tf-label">Manage Packages/Batches</span>
                 </span>
               </button>
             </nav>
+            </MenuSearch>
           </aside>
-        )}
 
         {/* Main Content Canvas */}
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">

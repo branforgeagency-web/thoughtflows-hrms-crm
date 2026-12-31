@@ -1,5 +1,7 @@
 import { lazyPart, preloadParts } from '../utils/lazyPart';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import MenuSearch from './MenuSearch';
+import { useSideMenu, MenuButton } from './SideMenu';
 import BranchSwitcher from './BranchSwitcher';
 import { localDateKey } from '../utils/dateUtils';
 import { 
@@ -53,7 +55,7 @@ const MyPayslips = React.lazy(() => import('./staffdesk/MyPayslips'));
 // HR Portal: IJP, Grievance, Increments (every HR desk role)
 const HrPortal = React.lazy(() => import('./staffdesk/HrPortal'));
 const MyProfileModal = React.lazy(() => import('./staffdesk/MyProfileModal'));
-import { Inbox as InboxIcon, Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
+import { Inbox as InboxIcon, X } from 'lucide-react';
 
 // Side menu sections (tabs not listed fall under "More")
 const HR_NAV_SECTIONS = ['Overview', 'Team', 'Sales Desk', 'My Work', 'HR Portal', 'More'];
@@ -138,8 +140,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
   const [profileOpen, setProfileOpen] = useState(false);
   // Side menu: drawer on small screens, collapsible (icons only) on desktop
   const [sideOpen, setSideOpen] = useState(false);
-  const [sideCollapsed, setSideCollapsed] = useState(() => { try { return localStorage.getItem('hr_side_collapsed') === '1'; } catch (_) { return false; } });
-  const toggleSideCollapsed = () => setSideCollapsed((v) => { try { localStorage.setItem('hr_side_collapsed', v ? '0' : '1'); } catch (_) {} return !v; });
+  const side = useSideMenu(); // ☰: full menu or only icons
   const [myPhoto, setMyPhoto] = useState('');
   useEffect(() => {
     if (isAdminViewing) return;
@@ -1924,10 +1925,8 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
       }`}>
         {/* Left: Logo Pill */}
         <div className="flex items-center gap-2.5 sm:gap-3 flex-shrink-0">
-          <button type="button" onClick={() => setSideOpen(true)} title="Menu"
-            className={`lg:hidden w-9 h-9 rounded-xl flex items-center justify-center border ${barTheme === 'slate' || barTheme === 'teal' ? 'bg-white/15 border-white/20 text-white' : 'bg-white/90 border-white/70 text-[#073138] shadow-xs'}`}>
-            <MenuIcon className="w-4 h-4" />
-          </button>
+          <MenuButton menu={side} onOpenDrawer={() => setSideOpen(true)}
+            className={`h-9 flex items-center justify-center border ${barTheme === 'slate' || barTheme === 'teal' ? 'bg-white/15 border-white/20 text-white' : 'bg-white/90 border-white/70 text-[#073138] shadow-xs'}`} />
 
           <div className={`flex items-center gap-2 px-3 h-9 rounded-xl shadow-xs border ${
             barTheme === 'clay'
@@ -2355,7 +2354,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
       <div className="flex flex-1 min-h-0 relative">
       {sideOpen && <div onClick={() => setSideOpen(false)} className="fixed inset-0 bg-black/40 backdrop-blur-[1px] z-40 lg:hidden" />}
       {(() => {
-        const mini = sideCollapsed && !sideOpen;
+        const mini = side.mini && !sideOpen;
         const dark = barTheme === 'slate' || barTheme === 'teal';
         const activeCls = barTheme === 'turquoise' ? 'bg-[#08363e] text-white font-bold shadow-sm'
           : barTheme === 'clay' ? 'bg-teal-600 text-white font-bold shadow-sm'
@@ -2364,20 +2363,19 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
           : 'bg-slate-900 text-white font-bold shadow-sm';
         const idleCls = dark ? 'text-slate-300 hover:bg-white/5 hover:text-white font-semibold' : 'text-slate-600 hover:bg-[#e8f6f8] hover:text-[#08363e] font-semibold';
         return (
-          <aside className={`fixed lg:static inset-y-0 left-0 z-50 lg:z-auto w-64 ${mini ? 'lg:w-[72px]' : 'lg:w-60'} flex flex-col flex-shrink-0 border-r transition-all duration-200 ${sideOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'} ${
+          <aside className={`tf-side fixed lg:static inset-y-0 left-0 z-50 lg:z-auto w-64 ${mini ? 'lg:w-[72px]' : 'lg:w-60'} flex flex-col flex-shrink-0 border-r transition-all duration-200 ${sideOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'} ${
             barTheme === 'slate' ? 'bg-[#0b1220] border-slate-800' : barTheme === 'teal' ? 'bg-[#032423] border-teal-900' : barTheme === 'turquoise' ? 'bg-[#f7fcfd] border-[#c2e8ee]' : 'bg-white border-slate-200/80'
           }`}>
-            <div className={`flex items-center h-12 px-3 border-b flex-shrink-0 ${mini ? 'justify-center' : 'justify-between'} ${dark ? 'border-white/10' : 'border-slate-200/70'}`}>
+            <div className={`flex items-center justify-between h-12 px-3 border-b flex-shrink-0 ${mini ? 'lg:hidden' : ''} ${dark ? 'border-white/10' : 'border-slate-200/70'}`}>
               {!mini && <span className={`text-[10px] font-black uppercase tracking-[0.18em] ${dark ? 'text-slate-400' : 'text-slate-400'}`}>HR Workspace</span>}
-              <button type="button" onClick={toggleSideCollapsed} title={mini ? 'Expand menu' : 'Collapse menu'}
-                className={`hidden lg:flex w-8 h-8 rounded-lg items-center justify-center ${dark ? 'text-slate-400 hover:bg-white/10 hover:text-white' : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'}`}>
-                {mini ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
-              </button>
               <button type="button" onClick={() => setSideOpen(false)} title="Close menu"
                 className={`lg:hidden w-8 h-8 rounded-lg flex items-center justify-center ${dark ? 'text-slate-400 hover:bg-white/10' : 'text-slate-500 hover:bg-slate-100'}`}>
                 <X className="w-4 h-4" />
               </button>
             </div>
+            <MenuSearch mini={mini} onExpand={() => side.setMini(false)} dark={dark} className="px-2 pt-3" listClass="flex-1 overflow-y-auto px-2 py-3 space-y-0.5"
+              items={NAV_TABS.map((t) => ({ id: t.name, label: t.name, section: HR_NAV_SECTION_OF[t.name] || 'More', icon: t.icon }))}
+              onPick={(name) => { handleTabChange(name); setSideOpen(false); }}>
             <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-4" style={{ scrollbarWidth: 'thin' }}>
               {HR_NAV_SECTIONS.map((section) => {
                 const items = NAV_TABS.filter((t) => (HR_NAV_SECTION_OF[t.name] || 'More') === section);
@@ -2408,6 +2406,7 @@ export default function HrDepartmentDashboard({ onClose, currentUser, onLogout, 
                 );
               })}
             </nav>
+            </MenuSearch>
           </aside>
         );
       })()}

@@ -1,5 +1,7 @@
 import { matchesHrOwnerName } from '../utils/hrNameMatch';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import MenuSearch from './MenuSearch';
+import { useSideMenu, MenuButton } from './SideMenu';
 import BranchSwitcher from './BranchSwitcher';
 import HrBranchWiseReport from './HrBranchWiseReport';
 import {
@@ -93,6 +95,7 @@ export default function BranchManagerDashboard({
 
   // Active sidebar menu tab
   const [activeTab, setActiveTab] = useState('dashboard');
+  const side = useSideMenu(); // ☰: full menu or only icons
   const [isSwitchModalOpen, setIsSwitchModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -515,12 +518,25 @@ export default function BranchManagerDashboard({
     }
   };
 
+  const menuItems = [
+    { id: 'dashboard', label: 'Dashboard', icon: TrendingUp },
+    { id: 'attendance', label: 'Attendance', icon: UserCheck },
+    { id: 'hr_calls', label: 'HR Calls', icon: PhoneCall, badge: leadsList.length },
+    { id: 'demo_bookings', label: 'Demo Bookings', icon: BookOpen, badge: demos.length },
+    { id: 'at_risk', label: 'At-Risk Students', icon: AlertTriangle, badge: atRiskStudents.length },
+    { id: 'roster', label: 'Daily Roster', icon: Calendar },
+    { id: 'targets', label: 'Team Targets', icon: Target },
+    { id: 'lms', label: 'LMS Progress', icon: GraduationCap }
+  ];
+
   return (
     <div className="w-full min-h-screen bg-[#f4f6fa] p-3 sm:p-5 lg:p-6 font-sans text-slate-800 animate-fadeIn">
       <div className="max-w-[1550px] mx-auto space-y-4">
         
         {/* Top Header Bar */}
         <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+          {side.wide && <MenuButton menu={side} className="bg-white border border-slate-200 text-slate-600 hover:bg-slate-50" />}
           {!isBranchManager && onBack ? (
             <button
               onClick={() => onBack && onBack()}
@@ -537,6 +553,7 @@ export default function BranchManagerDashboard({
               <span className="text-purple-600 font-bold">Branch Manager Dashboard</span>
             </div>
           )}
+          </div>
 
           <div className="flex items-center gap-2">
             <button
@@ -568,18 +585,18 @@ export default function BranchManagerDashboard({
         </div>
 
         {/* Main 2-Column Dashboard Container */}
-        <div className="grid grid-cols-1 lg:grid-cols-[250px_1fr] gap-5 items-start">
+        <div className={`grid grid-cols-1 ${side.mini ? 'lg:grid-cols-[76px_minmax(0,1fr)]' : 'lg:grid-cols-[250px_1fr]'} gap-5 items-start`}>
           
           {/* LEFT SIDEBAR */}
-          <div className="space-y-4">
+          <div className={`tf-side ${side.mini ? 'tf-mini' : ''} space-y-4`}>
             {/* Branch Card Header */}
-            <div className="relative bg-gradient-to-br from-purple-700 via-indigo-700 to-purple-800 rounded-2xl p-4 text-white shadow-md overflow-hidden">
-              <div className="flex items-center justify-between">
+            <div title={side.mini ? branchName : undefined} className="tf-pad relative bg-gradient-to-br from-purple-700 via-indigo-700 to-purple-800 rounded-2xl p-4 text-white shadow-md overflow-hidden">
+              <div className="tf-center flex items-center justify-between">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-xl bg-white/20 backdrop-blur-md flex items-center justify-center font-extrabold text-xs tracking-tight border border-white/30 text-white">
                     {branchCode}
                   </div>
-                  <div>
+                  <div className="tf-label">
                     <h3 className="text-sm font-extrabold tracking-tight leading-tight">
                       {branchName.replace(' Branch', '')}
                     </h3>
@@ -590,14 +607,14 @@ export default function BranchManagerDashboard({
                 {!isBranchManager && onSwitchBranch ? (
                   <button
                     onClick={() => setIsSwitchModalOpen(true)}
-                    className="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/30 flex items-center justify-center transition-colors text-white cursor-pointer"
+                    className="tf-label w-7 h-7 rounded-lg bg-white/15 hover:bg-white/30 flex items-center justify-center transition-colors text-white cursor-pointer"
                     title="Switch branch"
                   >
                     <ArrowLeftRight className="w-3.5 h-3.5" />
                   </button>
                 ) : (
                   <div
-                    className="w-7 h-7 rounded-lg bg-white/10 flex items-center justify-center text-purple-200 text-xs"
+                    className="tf-label w-7 h-7 rounded-lg bg-white/10 flex items-center justify-center text-purple-200 text-xs"
                     title="Locked to this branch"
                   >
                     🔒
@@ -606,7 +623,7 @@ export default function BranchManagerDashboard({
               </div>
 
               {/* Login Credentials & Active Session Info */}
-              <div className="mt-3 pt-2.5 border-t border-white/20 flex items-center justify-between text-[10px]">
+              <div className="tf-label mt-3 pt-2.5 border-t border-white/20 flex items-center justify-between text-[10px]">
                 <div className="text-purple-100 font-mono truncate max-w-[140px]" title={activeEmail}>
                   🔑 {activeEmail}
                 </div>
@@ -618,27 +635,20 @@ export default function BranchManagerDashboard({
 
             {/* Menu Items Box */}
             <div className="bg-white border border-slate-200/90 rounded-2xl p-3 shadow-2xs space-y-1">
-              <div className="text-[10px] font-extrabold text-slate-400 font-mono tracking-wider uppercase px-3 py-1.5">
+              <div className="tf-label text-[10px] font-extrabold text-slate-400 font-mono tracking-wider uppercase px-3 py-1.5">
                 MENU
               </div>
 
-              {[
-                { id: 'dashboard', label: 'Dashboard', icon: TrendingUp },
-                { id: 'attendance', label: 'Attendance', icon: UserCheck },
-                { id: 'hr_calls', label: 'HR Calls', icon: PhoneCall, badge: leadsList.length },
-                { id: 'demo_bookings', label: 'Demo Bookings', icon: BookOpen, badge: demos.length },
-                { id: 'at_risk', label: 'At-Risk Students', icon: AlertTriangle, badge: atRiskStudents.length },
-                { id: 'roster', label: 'Daily Roster', icon: Calendar },
-                { id: 'targets', label: 'Team Targets', icon: Target },
-                { id: 'lms', label: 'LMS Progress', icon: GraduationCap }
-              ].map((item) => {
+              <MenuSearch mini={side.mini} onExpand={() => side.setMini(false)} items={menuItems} onPick={setActiveTab} className="pb-1" listClass="space-y-1">
+              {menuItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
                 return (
                   <button
                     key={item.id}
                     onClick={() => setActiveTab(item.id)}
-                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    title={side.mini ? item.label : undefined}
+                    className={`tf-item tf-center w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                       isActive
                         ? 'bg-purple-100/70 text-purple-900 border border-purple-200/60 shadow-2xs font-extrabold'
                         : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
@@ -646,12 +656,12 @@ export default function BranchManagerDashboard({
                   >
                     <div className="flex items-center gap-2.5">
                       <Icon className={`w-4 h-4 ${isActive ? 'text-purple-700' : 'text-slate-400'}`} />
-                      <span>{item.label}</span>
+                      <span className="tf-label">{item.label}</span>
                     </div>
 
                     {typeof item.badge === 'number' && (
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                        className={`tf-badge px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
                           isActive
                             ? 'bg-purple-700 text-white'
                             : 'bg-slate-200 text-slate-700'
@@ -663,6 +673,7 @@ export default function BranchManagerDashboard({
                   </button>
                 );
               })}
+              </MenuSearch>
             </div>
           </div>
 

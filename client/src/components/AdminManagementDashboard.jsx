@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import SideMenuLayout, { useSideMenu, MenuButton } from './SideMenu';
+import { CalendarDays, FileSignature, Flag, Landmark, ListChecks, Timer } from 'lucide-react';
 import { 
   Settings, 
   UserPlus, 
@@ -244,6 +246,25 @@ export default function AdminManagementDashboard({
 }) {
   // Active module view: 'overview' | 'users' | 'slabs' | 'directory' | 'branches' | 'catalog' | 'founders' | 'audit'
   const [activeModule, setActiveModule] = useState('overview');
+  const side = useSideMenu(); // ☰: full menu or only icons
+  const adminMenu = [
+    { key: 'overview', label: 'Overview Hub', icon: Settings },
+    ...(onAdminView ? [{ key: 'view-dashboards', label: 'View Dashboards', icon: Eye, iconColor: 'text-indigo-600' }] : []),
+    { key: 'users', label: 'User Accounts', icon: UserPlus, iconColor: 'text-purple-600' },
+    { key: 'slabs', label: 'Incentive Slabs', icon: Award, iconColor: 'text-amber-500' },
+    { key: 'directory', label: 'Employee Directory', icon: Users, iconColor: 'text-indigo-600' },
+    { key: 'payroll', label: 'Payroll', icon: IndianRupee, iconColor: 'text-emerald-600' },
+    { key: 'team-performance', label: 'Team Performance', icon: BarChart3, iconColor: 'text-purple-600' },
+    { key: 'branches', label: 'Branch Setup', icon: Building2, iconColor: 'text-sky-600' },
+    { key: 'catalog', label: 'Course Catalog', icon: BookOpen, iconColor: 'text-emerald-600' },
+    { key: 'course-builder', label: 'Courses & Tests', icon: ListChecks, iconColor: 'text-teal-700' },
+    { key: 'schedules', label: 'Trainer Schedules', icon: CalendarDays, iconColor: 'text-blue-600' },
+    { key: 'founders', label: 'Founders Desk', icon: Landmark, iconColor: 'text-rose-600' },
+    { key: 'audit', label: 'Audit Logs', icon: ShieldCheck },
+    { key: 'speed', label: 'Speed Monitor', icon: Timer },
+    { key: 'student-policies', label: 'Student Agreement & Policies', icon: FileSignature },
+    { key: 'chat-reports', label: 'Student Chat Reports', icon: Flag, iconColor: 'text-rose-600' }
+  ];
   const [searchQuery, setSearchQuery] = useState('');
   const [toastMessage, setToastMessage] = useState(null);
 
@@ -908,6 +929,7 @@ export default function AdminManagementDashboard({
         
         {/* Left: Brand Emblem & Portal Title */}
         <div className="flex items-center gap-3.5">
+          <MenuButton menu={side} />
           <div className="flex items-center gap-3">
             <div className="px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200 shadow-2xs">
               <img src="/thoughtflows-logo.png" alt="Thoughtflows" className="h-6 w-auto object-contain" />
@@ -975,7 +997,8 @@ export default function AdminManagementDashboard({
       </header>
 
       {/* Main Dashboard Canvas */}
-      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+      <main className="flex-1 w-full max-w-[1720px] mx-auto px-4 sm:px-6 py-6">
+      <SideMenuLayout label="Admin menu" items={adminMenu} active={activeModule} onChange={setActiveModule} menu={side} top={88} className="space-y-6">
 
         {/* Top Executive Stats Strip */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
@@ -1005,187 +1028,6 @@ export default function AdminManagementDashboard({
             <div className="text-[10.5px] font-bold text-indigo-600 mt-1">{executiveStats?.teamsCount != null ? `${executiveStats.teamsCount} departments` : 'Loading…'}</div>
           </div>
         </div>
-
-        {/* Dashboard Navigation Bar */}
-        <nav className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none bg-white p-2 rounded-2xl border border-slate-200 shadow-2xs">
-          <button
-            onClick={() => setActiveModule('overview')}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
-              activeModule === 'overview'
-                ? 'bg-slate-900 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <Settings className="w-4 h-4" /> Overview Hub
-          </button>
-
-          {onAdminView && (
-            <button
-              onClick={() => setActiveModule('view-dashboards')}
-              className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
-                activeModule === 'view-dashboards'
-                  ? 'bg-indigo-600 text-white shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-              }`}
-            >
-              <Eye className="w-4 h-4" /> View Dashboards
-            </button>
-          )}
-
-          <button
-            onClick={() => setActiveModule('users')}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
-              activeModule === 'users'
-                ? 'bg-purple-600 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <UserPlus className="w-4 h-4" /> User Accounts
-          </button>
-
-          <button
-            onClick={() => setActiveModule('slabs')}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
-              activeModule === 'slabs'
-                ? 'bg-amber-500 text-slate-950 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <Award className="w-4 h-4" /> Incentive Slabs
-          </button>
-
-          <button
-            onClick={() => setActiveModule('directory')}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
-              activeModule === 'directory'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <Users className="w-4 h-4" /> Employee Directory
-          </button>
-
-          <button
-            onClick={() => setActiveModule('payroll')}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
-              activeModule === 'payroll'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <IndianRupee className="w-4 h-4" /> Payroll
-          </button>
-
-          <button
-            onClick={() => setActiveModule('team-performance')}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
-              activeModule === 'team-performance'
-                ? 'bg-purple-600 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <BarChart3 className="w-4 h-4 text-purple-300" /> Team Performance
-          </button>
-
-          <button
-            onClick={() => setActiveModule('branches')}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
-              activeModule === 'branches'
-                ? 'bg-sky-600 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <Building2 className="w-4 h-4" /> Branch Setup
-          </button>
-
-          <button
-            onClick={() => setActiveModule('catalog')}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
-              activeModule === 'catalog'
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <BookOpen className="w-4 h-4" /> Course Catalog
-          </button>
-
-          <button
-            onClick={() => setActiveModule('course-builder')}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
-              activeModule === 'course-builder'
-                ? 'bg-teal-700 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <BookOpen className="w-4 h-4" /> Courses & Tests
-          </button>
-
-          <button
-            onClick={() => setActiveModule('schedules')}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
-              activeModule === 'schedules'
-                ? 'bg-slate-900 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <BookOpen className="w-4 h-4" /> Trainer Schedules
-          </button>
-
-          <button
-            onClick={() => setActiveModule('founders')}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
-              activeModule === 'founders'
-                ? 'bg-rose-600 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <BarChart3 className="w-4 h-4" /> Founders Desk
-          </button>
-
-          <button
-            onClick={() => setActiveModule('audit')}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
-              activeModule === 'audit'
-                ? 'bg-slate-700 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <ShieldCheck className="w-4 h-4" /> Audit Logs
-          </button>
-
-          <button
-            onClick={() => setActiveModule('speed')}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
-              activeModule === 'speed'
-                ? 'bg-slate-700 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            ⏱ Speed Monitor
-          </button>
-
-          <button
-            onClick={() => setActiveModule('student-policies')}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
-              activeModule === 'student-policies'
-                ? 'bg-slate-700 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            📝 Student Agreement & Policies
-          </button>
-
-          <button
-            onClick={() => setActiveModule('chat-reports')}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
-              activeModule === 'chat-reports'
-                ? 'bg-slate-700 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            🚩 Student Chat Reports
-          </button>
-        </nav>
 
         {activeModule === 'speed' && <SpeedMonitor />}
         {activeModule === 'payroll' && (
@@ -2913,6 +2755,7 @@ export default function AdminManagementDashboard({
           </div>
         )}
 
+      </SideMenuLayout>
       </main>
 
       {/* MODAL: Create User Account (Exact Screenshot Style) */}

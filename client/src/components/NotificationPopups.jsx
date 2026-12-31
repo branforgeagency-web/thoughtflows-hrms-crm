@@ -78,7 +78,7 @@ export default function NotificationPopups({ userKey = '', skipTypes = [] }) {
 
   if (!items.length) return null;
   return (
-    <div className="fixed top-4 left-4 z-[130] flex flex-col gap-2 w-[340px] max-w-[calc(100vw-2rem)] pointer-events-none" aria-live="polite">
+    <div className="fixed top-20 left-4 z-[130] flex flex-col gap-2 w-[340px] max-w-[calc(100vw-2rem)] pointer-events-none" aria-live="polite">
       {items.map((n) => (
         <div key={n.id} role="status"
           onMouseEnter={() => hovered.current.add(n.id)} onMouseLeave={() => { hovered.current.delete(n.id); if (!sticky(n)) arm(n.id); }}

@@ -1,5 +1,7 @@
 import { lazyPart, preloadParts } from '../utils/lazyPart';
 import React, { useState, useEffect, useMemo } from 'react';
+import MenuSearch from './MenuSearch';
+import { useSideMenu, MenuButton } from './SideMenu';
 import { 
   Home, 
   GraduationCap, 
@@ -136,6 +138,7 @@ export default function CccpDashboard({
   theme = 'classic'
 }) {
   useEffect(() => preloadParts([TeamRosterBoard, BrandforgeSharePanel, FollowUpCalendar]), []);
+  const side = useSideMenu(0); // ☰: full menu or only icons
   const [activeNav, setActiveNav] = useState('home'); // 'home', 'certification', 'campus', 'corporate', 'placement', 'billing', 'calendar', 'reports'
   const [selectedDetail, setSelectedDetail] = useState(null); // for modal/drawer drilldown
   const [searchQuery, setSearchQuery] = useState('');
@@ -747,6 +750,21 @@ export default function CccpDashboard({
     { label: 'Joined', count: placementJoinedCount, color: 'bg-[#dcfce7] text-[#166534] border border-emerald-200/70 hover:bg-emerald-200/80' }
   ];
 
+  const menuItems = [
+    ['home', 'Master Home', Home, 'text-rose-500'],
+    ['certification', 'Certification', GraduationCap, 'text-slate-600', navCounts.certification],
+    ['campus', 'Campus', Building, 'text-amber-600', navCounts.campus],
+    ['corporate', 'Corporate', Building2, 'text-sky-600', navCounts.corporate],
+    ['tracker', 'Placement Tracker', Briefcase, 'text-teal-600'],
+    ['placement', 'Placement Desk', Rocket, 'text-rose-500'],
+    ['billing', 'Billing Status', Receipt, 'text-slate-500'],
+    ['calendar', 'Follow-up Calendar', Calendar, 'text-sky-500', navCounts.calendar],
+    ['reports', 'Reports & MIS', BarChart3, 'text-emerald-600'],
+    ['attendance', 'Attendance', Clock, 'text-teal-600'], // login / logout / breaks
+    ['brandforge', 'Share with BrandForge', BfShareIcon, 'text-rose-500'], // CPC cleared / placed students with photos
+    ['roster', 'Roster', Users, 'text-sky-600']
+  ];
+
   return (
     <div className="fixed inset-0 z-50 bg-[#f1f5f9] flex overflow-hidden font-sans text-slate-800 select-none animate-fadeIn">
       {toastMsg && (
@@ -780,7 +798,7 @@ export default function CccpDashboard({
         }}
       />
       {/* ================= LEFT SIDEBAR ================= */}
-      <aside className="w-[240px] sm:w-[280px] h-full min-h-0 bg-white border-r border-slate-200/80 flex flex-col justify-between p-4 shrink-0 z-20 shadow-[2px_0_12px_rgba(0,0,0,0.02)]">
+      <aside className={`tf-side tf-pad ${side.mini ? 'tf-mini' : ''} w-[240px] sm:w-[280px] h-full min-h-0 bg-white border-r border-slate-200/80 flex flex-col justify-between p-4 shrink-0 z-20 shadow-[2px_0_12px_rgba(0,0,0,0.02)]`}>
         {/* Logo and Logout stay in place; only the menu scrolls */}
         <div className="flex-1 min-h-0 flex flex-col">
           {/* Top Sidebar Header with Centered Thoughtflows Logo */}
@@ -788,272 +806,52 @@ export default function CccpDashboard({
             <img 
               src={logoImg} 
               alt="Thoughtflows" 
-              className="h-8 w-auto object-contain mb-2.5 drop-shadow-sm"
+              className="tf-logo h-8 w-auto object-contain mb-2.5 drop-shadow-sm"
             />
-            <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400">
+            <div className="tf-label text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400">
               CCCP VERTICALS
             </div>
           </div>
 
           {/* Navigation Links */}
+          <MenuSearch mini={side.mini} onExpand={() => side.setMini(false)} items={menuItems.map(([id, label, icon]) => ({ id, label, icon }))} onPick={setActiveNav}
+            className="shrink-0 pb-3" listClass="flex-1 min-h-0 overflow-y-auto space-y-1 -mx-2 px-2 pb-3">
           <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-1.5 -mx-2 px-2 pb-3">
-            {/* Master Home */}
-            <button
-              onClick={() => setActiveNav('home')}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition-all ${
-                activeNav === 'home'
-                  ? 'bg-[#102a45] text-white shadow-md'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${
-                  activeNav === 'home' ? 'bg-[#1a385c]' : 'bg-slate-100'
-                }`}>
-                  <span className="text-base leading-none">🏠</span>
-                </div>
-                <span className="text-sm font-bold tracking-tight">Master Home</span>
-              </div>
-            </button>
-
-            {/* Certification */}
-            <button
-              onClick={() => setActiveNav('certification')}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition-all ${
-                activeNav === 'certification'
-                  ? 'bg-[#102a45] text-white shadow-md'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${
-                  activeNav === 'certification' ? 'bg-[#1d3d60] text-teal-300' : 'bg-slate-100 text-slate-600'
-                }`}>
-                  <GraduationCap className="w-4 h-4 text-slate-600" />
-                </div>
-                <span className="text-sm font-semibold tracking-tight">Certification</span>
-              </div>
-              <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
-                activeNav === 'certification' ? 'bg-teal-400 text-slate-900' : 'bg-[#0d9488] text-white'
-              }`}>
-                {navCounts.certification}
-              </span>
-            </button>
-
-            {/* Campus */}
-            <button
-              onClick={() => setActiveNav('campus')}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition-all ${
-                activeNav === 'campus'
-                  ? 'bg-[#102a45] text-white shadow-md'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${
-                  activeNav === 'campus' ? 'bg-[#1d3d60] text-emerald-300' : 'bg-slate-100 text-slate-600'
-                }`}>
-                  <Building className="w-4 h-4 text-amber-600" />
-                </div>
-                <span className="text-sm font-semibold tracking-tight">Campus</span>
-              </div>
-              <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
-                activeNav === 'campus' ? 'bg-teal-400 text-slate-900' : 'bg-[#0d9488] text-white'
-              }`}>
-                {navCounts.campus}
-              </span>
-            </button>
-
-            {/* Corporate */}
-            <button
-              onClick={() => setActiveNav('corporate')}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition-all ${
-                activeNav === 'corporate'
-                  ? 'bg-[#102a45] text-white shadow-md'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${
-                  activeNav === 'corporate' ? 'bg-[#1d3d60] text-sky-300' : 'bg-slate-100 text-slate-600'
-                }`}>
-                  <Building2 className="w-4 h-4 text-sky-600" />
-                </div>
-                <span className="text-sm font-semibold tracking-tight">Corporate</span>
-              </div>
-              <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
-                activeNav === 'corporate' ? 'bg-teal-400 text-slate-900' : 'bg-[#0d9488] text-white'
-              }`}>
-                {navCounts.corporate}
-              </span>
-            </button>
-
-            {/* Placement Tracker */}
-            <button
-              onClick={() => setActiveNav('tracker')}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition-all ${
-                activeNav === 'tracker'
-                  ? 'bg-[#102a45] text-white shadow-md'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${
-                  activeNav === 'tracker' ? 'bg-[#1d3d60] text-teal-300' : 'bg-slate-100 text-slate-600'
-                }`}>
-                  <Briefcase className="w-4 h-4 text-teal-600" />
-                </div>
-                <span className="text-sm font-semibold tracking-tight">Placement Tracker</span>
-              </div>
-            </button>
-
-            {/* Placement Desk */}
-            <button
-              onClick={() => setActiveNav('placement')}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition-all ${
-                activeNav === 'placement'
-                  ? 'bg-[#102a45] text-white shadow-md'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${
-                  activeNav === 'placement' ? 'bg-[#1d3d60] text-rose-300' : 'bg-slate-100 text-slate-600'
-                }`}>
-                  <Rocket className="w-4 h-4 text-rose-500" />
-                </div>
-                <span className="text-sm font-semibold tracking-tight">Placement Desk</span>
-              </div>
-            </button>
-
-            {/* Billing Status */}
-            <button
-              onClick={() => setActiveNav('billing')}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition-all ${
-                activeNav === 'billing'
-                  ? 'bg-[#102a45] text-white shadow-md'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${
-                  activeNav === 'billing' ? 'bg-[#1d3d60] text-slate-200' : 'bg-slate-100 text-slate-600'
-                }`}>
-                  <Receipt className="w-4 h-4 text-slate-500" />
-                </div>
-                <span className="text-sm font-semibold tracking-tight">Billing Status</span>
-              </div>
-            </button>
-
-            {/* Follow-up Calendar */}
-            <button
-              onClick={() => setActiveNav('calendar')}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition-all ${
-                activeNav === 'calendar'
-                  ? 'bg-[#102a45] text-white shadow-md'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${
-                  activeNav === 'calendar' ? 'bg-[#1d3d60] text-sky-300' : 'bg-slate-100 text-slate-600'
-                }`}>
-                  <Calendar className="w-4 h-4 text-sky-500" />
-                </div>
-                <span className="text-sm font-semibold tracking-tight">Follow-up<br className="sm:hidden" /> Calendar</span>
-              </div>
-              <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
-                activeNav === 'calendar' ? 'bg-teal-400 text-slate-900' : 'bg-[#0d9488] text-white'
-              }`}>
-                {navCounts.calendar}
-              </span>
-            </button>
-
-            {/* Reports & MIS */}
-            <button
-              onClick={() => setActiveNav('reports')}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition-all ${
-                activeNav === 'reports'
-                  ? 'bg-[#102a45] text-white shadow-md'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${
-                  activeNav === 'reports' ? 'bg-[#1d3d60] text-emerald-300' : 'bg-slate-100 text-slate-600'
-                }`}>
-                  <BarChart3 className="w-4 h-4 text-emerald-600" />
-                </div>
-                <span className="text-sm font-semibold tracking-tight">Reports & MIS</span>
-              </div>
-            </button>
-
-            {/* Attendance (login / logout / breaks) */}
-            <button
-              onClick={() => setActiveNav('attendance')}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition-all ${
-                activeNav === 'attendance'
-                  ? 'bg-[#102a45] text-white shadow-md'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${
-                  activeNav === 'attendance' ? 'bg-[#1d3d60] text-teal-300' : 'bg-slate-100 text-slate-600'
-                }`}>
-                  <Clock className="w-4 h-4 text-teal-600" />
-                </div>
-                <span className="text-sm font-semibold tracking-tight">Attendance</span>
-              </div>
-            </button>
-
-            {/* Share with BrandForge (CPC cleared / placed students with photos) */}
-            <button
-              onClick={() => setActiveNav('brandforge')}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition-all ${
-                activeNav === 'brandforge'
-                  ? 'bg-[#102a45] text-white shadow-md'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${
-                  activeNav === 'brandforge' ? 'bg-[#1d3d60] text-rose-300' : 'bg-slate-100 text-slate-600'
-                }`}>
-                  <BfShareIcon className="w-4 h-4 text-rose-500" />
-                </div>
-                <span className="text-sm font-semibold tracking-tight">Share with BrandForge</span>
-              </div>
-            </button>
-
-            {/* Roster */}
-            <button
-              onClick={() => setActiveNav('roster')}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition-all ${
-                activeNav === 'roster'
-                  ? 'bg-[#102a45] text-white shadow-md'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${
-                  activeNav === 'roster' ? 'bg-[#1d3d60] text-sky-300' : 'bg-slate-100 text-slate-600'
-                }`}>
-                  <Users className="w-4 h-4 text-sky-600" />
-                </div>
-                <span className="text-sm font-semibold tracking-tight">Roster</span>
-              </div>
-            </button>
+            {menuItems.map(([id, label, Icon, tone, count]) => {
+              const on = activeNav === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  title={side.mini ? label : undefined}
+                  aria-current={on ? 'page' : undefined}
+                  onClick={() => setActiveNav(id)}
+                  className={`tf-item tf-center w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition-all cursor-pointer ${
+                    on ? 'bg-[#102a45] text-white shadow-md' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'}`}
+                >
+                  <div className="flex items-center gap-3">
+                    <div className={`w-7 h-7 shrink-0 rounded-lg flex items-center justify-center ${on ? 'bg-white' : 'bg-slate-100'}`}>
+                      <Icon className={`w-4 h-4 ${tone}`} />
+                    </div>
+                    <span className="tf-label text-sm font-semibold tracking-tight">{label}</span>
+                  </div>
+                  {count !== undefined && (
+                    <span className={`tf-badge text-xs font-bold px-2 py-0.5 rounded-full ${on ? 'bg-teal-400 text-slate-900' : 'bg-[#0d9488] text-white'}`}>{count}</span>
+                  )}
+                </button>
+              );
+            })}
           </nav>
+          </MenuSearch>
         </div>
 
         {/* Bottom Sidebar User Info & Logout */}
         <div className="shrink-0 pt-3 border-t border-slate-100 space-y-2 relative">
-          <div className="px-2.5 py-1.5 rounded-lg bg-slate-50 flex items-center gap-2.5">
+          <div className="tf-center px-2.5 py-1.5 rounded-lg bg-slate-50 flex items-center gap-2.5" title={side.mini ? currentUser?.name || 'CCCP Desk' : undefined}>
             <div className="w-8 h-8 rounded-full bg-[#102a45] text-white text-xs font-bold flex items-center justify-center shrink-0">
               {(currentUser?.name || 'CCCP').split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase()}
             </div>
-            <div className="truncate">
+            <div className="tf-label truncate">
               <div className="text-xs font-bold text-slate-800 leading-tight truncate">{currentUser?.name || 'CCCP Desk'}</div>
               <div className="text-[10px] text-slate-400 leading-tight truncate">{currentUser?.role || 'Career & Placement Cell'}</div>
             </div>
@@ -1067,7 +865,7 @@ export default function CccpDashboard({
             className="w-full text-xs font-bold text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100/80 border border-rose-100 py-2 px-3 rounded-xl transition-all flex items-center justify-center gap-2 active:scale-[0.99] shadow-sm cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
-            <span>Logout</span>
+            <span className="tf-label">Logout</span>
           </button>
         </div>
       </aside>
@@ -1077,6 +875,8 @@ export default function CccpDashboard({
         {/* Body Container */}
         <div className="p-5 sm:p-7 space-y-6 max-w-[1640px] mx-auto w-full">
           <div className="flex justify-between items-center -mb-4">
+            {/* This menu stands beside the page on small screens too */}
+            <MenuButton menu={side} className="-ml-2 mr-1 text-slate-600 hover:bg-slate-200/70" />
             <div className="text-xs font-bold text-slate-500 uppercase tracking-wider hidden sm:block">
               ThoughtFlows · CCCP &amp; Placements Desk
             </div>

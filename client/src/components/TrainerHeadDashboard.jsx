@@ -1,9 +1,11 @@
 import { lazyPart, preloadParts } from '../utils/lazyPart';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import MenuSearch from './MenuSearch';
+import { useSideMenu, MenuButton } from './SideMenu';
 import DemoTimeChoice from './DemoTimeChoice';
 import { demoTimeForTrainer, demoTimeOpen, demoTimeText } from '../utils/demoTimes';
 import { demoLinkOf } from '../utils/demoMeeting';
-import HeadSidebarNav, { NAV_ICONS, navIdsOf } from './HeadSidebarNav';
+import HeadSidebarNav, { NAV_ICONS, navIdsOf, navSearchItems } from './HeadSidebarNav';
 import { handedOverOnly } from '../utils/handover';
 import { useMoreRows } from '../utils/moreRows';
 import RowPager, { useRowPager } from './RowPager';
@@ -155,6 +157,7 @@ const HrAttendanceLeavesSection = lazyPart(() => import('./HrAttendanceLeavesSec
 const CourseBuilder = lazyPart(() => import('./courses/CourseBuilder'));
 const TestSeriesManager = lazyPart(() => import('./TestSeriesManager'));
 const TestQuestionBank = lazyPart(() => import('./TestQuestionBank'));
+const BatchAttendance = lazyPart(() => import('./trainer360/BatchAttendance'));
 const StudentSyllabusMap = lazyPart(() => import('./trainer360/StudentSyllabusMap'));
 const TfConnect = lazyPart(() => import('./trainer360/TfConnect'));
 const RevisionRecoveryDesk = lazyPart(() => import('./trainer360/RevisionRecoveryDesk'));
@@ -234,6 +237,7 @@ export default function TrainerHeadDashboard({
   const canTransferDemos = isHeadRole || roleType === 'manager';
   const [syllabusSubTab, setSyllabusSubTab] = useState('progress'); // 'progress' | 'handover'
   const [navOpen, setNavOpen] = useState(false);
+  const side = useSideMenu(); // ☰: full menu or only icons
   // Weak-student pass mark from Trainer 360 → Policy configuration
   useEffect(() => { getTrainer360Policy().then((p) => setWeakPass(p?.academic?.weakPassMark)).catch(() => {}); }, []);
   // Trainer 360: PPTs waiting for approval (Head / Manager)
@@ -1731,7 +1735,8 @@ export default function TrainerHeadDashboard({
         return false;
       }
       if (studentAttendanceFilter !== 'all') {
-        const att = Math.round(Number(s.attendancePercentage ?? s.attendance ?? 85));
+        const att = typeof s.attendancePct === 'number' ? Math.round(s.attendancePct) : null; // no class marked yet: neither good nor at risk
+        if (att === null) return false;
         if (studentAttendanceFilter === 'risk' && att >= 75) return false;
         if (studentAttendanceFilter === 'good' && att < 75) return false;
       }
@@ -2051,7 +2056,7 @@ export default function TrainerHeadDashboard({
       { id: 'session_room', label: 'Live classes', icon: NAV_ICONS.myClasses, tabs: [['session_room', 'Live Classes'], ['class_requests', 'Class Requests'], ['topic_allocation', 'Topic Allocation'], ['repeat_classes', 'Repeated Classes'], ['class_recordings', 'Recordings']] },
       { id: 'batches', label: 'Batches and allocation', icon: NAV_ICONS.allocation, alert: canMapTrainers ? pendingAllocationStudents.length : 0, tabs: [['batches', 'Batches'], ['allocation', 'Student Handover', !canMapTrainers]] },
       { id: 'national_calendar', label: 'Calendar', icon: NAV_ICONS.calendar, tabs: [['national_calendar', currentUser?.franchise ? 'Classes' : 'All India'], ['sched_calendar', 'Scheduling Calendar', !isHeadRole]] },
-      { id: 'trainer_attendance', label: 'Attendance', icon: NAV_ICONS.attendance, tabs: [['trainer_attendance', 'Trainer Attendance'], ['shift_availability', 'Shifts & Week-offs']] },
+      { id: 'trainer_attendance', label: 'Attendance', icon: NAV_ICONS.attendance, tabs: [['trainer_attendance', 'Trainer Attendance'], ['batch_attendance', 'Batch-wise Student Attendance'], ['shift_availability', 'Shifts & Week-offs']] },
       { id: 'demos', label: 'Demos', icon: NAV_ICONS.demos, alert: unassignedDemos.length }
     ] },
     { key: 'students', label: 'Students', icon: NAV_ICONS.students, items: [
@@ -2138,6 +2143,7 @@ export default function TrainerHeadDashboard({
       case 'policy': return 'Policy Configuration';
       case 'performance_ranking': return 'Trainer Scorecard & Performance Ranking';
       case 'mapping': return 'Trainer and Batch Mapping';
+      case 'batch_attendance': return 'Batch-wise Student Attendance';
       case 'trainer_attendance': return 'Trainer Attendance & Shift Details';
       case 'demos': return 'Demo Sessions & Conversion Tracker';
       case 'doubts': return 'Student Doubt Box & Escalations';
@@ -2183,20 +2189,20 @@ export default function TrainerHeadDashboard({
 
       {/* ================= LEFT SIDEBAR (Standard Dark Theme #0b1720) ================= */}
       <aside
-        className={`fixed lg:static top-0 bottom-0 left-0 z-50 w-72 bg-[#0b1720] border-r border-[#152a36] shrink-0 flex flex-col transition-transform duration-300 ${
+        className={`tf-side ${side.mini ? 'tf-mini' : ''} fixed lg:static top-0 bottom-0 left-0 z-50 w-72 bg-[#0b1720] border-r border-[#152a36] shrink-0 flex flex-col transition-transform duration-300 ${
           navOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
         {/* Brand Header */}
-        <div className="p-4 border-b border-[#152a36] flex items-center justify-between">
+        <div className="tf-pad p-4 border-b border-[#152a36] flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <img
               src="/assets/thoughtflows-logo.png"
               onError={(e) => { e.currentTarget.style.display = 'none'; }}
               alt="Thoughtflows"
-              className="h-7 w-auto object-contain"
+              className="tf-logo h-7 w-auto object-contain"
             />
-            <div className="leading-tight">
+            <div className="tf-label leading-tight">
               <div className="text-white text-xs font-black tracking-wider">THOUGHTFLOWS</div>
               <div className="text-[9.5px] text-[#00897b] font-bold tracking-widest uppercase">
                 {currentLeader.roleCategory}
@@ -2221,15 +2227,15 @@ export default function TrainerHeadDashboard({
               title="Back to all Trainer Department roles"
             >
               <ArrowLeft className="w-3.5 h-3.5 text-teal-400" />
-              <span>All Trainer Roles</span>
+              <span className="tf-label">All Trainer Roles</span>
             </button>
           </div>
         )}
 
         {/* Role Identity Card with Regional / Pod Switcher */}
-        <div className="px-3 py-2">
-          <div className="bg-[#162734] border border-[#213a4d] rounded-2xl p-3">
-            <div className="flex items-center justify-between mb-1.5">
+        <div className="tf-pad px-3 py-2">
+          <div className="tf-pad bg-[#162734] border border-[#213a4d] rounded-2xl p-3" title={side.mini ? currentUser?.name || currentLeader.name : undefined}>
+            <div className="tf-label flex items-center justify-between mb-1.5">
               <span className="text-white text-[11px] font-bold">
                 {roleType === 'head' ? 'Department Head of Training' : roleType === 'manager' ? 'Training Manager' : 'Training Team Lead'}
               </span>
@@ -2239,21 +2245,21 @@ export default function TrainerHeadDashboard({
             </div>
 
             {roleType === 'head' ? (
-              <div className="flex items-center gap-2.5 bg-[#0c1921] border border-[#213a4d] rounded-xl p-2.5">
+              <div className="tf-center flex items-center gap-2.5 bg-[#0c1921] border border-[#213a4d] rounded-xl p-2.5">
                 <div className="w-9 h-9 rounded-full bg-blue-600 text-white font-black text-sm flex items-center justify-center shadow-xs">
                   {(currentUser?.name || 'H')[0].toUpperCase()}
                 </div>
-                <div className="min-w-0 flex-1">
+                <div className="tf-label min-w-0 flex-1">
                   <div className="text-white text-xs font-bold truncate">{currentUser?.name || 'Department Head of Training'}</div>
                   <div className="text-[#649297] text-[10px] font-medium truncate">{currentUser?.email || 'All 12 Branches · Department Head of Training'}</div>
                 </div>
               </div>
             ) : roleType === 'manager' ? (
-              <div className="flex items-center gap-2.5 bg-[#0c1921] border border-[#213a4d] rounded-xl p-2.5">
+              <div className="tf-center flex items-center gap-2.5 bg-[#0c1921] border border-[#213a4d] rounded-xl p-2.5">
                 <div className="w-9 h-9 rounded-full text-white font-black text-sm flex items-center justify-center shadow-xs" style={{ backgroundColor: currentLeader.color || '#0d9488' }}>
                   {(currentLeader.name || 'M')[0]}
                 </div>
-                <div className="min-w-0 flex-1">
+                <div className="tf-label min-w-0 flex-1">
                   <div className="text-white text-xs font-bold truncate">{currentLeader.name}</div>
                   <div className="text-[#649297] text-[10px] font-medium truncate">
                     {currentLeader.zoneLabel || currentLeader.zone} · {scopedTrainers.length} Faculty
@@ -2261,11 +2267,11 @@ export default function TrainerHeadDashboard({
                 </div>
               </div>
             ) : (
-              <div className="flex items-center gap-2.5 bg-[#0c1921] border border-[#213a4d] rounded-xl p-2.5">
+              <div className="tf-center flex items-center gap-2.5 bg-[#0c1921] border border-[#213a4d] rounded-xl p-2.5">
                 <div className="w-9 h-9 rounded-full text-white font-black text-sm flex items-center justify-center shadow-xs" style={{ backgroundColor: currentLeader.color || '#16a34a' }}>
                   {(currentLeader.name || 'T')[0]}
                 </div>
-                <div className="min-w-0 flex-1">
+                <div className="tf-label min-w-0 flex-1">
                   <div className="text-white text-xs font-bold truncate">{currentLeader.name}</div>
                   <div className="text-[#649297] text-[10px] font-medium truncate">
                     {currentLeader.zoneLabel || currentLeader.zone} Squad · {scopedTrainers.length} Faculty
@@ -2276,22 +2282,26 @@ export default function TrainerHeadDashboard({
           </div>
         </div>
 
+        <MenuSearch mini={side.mini} onExpand={() => side.setMini(false)} items={navSearchItems(headNavSections)}
+          onPick={(id) => { openHeadNav(id); setNavOpen(false); }} className="tf-pad px-3 pt-1 pb-1" listClass="flex-1 min-h-0 overflow-y-auto px-3 py-2 space-y-1">
         <HeadSidebarNav
+            mini={side.mini}
           sections={headNavSections}
           current={headNavItem?.id || ''}
           onSelect={(id, { section }) => { if (section && id !== activeTab) keepNavOpen.current = true; setActiveTab(id); }}
         />
+        </MenuSearch>
 
         {/* Logout Bottom Action */}
         <div className="p-3 border-t border-[#172d3b]">
           <button
             type="button"
             onClick={workSession.handleLogoutClick}
-            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-rose-950/40 border border-rose-800/50 text-rose-300 hover:text-white hover:bg-rose-900/60 transition-all text-xs font-semibold cursor-pointer shadow-xs"
+            className="tf-center w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-rose-950/40 border border-rose-800/50 text-rose-300 hover:text-white hover:bg-rose-900/60 transition-all text-xs font-semibold cursor-pointer shadow-xs"
             title="Sign Out of Trainer Portal"
           >
             <LogOut className="w-3.5 h-3.5 text-rose-400" />
-            <span>Logout</span>
+            <span className="tf-label">Logout</span>
           </button>
         </div>
       </aside>
@@ -2300,7 +2310,7 @@ export default function TrainerHeadDashboard({
       <main className="flex-1 min-w-0 bg-[#f4f7f8] text-slate-900 overflow-y-auto flex flex-col">
         {/* TOP BAR — same as the trainer dashboard */}
         <header className="px-3 sm:px-6 py-3 border-b border-slate-200/80 bg-white/85 backdrop-blur-sm sticky top-0 z-30 flex items-center gap-2 text-slate-900">
-          <button type="button" onClick={() => setNavOpen(true)} className="lg:hidden p-2 rounded-xl text-slate-600 hover:bg-slate-100 shrink-0" aria-label="Open menu"><Menu className="w-5 h-5" /></button>
+          <MenuButton menu={side} onOpenDrawer={() => setNavOpen(true)} />
           <TrainerGlobalSearch
             students={scopedStudents}
             batches={formattedBatchesForSessionRoom}
@@ -3875,8 +3885,8 @@ export default function TrainerHeadDashboard({
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-slate-700">
                       {studentPager.rows.map((st) => {
-                        const att = Math.round(Number(st.attendancePercentage ?? st.attendance ?? 85));
-                        const isRisk = att < 75;
+                        const att = typeof st.attendancePct === 'number' ? Math.round(st.attendancePct) : null;
+                        const isRisk = att !== null && att < 75;
                         return (
                           <tr key={st.studentId || st._id} className="hover:bg-slate-50">
                             <td className="py-3 px-3">
@@ -3938,10 +3948,11 @@ export default function TrainerHeadDashboard({
                             <td className="py-3 px-3">
                               <span
                                 className={`px-2 py-0.5 rounded-md font-bold text-[10px] ${
-                                  isRisk ? 'bg-rose-100 text-rose-700 border border-rose-200' : 'bg-emerald-100 text-emerald-700'
+                                  att === null ? 'text-slate-400' : isRisk ? 'bg-rose-100 text-rose-700 border border-rose-200' : 'bg-emerald-100 text-emerald-700'
                                 }`}
+                                title={att === null ? 'No attendance marked yet' : undefined}
                               >
-                                {att}% {isRisk ? '(Risk)' : ''}
+                                {att === null ? '—' : `${att}%`} {isRisk ? '(Risk)' : ''}
                               </span>
                             </td>
                             <td className="py-3 px-3">
@@ -5651,6 +5662,7 @@ export default function TrainerHeadDashboard({
           {activeTab === 'trainer_master' && <TrainerMasterPanel />}
           {activeTab === 'student_master' && <StudentMasterPanel />}
           {activeTab === 'student_attendance' && <StudentAttendancePanel />}
+          {activeTab === 'batch_attendance' && <BatchAttendance showTrainer />}
           {activeTab === 'mastery_lab' && <MasteryLabPanel />}
           {activeTab === 'academic_analytics' && <AcademicAnalyticsPanel isLeader />}
           {activeTab === 'topic_allocation' && <div className="space-y-6"><TopicAllocationPanel /><TopicClassesPanel /></div>}

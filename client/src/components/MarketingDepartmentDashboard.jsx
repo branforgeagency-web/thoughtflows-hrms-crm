@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import SideMenuLayout, { useSideMenu, MenuButton } from './SideMenu';
 import {
   Activity,
   Rocket,
@@ -39,6 +40,7 @@ export default function MarketingDepartmentDashboard({
   theme = 'classic'
 }) {
   const [activeTab, setActiveTab] = useState('command-center');
+  const side = useSideMenu(); // ☰: full menu or only icons
 
   // Live marketing data — every figure on this dashboard is computed from these records
   const [leads, setLeads] = useState([]);
@@ -297,6 +299,7 @@ export default function MarketingDepartmentDashboard({
       <header className="h-16 bg-gradient-to-r from-[#051c20] via-[#09323a] to-[#0a585c] border-b border-[#0f464e] px-4 sm:px-6 flex items-center justify-between shadow-md shrink-0 relative">
         {/* Left Section: Thoughtflows Logo + Title & Subtitle */}
         <div className="flex items-center gap-3 sm:gap-4">
+          <MenuButton menu={side} className="text-white hover:bg-white/10" />
           {/* Thoughtflows Brand Logo in Header / Navbar */}
           <div className="flex items-center gap-3">
             <div className="bg-white px-2.5 py-1 rounded-xl shadow-xs border border-white/20 flex items-center shrink-0">
@@ -341,108 +344,24 @@ export default function MarketingDepartmentDashboard({
 
       {/* MAIN CONTENT AREA */}
       <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 bg-[#f4f7fb]">
-        <div className="max-w-7xl mx-auto space-y-6">
-
-          {/* ========================================================================= */}
-          {/* TAB PILLS NAVIGATION (MATCHING SCREENSHOT)                                */}
-          {/* ========================================================================= */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            {/* 1. Command Center (Active Pill in Screenshot: Dark Navy #0F172A) */}
-            <button
-              onClick={() => setActiveTab('command-center')}
-              className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold transition-all shadow-xs ${
-                activeTab === 'command-center'
-                  ? 'bg-[#0f172a] text-white shadow-md'
-                  : 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-200/90'
-              }`}
-            >
-              <Activity className="w-4 h-4 text-cyan-400" />
-              <span>Command Center</span>
-            </button>
-
-            {/* 2. Campaign Desk */}
-            <button
-              onClick={() => setActiveTab('campaign-desk')}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold transition-all shadow-xs ${
-                activeTab === 'campaign-desk'
-                  ? 'bg-[#0f172a] text-white shadow-md'
-                  : 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-200/90'
-              }`}
-            >
-              <Rocket className="w-4 h-4 text-rose-500" />
-              <span>Campaign Desk</span>
-            </button>
-
-            {/* 3. Lead Source Tracker */}
-            <button
-              onClick={() => setActiveTab('lead-source')}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold transition-all shadow-xs ${
-                activeTab === 'lead-source'
-                  ? 'bg-[#0f172a] text-white shadow-md'
-                  : 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-200/90'
-              }`}
-            >
-              <Target className="w-4 h-4 text-indigo-500" />
-              <span>Lead Source Tracker</span>
-            </button>
-
-            {/* 4. Branch Lead Demand */}
-            <button
-              onClick={() => setActiveTab('branch-demand')}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold transition-all shadow-xs ${
-                activeTab === 'branch-demand'
-                  ? 'bg-[#0f172a] text-white shadow-md'
-                  : 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-200/90'
-              }`}
-            >
-              <Building2 className="w-4 h-4 text-cyan-600" />
-              <span>Branch Lead Demand</span>
-            </button>
-
-            {/* 5. Content Calendar */}
-            <button
-              onClick={() => setActiveTab('content-calendar')}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold transition-all shadow-xs ${
-                activeTab === 'content-calendar'
-                  ? 'bg-[#0f172a] text-white shadow-md'
-                  : 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-200/90'
-              }`}
-            >
-              <Calendar className="w-4 h-4 text-blue-500" />
-              <span>Content Calendar</span>
-            </button>
-
-            {/* 6. Creative Approval (with yellow/amber badge 2) */}
-            <button
-              onClick={() => setActiveTab('creative-approval')}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold transition-all shadow-xs ${
-                activeTab === 'creative-approval'
-                  ? 'bg-[#0f172a] text-white shadow-md'
-                  : 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-200/90'
-              }`}
-            >
-              <Palette className="w-4 h-4 text-pink-500" />
-              <span>Creative Approval</span>
-              {pendingApprovalCount > 0 && (
-                <span className="w-5 h-5 rounded-full bg-amber-500 text-white text-[11px] font-black flex items-center justify-center shadow-xs">
-                  {pendingApprovalCount}
-                </span>
-              )}
-            </button>
-
-            {/* 7. ROI Reports */}
-            <button
-              onClick={() => setActiveTab('roi-reports')}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold transition-all shadow-xs ${
-                activeTab === 'roi-reports'
-                  ? 'bg-[#0f172a] text-white shadow-md'
-                  : 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-200/90'
-              }`}
-            >
-              <TrendingUp className="w-4 h-4 text-teal-600" />
-              <span>ROI Reports</span>
-            </button>
-          </div>
+        <div className="max-w-[1600px] mx-auto">
+        <SideMenuLayout
+          label="Marketing menu"
+          items={[
+            { key: 'command-center', label: 'Command Center', icon: Activity, iconColor: 'text-cyan-500' },
+            { key: 'campaign-desk', label: 'Campaign Desk', icon: Rocket, iconColor: 'text-rose-500' },
+            { key: 'lead-source', label: 'Lead Source Tracker', icon: Target, iconColor: 'text-indigo-500' },
+            { key: 'branch-demand', label: 'Branch Lead Demand', icon: Building2, iconColor: 'text-cyan-600' },
+            { key: 'content-calendar', label: 'Content Calendar', icon: Calendar, iconColor: 'text-blue-500' },
+            { key: 'creative-approval', label: 'Creative Approval', icon: Palette, iconColor: 'text-pink-500', badge: pendingApprovalCount },
+            { key: 'roi-reports', label: 'ROI Reports', icon: TrendingUp, iconColor: 'text-teal-600' }
+          ]}
+          active={activeTab}
+          onChange={setActiveTab}
+          menu={side}
+          top={0}
+          className="space-y-6"
+        >
 
           {/* ========================================================================= */}
           {/* TAB 1: COMMAND CENTER (THE EXACT VIEW FROM USER'S SCREENSHOT)             */}
@@ -896,6 +815,7 @@ export default function MarketingDepartmentDashboard({
             </div>
           )}
 
+        </SideMenuLayout>
         </div>
       </main>
 

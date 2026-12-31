@@ -1091,12 +1091,12 @@ function StudentProfileModalContent({ isOpen, onClose, student: propStudent, onU
                   <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80 space-y-1.5">
                     <div className="flex justify-between text-xs font-bold">
                       <span className="text-slate-700">Batch Attendance Rate</span>
-                      <span className="text-teal-700 font-mono">{student.attendancePct != null ? `${student.attendancePct}%` : '92%'}</span>
+                      <span className="text-teal-700 font-mono">{student.attendancePct != null ? `${student.attendancePct}%` : 'Not marked yet'}</span>
                     </div>
                     <div className="h-2 bg-slate-200 rounded-full overflow-hidden">
                       <div
                         className="h-full bg-teal-500 rounded-full"
-                        style={{ width: `${Math.min(student.attendancePct || 92, 100)}%` }}
+                        style={{ width: `${Math.min(student.attendancePct || 0, 100)}%` }}
                       />
                     </div>
                     <div className="text-[10px] text-slate-500 font-medium">Requirement for corporate drives: min 80%</div>

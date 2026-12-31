@@ -1,5 +1,7 @@
 import { lazyPart, preloadParts } from '../utils/lazyPart';
 import React, { useState, useEffect } from 'react';
+import MenuSearch from './MenuSearch';
+import { useSideMenu, MenuButton } from './SideMenu';
 import { demoModeLabel } from '../utils/demoMeeting';
 import { localDateKey } from '../utils/dateUtils';
 import LiveClassroom from './LiveClassroom';
@@ -50,7 +52,7 @@ import {
   Building2,
   ArrowLeft
 } from 'lucide-react';
-import HeadSidebarNav, { NAV_ICONS, navIdsOf } from './HeadSidebarNav';
+import HeadSidebarNav, { NAV_ICONS, navIdsOf, navSearchItems } from './HeadSidebarNav';
 import '../styles/trainerTheme.css';
 import TrainingMyProfile from './TrainingMyProfile';
 import TrainingSkillsCourses from './TrainingSkillsCourses';
@@ -138,6 +140,7 @@ const T360_NAV = [
   { id: 'trainer_master', label: 'Trainer Master', title: 'Trainer Master', sub: 'Expertise, languages and availability' },
   { id: 'student_master', label: 'Student Master', title: 'Student Master', sub: 'Joining date and learning status of your students' },
   { id: 'student_attendance', label: 'Student Participation', title: 'Attendance — Student Participation', sub: 'Actual participation in your classes' },
+  { id: 'batch_attendance', label: 'Batch-wise Attendance', title: 'Batch-wise Attendance', sub: 'Every student of each batch · present, late and absent, class by class' },
   { id: 'mastery_lab', label: 'TF Mastery Lab', title: 'TF Mastery Lab', sub: 'Practice and assessment progress' },
   { id: 'academic_analytics', label: 'Academic Analytics', title: 'Academic Analytics', sub: 'Quality and learning outcomes' },
   { id: 'syllabus_map', label: 'Student Syllabus Map', title: 'Student Syllabus Map', sub: 'Each student × each module · covered, missed, other trainer, revision' },
@@ -177,7 +180,7 @@ const TRAINER_NAV = [
   { key: 'classes', label: 'Classes', icon: NAV_ICONS.classes, items: [
     { id: 'session_room', label: 'My classes', icon: NAV_ICONS.myClasses, tabs: [['session_room', "Today's Classes"], ['batches', 'My Batches'], ['class_requests', 'Class Requests'], ['topic_classes', 'Topic Classes'], ['repeat_classes', 'Repeated Classes'], ['class_recordings', 'Recordings'], ['allocation', 'Student Allocation', true]] },
     { id: 'my_calendar', label: 'Calendar', icon: NAV_ICONS.calendar, tabs: [['my_calendar', 'My Calendar'], ['national_calendar', 'All India']] },
-    { id: 'attendance', label: 'Attendance', icon: NAV_ICONS.attendance },
+    { id: 'attendance', label: 'Attendance', icon: NAV_ICONS.attendance, tabs: [['attendance', 'Mark Attendance'], ['batch_attendance', 'Batch-wise Attendance']] },
     { id: 'demos', label: 'Demos', icon: NAV_ICONS.demos }
   ] },
   { key: 'students', label: 'Students', icon: NAV_ICONS.students, items: [
@@ -227,6 +230,7 @@ const UtilizationDashboard = lazyPart(() => import('./UtilizationDashboard'));
 const HrAttendanceLeavesSection = lazyPart(() => import('./HrAttendanceLeavesSection'));
 const MeetingsPanel = lazyPart(() => import('./MeetingsPanel'));
 const MockInterviewDesk = lazyPart(() => import('./MockInterviewDesk'));
+const BatchAttendance = lazyPart(() => import('./trainer360/BatchAttendance'));
 const StudentSyllabusMap = lazyPart(() => import('./trainer360/StudentSyllabusMap'));
 const TfConnect = lazyPart(() => import('./trainer360/TfConnect'));
 const RevisionRecoveryDesk = lazyPart(() => import('./trainer360/RevisionRecoveryDesk'));
@@ -389,6 +393,7 @@ export default function TrainingDepartmentDashboard({
     } catch (_) {}
   }, [activeNav]);
   const [navOpen, setNavOpen] = useState(false); // mobile sidebar
+  const side = useSideMenu(); // ☰: full menu or only icons
   // Weak-student pass mark from Trainer 360 → Policy configuration
   useEffect(() => { getTrainer360Policy().then((p) => setWeakPass(p?.academic?.weakPassMark)).catch(() => {}); }, []);
   const [onlineTestFor, setOnlineTestFor] = useState(null); // test opened in the online-test builder
@@ -1791,21 +1796,21 @@ export default function TrainingDepartmentDashboard({
       
       {/* ================= LEFT SIDEBAR ================= */}
       {navOpen && <div className="fixed inset-0 z-[45] bg-slate-900/60 lg:hidden" onClick={() => setNavOpen(false)} />}
-      <aside className={`fixed lg:static inset-y-0 left-0 z-[46] w-72 bg-[#0c1921] border-r border-[#172d3b] flex flex-col shrink-0 transition-transform duration-200 ${navOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0`}>
+      <aside className={`tf-side ${side.mini ? 'tf-mini' : ''} fixed lg:static inset-y-0 left-0 z-[46] w-72 bg-[#0c1921] border-r border-[#172d3b] flex flex-col shrink-0 transition-transform duration-200 ${navOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0`}>
         <div className="flex-1 min-h-0 flex flex-col">
           {/* Top Logo Card */}
-          <div className="p-4 pb-2">
+          <div className="tf-pad p-4 pb-2">
             <div className="bg-white rounded-2xl p-3 shadow-sm flex items-center justify-center border border-slate-100">
               <img
                 src="/thoughtflows-logo.png"
                 alt="Thoughtflows"
-                className="h-7 w-auto object-contain"
+                className="tf-logo h-7 w-auto object-contain"
               />
             </div>
           </div>
 
           {onBackToRoles && (
-            <div className="px-4 pb-1">
+            <div className="tf-pad px-4 pb-1">
               <button
                 type="button"
                 onClick={onBackToRoles}
@@ -1813,15 +1818,15 @@ export default function TrainingDepartmentDashboard({
                 title="Back to all Trainer Department roles"
               >
                 <ArrowLeft className="w-3.5 h-3.5 text-sky-400" />
-                <span>All Trainer Roles</span>
+                <span className="tf-label">All Trainer Roles</span>
               </button>
             </div>
           )}
 
           {/* User Profile Badge — or, with no login, a quick "who's this" picker */}
-          <div className="px-4 py-2">
+          <div className="tf-pad px-4 py-2">
             {!hasSignedInUser && !trainerId ? (
-              <div className="bg-[#162734] border border-[#213a4d] rounded-2xl p-3">
+              <div className="tf-label bg-[#162734] border border-[#213a4d] rounded-2xl p-3">
                 <div className="text-white text-[11.5px] font-bold mb-1.5">Who's this?</div>
                 <div className="text-[#649297] text-[10.5px] font-medium mb-2 leading-snug">No login needed — just pick your name to see your students, doubts & schedule.</div>
                 <select
@@ -1839,11 +1844,11 @@ export default function TrainingDepartmentDashboard({
                 </select>
               </div>
             ) : (
-              <div className="bg-[#162734] border border-[#213a4d] rounded-2xl p-3 flex items-center gap-3">
+              <div className="tf-center bg-[#162734] border border-[#213a4d] rounded-2xl p-3 flex items-center gap-3" title={side.mini ? trainerName : undefined}>
                 <div className="w-10 h-10 rounded-full bg-[#0284c7] text-white flex items-center justify-center font-bold text-base shadow-sm">
                   {trainerName.charAt(0)}
                 </div>
-                <div className="flex-1 min-w-0">
+                <div className="tf-label flex-1 min-w-0">
                   <div className="text-white text-sm font-bold truncate">{trainerName}</div>
                   <div className="text-[#649297] text-[11px] font-medium truncate">{trainerId} · {trainerBranch}</div>
                 </div>
@@ -1852,7 +1857,7 @@ export default function TrainingDepartmentDashboard({
                     type="button"
                     onClick={() => setPickedIdentity(null)}
                     title="Not you? Pick a different name"
-                    className="text-[#649297] hover:text-white text-[10px] font-bold shrink-0 cursor-pointer"
+                    className="tf-label text-[#649297] hover:text-white text-[10px] font-bold shrink-0 cursor-pointer"
                   >
                     Switch
                   </button>
@@ -1862,22 +1867,26 @@ export default function TrainingDepartmentDashboard({
           </div>
 
           {/* Navigation Items */}
+          <MenuSearch mini={side.mini} onExpand={() => side.setMini(false)} items={navSearchItems(TRAINER_NAV, isChiefFaculty)}
+            onPick={(id) => { openNav(id); setNavOpen(false); }} className="tf-pad px-3 pt-1 pb-1" listClass="flex-1 min-h-0 overflow-y-auto px-3 py-2 space-y-1">
           <HeadSidebarNav
+            mini={side.mini}
             sections={TRAINER_NAV}
             current={currentNavItem?.id || ''}
             onSelect={(id, { section }) => { if (section && id !== activeNav) keepNavOpen.current = true; openNav(id); }}
           />
+          </MenuSearch>
         </div>
 
         {/* Logout Bottom Action */}
-        <div className="p-4 border-t border-[#172d3b]">
+        <div className="tf-pad p-4 border-t border-[#172d3b]">
           <button
             onClick={workSession.handleLogoutClick}
-            className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-rose-950/40 border border-rose-800/50 text-rose-300 hover:text-white hover:bg-rose-900/60 transition-all text-xs font-semibold cursor-pointer shadow-xs"
+            className="tf-center w-full flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-rose-950/40 border border-rose-800/50 text-rose-300 hover:text-white hover:bg-rose-900/60 transition-all text-xs font-semibold cursor-pointer shadow-xs"
             title="Sign Out of Trainer Portal"
           >
             <LogOut className="w-4 h-4 text-rose-400" />
-            <span>Logout</span>
+            <span className="tf-label">Logout</span>
           </button>
         </div>
       </aside>
@@ -1887,7 +1896,7 @@ export default function TrainingDepartmentDashboard({
         
         {/* TOP BAR — search · clock · branch · notifications · chat · inbox · quick actions · work · theme · profile */}
         <header className="px-3 sm:px-6 py-3 border-b border-slate-200/80 bg-white/85 backdrop-blur-sm sticky top-0 z-30 flex items-center gap-2">
-          <button onClick={() => setNavOpen(true)} className="lg:hidden p-2 rounded-xl text-slate-600 hover:bg-slate-100 shrink-0" aria-label="Open menu"><Menu className="w-5 h-5" /></button>
+          <MenuButton menu={side} onOpenDrawer={() => setNavOpen(true)} />
           <TrainerGlobalSearch
             students={myStudents}
             batches={batches}
@@ -2279,6 +2288,7 @@ export default function TrainingDepartmentDashboard({
           {activeNav === 'trainer_master' && <TrainerMasterPanel />}
           {activeNav === 'student_master' && <StudentMasterPanel />}
           {activeNav === 'student_attendance' && <StudentAttendancePanel />}
+          {activeNav === 'batch_attendance' && <BatchAttendance />}
           {activeNav === 'mastery_lab' && <MasteryLabPanel />}
           {activeNav === 'academic_analytics' && <AcademicAnalyticsPanel />}
           {activeNav === 'my_learning' && <MyLearning />}

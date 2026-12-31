@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useSideMenu, MenuButton } from './SideMenu';
 import { AlertTriangle, ArrowLeft, ArrowRight, Award, Briefcase, Building2, Clock, GraduationCap, Layers, LogOut, Mail, MapPin, Phone, PhoneCall, RefreshCw, UserPlus, Users } from 'lucide-react';
 import BranchSwitcher from './BranchSwitcher';
 import { getFranchiseHome, getFranchiseTotals, getFranchiseDesk, setFranchiseDesk, onDataUpdateSoon } from '../services/api';
@@ -66,6 +67,7 @@ const BAR_BUTTON = 'inline-flex items-center gap-1.5 whitespace-nowrap rounded-f
 export default function FranchiseDashboard({ currentUser, desks, onSignOut, theme, adminView = false }) {
   // The dashboard that is open stays open after a page refresh
   const [desk, setDesk] = useState(() => getFranchiseDesk());
+  const side = useSideMenu(1280); // ☰: full panel or only icons
   const [home, setHome] = useState(null);
   const [totals, setTotals] = useState(null); // filled part by part: students, leads, classes
   const asked = useRef(0);
@@ -137,21 +139,22 @@ export default function FranchiseDashboard({ currentUser, desks, onSignOut, them
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-[#f1ecf9] font-sans text-[#2d1440] xl:flex xl:overflow-hidden">
       {/* Partner panel. The rings are clipped by it; only the details inside scroll, and only on a short screen */}
-      <aside className="relative overflow-hidden bg-gradient-to-br from-[#4b1d63] to-[#2a0f3f] text-white xl:h-full xl:w-[300px] xl:shrink-0 2xl:w-[340px]">
+      <aside className={`tf-side ${side.mini ? 'tf-mini' : ''} relative overflow-hidden bg-gradient-to-br from-[#4b1d63] to-[#2a0f3f] text-white xl:h-full xl:w-[300px] xl:shrink-0 2xl:w-[340px]`}>
         <span aria-hidden="true" className="pointer-events-none absolute -right-20 -top-20 h-60 w-60 rounded-full border-[34px] border-[#ff7a59]/30" />
         <span aria-hidden="true" className="pointer-events-none absolute -bottom-24 -left-20 h-64 w-64 rounded-full border-[34px] border-[#ffb52e]/20" />
-        <div className="relative flex flex-col gap-6 p-5 sm:p-6 xl:h-full xl:overflow-y-auto">
+        <div className="tf-pad relative flex flex-col gap-6 p-5 sm:p-6 xl:h-full xl:overflow-y-auto">
+          {side.wide && <MenuButton menu={side} className={`text-white hover:bg-white/10 ${side.mini ? 'self-center' : 'self-start -mb-2'}`} />}
           <div className="flex items-center gap-3 xl:flex-col xl:items-start">
-            <span className="rounded-2xl bg-white px-3.5 py-2"><img src="/thoughtflows-logo.png" alt="Thoughtflows" className="h-9 w-auto object-contain" /></span>
-            <span className="text-sm font-bold text-[#ffd591]">Franchise Dashboard</span>
+            <span className="tf-pad rounded-2xl bg-white px-3.5 py-2"><img src="/thoughtflows-logo.png" alt="Thoughtflows" className="tf-logo h-9 w-auto object-contain" /></span>
+            <span className="tf-label text-sm font-bold text-[#ffd591]">Franchise Dashboard</span>
           </div>
 
           <section aria-label="Partner details" className="grid gap-6 md:grid-cols-2 xl:grid-cols-1">
-            <div className="flex items-center gap-4 xl:flex-col xl:items-start">
+            <div title={side.mini ? name : undefined} className={`flex items-center gap-4 xl:flex-col ${side.mini ? '' : 'xl:items-start'}`}>
               {p.photo
-                ? <img src={p.photo} alt="" className="h-24 w-24 shrink-0 rounded-[28px] object-cover ring-4 ring-[#ffb52e]" />
-                : <div aria-hidden="true" className="grid h-24 w-24 shrink-0 place-items-center rounded-[28px] bg-gradient-to-br from-[#ffb52e] to-[#ff7a59] text-3xl font-extrabold text-[#2a0f3f]">{initials(name)}</div>}
-              <div className="min-w-0">
+                ? <img src={p.photo} alt="" className="tf-face h-24 w-24 shrink-0 rounded-[28px] object-cover ring-4 ring-[#ffb52e]" />
+                : <div aria-hidden="true" className="tf-face grid h-24 w-24 shrink-0 place-items-center rounded-[28px] bg-gradient-to-br from-[#ffb52e] to-[#ff7a59] text-3xl font-extrabold text-[#2a0f3f]">{initials(name)}</div>}
+              <div className="tf-label min-w-0">
                 <h1 className="break-words text-3xl font-extrabold leading-tight">{name}</h1>
                 <p className="mt-2 inline-block rounded-full bg-[#ffb52e] px-3 py-1 text-xs font-extrabold text-[#2a0f3f]">Franchise Partner</p>
               </div>
@@ -163,18 +166,18 @@ export default function FranchiseDashboard({ currentUser, desks, onSignOut, them
                 [Phone, 'Mobile', p.phone || currentUser?.phone || 'Not added'],
                 [Mail, 'Email', p.email || currentUser?.email || 'Not added']
               ].map(([Icon, label, value]) => (
-                <div key={label} className="flex items-center gap-3">
+                <div key={label} title={side.mini ? `${label}: ${value}` : undefined} className="tf-center flex items-center gap-3">
                   <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-white/10 text-[#ffd591]"><Icon className="h-5 w-5" aria-hidden="true" /></span>
-                  <div className="min-w-0"><dt className="text-xs text-[#d9c8e8]">{label}</dt><dd className="break-words font-bold [overflow-wrap:anywhere]">{value}</dd></div>
+                  <div className="tf-label min-w-0"><dt className="text-xs text-[#d9c8e8]">{label}</dt><dd className="break-words font-bold [overflow-wrap:anywhere]">{value}</dd></div>
                 </div>
               ))}
             </dl>
           </section>
 
           <div className="flex flex-wrap items-center gap-2 xl:mt-auto">
-            {!adminView && <BranchSwitcher dark className="w-full" />}
-            <button type="button" onClick={load} disabled={loading} className={`inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-2xl bg-white/10 px-4 text-sm font-bold hover:bg-white/20 disabled:opacity-60 ${focus}`}><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Refresh</button>
-            <button type="button" onClick={signOut} className={`inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-2xl bg-white px-4 text-sm font-bold text-[#4b1d63] hover:bg-[#ffe9c4] ${focus}`}><LogOut className="h-4 w-4" /> {adminView ? 'Close' : 'Logout'}</button>
+            {!adminView && <div className="tf-label w-full"><BranchSwitcher dark className="w-full" /></div>}
+            <button type="button" onClick={load} disabled={loading} title="Refresh" className={`inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-2xl tf-center bg-white/10 px-4 text-sm font-bold hover:bg-white/20 disabled:opacity-60 ${focus}`}><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> <span className="tf-label">Refresh</span></button>
+            <button type="button" onClick={signOut} title={adminView ? 'Close' : 'Logout'} className={`inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-2xl tf-center bg-white px-4 text-sm font-bold text-[#4b1d63] hover:bg-[#ffe9c4] ${focus}`}><LogOut className="h-4 w-4" /> <span className="tf-label">{adminView ? 'Close' : 'Logout'}</span></button>
           </div>
         </div>
       </aside>

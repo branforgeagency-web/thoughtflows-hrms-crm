@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import MenuSearch from './MenuSearch';
+import { useSideMenu, MenuButton } from './SideMenu';
 import {
   AlertTriangle, ArrowDown, ArrowLeft, ArrowRight, Award, BarChart3, Briefcase, Building2, CheckCircle2, ChevronRight,
   GraduationCap, Home, Layers, LogOut, Mail, Megaphone, MessageCircle, Phone, PhoneCall, RefreshCw, Settings,
@@ -518,6 +520,7 @@ export default function FoundersHubView({ currentUser, onOpenDesk, onOpenOperati
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('overview');
+  const side = useSideMenu(1280); // ☰: full menu or only icons
   const [branchSort, setBranchSort] = useState('revenue');
 
   const load = useCallback(async () => {
@@ -555,51 +558,54 @@ export default function FoundersHubView({ currentUser, onOpenDesk, onOpenOperati
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-[#f1ecf9] font-sans text-[#2d1440] xl:flex xl:overflow-hidden">
-      <aside className="relative overflow-hidden bg-gradient-to-br from-[#4b1d63] to-[#2a0f3f] text-white xl:h-full xl:w-[300px] xl:shrink-0 2xl:w-[340px]">
+      <aside className={`tf-side ${side.mini ? 'tf-mini' : ''} relative overflow-hidden bg-gradient-to-br from-[#4b1d63] to-[#2a0f3f] text-white xl:h-full xl:w-[300px] xl:shrink-0 2xl:w-[340px]`}>
         <span aria-hidden="true" className="pointer-events-none absolute -right-20 -top-20 h-60 w-60 rounded-full border-[34px] border-[#ff7a59]/30" />
         <span aria-hidden="true" className="pointer-events-none absolute -bottom-24 -left-20 h-64 w-64 rounded-full border-[34px] border-[#ffb52e]/20" />
-        <div className="relative flex flex-col gap-5 p-5 sm:p-6 xl:h-full xl:overflow-y-auto">
+        <div className="tf-pad relative flex flex-col gap-5 p-5 sm:p-6 xl:h-full xl:overflow-y-auto">
+          {side.wide && <MenuButton menu={side} className={`text-white hover:bg-white/10 ${side.mini ? 'self-center' : 'self-start -mb-2'}`} />}
           <div className="flex items-center gap-3">
-            <span className="rounded-2xl bg-white px-3.5 py-2"><img src="/thoughtflows-logo.png" alt="Thoughtflows" className="h-9 w-auto object-contain" /></span>
-            <span className="text-sm font-bold text-[#ffd591]">Founders Dashboard</span>
+            <span className="tf-pad rounded-2xl bg-white px-3.5 py-2"><img src="/thoughtflows-logo.png" alt="Thoughtflows" className="tf-logo h-9 w-auto object-contain" /></span>
+            <span className="tf-label text-sm font-bold text-[#ffd591]">Founders Dashboard</span>
           </div>
 
           <section aria-label="Your details" className="grid gap-6 md:grid-cols-2 xl:grid-cols-1">
-            <div className="flex items-center gap-4">
-              <div aria-hidden="true" className="grid h-20 w-20 shrink-0 place-items-center rounded-3xl bg-gradient-to-br from-[#ffb52e] to-[#ff7a59] text-2xl font-extrabold text-[#2a0f3f]">{initials(name)}</div>
-              <div className="min-w-0">
+            <div className="tf-center flex items-center gap-4" title={side.mini ? name : undefined}>
+              <div aria-hidden="true" className="tf-face grid h-20 w-20 shrink-0 place-items-center rounded-3xl bg-gradient-to-br from-[#ffb52e] to-[#ff7a59] text-2xl font-extrabold text-[#2a0f3f]">{initials(name)}</div>
+              <div className="tf-label min-w-0">
                 <h1 className="break-words text-2xl font-extrabold leading-tight">{name}</h1>
                 <p className="mt-2 inline-block rounded-full bg-[#ffb52e] px-3 py-1 text-xs font-extrabold text-[#2a0f3f]">{isFounder(currentUser) ? 'Founder' : currentUser?.role || 'Leadership'}</p>
               </div>
             </div>
             <dl className="grid content-start gap-3 text-sm">
               {details.map(([Icon, label, value]) => (
-                <div key={label} className="flex items-center gap-3">
+                <div key={label} title={side.mini ? `${label}: ${value}` : undefined} className="tf-center flex items-center gap-3">
                   <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-white/10 text-[#ffd591]"><Icon className="h-5 w-5" aria-hidden="true" /></span>
-                  <div className="min-w-0"><dt className="text-xs text-[#d9c8e8]">{label}</dt><dd className="font-bold [overflow-wrap:anywhere]">{value}</dd></div>
+                  <div className="tf-label min-w-0"><dt className="text-xs text-[#d9c8e8]">{label}</dt><dd className="font-bold [overflow-wrap:anywhere]">{value}</dd></div>
                 </div>
               ))}
             </dl>
           </section>
 
+          <MenuSearch mini={side.mini} onExpand={() => side.setMini(false)} dark items={TABS.map((t) => ({ id: t.key, label: t.label, icon: t.icon }))} onPick={setTab} listClass="space-y-1.5">
           <nav aria-label="Founders Dashboard pages" className="grid grid-cols-2 gap-1.5 md:grid-cols-4 xl:grid-cols-1">
             {TABS.map((t) => {
               const Icon = t.icon;
               const on = tab === t.key;
               return (
-                <button key={t.key} type="button" aria-current={on ? 'page' : undefined} onClick={() => setTab(t.key)}
-                  className={`flex min-h-11 items-center gap-3 rounded-2xl px-3.5 py-2 text-left text-sm font-bold cursor-pointer ${on ? 'bg-[#ffb52e] text-[#2a0f3f]' : 'text-white hover:bg-white/10'} ${amberFocus}`}>
-                  <Icon className="h-5 w-5 shrink-0" aria-hidden="true" /> {t.label}
+                <button key={t.key} type="button" aria-current={on ? 'page' : undefined} onClick={() => setTab(t.key)} title={side.mini ? t.label : undefined}
+                  className={`tf-item tf-center flex min-h-11 items-center gap-3 rounded-2xl px-3.5 py-2 text-left text-sm font-bold cursor-pointer ${on ? 'bg-[#ffb52e] text-[#2a0f3f]' : 'text-white hover:bg-white/10'} ${amberFocus}`}>
+                  <Icon className="h-5 w-5 shrink-0" aria-hidden="true" /> <span className="tf-label">{t.label}</span>
                 </button>
               );
             })}
           </nav>
+          </MenuSearch>
 
           <div className="flex flex-wrap items-center gap-2 xl:mt-auto">
-            <button type="button" onClick={onBack} className={`inline-flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-white/10 px-4 text-sm font-bold hover:bg-white/20 cursor-pointer ${amberFocus}`}><ArrowLeft className="h-4 w-4" /> Leadership Hub</button>
-            <button type="button" onClick={load} disabled={loading} className={`inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-2xl bg-white/10 px-4 text-sm font-bold hover:bg-white/20 disabled:opacity-60 cursor-pointer ${amberFocus}`}><RefreshCw className={`h-4 w-4 ${loading ? 'motion-safe:animate-spin' : ''}`} /> Refresh</button>
-            <button type="button" onClick={onLogout} className={`inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-2xl bg-white px-4 text-sm font-bold text-[#4b1d63] hover:bg-[#ffe9c4] cursor-pointer ${amberFocus}`}><LogOut className="h-4 w-4" /> Logout</button>
-            {data && <p className="w-full text-xs text-[#d9c8e8]">Figures updated at {new Date(data.generatedAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</p>}
+            <button type="button" onClick={onBack} title="Leadership Hub" className={`inline-flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-white/10 px-4 text-sm font-bold hover:bg-white/20 cursor-pointer ${amberFocus}`}><ArrowLeft className="h-4 w-4" /> <span className="tf-label">Leadership Hub</span></button>
+            <button type="button" onClick={load} disabled={loading} title="Refresh" className={`inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-2xl tf-center bg-white/10 px-4 text-sm font-bold hover:bg-white/20 disabled:opacity-60 cursor-pointer ${amberFocus}`}><RefreshCw className={`h-4 w-4 ${loading ? 'motion-safe:animate-spin' : ''}`} /> <span className="tf-label">Refresh</span></button>
+            <button type="button" onClick={onLogout} title="Logout" className={`inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-2xl tf-center bg-white px-4 text-sm font-bold text-[#4b1d63] hover:bg-[#ffe9c4] cursor-pointer ${amberFocus}`}><LogOut className="h-4 w-4" /> <span className="tf-label">Logout</span></button>
+            {data && <p className="tf-label w-full text-xs text-[#d9c8e8]">Figures updated at {new Date(data.generatedAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</p>}
           </div>
         </div>
       </aside>

@@ -1,5 +1,6 @@
 import { lazyPart, preloadParts } from '../utils/lazyPart';
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import SideMenuLayout from './SideMenu';
 import DemoTimeChoice from './DemoTimeChoice';
 import { demoTimeForTrainer, demoTimeText } from '../utils/demoTimes';
 import { demoModeLabel } from '../utils/demoMeeting';
@@ -2197,7 +2198,13 @@ function OperationalView({ totals, departments, branches, regions, summary, curr
         </div>
       </div>
 
-      <TabBar tabs={OP_TABS} active={tab} onChange={setTab} accent={accent} badges={badges} />
+      <SideMenuLayout
+        label="Operations pages"
+        items={OP_TABS.map((t) => ({ ...t, badge: t.badgeKey ? badges?.[t.badgeKey] : null }))}
+        active={tab}
+        onChange={setTab}
+        top={84}
+      >
 
       {tab === 'command' && (
         <div className="space-y-4">
@@ -2394,6 +2401,7 @@ function OperationalView({ totals, departments, branches, regions, summary, curr
           </div>
         </div>
       )}
+      </SideMenuLayout>
     </div>
   );
 }
@@ -2741,31 +2749,14 @@ export function HeadOfHrDashboard({
       </div>
 
       {/* Tabs Row */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-        {HR_TABS.map((t) => {
-          const Icon = t.icon;
-          const isActive = tab === t.key;
-          return (
-            <button
-              key={t.key}
-              onClick={() => setTab(t.key)}
-              className={`flex-shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                isActive
-                  ? 'bg-slate-900 text-white shadow-sm font-bold'
-                  : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200/80 shadow-2xs hover:bg-slate-50'
-              }`}
-            >
-              <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-white' : (t.iconColor || 'text-slate-500')}`} />
-              <span>{t.label}</span>
-              {t.badge && (
-                <span className={`ml-1 text-[10px] font-bold text-white px-1.5 py-0.2 rounded-full leading-tight ${t.badgeColor || 'bg-amber-500'}`}>
-                  {t.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
+      <SideMenuLayout
+        label="HR desk pages"
+        items={HR_TABS.map((t) => ({ ...t, badgeBg: t.badgeColor }))}
+        active={tab}
+        onChange={setTab}
+        top={84}
+        className="space-y-5"
+      >
 
       {/* Tab 1: My Desk */}
       {tab === 'desk' && (
@@ -3015,6 +3006,7 @@ export function HeadOfHrDashboard({
       {tab === 'mgmt' && (
         <ManagementSummaryBoard departmentName="HR Department" />
       )}
+      </SideMenuLayout>
     </div>
   );
 }
@@ -3163,31 +3155,14 @@ function HeadOfDeptDashboard({
       </div>
 
       {/* Tabs Row matching exact layout */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1">
-        {TABS.map((t) => {
-          const isActive = t.key === tab;
-          const Icon = t.icon;
-          return (
-            <button
-              key={t.key}
-              onClick={() => setTab(t.key)}
-              className={`flex-shrink-0 flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all border cursor-pointer ${
-                isActive
-                  ? 'bg-[#0f172a] text-white border-transparent shadow-xs'
-                  : 'bg-white text-slate-600 border-slate-200/90 hover:bg-slate-50'
-              }`}
-            >
-              <Icon className={`w-4 h-4 ${isActive ? 'text-white' : t.iconColor || 'text-slate-500'}`} />
-              {t.label}
-              {t.badge && (
-                <span className={`ml-1 text-[9.5px] font-extrabold text-white rounded-full w-4.5 h-4.5 grid place-items-center flex-shrink-0 ${t.badgeColor}`}>
-                  {t.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
+      <SideMenuLayout
+        label="Department pages"
+        items={TABS.map((t) => ({ ...t, badgeBg: t.badgeColor }))}
+        active={tab}
+        onChange={setTab}
+        top={84}
+        className="space-y-6"
+      >
 
       {/* Tab 1: My Desk */}
       {tab === 'desk' && (
@@ -3351,6 +3326,7 @@ function HeadOfDeptDashboard({
           openEscalationsCount={openEscalationsCount}
         />
       )}
+      </SideMenuLayout>
     </div>
   );
 }

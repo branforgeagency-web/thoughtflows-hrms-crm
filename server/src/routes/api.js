@@ -135,6 +135,7 @@ import { dayInfo, moduleMeta } from '../utils/syllabusPlan.js';
 import { registerBatchStageRoutes, buildStages, syncActiveStageTrainer, batchStageHooks } from './batchStages.js';
 import TopicClassPlan from '../models/TopicClassPlan.js';
 import { registerTrainingModuleRoutes } from './trainingModules.js';
+import { registerBatchAttendanceRoutes } from './batchAttendance.js';
 import { registerNationalCalendarRoutes } from './nationalCalendar.js';
 import { registerTrainingAlertRoutes } from './trainingAlerts.js';
 import { registerStudentHubRoutes } from './studentHub.js';
@@ -26948,6 +26949,8 @@ registerTrainer360Routes(router, {
 // Operational Waste (Lean Six Sigma) — 7 wastes detected live for the trainer dashboards
 // Training Department — 12 essential modules (Trainer Master, Student Master, Attendance, Mastery Lab, Analytics, Demo regions)
 registerTrainingModuleRoutes(router, { trainerScope, batchMatchKey, isTrainerLeader });
+// Batch-wise student attendance: batches of a month, and one batch student by student
+registerBatchAttendanceRoutes(router, { trainerScope, batchMatchKey, todayStr, escapeRegex });
 // National Academic Calendar — national visibility · regional allocation · offline / online / guided practice
 registerNationalCalendarRoutes(router, { trainerScope, batchMatchKey, isStrictTrainingHead, trainingLeaderRole, pushNotification });
 // Student Portal — today, attendance, progress, exams review/bookmarks, subject & revision trainers

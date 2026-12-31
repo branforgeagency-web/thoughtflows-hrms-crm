@@ -3330,6 +3330,7 @@ export const cancelTopicClass = (id, reason = '') => t360('post', `/trainer/topi
 export const getTrainingModulesSummary = (params = {}) => t360('get', '/training/modules/summary', params);
 export const getTrainerMaster = (params = {}) => t360('get', '/training/trainer-master', params);
 export const getStudentMaster = (params = {}) => t360('get', '/training/student-master', params);
+export const getBatchAttendance = (params = {}) => t360('get', '/training/batch-attendance', params); // { month, batch? }
 export const getStudentParticipation = (params = {}) => t360('get', '/training/student-attendance', params);
 export const getMasteryLab = (params = {}) => t360('get', '/training/mastery-lab', params);
 export const getAcademicAnalytics = (params = {}) => t360('get', '/training/academic-analytics', params);
