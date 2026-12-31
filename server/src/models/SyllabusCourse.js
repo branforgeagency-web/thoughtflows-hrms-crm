@@ -1,13 +1,14 @@
 import mongoose from 'mongoose';
 
-// Course → Module → Topic → Test → Questions, the same five collections for every course.
-//   SyllabusCourse · SyllabusModule ("subject" on screen) · SyllabusTopic
+// Package → Course → Module → Topic → Test → Questions, the same five collections for every course.
+//   CoursePackage · SyllabusCourse · SyllabusModule ("subject" on screen) · SyllabusTopic
 //   TopicContent (PDFs, videos) · TopicTest (one per topic) · TopicQuestion
 //   StudentCourse (who has the course) · TopicContentView · TopicTestAttempt · TopicTestAnswer
 // Routes: routes/courseBuilder.js, courseContent.js, courseLearning.js. Separate from CourseSyllabus (the trainers' tick-off list)
 // and from Test Series, which work as before.
 const syllabusCourseSchema = new mongoose.Schema(
   {
+    packageId: { type: mongoose.Schema.Types.ObjectId, ref: 'CoursePackage', default: null }, // null = made before packages, not placed yet
     name: { type: String, required: true, trim: true },
     nameKey: { type: String, required: true }, // name without case / extra spaces: no course twice
     code: { type: String, default: '', trim: true },

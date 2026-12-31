@@ -64,9 +64,12 @@ export function playerFor(href) {
 }
 
 // Uploaded files of these rows leave the bucket. Links and library files are not ours to delete.
+// A duplicated topic uses the same stored file as the original: it goes only with the last one that has it.
 export async function removeFiles(rows) {
   if (!isS3Configured()) return;
-  for (const r of rows) if (r.source === 'upload' && r.storageKey) await deleteObjectIn(s3Bucket(), r.storageKey).catch((e) => console.warn('[course content] file not deleted:', r.storageKey, e.message));
+  const mine = rows.filter((r) => r.source === 'upload' && r.storageKey);
+  const shared = new Set(mine.length ? await TopicContent.distinct('storageKey', { storageKey: { $in: mine.map((r) => r.storageKey) }, _id: { $nin: rows.map((r) => r._id).filter(Boolean) } }) : []);
+  for (const r of mine) if (!shared.has(r.storageKey)) await deleteObjectIn(s3Bucket(), r.storageKey).catch((e) => console.warn('[course content] file not deleted:', r.storageKey, e.message));
 }
 
 // → { type, url, downloadUrl } for someone already allowed to see it

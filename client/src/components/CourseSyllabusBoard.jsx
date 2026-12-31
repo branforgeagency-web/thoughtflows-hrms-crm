@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, CheckCircle2, ChevronDown, Download, Edit3, LayoutGrid, Plus, RefreshCw, Search, Send, Table2, Trash2, AlertCircle, Clock } from 'lucide-react';
+import { ArrowDown, ArrowUp, CheckCircle2, ChevronDown, Download, Edit3, LayoutGrid, ListChecks, Plus, RefreshCw, Search, Send, Table2, Trash2, AlertCircle, Clock } from 'lucide-react';
 import { getAllCourseSyllabi, saveCourseSyllabus, publishCourseSyllabus, allocateCurrentSyllabi } from '../services/api';
 import { COURSE_CATEGORIES } from '../constants/courses';
 import SyllabusAllocation from './syllabus/SyllabusAllocation';
-import SyllabusSections, { groupModules, moduleName } from './syllabus/SyllabusSections';
+import SyllabusSections, { DayTag, groupModules, moduleName } from './syllabus/SyllabusSections';
+import SyllabusMaster from './syllabus/SyllabusMaster';
 
 /**
  * Course Syllabus — pick a course, check its modules section by section, publish.
@@ -28,7 +29,8 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
   const [picked, setPicked] = useState('');
   const [filter, setFilter] = useState('all'); // all | todo | published | none
   const [q, setQ] = useState('');
-  const [view, setView] = useState('courses'); // courses | table
+  const [view, setView] = useState('courses'); // courses | table | master
+  const [masterDirty, setMasterDirty] = useState(false);
   const [edit, setEdit] = useState(null); // [{ name, topics }] while editing, else null
   const [openTopics, setOpenTopics] = useState({});
   const [newCourse, setNewCourse] = useState('');
@@ -48,8 +50,8 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
   const mine = useMemo(() => new Set(courseOptions.map(keyOf)), [courseOptions]);
 
   const rows = useMemo(() => {
-    const normMods = (arr) => (arr || []).filter((m) => m?.name).map((m) => ({ name: m.name, topics: Array.isArray(m.topics) ? m.topics : [] }));
-    const sig = (mods) => mods.map((m) => `${m.name}\t${(m.topics || []).join('|')}`).join('\n');
+    const normMods = (arr) => (arr || []).filter((m) => m?.name).map((m) => ({ ...m, topics: Array.isArray(m.topics) ? m.topics : [] }));
+    const sig = (mods) => mods.map((m) => `${m.name}\t${(m.topics || []).join('|')}\t${m.day || ''}\t${m.hours || ''}`).join('\n');
     const out = (list || []).map((c) => {
       const publishedMods = normMods(c.modules);
       const draftMods = canEdit && Array.isArray(c.draftModules) ? normMods(c.draftModules) : publishedMods;
@@ -108,7 +110,7 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
     if (!title.trim()) return false;
     if (taken(name)) { flash('That module is already in this syllabus.', true); return false; }
     const at = group ? group.items[group.items.length - 1].index + 1 : names.length;
-    change((l) => { l.splice(at, 0, { name, topics: [] }); return l; });
+    change((l) => { l.splice(at, 0, { name, topics: [], ...(l.some((m) => m.track) ? { track: 'day', hours: 2, days: 1 } : {}) }); return l; });
     return true;
   };
   const addTopic = (modIdx, topicTitle) => {
@@ -140,7 +142,7 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
   const save = async () => {
     setBusy(true);
     try {
-      await saveCourseSyllabus({ course: sel.course, modules: edit.map((m) => ({ name: m.name, topics: m.topics || [] })), userRole: roleType || undefined });
+      await saveCourseSyllabus({ course: sel.course, modules: edit.map((m) => ({ ...m, topics: m.topics || [] })), userRole: roleType || undefined });
       setPicked(sel.course); await load(); setEdit(null);
       flash('Draft saved. Trainers and students will see it after you publish.');
     } catch (e) { flash(errOf(e, 'Could not save the draft'), true); }
@@ -149,7 +151,7 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
   const publish = async () => {
     setBusy(true);
     try {
-      const doc = await publishCourseSyllabus({ course: sel.course, modules: sel.draftMods.map((m) => ({ name: m.name, topics: m.topics || [] })) });
+      const doc = await publishCourseSyllabus({ course: sel.course, modules: sel.draftMods.map((m) => ({ ...m, topics: m.topics || [] })) });
       const a = doc?.applied || {};
       setPicked(sel.course); setConfirming(false); await load();
       flash(`${sel.course} is published to ${plural(a.batches || 0, 'batch', 'batches')} and ${plural(a.students || 0, 'student')}.`);
@@ -180,6 +182,8 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
 
   if (!list) return <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center text-sm text-slate-600">Loading syllabi…</div>;
 
+  // Courses that have a syllabus or batches, then the rest of the portal's course list
+  const courseChoices = [...rows.map((r) => r.course), ...COURSE_CATEGORIES.flatMap((cat) => cat.courses).filter((c) => !rows.some((r) => r.key === keyOf(c.code) || r.key === keyOf(c.name))).map((c) => c.code)];
   const FILTERS = [['all', 'All courses'], ['todo', 'Waiting to publish'], ['published', 'Published'], ['none', 'No syllabus yet']];
   const batchText = (r) => (r.batches ? plural(r.batches, 'running batch', 'running batches') : 'No running batches');
 
@@ -190,7 +194,7 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
 
       {/* Filters and tools */}
       <div className="flex flex-wrap items-center gap-2">
-        {canEdit && FILTERS.map(([k, label]) => {
+        {canEdit && view !== 'master' && FILTERS.map(([k, label]) => {
           const n = rows.filter((r) => inFilter(r, k)).length;
           return (
             <button key={k} type="button" aria-pressed={filter === k} onClick={() => { setFilter(k); if (sel && !rows.some((r) => r.key === sel.key && inFilter(r, k)) && !edit) setPicked(''); }}
@@ -201,8 +205,8 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
         })}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <div className="inline-flex p-0.5 rounded-lg bg-slate-200/70" role="group" aria-label="Change view">
-            {[['courses', 'Courses', LayoutGrid], ['table', 'Table', Table2]].map(([k, label, Icon]) => (
-              <button key={k} type="button" onClick={() => setView(k)} aria-pressed={view === k}
+            {[['courses', 'Courses', LayoutGrid], ['table', 'Table', Table2], ...(canEdit ? [['master', 'Course Master', ListChecks]] : [])].map(([k, label, Icon]) => (
+              <button key={k} type="button" onClick={() => { if (k === view) return; if ((dirty || masterDirty) && !window.confirm('You have unsaved changes. Leave without saving?')) return; setEdit(null); setView(k); }} aria-pressed={view === k}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold cursor-pointer ${view === k ? 'bg-white text-teal-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}><Icon className="w-3.5 h-3.5" />{label}</button>
             ))}
           </div>
@@ -212,7 +216,9 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
         </div>
       </div>
 
-      {view === 'table' ? (
+      {view === 'master' ? (
+        <SyllabusMaster courseChoices={courseChoices} onSent={load} onDirty={setMasterDirty} onOpenCourse={(c) => { setFilter('all'); setQ(''); setEdit(null); setPicked(c); setView('courses'); }} />
+      ) : view === 'table' ? (
         <div className="bg-white border border-slate-200 rounded-2xl overflow-auto max-h-[560px]">
           <table className="w-full text-sm min-w-[680px]">
             <thead className="sticky top-0 bg-sky-50 text-left text-xs text-slate-600"><tr>
@@ -276,7 +282,7 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
                   <h3 className="text-lg font-extrabold leading-snug">{sel.course}</h3>
                   <p className="text-sm text-slate-600 mt-0.5">{plural(names.length, 'module')}{groups.length > 1 ? ` in ${groups.length} sections` : ''}{canEdit ? `. ${batchText(sel)}` : ''}</p>
                 </div>
-                {canEdit && !edit && <button type="button" onClick={() => setEdit(sel.draftMods.map((m) => ({ name: m.name, topics: [...(m.topics || [])] })))} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-sm font-bold text-slate-800 hover:bg-slate-50 cursor-pointer"><Edit3 className="w-4 h-4" />Edit modules</button>}
+                {canEdit && !edit && <button type="button" onClick={() => setEdit(sel.draftMods.map((m) => ({ ...m, topics: [...(m.topics || [])] })))} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-sm font-bold text-slate-800 hover:bg-slate-50 cursor-pointer"><Edit3 className="w-4 h-4" />Edit modules</button>}
               </div>
 
               {canEdit && !edit && sel.status !== 'none' && (
@@ -376,6 +382,7 @@ export default function CourseSyllabusBoard({ courseOptions = [], readOnly = fal
                           <span className="w-7 text-right text-xs leading-5 font-semibold text-slate-500 tabular-nums shrink-0">{item.index + 1}</span>
                           <div className="flex-1 min-w-0">
                             <div className="leading-5 text-slate-800 font-medium">{item.title}</div>
+                            <DayTag m={modObj} />
                             {topics.length > 0 && (
                               <div className="mt-1">
                                 <button

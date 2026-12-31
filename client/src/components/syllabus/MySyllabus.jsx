@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Check, ChevronDown, Clock, X } from 'lucide-react';
 import { getMySyllabusMap, onDataUpdateSoon } from '../../services/api';
-import SyllabusSections, { groupModules } from './SyllabusSections';
+import SyllabusSections, { DayTag, groupModules } from './SyllabusSections';
 
 // Student Portal → My Syllabus: every topic of the course, section by section, with this student's
 // own status. "Covered" is the same record the dashboard % uses; missed / in progress come from
@@ -116,6 +116,7 @@ export default function MySyllabus({ modules = [], pct = 0, course = '', batch =
                 <span className={`mt-0.5 w-5 h-5 rounded-full shrink-0 flex items-center justify-center ${s.mark}`}>{s.Icon && <s.Icon className="w-3 h-3" strokeWidth={3} />}</span>
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-semibold text-slate-900 leading-snug">{item.title}</div>
+                  <DayTag m={r} />
                   <div className={`text-xs mt-0.5 ${s.text}`}>{s.label}{r.note ? (r.status === 'covered' ? ` on ${r.note}` : `. ${r.note}`) : ''}</div>
                   {r.revise && <div className="text-xs mt-0.5 text-amber-700">Revise this topic: your test score was low</div>}
                   {topics.length > 0 && (

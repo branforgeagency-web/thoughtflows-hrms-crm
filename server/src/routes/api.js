@@ -127,6 +127,8 @@ import { HANDED_TO_TRAINING, TRAINING_FIELDS, trainingStudents, fits } from '../
 import { registerBulkAllocationUndoRoutes } from './bulkAllocationUndo.js';
 import { registerBulkHandoverRoutes } from './bulkHandover.js';
 import { registerCourseBuilderRoutes } from './courseBuilder.js';
+import { registerSyllabusMasterRoutes } from './syllabusMaster.js';
+import { dayInfo, moduleMeta } from '../utils/syllabusPlan.js';
 import { registerBatchStageRoutes, buildStages, syncActiveStageTrainer, batchStageHooks } from './batchStages.js';
 import TopicClassPlan from '../models/TopicClassPlan.js';
 import { registerTrainingModuleRoutes } from './trainingModules.js';
@@ -21518,6 +21520,8 @@ router.get('/student-portal/me', async (req, res) => {
         const indDone = Boolean(st.syllabusCompleted || ind?.done || completedSet.has(norm));
         return {
           name: m.name,
+          day: m.day || '',
+          hours: m.hours || 0,
           topics: Array.isArray(m.topics) ? m.topics : [],
           completedTopics: Array.isArray(m.completedTopics) && !(m.creditDay && batchDone && !indDone) ? m.completedTopics : [],
           batchDone,
@@ -23855,20 +23859,27 @@ const cleanTopicsList = (list) => {
     .filter((n) => n && !seen.has(n.toLowerCase()) && seen.add(n.toLowerCase()))
     .slice(0, 100);
 };
-const cleanModuleList = (list) => {
+// before: the modules saved now. A page opened before day numbers existed sends names and topics only; the rest is kept.
+const cleanModuleList = (list, before = []) => {
   const seen = new Set();
+  const old = new Map((before || []).map((m) => [String(m?.name || '').trim().toLowerCase(), m]));
   return (Array.isArray(list) ? list : [])
     .map((m) => ({
       name: String((typeof m === 'string' ? m : m?.name) || '').trim().slice(0, 160),
-      topics: cleanTopicsList(typeof m === 'string' ? [] : m?.topics)
+      topics: cleanTopicsList(typeof m === 'string' ? [] : m?.topics),
+      ...moduleMeta(m?.track === undefined ? old.get(String((typeof m === 'string' ? m : m?.name) || '').trim().toLowerCase()) : m)
     }))
     .filter((m) => m.name && !seen.has(m.name.toLowerCase()) && seen.add(m.name.toLowerCase()))
     .slice(0, 200);
 };
 function courseSyllabusView(doc, editor) {
-  const published = (doc.modules || []).map((m) => ({ name: m.name, topics: Array.isArray(m.topics) ? m.topics : [] }));
-  const draft = Array.isArray(doc.draftModules) ? doc.draftModules.map((m) => ({ name: m.name, topics: Array.isArray(m.topics) ? m.topics : [] })) : published;
-  const same = draft.length === published.length && draft.every((m, i) => m.name === published[i].name && JSON.stringify(m.topics || []) === JSON.stringify(published[i].topics || []));
+  const shown = (list) => {
+    const info = dayInfo(list);
+    return list.map((m) => ({ name: m.name, topics: Array.isArray(m.topics) ? m.topics : [], track: '', ...moduleMeta(m), day: info.get(String(m.name || '').trim().toLowerCase())?.day || '' }));
+  };
+  const published = shown(doc.modules || []);
+  const draft = Array.isArray(doc.draftModules) ? shown(doc.draftModules) : published;
+  const same = JSON.stringify(draft) === JSON.stringify(published);
   return {
     _id: doc._id, course: doc.course, courseKey: doc.courseKey,
     modules: published,
@@ -23889,8 +23900,9 @@ router.put('/training/course-syllabus', async (req, res) => {
     }
     const course = tidyBatchName(req.body?.course || '');
     if (!course) return res.status(400).json({ error: 'course is required' });
-    const draftModules = cleanModuleList(req.body?.modules);
     const key = courseMatchKey(course);
+    const now = await CourseSyllabus.findOne({ courseKey: key }).select('modules draftModules').lean();
+    const draftModules = cleanModuleList(req.body?.modules, now?.draftModules?.length ? now.draftModules : now?.modules);
     const doc = await CourseSyllabus.findOneAndUpdate(
       { courseKey: key },
       { $set: { course, courseKey: key, draftModules, updatedBy: req.user?.name || 'Trainer Manager' }, $setOnInsert: { modules: [], status: 'draft' } },
@@ -24017,7 +24029,7 @@ router.post('/training/course-syllabus/publish', async (req, res) => {
     if (!course) return res.status(400).json({ error: 'course is required' });
     const key = courseMatchKey(course);
     const doc = await CourseSyllabus.findOne({ courseKey: key });
-    const modules = req.body?.modules ? cleanModuleList(req.body.modules) : cleanModuleList(doc?.draftModules?.length ? doc.draftModules : doc?.modules);
+    const modules = req.body?.modules ? cleanModuleList(req.body.modules, doc?.draftModules?.length ? doc.draftModules : doc?.modules) : cleanModuleList(doc?.draftModules?.length ? doc.draftModules : doc?.modules);
     if (!modules.length) return res.status(400).json({ error: 'Add at least one module before publishing.' });
     const by = req.user?.name || 'Trainer Manager';
     const saved = await CourseSyllabus.findOneAndUpdate(
@@ -24084,6 +24096,7 @@ async function batchSyllabusView(req, batch, doc, course) {
   const names = masterModules.length ? masterModules.map((m) => m.name) : (doc?.modules || []).map((m) => m.name);
   const masterTopicsByMod = new Map(masterModules.map((m) => [String(m.name || '').trim().toLowerCase(), Array.isArray(m.topics) ? m.topics : []]));
   const guestHere = Boolean(me && ownerId && ownerId !== me);
+  const dayOf = dayInfo(masterModules);
   const modules = names.map((name) => {
     const prev = byName.get(String(name || '').trim().toLowerCase());
     const assignedTo = prev?.assignedTrainerId || '';
@@ -24094,6 +24107,7 @@ async function batchSyllabusView(req, batch, doc, course) {
       _id: prev?._id,
       name,
       topics,
+      ...dayOf.get(String(name || '').trim().toLowerCase()),
       completedTopics: Array.isArray(prev?.completedTopics) ? prev.completedTopics : [],
       done: Boolean(prev?.done),
       doneAt: prev?.doneAt || null,
@@ -26827,6 +26841,11 @@ const topicTests = registerCourseBuilderRoutes(router, {
     return isTrainerHeadUser(r) || isTrainerManagerUser(r) || isTrainerTLUser(r) ? 'leader' : '';
   },
   studentConds: async (req) => (await studentRoleScope(signedOnly(req), {})).andConditions
+});
+// Course Master — one session list for several courses (Yes / slot / blank), sent to their syllabus drafts
+registerSyllabusMasterRoutes(router, {
+  courseMatchKey, cleanModuleList,
+  canEdit: (req) => ['training', 'admin', 'leadership'].includes(req.user?.department) && !req.user?.franchise && canEditCourseSyllabus(signedOnly(req)) && (req.user.department !== 'training' || !isIndividualTrainerUser(signedOnly(req)))
 });
 registerBulkAllocationUndoRoutes(router, { canUndo: canPlanBatchStages, batchMatchKey, pushNotification, escapeRegex });
 registerOperationalWasteRoutes(router, {

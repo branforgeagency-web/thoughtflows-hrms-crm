@@ -12,7 +12,7 @@ import {
   saveLiveClassRecording,
   saveLiveClassRemarks
 } from '../services/api';
-import SyllabusSections, { groupModules } from './syllabus/SyllabusSections';
+import SyllabusSections, { DayTag, groupModules } from './syllabus/SyllabusSections';
 import { BatchStagePanel, MyStageBatches } from './BatchStages';
 import EngagementReport from './EngagementReport';
 import SessionRemarksForm, { emptyRemarks, hasRemarks, REMARK_COVERAGE_LABEL } from './SessionRemarksForm';
@@ -329,6 +329,7 @@ export default function TrainerBatchDesk({ batches = [], trainers = [] }) {
                           : <span className={`w-5 h-5 rounded-full shrink-0 grid place-items-center text-[11px] font-black ${m.done ? 'bg-teal-600 text-white' : 'border-2 border-slate-300 text-transparent'}`}>✓</span>}
                         <div className="flex-1 min-w-0">
                           <div className={`font-semibold leading-snug ${m.done || m.lockedForMe ? 'text-slate-600' : 'text-slate-900'}`}>{i + 1}. {x.title}</div>
+                          <DayTag m={m} />
                           {m.done && m.doneAt && <div className="text-xs text-emerald-700 mt-0.5">Taught {fmtDate(m.doneAt)}{m.doneBy ? ` by ${m.doneBy}` : ''}{m.doneBranch ? ` (${m.doneBranch})` : ''}{m.sessionCount ? `, ${m.sessionCount} session${m.sessionCount > 1 ? 's' : ''}` : ''}</div>}
                           {m.done && m.credit && (
                             <div className="text-xs text-slate-600 mt-0.5 space-y-0.5">

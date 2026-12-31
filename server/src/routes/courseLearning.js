@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import CoursePackage from '../models/CoursePackage.js';
 import SyllabusCourse from '../models/SyllabusCourse.js';
 import SyllabusModule from '../models/SyllabusModule.js';
 import SyllabusTopic from '../models/SyllabusTopic.js';
@@ -375,6 +376,7 @@ export function registerCourseLearningRoutes(router, d) {
   router.get('/student-portal/my-courses', student(async (req, res, st) => {
     const mine = await StudentCourse.find({ studentId: st.studentId, active: true }).lean();
     const courses = mine.length ? await SyllabusCourse.find({ _id: { $in: mine.map((x) => x.courseId) }, published: true, ...LIVE }).sort({ order: 1, name: 1 }).lean() : [];
+    const packs = courses.some((c) => c.packageId) ? new Map((await CoursePackage.find({ _id: { $in: courses.map((c) => c.packageId).filter(Boolean) } }).select('name').lean()).map((p) => [String(p._id), p.name])) : new Map();
     const giveOf = new Map(mine.map((x) => [String(x.courseId), x]));
     const open = courses.filter((c) => statusOf(giveOf.get(String(c._id))) === 'active');
     const outs = await outlines(open.map((c) => c._id));
@@ -382,7 +384,7 @@ export function registerCourseLearningRoutes(router, d) {
     res.json(courses.map((c) => {
       const a = giveOf.get(String(c._id));
       const status = statusOf(a);
-      const card = { id: String(c._id), name: c.name, status, startsOn: a.startsOn || '', expiresOn: a.expiresOn || '' };
+      const card = { id: String(c._id), name: c.name, packageName: packs.get(String(c.packageId)) || '', status, startsOn: a.startsOn || '', expiresOn: a.expiresOn || '' };
       if (status !== 'active') return card;
       const { modules } = studentTree(outs.get(card.id), progress(st.studentId, card.id));
       const all = modules.flatMap((m) => m.topics).filter((t) => t.countable);

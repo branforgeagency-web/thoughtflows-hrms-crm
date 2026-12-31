@@ -24,6 +24,7 @@ export default function MyCourses() {
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {list.map((c) => (c.status === 'active' ? (
           <button key={c.id} type="button" onClick={() => setOpenId(c.id)} className="text-left bg-white border border-slate-200 hover:border-teal-600 rounded-2xl p-5 cursor-pointer flex flex-col">
+            {c.packageName && <span className="text-xs font-semibold text-teal-800 break-words">{c.packageName}</span>}
             <span className="text-base font-extrabold text-slate-900 break-words">{c.name}</span>
             {c.description && <span className="text-sm text-slate-600 mt-1 line-clamp-2">{c.description}</span>}
             <span className="text-xs text-slate-600 mt-2 mb-4">{[c.duration, plural(c.subjects, 'subject'), plural(c.topicsTotal, 'topic'), c.expiresOn ? `open until ${dayText(c.expiresOn)}` : ''].filter(Boolean).join(' · ')}</span>

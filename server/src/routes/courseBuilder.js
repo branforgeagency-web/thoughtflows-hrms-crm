@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
+import CoursePackage from '../models/CoursePackage.js';
 import SyllabusCourse from '../models/SyllabusCourse.js';
 import SyllabusModule from '../models/SyllabusModule.js';
 import SyllabusTopic from '../models/SyllabusTopic.js';
@@ -19,7 +20,7 @@ import { registerCourseContentRoutes, removeFiles } from './courseContent.js';
 import { registerCourseLearningRoutes } from './courseLearning.js';
 
 // ============================================================================
-// COURSE BUILDER — Course → Module → Topic → Test → Questions, for every course
+// COURSE BUILDER — Package → Course → Module → Topic → Test → Questions, for every course
 //   Admin, Head of Training, Trainer Managers, Team Leads
 //           /course-builder/...               build, publish, add questions, assign
 //   Trainer /course-builder/...               see published courses, assign them to own students
@@ -291,7 +292,8 @@ export function registerCourseBuilderRoutes(router, d) {
 
   // ================================================================ ADMIN
   router.get('/course-builder/courses', view(async (req, res) => {
-    const [courses, modules, topics, questions, students, rates, pdfs, videos] = await Promise.all([
+    const [packages, courses, modules, topics, questions, students, rates, pdfs, videos] = await Promise.all([
+      CoursePackage.find({}).sort({ order: 1, createdAt: 1 }).lean(),
       SyllabusCourse.find(req.builderRole === 'trainer' ? { ...LIVE, published: true } : LIVE).sort({ order: 1, name: 1 }).lean(),
       countBy(SyllabusModule, LIVE, 'courseId'), countBy(SyllabusTopic, LIVE, 'courseId'),
       countBy(TopicQuestion, {}, 'courseId'), countBy(StudentCourse, { active: true }, 'courseId'),
@@ -300,20 +302,77 @@ export function registerCourseBuilderRoutes(router, d) {
     ]);
     const have = new Set(courses.flatMap((c) => [c.nameKey, keyOf(c.code)]).filter(Boolean));
     const canEdit = req.builderRole !== 'trainer';
+    const known = new Set(packages.map((p) => String(p._id)));
+    const packageOf = (c) => (known.has(String(c.packageId)) ? String(c.packageId) : '');
+    const filled = new Set(courses.map(packageOf));
     res.json({
       canEdit,
-      courses: courses.map((c) => { const id = String(c._id); return { id, name: c.name, code: c.code, duration: c.duration || '', published: c.published, pdfs: pdfs.get(id) || 0, videos: videos.get(id) || 0, modules: modules.get(id) || 0, topics: topics.get(id) || 0, questions: questions.get(id) || 0, students: canEdit ? students.get(id) || 0 : null }; }),
+      // A trainer sees only packages with a published course
+      packages: packages.filter((p) => canEdit || filled.has(String(p._id))).map((p) => ({ id: String(p._id), name: p.name, description: p.description })),
+      courses: courses.map((c) => { const id = String(c._id); return { id, packageId: packageOf(c), name: c.name, code: c.code, duration: c.duration || '', published: c.published, pdfs: pdfs.get(id) || 0, videos: videos.get(id) || 0, modules: modules.get(id) || 0, topics: topics.get(id) || 0, questions: questions.get(id) || 0, students: canEdit ? students.get(id) || 0 : null }; }),
       // Courses the portal already sells / teaches and that have no syllabus here yet
       portalCourses: !canEdit ? [] : rates.filter((r) => !have.has(keyOf(r.name)) && !have.has(keyOf(r.code))).map((r) => ({ code: r.code, name: r.name, category: r.category }))
     });
   }));
 
+  // ---- packages: made first, the courses are created inside them ----
+  const packageFor = async (id) => {
+    const p = isId(id) ? await CoursePackage.findById(id) : null;
+    if (!p) throw httpErr(id ? 404 : 400, id ? 'Package not found. Refresh the page.' : 'Create or open a package first, then add the course inside it. If you do not see packages, refresh the page.');
+    return p;
+  };
+  const packageBody = async (req, self = null) => {
+    const name = cleanName(req.body?.name).slice(0, 100);
+    if (!name) throw httpErr(400, 'Enter the package name.');
+    if (await CoursePackage.exists({ nameKey: keyOf(name), ...(self ? { _id: { $ne: self } } : {}) })) throw httpErr(409, `The package "${name}" already exists.`);
+    return { name, nameKey: keyOf(name), description: String(req.body?.description || '').trim().slice(0, 500), updatedBy: who(req) };
+  };
+  // Where a course with this name already is, in words
+  const takenBy = async (name) => {
+    const c = await SyllabusCourse.findOne({ nameKey: keyOf(name) }).select('packageId').lean();
+    if (!c) return '';
+    const p = c.packageId ? await CoursePackage.findById(c.packageId).select('name').lean() : null;
+    return `The course "${name}" already exists${p ? ` in the package "${p.name}"` : ''}. ${p ? 'Use another name.' : 'Use "Move courses here" to bring it into this package.'}`;
+  };
+  router.post('/course-builder/packages', build(async (req, res) => {
+    const data = await packageBody(req);
+    const last = await CoursePackage.findOne({}).sort({ order: -1 }).select('order').lean();
+    const p = await CoursePackage.create({ ...data, order: (last?.order || 0) + 1, createdBy: who(req) });
+    audit(req, 'Course package created', p.name);
+    res.status(201).json({ id: String(p._id) });
+  }));
+  router.put('/course-builder/packages/:id', build(async (req, res) => {
+    const p = await packageFor(req.params.id);
+    p.set(await packageBody(req, p._id));
+    await p.save();
+    res.json({ ok: true });
+  }));
+  // { ids } → these courses belong to this package from now on. Students, tests and results stay with the course.
+  router.put('/course-builder/packages/:id/courses', build(async (req, res) => {
+    const p = await packageFor(req.params.id);
+    const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).map(String).filter(isId).slice(0, 200);
+    if (!ids.length) throw httpErr(400, 'Choose at least one course.');
+    const r = await SyllabusCourse.updateMany({ _id: { $in: ids.map(oid) }, ...LIVE }, { $set: { packageId: p._id, updatedBy: who(req) } });
+    audit(req, 'Courses moved to a package', `${p.name}: ${plural(r.matchedCount, 'course')}`);
+    res.json({ moved: r.matchedCount });
+  }));
+  router.delete('/course-builder/packages/:id', build(async (req, res) => {
+    const p = await packageFor(req.params.id);
+    const n = await SyllabusCourse.countDocuments({ packageId: p._id, ...LIVE });
+    if (n) throw httpErr(409, `"${p.name}" still has ${plural(n, 'course')}. Move them to another package or delete them first.`);
+    await CoursePackage.deleteOne({ _id: p._id });
+    audit(req, 'Course package deleted', p.name);
+    res.json({ ok: true });
+  }));
+
   router.post('/course-builder/courses', build(async (req, res) => {
+    const pack = await packageFor(req.body?.packageId);
     const name = cleanName(req.body?.name);
     if (!name) throw httpErr(400, 'Enter the course name.');
-    if (await SyllabusCourse.exists({ nameKey: keyOf(name) })) throw httpErr(409, `The course "${name}" already exists.`);
-    const doc = await SyllabusCourse.create({ name, nameKey: keyOf(name), code: cleanName(req.body?.code), duration: cleanName(req.body?.duration).slice(0, 60), description: String(req.body?.description || '').trim().slice(0, 1000), createdBy: who(req), updatedBy: who(req) });
-    audit(req, 'Course syllabus created', name);
+    const taken = await takenBy(name);
+    if (taken) throw httpErr(409, taken);
+    const doc = await SyllabusCourse.create({ packageId: pack._id, name, nameKey: keyOf(name), code: cleanName(req.body?.code), duration: cleanName(req.body?.duration).slice(0, 60), description: String(req.body?.description || '').trim().slice(0, 1000), createdBy: who(req), updatedBy: who(req) });
+    audit(req, 'Course syllabus created', `${pack.name}: ${name}`);
     res.status(201).json({ id: String(doc._id) });
   }));
 
@@ -321,12 +380,13 @@ export function registerCourseBuilderRoutes(router, d) {
   router.post('/course-builder/courses/from-portal', build(async (req, res) => {
     const codes = [...new Set((Array.isArray(req.body?.codes) ? req.body.codes : []).map(String))].slice(0, 30);
     if (!codes.length) throw httpErr(400, 'Choose at least one course.');
+    const pack = await packageFor(req.body?.packageId);
     const rates = await CourseFeeRate.find({ code: { $in: codes } }).lean();
     const out = [];
     for (const r of rates) {
       const name = cleanName(r.name || r.code);
       if (await SyllabusCourse.exists({ nameKey: keyOf(name) })) continue;
-      const course = await SyllabusCourse.create({ name, nameKey: keyOf(name), code: cleanName(r.code), duration: cleanName(r.duration), createdBy: who(req), updatedBy: who(req) });
+      const course = await SyllabusCourse.create({ packageId: pack._id, name, nameKey: keyOf(name), code: cleanName(r.code), duration: cleanName(r.duration), createdBy: who(req), updatedBy: who(req) });
       out.push({ id: String(course._id), name, ...await mergeSyllabus(course, await trainingSyllabus(course), who(req)) });
     }
     if (out.length) audit(req, 'Course syllabuses created', out.map((c) => c.name).join(', '));
@@ -399,6 +459,80 @@ export function registerCourseBuilderRoutes(router, d) {
       res.json({ ok: true, ...r });
     }));
   });
+
+  // ---------------------------------------------------------------- duplicating
+  // { name, to } → a copy with everything inside: subjects, topics, tests with their questions and settings,
+  // PDFs and videos. to = the package (course), course (subject) or subject (topic) it goes into.
+  // Students, results and progress are not copied. What students could see at once starts hidden.
+  async function duplicate({ course = null, modules, topics, place }, by) {
+    const plain = ({ _id, __v, createdAt, updatedAt, ...x }) => ({ ...x, createdBy: by, updatedBy: by });
+    const topicId = new Map(topics.map((t) => [String(t._id), new mongoose.Types.ObjectId()]));
+    const moduleId = new Map(modules.map((m) => [String(m._id), new mongoose.Types.ObjectId()]));
+    const courseId = course?._id || place.courseId;
+    const home = (x) => ({ courseId, moduleId: moduleId.get(String(x.moduleId)) || place.moduleId, topicId: topicId.get(String(x.topicId)) });
+    const ids = [...topicId.values()];
+    try {
+      const from = { topicId: { $in: topics.map((t) => t._id) } };
+      const [tests, contents] = await Promise.all([TopicTest.find(from).lean(), TopicContent.find({ ...from, ...LIVE }).lean()]);
+      const testId = new Map(tests.map((t) => [String(t._id), new mongoose.Types.ObjectId()]));
+      const nameOf = new Map(topics.map((t) => [String(t._id), t.name]));
+      // From the inside out, so a copy shows only when it is complete
+      let batch = [];
+      for await (const q of TopicQuestion.find({ testId: { $in: tests.map((t) => t._id) } }).lean().cursor()) {
+        batch.push({ ...plain(q), courseId, topicId: topicId.get(String(q.topicId)), testId: testId.get(String(q.testId)) });
+        if (batch.length >= 500) { await TopicQuestion.insertMany(batch); batch = []; }
+      }
+      if (batch.length) await TopicQuestion.insertMany(batch);
+      if (contents.length) await TopicContent.insertMany(contents.map((c) => ({ ...plain(c), ...home(c) })));
+      if (tests.length) await TopicTest.insertMany(tests.map((t) => ({ ...plain(t), ...home(t), _id: testId.get(String(t._id)), name: testNameOf(nameOf.get(String(t.topicId))), archivedAt: null })));
+      if (topics.length) await SyllabusTopic.insertMany(topics.map((t) => ({ ...plain(t), _id: topicId.get(String(t._id)), courseId, moduleId: moduleId.get(String(t.moduleId)) || place.moduleId })));
+      if (modules.length) await SyllabusModule.insertMany(modules.map((m) => ({ ...plain(m), _id: moduleId.get(String(m._id)), courseId })));
+      if (course) await SyllabusCourse.create(course);
+      await ensureTests({ _id: { $in: ids } });
+    } catch (e) {
+      // Nothing half-made stays. The stored files belong to the original and are not touched.
+      const made = { topicId: { $in: ids } };
+      await Promise.all([TopicQuestion.deleteMany(made), TopicContent.deleteMany(made), TopicTest.deleteMany(made), SyllabusTopic.deleteMany({ _id: { $in: ids } }), SyllabusModule.deleteMany({ _id: { $in: [...moduleId.values()] } })]).catch(() => {});
+      throw e;
+    }
+    return { topics: topics.length, modules: modules.length };
+  }
+  const copyName = (req) => { const n = cleanName(req.body?.name); if (!n) throw httpErr(400, 'Enter a name for the copy.'); return { name: n, nameKey: keyOf(n) }; };
+  const nextOrder = async (Model, scope) => ((await Model.findOne({ ...scope, ...LIVE }).sort({ order: -1 }).select('order').lean())?.order || 0) + 1;
+  router.post('/course-builder/courses/:id/duplicate', build(async (req, res) => {
+    const src = await find(SyllabusCourse, req.params.id, 'Course');
+    const pack = await packageFor(req.body?.to);
+    const named = copyName(req);
+    if (await SyllabusCourse.exists({ nameKey: named.nameKey })) throw httpErr(409, `The course "${named.name}" already exists. Give the copy another name.`);
+    const q = { courseId: src._id, ...LIVE };
+    const [modules, topics] = await Promise.all([SyllabusModule.find(q).lean(), SyllabusTopic.find(q).lean()]);
+    const course = { ...named, _id: new mongoose.Types.ObjectId(), packageId: pack._id, code: '', description: src.description, duration: src.duration, published: false, createdBy: who(req), updatedBy: who(req) };
+    const r = await duplicate({ course, modules, topics, place: {} }, who(req));
+    audit(req, 'Course duplicated', `${src.name} → ${pack.name}: ${named.name}`);
+    res.status(201).json({ id: String(course._id), hidden: true, ...r });
+  }));
+  router.post('/course-builder/modules/:id/duplicate', build(async (req, res) => {
+    const src = await find(SyllabusModule, req.params.id, 'Subject');
+    const course = await find(SyllabusCourse, req.body?.to, 'Course');
+    const named = copyName(req);
+    if (await SyllabusModule.exists({ courseId: course._id, nameKey: named.nameKey })) throw httpErr(409, `The subject "${named.name}" is already in ${course.name}. Give the copy another name.`);
+    const topics = await SyllabusTopic.find({ moduleId: src._id, ...LIVE }).lean();
+    const copy = { ...src.toObject(), ...named, order: await nextOrder(SyllabusModule, { courseId: course._id }), published: course.published ? false : src.published };
+    const r = await duplicate({ modules: [copy], topics, place: { courseId: course._id } }, who(req));
+    audit(req, 'Subject duplicated', `${src.name} → ${course.name}: ${named.name}`);
+    res.status(201).json({ hidden: course.published, ...r });
+  }));
+  router.post('/course-builder/topics/:id/duplicate', build(async (req, res) => {
+    const src = await find(SyllabusTopic, req.params.id, 'Topic');
+    const mod = await find(SyllabusModule, req.body?.to, 'Subject');
+    const course = await find(SyllabusCourse, String(mod.courseId), 'Course');
+    const named = copyName(req);
+    if (await SyllabusTopic.exists({ moduleId: mod._id, nameKey: named.nameKey })) throw httpErr(409, `The topic "${named.name}" is already in ${mod.name}. Give the copy another name.`);
+    const copy = { ...src.toObject(), ...named, order: await nextOrder(SyllabusTopic, { moduleId: mod._id }), published: course.published ? false : src.published };
+    const r = await duplicate({ modules: [], topics: [copy], place: { courseId: course._id, moduleId: mod._id } }, who(req));
+    audit(req, 'Topic duplicated', `${src.name} → ${course.name}, ${mod.name}: ${named.name}`);
+    res.status(201).json({ hidden: course.published, ...r });
+  }));
 
   // New order of a course's modules or a module's topics: { ids: [every id, in order] }
   const reorder = (Model, parent) => build(async (req, res) => {

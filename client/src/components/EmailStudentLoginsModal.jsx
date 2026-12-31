@@ -58,10 +58,15 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
   const leftToday = data?.leftToday || 0;
   // Ticked students (from "To send" or "Already emailed"); nobody ticked = everyone under "To send"
   const chosen = useMemo(() => (data?.students || []).filter((s) => !s.problem && selected.has(s.id)), [data, selected]);
-  const target = chosen.length ? chosen : toSend;
+  // While too many emails bounce, only addresses that already took an email may get one again
+  const onHold = Boolean(data?.bounceStats?.stop);
+  const resendOnly = onHold && Boolean(data.bounceStats.resendOk);
+  const wanted = chosen.length ? chosen : toSend;
+  const target = resendOnly ? wanted.filter((s) => s.proven) : wanted;
+  const heldBack = wanted.length - target.length;
   const now = target.slice(0, leftToday); // the ones that go out today
   const allWord = now.length < target.length ? 'the first ' : 'all ';
-  const chosenAgain = chosen.filter((s) => s.sentAt).length;
+  const chosenAgain = (chosen.length ? target : []).filter((s) => s.sentAt).length;
   const pick = (ids, on) => { setConfirming(false); setSelected((prev) => { const next = new Set(prev); ids.forEach((id) => (on ? next.add(id) : next.delete(id))); return next; }); };
   const leftOut = data?.leftOut || {};
   const leftOutText = [['certified', 'certified'], ['placed', 'placed'], ['on_hold', 'on hold']].filter(([k]) => leftOut[k]).map(([k, l]) => `${leftOut[k]} ${l}`).join(', ');
@@ -163,7 +168,7 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
               {data.bounceListError && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2">Nothing can be sent from here yet. {data.bounceListError}.</div>}
               {/amplifyapp\.com/i.test(data.portalUrl || '') && <div className="rounded-lg bg-amber-50 border border-amber-200 text-amber-900 px-3 py-2">The link in the email opens an amplifyapp.com address, which can look like a fake email. Use your own domain: set STUDENT_PORTAL_URL on the server.</div>}
               <div className="rounded-lg bg-slate-50 border border-slate-200 text-slate-700 px-3 py-2"><b>{leftToday}</b> of {data.dailyLimit} emails left today, for all HRs together. The limit keeps Amazon from pausing our emails.{leftOutText && ` Not in this list: ${leftOutText}.`}{data.bounceStats?.sent > 0 && ` Last ${data.bounceStats.days} days, all emails: ${data.bounceStats.sent} sent, ${data.bounceStats.bounced} bounced (${data.bounceStats.bouncePct}%).`}</div>
-              {data.bounceStats?.stop && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2">Sending is stopped. {data.bounceStats.stop}.</div>}
+              {data.bounceStats?.stop && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2">{resendOnly ? <><b>New addresses are on hold.</b> {data.bounceStats.stop}. You can still send again to students whose address already received an email.</> : <>Sending is stopped. {data.bounceStats.stop}.</>}</div>}
 
               <div className="grid sm:grid-cols-[1fr_auto] gap-2 items-end rounded-xl border border-slate-200 p-3">
                 <label className="block">
@@ -250,14 +255,14 @@ export default function EmailStudentLoginsModal({ onClose, defaultTestEmail = ''
             <button type="button" onClick={() => { stopRef.current = true; }} className="px-4 py-2 rounded-lg bg-rose-600 text-white font-bold cursor-pointer">Stop</button>
           ) : confirming ? (
             <>
-              <span className="mr-auto font-bold">Send login emails to {chosen.length ? '' : allWord}{now.length}{chosen.length ? ' selected' : ''} student{now.length === 1 ? '' : 's'} now?{chosenAgain ? ` ${chosenAgain} of the selected already got one and will get it again.` : ''}{target.length > now.length ? ` ${target.length - now.length} stay for the next days.` : ''}</span>
+              <span className="mr-auto font-bold">Send login emails to {chosen.length ? '' : allWord}{now.length}{chosen.length ? ' selected' : ''} student{now.length === 1 ? '' : 's'} now?{chosenAgain ? ` ${chosenAgain} of the selected already got one and will get it again.` : ''}{target.length > now.length ? ` ${target.length - now.length} stay for the next days.` : ''}{heldBack ? ` ${heldBack} on hold (new address).` : ''}</span>
               <button type="button" onClick={() => setConfirming(false)} className="px-4 py-2 rounded-lg border border-slate-300 font-bold cursor-pointer">Cancel</button>
               <button type="button" onClick={start} className="px-4 py-2 rounded-lg bg-[#00897b] text-white font-bold cursor-pointer">Yes, send</button>
             </>
           ) : (
             <>
               <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg border border-slate-300 font-bold cursor-pointer">Close</button>
-              <button type="button" onClick={() => setConfirming(true)} disabled={!data?.configured || Boolean(data?.bounceListError || data?.bounceStats?.stop) || !now.length} className="px-4 py-2 rounded-lg bg-[#00897b] hover:bg-[#00796b] text-white font-bold cursor-pointer disabled:opacity-50">{data ? (target.length && !leftToday ? "Today's limit is reached" : chosen.length ? `Send to ${now.length} selected` : `Send to ${allWord}${now.length}`) : 'Send'}</button>
+              <button type="button" onClick={() => setConfirming(true)} disabled={!data?.configured || Boolean(data?.bounceListError || (onHold && !resendOnly)) || !now.length} className="px-4 py-2 rounded-lg bg-[#00897b] hover:bg-[#00796b] text-white font-bold cursor-pointer disabled:opacity-50">{data ? (target.length && !leftToday ? "Today's limit is reached" : chosen.length ? `Send to ${now.length} selected` : `Send to ${allWord}${now.length}`) : 'Send'}</button>
             </>
           )}
         </div>

@@ -6,18 +6,21 @@ import mongoose from 'mongoose';
 // isHeadOfTrainerUser); ordinary trainers can only view this list and tick off
 // per-batch progress against it (see BatchSyllabus, which stores done/doneAt per
 // batch but no longer accepts new module names from trainers).
+// track, hours, days, skip come from the Course Master (utils/syllabusPlan.js): they give the day number
+const syllabusModules = [{ name: String, topics: { type: [String], default: [] }, track: String, hours: Number, days: Number, skip: Number }];
+
 const courseSyllabusSchema = new mongoose.Schema(
   {
     course: { type: String, required: true },
     courseKey: { type: String, required: true }, // course name with punctuation/case removed
     // Published syllabus — the list every batch of the course is tracked against
     modules: {
-      type: [{ name: String, topics: { type: [String], default: [] } }],
+      type: syllabusModules,
       default: []
     },
     // Head / Manager work on a draft; nothing changes for trainers until they publish
     draftModules: {
-      type: [{ name: String, topics: { type: [String], default: [] } }],
+      type: syllabusModules,
       default: undefined
     },
     status: { type: String, enum: ['draft', 'published'], default: 'published' },

@@ -4,6 +4,7 @@
 // other spellings of that same course are tried.
 import CourseSyllabus from '../models/CourseSyllabus.js';
 import { DEFAULT_COURSE_FEE_RATES } from '../constants/courses.js';
+import { dayInfo } from './syllabusPlan.js';
 
 const keyOf = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const SPELLINGS = DEFAULT_COURSE_FEE_RATES.map((c) => [...new Set([keyOf(c.code), keyOf(c.name), keyOf(`${c.code}${c.name}`)])].filter(Boolean));
@@ -87,9 +88,11 @@ export async function batchModules(batchDoc, course) {
   const published = await publishedSyllabusFor(course);
   if (!published.modules.length || (own.length && !published.exact)) return own;
   const byName = new Map(own.map((m) => [String(m.name || '').trim().toLowerCase(), m]));
+  const dayOf = dayInfo(published.modules);
   return published.modules.map((m) => {
+    const when = dayOf.get(String(m.name || '').trim().toLowerCase()); // { day, hours }
     const prev = byName.get(String(m.name || '').trim().toLowerCase());
     const topics = Array.isArray(m.topics) && m.topics.length ? m.topics : (prev?.topics || []);
-    return prev ? { ...prev, topics } : { name: m.name, topics, done: false, doneAt: null, sessions: [], completedTopics: [] };
+    return prev ? { ...prev, topics, ...when } : { name: m.name, topics, ...when, done: false, doneAt: null, sessions: [], completedTopics: [] };
   });
 }

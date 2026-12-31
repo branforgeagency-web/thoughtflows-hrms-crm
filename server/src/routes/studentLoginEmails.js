@@ -5,7 +5,7 @@ import { normalizeDept } from '../middleware/auth.js';
 import { mailInfo } from '../utils/mailer.js';
 import { readUserList } from '../utils/staffDirectory.js';
 import { franchiseTag, outsideFranchise } from '../utils/franchiseScope.js';
-import { syncEmailBlocks, emailBlockState, emailBlocks, bounceStats } from '../utils/emailBlocks.js';
+import { syncEmailBlocks, emailBlockState, emailBlocks, bounceStats, provenEmails } from '../utils/emailBlocks.js';
 import { failedChecks, emailTypo } from '../utils/emailCheck.js';
 import { loginEmailLimit, loginEmailsLeft, takeLoginEmail, giveBackLoginEmail } from '../utils/loginEmailLimit.js';
 import { newPasswordLink } from '../utils/studentPasswordLink.js';
@@ -14,7 +14,7 @@ import { sendStudentLoginEmail, studentLoginUrl, isRealStudentEmail } from '../u
 // HR → Admitted Students → "Email Logins": send current students (not certified, placed or on
 // hold) their Student Portal link, with a one-time link to set a password. Limited per day
 // (utils/loginEmailLimit.js), never to an address that bounced or failed the address check, and
-// not at all while too many emails bounce (utils/emailBlocks.js, utils/emailCheck.js). The browser sends a few students per request, so a
+// only to addresses that already took an email while too many emails bounce (utils/emailBlocks.js, utils/emailCheck.js). The browser sends a few students per request, so a
 // long list never times out and can be stopped and continued. User.loginEmailedAt marks
 // who already got it, so nobody is mailed twice.
 const MAX_PER_CALL = 20;
@@ -127,14 +127,14 @@ export function registerStudentLoginEmailRoutes(router, d) {
   }
 
   async function listView(req, wait) {
-    const rows = await listFor(req, wait);
+    const [rows, proven] = await Promise.all([listFor(req, wait), provenEmails()]);
     const leftOut = { certified: 0, placed: 0, on_hold: 0 };
     const students = [];
     rows.forEach(({ st, email, user, problem }) => {
       const g = notCurrent(st);
       if (g) { leftOut[g] += 1; return; }
       const sentAt = !problem && user.loginEmailedAt;
-      students.push({ id: String(st._id), name: st.name || '', studentId: st.studentId || '', email, ...(problem ? { problem } : {}), ...(sentAt ? { sentAt } : {}) });
+      students.push({ id: String(st._id), name: st.name || '', studentId: st.studentId || '', email, ...(problem ? { problem } : {}), ...(sentAt ? { sentAt } : {}), ...(sentAt && proven.has(email) ? { proven: true } : {}) });
     });
     return { leftOut, students };
   }
@@ -227,10 +227,11 @@ export function registerStudentLoginEmailRoutes(router, d) {
       if (!info.configured) return res.json({ results: [], stop: `email is not set up on the server. ${info.setup}` });
       const bounces = await syncEmailBlocks();
       if (!bounces.ok) return res.json({ results: [], stop: bounces.reason });
-      const { stop: tooMany } = await bounceStats();
-      if (tooMany) return res.json({ results: [], stop: tooMany });
+      const { stop: tooMany, resendOk } = await bounceStats();
+      if (tooMany && !resendOk) return res.json({ results: [], stop: tooMany });
 
       const rows = await rowsFor(req, ids);
+      const proven = tooMany ? await provenEmails(rows.map((r) => r.email).filter(Boolean)) : null;
       const results = [];
       let stop = '';
       let limitReached = false;
@@ -238,6 +239,7 @@ export function registerStudentLoginEmailRoutes(router, d) {
         const id = String(st._id);
         if (notCurrent(st)) return results.push({ id, sent: false, reason: 'Not a current student (certified, placed or on hold)' });
         if (problem) return results.push({ id, sent: false, reason: problem });
+        if (proven && !proven.has(email)) return results.push({ id, sent: false, reason: 'New addresses are on hold while too many emails bounce' });
         if (stop || limitReached) return; // not tried: stays "to send"
         const day = await takeLoginEmail();
         if (!day) { limitReached = true; return; }

@@ -26,6 +26,8 @@ let running = null;
 // Amazon wants it under 5% and may pause the account at 10%; we stop at 3% (from 3 bounces on).
 const DAYS = 3;
 const MAX_BOUNCE = 0.03;
+const HARD_STOP = 0.05; // from here on nothing goes out from Email Logins, not even resends
+const PROVEN_MS = 12 * 60 * 60 * 1000; // a wrong address bounces well within this time
 const MAX_COMPLAINT = 0.001;
 export async function bounceStats() {
   const rows = await EmailSend.aggregate([{ $match: { at: { $gte: new Date(Date.now() - DAYS * 864e5) } } }, { $group: { _id: '$status', n: { $sum: 1 } } }]);
@@ -35,9 +37,26 @@ export async function bounceStats() {
   const sent = (n.sent || 0) + bounced + complained;
   const pct = (x) => (sent ? Math.round((x / sent) * 1000) / 10 : 0);
   let stop = '';
-  if (bounced >= 3 && bounced / sent >= MAX_BOUNCE) stop = `Too many emails bounced: ${bounced} of ${sent} in the last ${DAYS} days (${pct(bounced)}%). Correct the addresses under "Can't send". Sending opens again when the rate is lower`;
+  let resendOk = false; // stopped for new addresses only: one that already took an email cannot raise the bounce rate
+  if (bounced >= 3 && bounced / sent >= MAX_BOUNCE) {
+    resendOk = bounced / sent < HARD_STOP;
+    // With fewer than 3 bounces left in the last days it opens by itself, whatever the rate
+    const third = await EmailSend.find({ status: 'bounced', at: { $gte: new Date(Date.now() - DAYS * 864e5) } }).sort({ at: -1 }).skip(2).limit(1).select('at').lean();
+    const opens = third[0] ? new Date(new Date(third[0].at).getTime() + DAYS * 864e5).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '';
+    stop = `Too many emails bounced: ${bounced} of ${sent} in the last ${DAYS} days (${pct(bounced)}%). ${opens ? `It opens again by ${opens} if no more emails bounce` : 'It opens again when the rate is lower'}`;
+  }
   else if (complained >= 2 && complained / sent >= MAX_COMPLAINT) stop = `${complained} people marked our emails as spam in the last ${DAYS} days. Sending opens again when the rate is lower`;
-  return { days: DAYS, sent, bounced, complained, bouncePct: pct(bounced), stop };
+  return { days: DAYS, sent, bounced, complained, bouncePct: pct(bounced), stop, resendOk };
+}
+
+// Which of these addresses (all when none are given) already took an email from us without bouncing
+export async function provenEmails(emails) {
+  const rows = await EmailSend.aggregate([
+    { $match: { ...(emails ? { email: { $in: emails.map(clean) } } : {}), at: { $gte: new Date(Date.now() - 90 * 864e5) } } },
+    { $group: { _id: '$email', bad: { $max: { $cond: [{ $eq: ['$status', 'sent'] }, 0, 1] } }, first: { $min: '$at' } } },
+    { $match: { bad: 0, first: { $lte: new Date(Date.now() - PROVEN_MS) } } }
+  ]);
+  return new Set(rows.map((r) => r._id));
 }
 
 // New bounces / complaints → the email that caused them, and a message to the student's HR

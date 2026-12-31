@@ -27,6 +27,9 @@ export function groupModules(names) {
 }
 export const moduleName = (section, title) => (PLAIN.includes(section) ? title.trim() : `${section} \u2013 ${title.trim()}`);
 
+// "Day 12 · 2 hrs" under a module, when its syllabus was made with the Course Master
+export const DayTag = ({ m }) => (m?.day ? <div className="text-xs font-semibold text-slate-600 tabular-nums mt-0.5">{m.day}{m.hours ? ` · ${m.hours} hrs` : ''}</div> : null);
+
 // Sections that open and close. Only the section in use starts open, so a 149-module course
 // fits on one screen. isDone(item) adds "5 of 19 covered" and a progress bar to each section.
 export default function SyllabusSections({ groups, renderItem, isDone, openFirst = '', columns = false, renderFooter, doneWord = 'covered', forceOpen = false }) {

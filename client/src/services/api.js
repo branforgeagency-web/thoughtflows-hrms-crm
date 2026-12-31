@@ -3014,6 +3014,11 @@ export const publishCourseSyllabus = async (data) => {
   notifyDataUpdate('syllabus');
   return res.data;
 };
+// Course Master: one session list for several courses, sent to their syllabus drafts
+export const getSyllabusMasters = async () => (await api.get('/training/syllabus-master', { skipCache: true })).data;
+export const saveSyllabusMaster = async (data) => (await api.put('/training/syllabus-master', data)).data;
+export const sendSyllabusMaster = async (id) => { const r = await api.post(`/training/syllabus-master/${id}/send`, {}); notifyDataUpdate('syllabus'); return r.data; };
+export const deleteSyllabusMaster = async (id) => (await api.delete(`/training/syllabus-master/${id}`)).data;
 export const getBatchAnnouncements = async (params) => {
   const res = await api.get('/training/announcements', { params });
   return res.data;
@@ -3459,17 +3464,22 @@ export const commitBulkTrainerAllocation = async (rows) => {
 // Solution of a question explained aloud → { status: 'ready' | 'working' | 'failed', url, text, error }
 export const getSolutionVoice = async (body) => (await api.post('/voice/solution', body)).data;
 
-// ---- Course Builder: Course → Subject → Topic → PDFs, videos, test. A subject is a "module" in the API ----
+// ---- Course Builder: Package → Course → Subject → Topic → PDFs, videos, test. A subject is a "module" in the API ----
 const cb = async (method, path, data, config = {}) => (await api.request({ method, url: `/course-builder${path}`, data, timeout: 120000, ...(method === 'get' ? { skipCache: true } : {}), ...config })).data;
 export const getBuilderCourses = () => cb('get', '/courses');
 export const createBuilderCourse = (body) => cb('post', '/courses', body);
-export const createCoursesFromPortal = (codes) => cb('post', '/courses/from-portal', { codes });
+export const createCoursesFromPortal = (packageId, codes) => cb('post', '/courses/from-portal', { packageId, codes });
+export const saveCoursePackage = (id, body) => (id ? cb('put', `/packages/${id}`, body) : cb('post', '/packages', body));
+export const deleteCoursePackage = (id) => cb('delete', `/packages/${id}`);
+export const moveCoursesToPackage = (id, ids) => cb('put', `/packages/${id}/courses`, { ids });
 export const getBuilderCourse = (id) => cb('get', `/courses/${id}`);
 export const importTrainingSyllabus = (id) => cb('post', `/courses/${id}/import`);
 export const addBuilderModules = (courseId, name) => cb('post', `/courses/${courseId}/modules`, { name });
 export const addBuilderTopics = (moduleId, name) => cb('post', `/modules/${moduleId}/topics`, { name });
 // kind: 'courses' | 'modules' | 'topics' | 'tests'
 export const updateBuilderItem = (kind, id, body) => cb('put', `/${kind}/${id}`, body);
+// A copy with everything inside. to = package (course) · course (subject) · subject (topic)
+export const duplicateBuilderItem = (kind, id, body) => cb('post', `/${kind}/${id}/duplicate`, body, { timeout: 300000 });
 export const deleteBuilderItem = (kind, id, confirm = false) => cb('delete', `/${kind}/${id}`, undefined, confirm ? { params: { confirm: 1 } } : {});
 export const orderBuilderItems = (kind, parentId, ids) => cb('put', `/${kind}/${parentId}/order`, { ids });
 export const getBuilderTest = (id) => cb('get', `/tests/${id}`);
