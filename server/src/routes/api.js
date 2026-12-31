@@ -13271,6 +13271,12 @@ router.post('/auth/login', async (req, res) => {
         dbUser = await User.findOne({ email: String(tr.zoomEmail || tr.email).toLowerCase() });
       }
       if (!dbUser) {
+        const stu = await Student.findOne({ studentId: new RegExp(`^${escapeRegex(rawInput)}$`, 'i') }).select('email').lean();
+        if (stu?.email) {
+          dbUser = await User.findOne({ email: String(stu.email).trim().toLowerCase() });
+        }
+      }
+      if (!dbUser) {
         dbUser = await User.findOne({ phone: normalizedEmail });
       }
     }
@@ -18768,7 +18774,9 @@ router.get('/notifications', async (req, res) => {
         }
       }
       if (!sid) return res.status(400).json({ error: 'recipientId (studentId) is required' });
-      const st = await findStudentByAnyId(sid).select('studentId batchName batchId trainerId trainerName course').lean(); // asked every 45 s by each open portal
+      const isObjId = mongoose.isValidObjectId(sid);
+      const st = await Student.findOne({ $or: [...(isObjId ? [{ _id: sid }] : []), { studentId: sid }] })
+        .select('studentId batchName batchId trainerId trainerName course').lean(); // asked every 45 s by each open portal
       const batch = classBatchOf(st);
       who = [{ recipientId: st?.studentId || sid }];
       if (batch) who.push({ recipientId: '', batch });

@@ -577,7 +577,9 @@ api.get = (url, config = {}) => {
 const PREWARM_PATHS = ['/branches', '/departments', '/stats/students', '/stats/leads', '/stats/today'];
 export const prewarmCommonData = () => {
   if (!getAuthToken()) return;
+  const isStudent = String(readStoredUser()?.department || '').toLowerCase() === 'student';
   PREWARM_PATHS.forEach((path) => {
+    if (isStudent && path === '/branches') return;
     api.get(path, { silentLoader: true }).catch(() => {});
   });
 };
