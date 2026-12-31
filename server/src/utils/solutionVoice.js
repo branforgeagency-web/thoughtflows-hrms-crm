@@ -4,6 +4,8 @@
 //
 // Server env (all optional):
 //   VOICE_TTS_MODELS     default 'gemini-3.8-flash-lite-tts,gemini-3.8-flash-tts' (tried in order)
+//   VOICE_LOCATION       Vertex AI location of the speech models (default 'global': Google serves them
+//                        only from there, not from Mumbai like the other models)
 //   VOICE_NAME           default 'Kore'
 //   VOICE_DAILY_LIMIT    new recordings per day for the whole academy (default 500)
 //   VOICE_STUDENT_LIMIT  new recordings per student per day (default 40)
@@ -114,7 +116,7 @@ async function readAloud(text) {
         const body = await geminiCall(model, {
           contents: [{ role: 'user', parts: [{ text }] }],
           generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: shapes[i] } }
-        });
+        }, 90000, process.env.VOICE_LOCATION || 'global');
         const audio = (body?.candidates?.[0]?.content?.parts || []).map((p) => p.inlineData || p.inline_data).find((d) => d?.data);
         if (!audio) throw Object.assign(new Error(`No audio came back (${body?.candidates?.[0]?.finishReason || 'empty'})`), { status: 502 });
         return toMp3(pcmOf(Buffer.from(audio.data, 'base64'), audio.mimeType || audio.mime_type));

@@ -14,11 +14,13 @@ export function fullMonthPay(s = {}, settings) {
   const pfWage = st.pfRestrictToCeiling !== false ? Math.min(wageFull, n(st.pfWageCap) || Infinity) : wageFull;
   const pf = s.pfApplicable ? Math.round(pfWage * (n(st.pfRate, 12) / 100)) : 0;
   const esiLimit = n(st.esiGrossLimit, 21000);
-  const esiOver = Boolean(s.esiApplicable) && gross > esiLimit;
-  const esi = s.esiApplicable && !esiOver ? Math.ceil(gross * (n(st.esiRate, 0.75) / 100)) : 0;
+  // ESI wage = 50% of gross; the limit is checked against that wage
+  const esiWage = Math.round(gross * 0.5);
+  const esiOver = Boolean(s.esiApplicable) && gross * 0.5 > esiLimit;
+  const esi = s.esiApplicable && !esiOver ? Math.ceil(Number((esiWage * n(st.esiRate, 0.75) / 100).toFixed(4))) : 0;
   const tds = Math.max(0, Math.round(n(s.tdsMonthly)));
   const deductions = pf + esi + tds;
-  return { gross, pfWage, pf, esi, esiOver, esiLimit, esiRate: n(st.esiRate, 0.75), tds, deductions, net: Math.max(0, gross - deductions) };
+  return { gross, pfWage, pf, esi, esiWage, esiOver, esiLimit, esiRate: n(st.esiRate, 0.75), tds, deductions, net: Math.max(0, gross - deductions) };
 }
 
 export const SLIP_STATUS = {

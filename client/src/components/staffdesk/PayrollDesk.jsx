@@ -574,11 +574,11 @@ function StructureForm({ row, settings, onClose, onSaved }) {
             <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200"><div className="text-[10px] font-bold uppercase text-emerald-700">Monthly CTC</div><div className="text-lg font-black text-emerald-800">{rupees(gross)}</div></div>
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200"><div className="text-[10px] font-bold uppercase text-slate-500">PF wage (full month)</div><div className="text-lg font-black text-slate-800">{f.pfApplicable ? rupees(pay.pfWage) : '—'}</div></div>
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200"><div className="text-[10px] font-bold uppercase text-slate-500">Employee PF</div><div className="text-lg font-black text-slate-800">{f.pfApplicable ? rupees(pay.pf) : '—'}</div></div>
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200"><div className="text-[10px] font-bold uppercase text-slate-500">Employee ESI ({pay.esiRate}%)</div><div className="text-lg font-black text-slate-800">{f.esiApplicable && !pay.esiOver ? rupees(pay.esi) : '—'}</div>{pay.esiOver && <div className="text-[11px] font-semibold text-amber-700">Not deducted: CTC is above {rupees(pay.esiLimit)}</div>}</div>
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200"><div className="text-[10px] font-bold uppercase text-slate-500">Employee ESI ({pay.esiRate}% of 50% gross)</div><div className="text-lg font-black text-slate-800">{f.esiApplicable && !pay.esiOver ? rupees(pay.esi) : '—'}</div>{pay.esiOver && <div className="text-[11px] font-semibold text-amber-700">Not deducted: 50% of CTC is above {rupees(pay.esiLimit)}</div>}</div>
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200"><div className="text-[10px] font-bold uppercase text-slate-500">Total deductions</div><div className="text-lg font-black text-slate-800">{rupees(pay.deductions)}</div><div className="text-[11px] text-slate-500">PF + ESI + TDS</div></div>
             <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200"><div className="text-[10px] font-bold uppercase text-emerald-700">Net salary (full month)</div><div className="text-lg font-black text-emerald-800">{rupees(pay.net)}</div>{settings?.ptEnabled && f.ptApplicable && <div className="text-[11px] text-slate-600">Before professional tax</div>}</div>
           </div>
-          <div className="text-xs text-slate-500 mt-1">Pay for the month = CTC × worked days ÷ days in month (e.g. ₹18,000 × 29 ÷ 30 = ₹17,400). PF = {st.pfRate || 12}% of Basic, capped at ₹{Number(st.pfWageCap || 25000).toLocaleString('en-IN')}; reduced in LOP months. ESI = {pay.esiRate}% of the month's gross, only when the CTC is {rupees(pay.esiLimit)} or less. Net salary = CTC − PF − ESI − TDS.</div>
+          <div className="text-xs text-slate-500 mt-1">Pay for the month = CTC × worked days ÷ days in month (e.g. ₹18,000 × 29 ÷ 30 = ₹17,400). PF = {st.pfRate || 12}% of Basic, capped at ₹{Number(st.pfWageCap || 25000).toLocaleString('en-IN')}; reduced in LOP months. ESI = {pay.esiRate}% of half the month's gross (e.g. ₹40,000 → ₹20,000 × 0.75% = ₹150), only when 50% of the CTC is {rupees(pay.esiLimit)} or less. Net salary = CTC − PF − ESI − TDS.</div>
         </div>
         )}
         <div className="mt-4 flex flex-wrap gap-4">{check('pfApplicable', 'PF')}{check('esiApplicable', 'ESI')}{settings?.ptEnabled && check('ptApplicable', 'Professional tax')}{check('active', 'Include in payroll')}</div>
@@ -648,8 +648,9 @@ function SettingsTab({ settings, onSaved }) {
       </Card>
       <Card className="p-4">
         <div className="text-sm font-bold text-slate-700 mb-3">ESI (only for employees ticked for ESI)</div>
+        <div className="text-xs text-slate-500 -mt-2 mb-3">ESI wage = 50% of gross pay. Example: gross ₹40,000 → ₹20,000 × 0.75% = ₹150.</div>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          {n('esiRate', 'Employee ESI %')}{n('esiEmployerRate', 'Employer ESI %', 'not deducted — added to cost to company')}{n('esiGrossLimit', 'ESI applies up to salary (₹)')}
+          {n('esiRate', 'Employee ESI %')}{n('esiEmployerRate', 'Employer ESI %', 'not deducted — added to cost to company')}{n('esiGrossLimit', 'ESI wage limit (₹)', `50% of CTC up to this (CTC up to ₹${((Number(f.esiGrossLimit) || 0) * 2).toLocaleString('en-IN')})`)}
         </div>
       </Card>
       <Card className="p-4">

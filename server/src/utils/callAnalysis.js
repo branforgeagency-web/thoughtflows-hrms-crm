@@ -62,8 +62,7 @@ async function vertexAccessToken() {
   vertexToken = { value: j.access_token, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000 };
   return vertexToken.value;
 }
-function vertexUrl(modelName) {
-  const loc = vertexLocation();
+function vertexUrl(modelName, loc = vertexLocation()) {
   const project = process.env.VERTEX_PROJECT_ID || vertexServiceAccount().project_id;
   const host = loc === 'global' ? 'aiplatform.googleapis.com' : `${loc}-aiplatform.googleapis.com`;
   return `https://${host}/v1/projects/${project}/locations/${loc}/publishers/google/models/${encodeURIComponent(modelName)}:generateContent`;
@@ -500,9 +499,10 @@ async function jsonOnce(modelName, parts, schema, maxOutputTokens, tag) {
 }
 
 // One plain generateContent call (used for speech): the caller builds the request and reads the reply
-export async function geminiCall(modelName, payload, timeoutMs = 90000) {
+// location: only for models Google does not serve from VERTEX_LOCATION (e.g. speech models: 'global')
+export async function geminiCall(modelName, payload, timeoutMs = 90000, location = undefined) {
   const vertex = useVertex();
-  const url = vertex ? vertexUrl(modelName) : `${API_BASE}/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
+  const url = vertex ? vertexUrl(modelName, location) : `${API_BASE}/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
   const auth = vertex ? { Authorization: `Bearer ${await vertexAccessToken()}` } : { 'x-goog-api-key': process.env.GEMINI_API_KEY };
   const r = await fetch(url, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(timeoutMs) });
   const body = await r.json().catch(() => ({}));

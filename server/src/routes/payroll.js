@@ -183,6 +183,11 @@ export function summariseAttendance(days, settings, extra = {}) {
 // Part-time trainers need an hourly rate (an old monthly salary is not used for them); others a monthly one
 export const salaryReady = (role, s) => Boolean(s) && (isPartTimeRole(role) ? s.payType === 'hourly' && s.rate > 0 : s.payType !== 'hourly');
 
+// ESI is worked out on half of the gross pay, rounded up to the next rupee
+// (toFixed first, so an exact amount like 150 never becomes 151)
+const ESI_WAGE_SHARE = 0.5;
+const esiAmount = (wage, rate) => Math.ceil(Number((wage * rate / 100).toFixed(4)));
+
 export function computePay(structure, att, adjustments = {}, settings = DEFAULT_PAYROLL_SETTINGS, state = '', month = '') {
   const s = structure || {};
   const adj = adjustments || {};
@@ -249,11 +254,14 @@ export function computePay(structure, att, adjustments = {}, settings = DEFAULT_
     const admin = money(wage * (num(settings.pfAdminRate) / 100));
     if (admin) employer.push({ code: 'PFADM', label: `PF admin charges (${settings.pfAdminRate}%)`, amount: admin });
   }
-  if (s.esiApplicable && fullGross <= num(settings.esiGrossLimit)) {
-    const esi = Math.ceil(gross * (num(settings.esiRate) / 100));
-    if (esi) deductions.push({ code: 'ESI', label: `ESI (${settings.esiRate}%)`, amount: esi });
+  // ESI wage = 50% of gross pay (e.g. gross ₹40,000 → ₹20,000 × 0.75% = ₹150).
+  // The salary limit is checked against 50% of the full-month CTC.
+  if (s.esiApplicable && fullGross * ESI_WAGE_SHARE <= num(settings.esiGrossLimit)) {
+    const esiWage = money(gross * ESI_WAGE_SHARE);
+    const esi = esiAmount(esiWage, num(settings.esiRate));
+    if (esi) deductions.push({ code: 'ESI', label: `ESI (${settings.esiRate}% of ₹${esiWage.toLocaleString('en-IN')})`, amount: esi });
     const erRate = settings.esiEmployerRate === undefined ? 3.25 : num(settings.esiEmployerRate);
-    const esiEr = Math.ceil(gross * (erRate / 100));
+    const esiEr = esiAmount(esiWage, erRate);
     if (esiEr) employer.push({ code: 'ESI_ER', label: `Employer ESI (${erRate}%)`, amount: esiEr });
   }
   if (num(adj.healthInsurance)) deductions.push({ code: 'HI', label: 'Health insurance', amount: money(adj.healthInsurance) });
