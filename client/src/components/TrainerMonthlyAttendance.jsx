@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Search } from 'lucide-react';
 import { getTrainerAttendanceSummary, onDataUpdate } from '../services/api';
+import { GROUPS, WorkModeBadge, groupFits } from './WorkMode';
 
 const monthKey = (back = 0) => {
   const ist = new Date(Date.now() + 330 * 60000);
@@ -27,7 +28,7 @@ function Filter({ label, children }) {
 
 // Trainers' month from their own login / logout, leave, week offs, holidays and Admin's
 // corrections: the same rules as the Attendance Sheet used for payroll.
-export default function TrainerMonthlyAttendance({ onlyIds = null }) {
+export default function TrainerMonthlyAttendance({ onlyIds = null, group = 'all', mode = 'all' }) {
   const [month, setMonth] = useState(monthKey());
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
@@ -54,8 +55,8 @@ export default function TrainerMonthlyAttendance({ onlyIds = null }) {
 
   const rows = useMemo(() => {
     const allowed = onlyIds && new Set(onlyIds);
-    return (data?.rows || []).filter((r) => !allowed || r.ids.some((id) => allowed.has(id)));
-  }, [data, onlyIds]);
+    return (data?.rows || []).filter((r) => (!allowed || r.ids.some((id) => allowed.has(id))) && groupFits(group, mode, r.role, r.workMode));
+  }, [data, onlyIds, group, mode]);
   const branches = useMemo(() => [...new Set(rows.map((r) => r.branch).filter(Boolean))].sort(), [rows]);
   const shifts = useMemo(() => [...new Set(rows.map((r) => r.shift).filter(Boolean))].sort(), [rows]);
   const q = f.search.trim().toLowerCase();
@@ -69,7 +70,7 @@ export default function TrainerMonthlyAttendance({ onlyIds = null }) {
     <div className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-xs space-y-4">
       <div className="flex items-center justify-between pb-2 border-b border-slate-100 flex-wrap gap-2">
         <div>
-          <h3 className="text-base font-extrabold text-slate-900">Monthly Trainer Attendance {data && `(${shown.length} of ${rows.length})`}</h3>
+          <h3 className="text-base font-extrabold text-slate-900">{group === 'all' ? 'Monthly Trainer Attendance' : `${GROUPS[group]}: monthly attendance`} {data && `(${shown.length} of ${rows.length})`}</h3>
           <p className="text-xs text-slate-500">Counted from each trainer's own login and logout{data?.isCurrent ? ', up to today' : ''}. Click a trainer to see the dates.</p>
         </div>
         <select aria-label="Month" value={month} onChange={(e) => setMonth(e.target.value)} className="text-xs bg-white border border-slate-300 rounded-lg px-3 py-2 font-bold text-slate-800 outline-none focus:border-teal-500">
@@ -107,6 +108,7 @@ export default function TrainerMonthlyAttendance({ onlyIds = null }) {
                 <tr className="hover:bg-slate-50 cursor-pointer" onClick={() => setOpen(open === r.trainerId ? '' : r.trainerId)}>
                   <td className="py-3 px-3 font-extrabold text-slate-900">
                     <button type="button" aria-expanded={open === r.trainerId} className="inline-flex items-center gap-1.5 text-left cursor-pointer"><ChevronDown className={`w-3.5 h-3.5 shrink-0 text-slate-400 transition-transform ${open === r.trainerId ? '' : '-rotate-90'}`} />{r.trainerName}</button>
+                    <div className="ml-5 mt-1"><WorkModeBadge mode={r.workMode} />{/part.?time/i.test(r.role || '') && <span className="ml-1.5 text-[11px] font-semibold text-slate-600">Part-time</span>}</div>
                     {!r.hasLogin && <div className="ml-5 text-[10px] font-bold text-amber-700">No active staff login</div>}
                   </td>
                   <td className="py-3 px-3">{r.branch || '—'}</td>

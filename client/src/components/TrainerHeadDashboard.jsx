@@ -314,6 +314,8 @@ export default function TrainerHeadDashboard({
   const [sheetAllocOpen, setSheetAllocOpen] = useState(false);
   const [bulkHandover, setBulkHandover] = useState(null); // ticked student ids ([] = none) while the window is open
   const [showCreateBatchModal, setShowCreateBatchModal] = useState(false);
+  const [attGroup, setAttGroup] = useState('all'); // Trainer Attendance: academy / online / part-time
+  const [attMode, setAttMode] = useState('all');
   const [showAutoGroupModal, setShowAutoGroupModal] = useState(false);
   const [inspectBatchTarget, setInspectBatchTarget] = useState(null);
   const [allocationNote, setAllocationNote] = useState('');
@@ -4997,8 +4999,9 @@ export default function TrainerHeadDashboard({
                 scopeKind="all"
                 scopeLabel={roleType === 'head' ? 'All Trainers' : roleType === 'manager' ? 'Your Team Leads & Trainers' : 'Your Trainers'}
                 canDecideLeaves
+                view={{ group: attGroup, mode: attMode, setGroup: setAttGroup, setMode: setAttMode }}
               />
-              <TrainerMonthlyAttendance onlyIds={roleType === 'head' ? null : scopedTrainerIds} />
+              <TrainerMonthlyAttendance onlyIds={roleType === 'head' ? null : scopedTrainerIds} group={attGroup} mode={attMode} />
             </div>
           )}
 

@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { getTeamRoster, setTeamMemberShift, onDataUpdate, getTrainerSettings, getLeaderLeaves } from '../services/api';
 import { getCurrentWeekScheduleDays, localDateKey, getMonthDays, getMonthWeeks, SHIFT_OPTIONS, rosterPatternDay, rosterWeekOf, longBreaksOf, isLongBreakType } from '../utils/dateUtils';
+import { WORK_MODES, WorkModeBadge, WorkModePicker, modeFits } from './WorkMode';
 import LongBreakModal, { longBreakDate } from './LongBreakModal';
 
 const leaveName = (t) => (isLongBreakType(t) ? 'Long Break' : /medical|\bml\b/i.test(t || '') ? 'Medical Leave' : 'Leave');
@@ -66,6 +67,8 @@ export default function TeamRosterBoard({
   const [roleCategoryFilter, setRoleCategoryFilter] = useState('All'); // 'All' | 'Leadership' | 'Trainers'
   const [branchFilter, setBranchFilter] = useState('All');
   const [shiftFilter, setShiftFilter] = useState('All');
+  const [modeFilter, setModeFilter] = useState('all'); // online (WFH) / offline (academy), trainers only
+  const showMode = departmentCode === 'ACAD';
   const [toastMessage, setToastMessage] = useState(null);
 
   // Month-wise Roster State
@@ -178,6 +181,7 @@ export default function TeamRosterBoard({
             pendingCount: m.pending || 0,
             status: m.available !== false ? 'Available' : 'On Leave',
             shift: m.shift || 'General Shift',
+            workMode: m.workMode || '',
             weeklySchedule: m.weeklySchedule || null,
             monthlySchedule: m.monthlySchedule || {}
           }));
@@ -319,6 +323,7 @@ export default function TeamRosterBoard({
         (m.shift || '').toLowerCase().includes(searchQuery.toLowerCase());
       
       if (!matchSearch) return false;
+      if (showMode && !modeFits(modeFilter, m.workMode)) return false;
 
       if (statusFilter === 'Available' && !todayStatus(m).available) return false;
       if (statusFilter === 'On Leave' && todayStatus(m).available) return false;
@@ -340,7 +345,7 @@ export default function TeamRosterBoard({
 
       return true;
     });
-  }, [members, searchQuery, statusFilter, roleCategoryFilter, branchFilter, shiftFilter, leaveTodayByName]);
+  }, [members, searchQuery, statusFilter, roleCategoryFilter, branchFilter, shiftFilter, modeFilter, showMode, leaveTodayByName]);
 
   // Open Month-wise Roster Allocation Modal
   const handleOpenScheduleModal = (member) => {
@@ -366,6 +371,20 @@ export default function TeamRosterBoard({
     setModalMonth(nextM);
     setSelectedWeekIdx(0);
     setEditingMonthDays(initMonthDaysForMember(scheduleModalMember, nextY, nextM));
+  };
+
+  const handleWorkMode = async (m, workMode) => {
+    if (readOnly) return;
+    setIsSaving(true);
+    try {
+      await setTeamMemberShift(m.id, { workMode });
+      setMembers(prev => prev.map(x => (x.id === m.id ? { ...x, workMode } : x)));
+      showToast(`✓ ${m.name}: ${WORK_MODES.find(([k]) => k === workMode)?.[1]}`);
+    } catch (e) {
+      showToast(`Not saved: ${e?.response?.data?.error || e.message}`);
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handlePartTimeDurationUpdate = async (m) => {
@@ -757,14 +776,31 @@ export default function TeamRosterBoard({
           </select>
         </div>
 
+        {showMode && (
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="roster-work-mode" className="text-[11px] font-bold text-slate-600">Online / Offline:</label>
+            <select
+              id="roster-work-mode"
+              value={modeFilter}
+              onChange={(e) => setModeFilter(e.target.value)}
+              className="text-xs bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 font-bold text-slate-700 outline-none focus:border-purple-500"
+            >
+              {[['all', 'All'], ...WORK_MODES, ['none', 'Not set']].map(([k, label]) => (
+                <option key={k} value={k}>{label} ({members.filter(m => modeFits(k, m.workMode)).length})</option>
+              ))}
+            </select>
+          </div>
+        )}
+
         <span className="text-[11px] font-bold text-slate-400 ml-auto mr-1">
           Showing {filteredMembers.length} of {members.length}
         </span>
 
-        {(branchFilter !== 'All' || shiftFilter !== 'All' || roleCategoryFilter !== 'All' || statusFilter !== 'All' || searchQuery) && (
+        {(modeFilter !== 'all' || branchFilter !== 'All' || shiftFilter !== 'All' || roleCategoryFilter !== 'All' || statusFilter !== 'All' || searchQuery) && (
           <button
             type="button"
             onClick={() => {
+              setModeFilter('all');
               setBranchFilter('All');
               setShiftFilter('All');
               setRoleCategoryFilter('All');
@@ -793,7 +829,7 @@ export default function TeamRosterBoard({
             </p>
             {members.length > 0 && (
               <button 
-                onClick={() => { setSearchQuery(''); setStatusFilter('All'); setRoleCategoryFilter('All'); setBranchFilter('All'); setShiftFilter('All'); }}
+                onClick={() => { setModeFilter('all'); setSearchQuery(''); setStatusFilter('All'); setRoleCategoryFilter('All'); setBranchFilter('All'); setShiftFilter('All'); }}
                 className="mt-2 text-xs text-purple-600 hover:underline font-bold cursor-pointer"
               >
                 Reset Filters
@@ -834,6 +870,7 @@ export default function TeamRosterBoard({
                       }`}>
                         {m.role}
                       </span>
+                      {showMode && <WorkModeBadge mode={m.workMode} />}
                       {m.branchName && (
                         <span className="text-[11px] font-medium text-slate-500">
                           📍 {m.branchName}
@@ -887,6 +924,8 @@ export default function TeamRosterBoard({
                         );
                       })}
                     </div>
+
+                    {showMode && !readOnly && <div><WorkModePicker value={m.workMode} name={m.name} disabled={isSaving} onPick={(k) => handleWorkMode(m, k)} /></div>}
 
                     {!readOnly && isPartTimeMember(m) && (
                       <div className="mt-2.5 inline-flex items-center gap-1.5 flex-wrap bg-teal-50/80 border border-teal-200 rounded-xl px-2.5 py-1.5">

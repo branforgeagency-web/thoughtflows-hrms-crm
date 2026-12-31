@@ -1,5 +1,6 @@
 import { lazyPart } from '../utils/lazyPart';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AttendanceGroups, GROUPS, WorkModeBadge, groupFits } from './WorkMode';
 import {
   Clock,
   Calendar,
@@ -154,6 +155,8 @@ const leaveStatusBadge = (status) => {
   return <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800">Pending</span>;
 };
 
+const nameKey = (n) => String(n || '').trim().toLowerCase();
+
 export default function HrAttendanceLeavesSection({
   scopeKind = 'all',
   scopeLabel = '',
@@ -161,6 +164,7 @@ export default function HrAttendanceLeavesSection({
   canDecideLeaves = false,
   canRelieve = false,
   teamView = false, // any HR's view-only "who is working / on leave" list (all branches)
+  view = null, // training: { group, mode, setGroup, setMode } when the monthly table below follows the same choice
   dept = 'hr' // 'hr' | 'training' — the same desk for trainers (Head / Manager / TL / trainers)
 }) {
   const isTraining = dept === 'training';
@@ -170,8 +174,12 @@ export default function HrAttendanceLeavesSection({
   const [pickDate, setPickDate] = useState(today);
   const [branchFilter, setBranchFilter] = useState('all');
   const [search, setSearch] = useState('');
+  // Academy, online (WFH) and part-time trainers each have their own list
+  const [ownGroup, setOwnGroup] = useState('all');
+  const [ownMode, setOwnMode] = useState('all');
+  const { group, mode, setGroup, setMode } = view || { group: ownGroup, mode: ownMode, setGroup: setOwnGroup, setMode: setOwnMode };
   const [leaveFilter, setLeaveFilter] = useState('all'); // 'all' | 'pending' | 'approved' | 'rejected'
-  const [data, setData] = useState({ attendance: [], leaves: [], branches: [], summary: {} });
+  const [data, setData] = useState({ attendance: [], leaves: [], branches: [], summary: {}, people: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -204,7 +212,8 @@ export default function HrAttendanceLeavesSection({
           attendance: Array.isArray(res?.attendance) ? res.attendance : [],
           leaves: Array.isArray(res?.leaves) ? res.leaves : [],
           branches: Array.isArray(res?.branches) ? res.branches : [],
-          summary: res?.summary || {}
+          summary: res?.summary || {},
+          people: Array.isArray(res?.people) ? res.people : []
         });
         setError('');
       })
@@ -229,30 +238,35 @@ export default function HrAttendanceLeavesSection({
   const q = search.trim().toLowerCase();
   const visibleAttendance = useMemo(() => (
     data.attendance.filter((r) => {
+      if (isTraining && !groupFits(group, mode, r.staffRole, r.workMode)) return false;
       if (!q) return true;
       return [r.employeeName, r.branchName, r.staffRole, r.sessionStatus]
         .some((v) => String(v || '').toLowerCase().includes(q));
     })
-  ), [data.attendance, q]);
+  ), [data.attendance, q, isTraining, group, mode]);
+  // Names of the chosen group (null = everyone), for the leave list
+  const groupNames = useMemo(() => (isTraining && group !== 'all'
+    ? new Set(data.people.filter((p) => groupFits(group, mode, p.role, p.workMode)).map((p) => nameKey(p.name))) : null), [isTraining, group, mode, data.people]);
 
   // "2 Week Off · 1 Sick Leave" under the On Leave count
   const leaveBreakdown = useMemo(() => {
     const m = new Map();
-    (data.attendance || []).filter((r) => r.sessionStatus === 'On Leave').forEach((r) => {
+    (data.attendance || []).filter((r) => r.sessionStatus === 'On Leave' && (!groupNames || groupNames.has(nameKey(r.employeeName)))).forEach((r) => {
       const k = leaveKind(r.leaveInfo?.leaveType).label;
       m.set(k, (m.get(k) || 0) + 1);
     });
     return [...m.entries()].sort((a, b) => b[1] - a[1]);
-  }, [data.attendance]);
+  }, [data.attendance, groupNames]);
 
   const visibleLeaves = useMemo(() => (
     data.leaves.filter((l) => {
+      if (groupNames && !groupNames.has(nameKey(l.requestedBy))) return false;
       if (leaveFilter !== 'all' && l.status !== leaveFilter) return false;
       if (!q) return true;
       return [l.requestedBy, l.branchName, l.leaveType, l.description, l.title]
         .some((v) => String(v || '').toLowerCase().includes(q));
     })
-  ), [data.leaves, leaveFilter, q]);
+  ), [data.leaves, leaveFilter, q, groupNames]);
 
   const staffOptions = useMemo(() => {
     const map = new Map();
@@ -334,7 +348,18 @@ export default function HrAttendanceLeavesSection({
     }
   };
 
-  const summary = data.summary || {};
+  // The cards count only the chosen group, the same way the server counts everyone
+  const summary = (() => {
+    const all = data.summary || {};
+    if (!groupNames) return all;
+    const day = data.attendance.filter((r) => r.date === all.refDate && groupNames.has(nameKey(r.employeeName)));
+    const n = (...st) => day.filter((r) => st.includes(r.sessionStatus)).length;
+    return {
+      ...all, totalStaff: groupNames.size, loggedInNow: n('In Progress'), onBreakNow: day.filter((r) => r.sessionStatus === 'In Progress' && isOnBreakNow(r)).length,
+      loggedOut: n('Completed'), notStarted: n('Not Started', 'Absent'), onLeaveToday: n('On Leave'), weekOffToday: n('Week Off'),
+      pendingLeaves: data.leaves.filter((l) => l.status === 'pending' && groupNames.has(nameKey(l.requestedBy))).length
+    };
+  })();
 
   return (
     <div className="space-y-6">
@@ -405,6 +430,8 @@ export default function HrAttendanceLeavesSection({
             )}
           </div>
         </div>
+
+        {isTraining && <AttendanceGroups people={data.people} group={group} mode={mode} onGroup={setGroup} onMode={setMode} />}
 
         {/* Summary KPI Strip */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
@@ -521,7 +548,7 @@ export default function HrAttendanceLeavesSection({
       <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-3">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="text-sm font-black text-slate-900">{W} Login & Logout Attendance</h3>
+            <h3 className="text-sm font-black text-slate-900">{isTraining && group !== 'all' ? `${GROUPS[group]}: login and logout` : `${W} Login & Logout Attendance`}</h3>
             <p className="text-[11px] text-slate-500">
               Showing {visibleAttendance.length} record{visibleAttendance.length === 1 ? '' : 's'}
               {summary.dateFrom ? ` (${summary.dateFrom === summary.dateTo ? fmtDateLabel(summary.dateFrom) : `${fmtDateLabel(summary.dateFrom)} – ${fmtDateLabel(summary.dateTo)}`})` : ''}
@@ -565,6 +592,7 @@ export default function HrAttendanceLeavesSection({
                     <td className="py-3 px-3">
                       <div className="font-bold text-slate-900">{row.employeeName}</div>
                       <div className="text-[11px] text-slate-500">{row.staffRole || W}</div>
+                      {isTraining && <div className="mt-1"><WorkModeBadge mode={row.workMode} /></div>}
                     </td>
                     <td className="py-3 px-3 text-slate-600 font-medium whitespace-nowrap">
                       {row.branchName || '—'}

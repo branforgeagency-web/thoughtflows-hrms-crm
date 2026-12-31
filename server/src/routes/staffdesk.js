@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import User, { userDataVersion } from '../models/User.js';
 import Trainer from '../models/Trainer.js';
+import TeamMember from '../models/TeamMember.js';
 import Attendance from '../models/Attendance.js';
 import AppSetting from '../models/AppSetting.js';
 import LeaveRequest from '../models/LeaveRequest.js';
@@ -162,7 +163,9 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
     const users = await activeStaff();
     const scope = viewScope(viewer);
     const list = scope === 'all' ? users : scope === 'department' ? users.filter((u) => deptOf(u) === viewer.dept) : users.filter((u) => norm(u.email) === viewer.email);
-    return list.map((u) => ({ email: norm(u.email), name: u.name, role: u.role || '', dept: deptOf(u), branch: u.branch || '', id: String(u._id) }))
+    // Trainers: online (work from home) / offline (academy), set on the Team Roster
+    const modes = scope === 'self' ? new Map() : new Map((await TeamMember.find({ departmentCode: 'ACAD', workMode: { $in: ['wfh', 'academy'] } }).select('name workMode').lean()).map((t) => [rosterNameKey(t.name), t.workMode]));
+    return list.map((u) => ({ email: norm(u.email), name: u.name, role: u.role || '', dept: deptOf(u), branch: u.branch || '', id: String(u._id), ...(deptOf(u) === 'training' ? { workMode: modes.get(rosterNameKey(u.name)) || '' } : {}) }))
       .sort((a, b) => a.dept.localeCompare(b.dept) || a.name.localeCompare(b.name));
   }
 
@@ -419,7 +422,8 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
       }
       const rows = [...people.values()];
       const emails = rows.map((r) => r.emp.email).filter(Boolean);
-      const [ctx, registers, users, pay, first] = await Promise.all([
+      const [members, ctx, registers, users, pay, first] = await Promise.all([
+        TeamMember.find({ departmentCode: 'ACAD' }).select('name role workMode').lean(), // online (WFH) / offline (academy)
         dayContext(rows.map((r) => r.emp), from, to),
         ClassAttendance.find({ date: { $gte: from, $lte: to } }).select('trainerId trainerName').lean(),
         User.find({ email: { $in: emails } }).select('email createdAt profile.dateOfJoining').lean(),
@@ -428,6 +432,7 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
         Attendance.findOne({}).sort({ date: 1 }).select('date').lean()
       ]);
       const recordsFrom = first?.date || now.date;
+      const memberBy = new Map(members.map((m) => [rosterNameKey(m.name), m]));
       const userBy = new Map(users.map((u) => [norm(u.email), u]));
       const payBy = new Map(pay.map((p) => [norm(p.email), p]));
       // Registers by trainer ID, else by name (saved under an older ID of the same person)
@@ -441,7 +446,9 @@ export function registerStaffDeskRoutes(router, { pushNotification, hrPerformanc
 
       const out = rows.map((r) => {
         const { ids, t, user, emp } = r;
+        const member = memberBy.get(rosterNameKey(emp.name)) || memberBy.get(rosterNameKey(t.trainerName));
         const row = {
+          role: isPartTimeRole(member?.role) ? member.role : emp.role, workMode: member?.workMode || '',
           trainerId: t.trainerId, ids, trainerName: t.trainerName || emp.name, branch: t.branchName || user?.branch || '', shift: t.shift || '', hasLogin: Boolean(user),
           classesMarked: classes.get(r) || 0,
           present: 0, halfDays: 0, absent: 0, leave: 0, weekOff: 0, holidays: 0, late: 0,

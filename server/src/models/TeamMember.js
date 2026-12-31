@@ -15,6 +15,8 @@ const teamMemberSchema = new mongoose.Schema(
     // "on leave" for that one day; dated leaves use the Approval from/to range.
     unavailableOn: { type: String, default: '' },
     shift: { type: String, default: 'general' },
+    // Trainers: 'wfh' = online (work from home) · 'academy' = offline (at the academy) · '' = not set
+    workMode: { type: String, enum: ['', 'wfh', 'academy'], default: '' },
     weeklySchedule: { type: mongoose.Schema.Types.Mixed, default: null },
     monthlySchedule: { type: mongoose.Schema.Types.Mixed, default: {} }
   },

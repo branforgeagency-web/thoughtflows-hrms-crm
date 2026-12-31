@@ -5571,8 +5571,12 @@ router.post('/leadership/team/:id/long-break', async (req, res) => {
 
 router.patch('/leadership/team/:id/shift', async (req, res) => {
   try {
-    const { shift, weeklySchedule, monthlySchedule, monthKey, monthDays, available, name, editorRole } = req.body || {};
+    const { shift, weeklySchedule, monthlySchedule, monthKey, monthDays, available, name, editorRole, workMode } = req.body || {};
     const updateData = {};
+    if (workMode !== undefined) {
+      if (!['', 'wfh', 'academy'].includes(workMode)) return res.status(400).json({ error: 'Choose Online (WFH) or Offline (Academy).' });
+      updateData.workMode = workMode;
+    }
     if (shift !== undefined) updateData.shift = shift;
     if (weeklySchedule !== undefined) updateData.weeklySchedule = weeklySchedule;
     if (available !== undefined) {
@@ -13619,6 +13623,17 @@ router.get('/trainer/team-attendance', async (req, res) => {
     // Admin's corrections from the Attendance Sheet
     await applyEditsToRows(attendance, { from, to, today, people: [...byName.values()].map((t) => ({ name: t.trainerName, email: t.email, role: t.role || 'Trainer', branchName: t.branchName })) });
     attendance.sort((a, b) => (b.date || '').localeCompare(a.date || '') || String(a.employeeName).localeCompare(String(b.employeeName)));
+    // Online (work from home) / offline (academy), set on the Team Roster
+    const member = new Map((await TeamMember.find({ departmentCode: 'ACAD' }).select('name role workMode').lean()).map((m) => [normName(m.name), m]));
+    attendance.forEach((r) => {
+      const m = member.get(normName(r.employeeName));
+      r.workMode = m?.workMode || '';
+      if (isPartTimeRole(m?.role)) r.staffRole = m.role; // the login account says part-time; the trainer record may not
+    });
+    const people = [...byName.values()].map((t) => {
+      const m = member.get(normName(t.trainerName));
+      return { name: t.trainerName, role: isPartTimeRole(m?.role) ? m.role : t.role || 'Trainer', workMode: m?.workMode || '' };
+    });
 
     if (teamView) {
       attendance.forEach((r, i) => { attendance[i] = { ...r, loginLocation: null, loginAddress: '', logoutLocation: null, logoutAddress: '', leaveInfo: r.leaveInfo ? { ...r.leaveInfo, description: '' } : r.leaveInfo }; });
@@ -13629,6 +13644,7 @@ router.get('/trainer/team-attendance', async (req, res) => {
     res.json({
       viewOnly: teamView || !canMarkTrainerLeave(scope),
       attendance,
+      people,
       leaves: shownLeaves,
       branches: [...new Set(list.map((t) => branchShort(t.branchName || '')).filter(Boolean))].sort(),
       summary: {

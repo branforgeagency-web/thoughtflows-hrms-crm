@@ -15,6 +15,9 @@ const VIEWS = [
 
 export default function AdminAttendanceSheet() {
   const [view, setView] = useState('month');
+  // Academy, online (WFH) and part-time trainers separately; the choice stays when the view changes
+  const [group, setGroup] = useState('all');
+  const [mode, setMode] = useState('all');
   const [target, setTarget] = useState(null); // { email, name, date } being edited
   const [refreshKey, setRefreshKey] = useState(0);
   const [saved, setSaved] = useState('');
@@ -48,7 +51,7 @@ export default function AdminAttendanceSheet() {
         </div>
       </div>
       {saved && <div role="status" className="px-4 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold">{saved}</div>}
-      <View onEdit={onEdit} {...(view === 'month' ? { onEditMonth } : {})} refreshKey={refreshKey} />
+      <View onEdit={onEdit} {...(view === 'month' ? { onEditMonth } : {})} refreshKey={refreshKey} view={{ group, mode, setGroup, setMode }} />
       {target && <AttendanceEditModal target={target} onClose={close} onSaved={onSaved} />}
       {monthTarget && <AttendanceMonthEditModal target={monthTarget} onClose={closeMonth} onSaved={onMonthSaved} />}
     </div>
