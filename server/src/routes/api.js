@@ -49,7 +49,7 @@ import LmsProgress from '../models/LmsProgress.js';
 import CallLog from '../models/CallLog.js';
 import SalaryStructure from '../models/SalaryStructure.js';
 import { MANDATORY_MODULES, MODULE_ITEMS, PASS_MARK, COURSE_PASS_MARK, QUESTION_BANK, courseQuestions, courseModuleFor } from '../constants/hrLms.js';
-import { requireAuth, normalizeDept, signToken, signFileToken, signDeviceToken, signMaterialViewToken, checkPassword, hashPassword, hashIfPlain } from '../middleware/auth.js';
+import { requireAuth, normalizeDept, isAccountsStaff, signToken, signFileToken, signDeviceToken, signMaterialViewToken, checkPassword, hashPassword, hashIfPlain } from '../middleware/auth.js';
 import { queueHtml5Conversion, resumeHtml5Queue, isAsposeConfigured, isPresentationMaterial, contentTypeFor, html5QueueLength } from '../utils/materialHtml5.js';
 import LiveClassSession from '../models/LiveClassSession.js';
 import StaffMeeting from '../models/StaffMeeting.js';
@@ -64,7 +64,11 @@ import { registerStudentExploreRoutes, PORTAL_REWARDS, computeMerit, loadPortalS
 import { registerStudentMessageRoutes } from './studentMessages.js';
 import { registerStudentSocialRoutes } from './studentSocial.js';
 import { registerStaffChatRoutes } from './staffChat.js';
+import { registerFoundersDeskRoutes } from './foundersDesk.js';
+import { markStale as markFoundersFactsStale } from '../utils/liveFacts.js';
+import { isFounderLogin, isFounderViewer } from '../utils/leadershipAccess.js';
 import { registerSolutionVoiceRoutes } from './solutionVoice.js';
+import { registerAccountsRoutes } from './accounts.js';
 import { registerStudentLoginEmailRoutes } from './studentLoginEmails.js';
 import { registerSelfAttendanceRoutes } from './selfAttendance.js';
 import { registerLiveRoomRoutes, liveRoomGate, openHostRoom, engagementReport } from './liveRoom.js';
@@ -223,6 +227,7 @@ const clearHrDashboardCache = () => {
   hrDashboardCache.clear();
   studentScopeIdCache.clear();
   swrCache.forEach((v) => { v.stale = true; v.dirtyAt = Date.now(); });
+  markFoundersFactsStale();
 };
 const getHrCache = (rawKey) => {
   const key = franchiseTag() + rawKey;
@@ -3720,9 +3725,7 @@ const OPEN_ESCALATION = { status: { $nin: ['resolved', 'closed'] } };
 // HR (enquiries, demos, calls, admissions), Admin (fees collected / due),
 // Training (batches, trainers, attendance, syllabus), CCCP (placements, colleges,
 // companies), Marketing (campaign spend, lead sources) and the Student portal.
-// Founders / Admin / Leadership only.
-const isFounderViewer = (u = {}) => /\badmin\b|director|founder|\bceo\b|owner/i.test(String(u.role || ''))
-  || (['admin', 'leadership'].includes(String(u.department || '').toLowerCase()) && !/branch|business\s*lead/i.test(String(u.role || '')));
+// Founders and Admin only (utils/leadershipAccess.js). The Operational Head has a desk of their own.
 async function buildFoundersHub() {
   // IST month keys: last 6 months, oldest first
   const istNow = new Date(Date.now() + 330 * 60000);
@@ -3927,7 +3930,7 @@ async function buildFoundersHub() {
 const FOUNDERS_CACHE = { freshMs: 30000, maxStaleMs: 12 * 3600000 };
 router.get('/leadership/founders', async (req, res) => {
   try {
-    if (!isFounderViewer(req.user)) return res.status(403).json({ error: 'Founders Hub is for Founders, Admin and Leadership only.' });
+    if (!isFounderViewer(req.user)) return res.status(403).json({ error: 'The Leadership Hub is for Founders and Admin only.' });
     await sendPart(req, res, 'founders-hub', buildFoundersHub, FOUNDERS_CACHE);
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -9068,58 +9071,100 @@ router.post('/students/:id/paid-correction', async (req, res) => {
   }
 });
 
-// HR records an instalment → receipt on the student record, balance recomputed
+// Correct the date a payment was made on (Edit Student Fee Record). Only the date changes, never
+// the amount, so day and month collections follow the new date and the balance stays the same.
+// Body: { dates: [{ i, no, date }] }: i = position in receipts, no = its receipt number as a check.
+router.post('/students/:id/receipt-dates', async (req, res) => {
+  try {
+    const st = await findStudentByAnyId(req.params.id);
+    if (!st) return res.status(404).json({ error: 'Student not found' });
+    if (!ownsStudent(req, st)) return res.status(403).json(NOT_YOURS);
+    const list = [...(st.receipts || [])];
+    const by = req.user?.name || '';
+    const moved = [];
+    for (const { i, no, date } of (Array.isArray(req.body?.dates) ? req.body.dates : [])) {
+      const r = Number.isInteger(i) ? list[i] : null;
+      if (!r || String(r.receiptNo || '') !== String(no || '')) return res.status(409).json({ error: 'The payments of this student have changed. Close this and open it again.' });
+      if (r.refund || r.correction || r.cancelledBy) return res.status(400).json({ error: 'Only the date of a payment can be changed.' });
+      const day = String(date || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || dayKeyIst(`${day}T00:00:00Z`) !== day) return res.status(400).json({ error: 'Enter a valid paid date.' });
+      if (day > todayStr()) return res.status(400).json({ error: "The paid date can't be in the future." });
+      const before = dayKeyIst(r.date || r.at);
+      if (before === day) continue;
+      // Accounts ticks a receipt against the bank with its date, so it has to be looked at again
+      list[i] = { ...r, date: day, checkedBy: '', checkedAt: null, edits: [...(r.edits || []), { by, at: new Date(), reason: 'Paid date changed', mode: r.mode || '', reference: r.reference || '', date: r.date || '' }].slice(-20) };
+      moved.push(`${r.receiptNo || `payment ${i + 1}`}: ${before || 'no date'} to ${day}`);
+    }
+    if (moved.length) {
+      st.receipts = list;
+      st.markModified('receipts');
+      await st.save();
+      AuditLog.create({ user: by || 'HR', action: 'Paid date changed', category: 'Fees', details: `${st.name} (${st.studentId}) ${moved.join(', ')}`.slice(0, 500) }).catch(() => {});
+    }
+    res.json(st);
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+// A fee payment → receipt on the student record, balance recomputed (HR and Accounts)
+async function recordStudentPayment(st, input = {}, by = '') {
+  const { amount, mode = '', date = '', reference = '', note = '', nextDueDate } = input;
+  const amt = Math.round(Number(amount));
+  if (!(amt > 0)) throw Object.assign(new Error('Enter a payment amount greater than 0'), { status: 400 });
+  // Only Cash is accepted without a transaction ID (UPI / bank transfer need one)
+  if (mode && !/cash/i.test(String(mode)) && !String(reference || '').trim()) {
+    throw Object.assign(new Error(`Enter the transaction ID for ${mode}`), { status: 400 });
+  }
+  // The same transaction ID twice on one student is the same payment entered twice
+  const refKey = (v) => String(v || '').replace(/\s+/g, '').toLowerCase();
+  const twice = refKey(reference) && !/cash/i.test(String(mode)) && (st.receipts || []).find((r) => !r.cancelledBy && refKey(r.reference) === refKey(reference));
+  if (twice) throw Object.assign(new Error(`Transaction ID ${String(reference).trim()} is already recorded on receipt ${twice.receiptNo || ''} (₹${(Number(twice.amount) || 0).toLocaleString('en-IN')}).`), { status: 409 });
+  const balance = Math.max(0, (Number(st.courseFee) || 0) - (Number(st.paidAmount) || 0));
+  if (Number(st.courseFee) > 0 && amt > balance) {
+    throw Object.assign(new Error(`Amount is more than the pending balance of ₹${balance.toLocaleString('en-IN')}`), { status: 400 });
+  }
+  const receiptNo = `RC-${st.studentId}-${String((st.receipts || []).length + 1).padStart(2, '0')}`;
+  st.receipts = [...(st.receipts || []), {
+    id: receiptNo,
+    receiptNo,
+    label: note ? String(note).slice(0, 120) : `Fee instalment ${(st.receipts || []).length + 1}`,
+    amount: amt,
+    mode: String(mode || st.paymentMethod || ''),
+    reference: String(reference || ''),
+    date: date || todayStr(),
+    recordedBy: by,
+    at: new Date()
+  }];
+  const feeBefore = feeSnapshot(st);
+  st.paidAmount = (Number(st.paidAmount) || 0) + amt;
+  if (st.checklist) st.checklist.paymentStatus = true;
+  if (mode) st.paymentMethod = String(mode);
+  applyFeeTotals(st);
+  if (nextDueDate !== undefined) st.nextDueDate = st.pendingBalance === 0 ? '' : String(nextDueDate || '');
+  else if (st.pendingBalance === 0) st.nextDueDate = '';
+  await st.save();
+  await notifyStudent(st.studentId, {
+    type: 'payment', title: `Payment received: ₹${amt.toLocaleString('en-IN')}`,
+    message: st.pendingBalance === 0
+      ? `Receipt ${receiptNo}. Your course fee is fully paid.`
+      : `Receipt ${receiptNo}. Pending balance ₹${st.pendingBalance.toLocaleString('en-IN')}${st.nextDueDate ? ` · next due ${st.nextDueDate}` : ''}.`,
+    createdBy: by
+  });
+  notifyPackagesOpened(feeBefore, st);
+  return st;
+}
+
+// HR records an instalment
 router.post('/students/:id/payments', async (req, res) => {
   try {
     const st = await findStudentByAnyId(req.params.id);
     if (!st) return res.status(404).json({ error: 'Student not found' });
     if (!ownsStudent(req, st)) return res.status(403).json(NOT_YOURS);
-    const { amount, mode = '', date = '', reference = '', note = '', nextDueDate } = req.body || {};
-    const amt = Math.round(Number(amount));
-    if (!(amt > 0)) return res.status(400).json({ error: 'Enter a payment amount greater than 0' });
-    // Only Cash is accepted without a transaction ID (UPI / bank transfer need one)
-    if (mode && !/cash/i.test(String(mode)) && !String(reference || '').trim()) {
-      return res.status(400).json({ error: `Enter the transaction ID for ${mode}` });
-    }
-    // The same transaction ID twice on one student is the same payment entered twice
-    const refKey = (v) => String(v || '').replace(/\s+/g, '').toLowerCase();
-    const twice = refKey(reference) && !/cash/i.test(String(mode)) && (st.receipts || []).find((r) => refKey(r.reference) === refKey(reference));
-    if (twice) return res.status(409).json({ error: `Transaction ID ${String(reference).trim()} is already recorded on receipt ${twice.receiptNo || ''} (₹${(Number(twice.amount) || 0).toLocaleString('en-IN')}).` });
-    const balance = Math.max(0, (Number(st.courseFee) || 0) - (Number(st.paidAmount) || 0));
-    if (Number(st.courseFee) > 0 && amt > balance) {
-      return res.status(400).json({ error: `Amount is more than the pending balance of ₹${balance.toLocaleString('en-IN')}` });
-    }
-    const receiptNo = `RC-${st.studentId}-${String((st.receipts || []).length + 1).padStart(2, '0')}`;
-    st.receipts = [...(st.receipts || []), {
-      id: receiptNo,
-      receiptNo,
-      label: note ? String(note).slice(0, 120) : `Fee instalment ${(st.receipts || []).length + 1}`,
-      amount: amt,
-      mode: String(mode || st.paymentMethod || ''),
-      reference: String(reference || ''),
-      date: date || todayStr(),
-      recordedBy: req.user?.name || '',
-      at: new Date()
-    }];
-    const feeBefore = feeSnapshot(st);
-    st.paidAmount = (Number(st.paidAmount) || 0) + amt;
-    if (st.checklist) st.checklist.paymentStatus = true;
-    if (mode) st.paymentMethod = String(mode);
-    applyFeeTotals(st);
-    if (nextDueDate !== undefined) st.nextDueDate = st.pendingBalance === 0 ? '' : String(nextDueDate || '');
-    else if (st.pendingBalance === 0) st.nextDueDate = '';
-    await st.save();
-    await notifyStudent(st.studentId, {
-      type: 'payment', title: `Payment received: ₹${amt.toLocaleString('en-IN')}`,
-      message: st.pendingBalance === 0
-        ? `Receipt ${receiptNo}. Your course fee is fully paid.`
-        : `Receipt ${receiptNo}. Pending balance ₹${st.pendingBalance.toLocaleString('en-IN')}${st.nextDueDate ? ` · next due ${st.nextDueDate}` : ''}.`,
-      createdBy: req.user?.name || ''
-    });
-    notifyPackagesOpened(feeBefore, st);
+    await recordStudentPayment(st, req.body || {}, req.user?.name || '');
     res.status(201).json(st);
   } catch (e) {
-    res.status(400).json({ error: e.message });
+    res.status(e.status || 400).json({ error: e.message });
   }
 });
 
@@ -13106,6 +13151,15 @@ const mapRoleOrDeptToDashboard = (role = '', department = '') => {
     };
   }
 
+  if (isAccountsStaff(department, role)) {
+    return {
+      department: 'accounts',
+      departmentCode: 'ACC',
+      departmentName: 'Accounts & Finance',
+      color: '#0f4f6b'
+    };
+  }
+
   // Business Lead's desk lives in the HR hub (Business Lead card), whatever
   // department the account was saved under — never the Marketing dashboard.
   if (/business\s*lead/.test(r)) {
@@ -13191,13 +13245,15 @@ const mapRoleOrDeptToDashboard = (role = '', department = '') => {
 // ---- Login cards: which card(s) each account is allowed to sign in from ----
 //   hr:<desk>        HR Department hub role cards (hr, tl, branch, business, head)
 //   training:<desk>  Trainers Department hub role cards (head, manager, tl, part_time, trainer)
-//   leadership:branch  branch sign-in inside the Leadership Hub
-//   <dashboard>      main landing cards (cccp, marketing, leadership, student, admin, wiseapp)
+//   leadership       Leadership Hub card: the founders
+//   operations       Operational Head card: every other leadership login
+//   leadership:branch  branch sign-in inside the Operational Head desk
+//   <dashboard>      main landing cards (cccp, marketing, student, admin, wiseapp)
 const LOGIN_CARD_LABELS = {
   'hr:hr': 'HR', 'hr:tl': 'HR Team Lead', 'hr:branch': 'Branch Head / Business Lead', 'hr:business': 'Branch Head / Business Lead', 'hr:head': 'HR Department Head',
   'training:head': 'Department Head of Training', 'training:manager': 'Trainer Manager', 'training:tl': 'Training Team Lead',
   'training:part_time': 'Part Time Trainer', 'training:trainer': 'Trainer',
-  cccp: 'CCCP', marketing: 'Marketing', leadership: 'Leadership', 'leadership:branch': 'Branch',
+  cccp: 'CCCP', marketing: 'Marketing', leadership: 'Founder', operations: 'Operational Head', accounts: 'Accounts', 'leadership:branch': 'Branch',
   student: 'Student', admin: 'Admin & Management', wiseapp: 'WiseApp', franchise: 'Franchise Partner'
 };
 const LOGIN_CARD_WHERE = {
@@ -13208,7 +13264,7 @@ const LOGIN_CARD_WHERE = {
   'training:tl': 'the Team Lead card in Trainers Department', 'training:part_time': 'the Part Time Trainer card in Trainers Department',
   'training:trainer': 'the Full-Time Trainer card in Trainers Department',
   cccp: 'the CCCP Dashboard card', marketing: 'the Marketing Department card', leadership: 'the Leadership Hub card',
-  'leadership:branch': 'the Leadership Hub card', student: 'the Student Dashboard card',
+  operations: 'the Operational Head card', accounts: 'the Accounts card', 'leadership:branch': 'the Operational Head card', student: 'the Student Dashboard card',
   admin: 'the Admin & Management card', wiseapp: 'the WiseApp Academy Hub card', franchise: 'the Franchise Dashboard card'
 };
 function loginCardsFor(user = {}) {
@@ -13216,7 +13272,7 @@ function loginCardsFor(user = {}) {
   const dept = String(user.department || '').toLowerCase();
   // Branch Head and Business Lead share one card ('hr:branch'); 'hr:business' kept for older clients
   if (/business\s*lead/i.test(role)) return ['hr:branch', 'hr:business'];
-  if (/branch\s*(manager|head)/i.test(role)) return ['hr:branch', 'leadership', 'leadership:branch'];
+  if (/branch\s*(manager|head)/i.test(role)) return /manager/i.test(role) ? ['hr:branch', 'operations', 'leadership:branch'] : ['hr:branch', 'leadership:branch'];
   if (dept === 'hr') {
     if (/\bhead\b|\bhod\b/i.test(role)) return ['hr:head'];
     if (/\btl\b|team\s*lead/i.test(role)) return ['hr:tl'];
@@ -13226,7 +13282,7 @@ function loginCardsFor(user = {}) {
     const tr = String(user.trainerRole || 'trainer').toLowerCase().replace(/[\s-]+/g, '_');
     return [`training:${['head', 'manager', 'tl', 'part_time'].includes(tr) ? tr : 'trainer'}`];
   }
-  if (dept === 'leadership') return ['leadership', 'leadership:branch'];
+  if (dept === 'leadership') return isFounderLogin(user) ? ['leadership'] : ['operations', 'leadership:branch'];
   return [dept];
 }
 
@@ -13243,7 +13299,8 @@ router.post('/auth/login', async (req, res) => {
     if (!card) return null;
     const home = loginCardsFor(user);
     if (home.includes(card)) return null;
-    return `This is a ${LOGIN_CARD_LABELS[home[0]] || 'different'} account. Please sign in from ${LOGIN_CARD_WHERE[home[0]] || 'your own login card'}.`;
+    const label = LOGIN_CARD_LABELS[home[0]] || 'different';
+    return `This is ${/^([AO]|HR)/.test(label) ? 'an' : 'a'} ${label} account. Please sign in from ${LOGIN_CARD_WHERE[home[0]] || 'your own login card'}.`;
   };
   const grant = (user, message) => {
     const mismatch = cardMismatch(user);
@@ -27037,6 +27094,16 @@ registerBrandforgeShareRoutes(router, { trainerOwnsStudent, isTrainerLeader });
 registerStudentMessageRoutes(router, { findPortalStudent, pushNotification });
 registerStudentSocialRoutes(router, { findPortalStudent, pushNotification });
 registerStaffChatRoutes(router);
+// Founders Desk: management figures from every department (routes/foundersDesk.js)
+registerFoundersDeskRoutes(router, {
+  isFounderViewer, clearCache: clearHrDashboardCache, branchList, matchBranch, studentBranchText, deptCodeQuery, normalizeDept,
+  ensureStaffNamesLoaded, namesMatch, scoreboardRole, SCOREBOARD_LEADER_RX, dayKeyIst, todayStr, escapeRegex
+});
+// Accounts: fees, expenses, refunds, salary payments and profit (routes/accounts.js)
+registerAccountsRoutes(router, {
+  todayStr, dayKeyIst, branchList, matchBranch, studentBranchText, escapeRegex, findStudentByAnyId,
+  recordStudentPayment, applyFeeTotals, feeSnapshot, notifyPackagesOpened, notifyStudent, pushNotification
+});
 registerTrainerHomeRoutes(router, { loadTrainerHoursPolicy, canEditTargets: canManageTrainerHours, canViewOtherTrainers: (req) => isTrainerLeader(req) });
 // Trainer academics: lifecycle & deadlines, training completion, class requests, repeated classes,
 // study materials, mock / practice examinations, certification, session audit, lifetime achievement

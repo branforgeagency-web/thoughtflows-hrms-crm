@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Eye, Store, Crown, Users, GraduationCap, BookOpen, Search, ArrowRight, ShieldCheck
 } from 'lucide-react';
-import { getStudents, getHrMyTeam } from '../services/api';
+import { getAccounts, getStudents, getHrMyTeam } from '../services/api';
 
 // ---------------------------------------------------------------------------
 // Admin & Management → "View Dashboards"
@@ -90,6 +90,8 @@ function Desk({ title, hint, children }) {
 
 export default function AdminDashboardViewer({ users = [], branches = [], onOpenView }) {
   const staff = useMemo(() => users.filter(isActive), [users]);
+  const [waiting, setWaiting] = useState(0); // accounts entries to approve
+  useEffect(() => { getAccounts('waiting').then((d) => setWaiting(d.waiting || 0)).catch(() => {}); }, []);
 
   const hrPeople = useMemo(() => staff.filter(isHrPlain).sort(byName), [staff]);
   const hrTls = useMemo(() => staff.filter(isHrTl).sort(byName), [staff]);
@@ -159,8 +161,14 @@ export default function AdminDashboardViewer({ users = [], branches = [], onOpen
       </div>
 
       <Section icon={Crown} accent="bg-indigo-600" title="Department Dashboards" subtitle="Open the whole department dashboard">
-        <Desk title="Leadership Hub" hint="Operational & Department Heads control centre">
+        <Desk title="Leadership Hub" hint="The founders' view of the whole business">
           <OpenButton onClick={() => open({ dept: 'leadership', label: 'Leadership Hub' })} />
+        </Desk>
+        <Desk title="Operational Head" hint="Branches, departments & approvals">
+          <OpenButton onClick={() => open({ dept: 'operations', label: 'Operational Head' })} />
+        </Desk>
+        <Desk title="Accounts" hint={waiting ? `${waiting} waiting for your approval` : 'Fees, expenses, salaries & profit'}>
+          <OpenButton onClick={() => open({ dept: 'accounts', label: 'Accounts' })} />
         </Desk>
         <Desk title="CCCP & Placement" hint="Colleges, companies & hiring">
           <OpenButton onClick={() => open({ dept: 'cccp', label: 'CCCP & Placement' })} />

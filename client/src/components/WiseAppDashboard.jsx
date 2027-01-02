@@ -336,6 +336,7 @@ export default function WiseAppDashboard({
         <div className="flex items-center gap-2 sm:gap-3">
           <DashboardNavSwitcher
             currentDepartment="wiseapp"
+            currentUser={currentUser}
             onSwitchDepartment={onSwitchDepartment}
             lightTheme={true}
           />

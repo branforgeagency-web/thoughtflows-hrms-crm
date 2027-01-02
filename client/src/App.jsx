@@ -15,6 +15,7 @@ import axios from 'axios';
 import { recordTrainingLogout, prewarmCommonData } from './services/api';
 import NotificationPopups from './components/NotificationPopups';
 import { warmStorage } from './services/amplifyStorage';
+import { isTopDesk, mayOpenTopDesk, topDeskOf } from './utils/leadershipAccess';
 
 // Not needed to show the first page: each is downloaded when it is first shown
 const quiet = (loader) => { const C = React.lazy(loader); return (props) => <React.Suspense fallback={null}><C {...props} /></React.Suspense>; };
@@ -82,7 +83,9 @@ export default function App() {
     { id: 'training', title: 'Trainers Department', status: '5 ROLES', description: 'Trainers across 12 branches · Department Head of Training, Manager, Team Lead, Part-Time & Full-Time Trainers' },
     { id: 'cccp', title: 'CCCP Dashboard', status: '8 TODAY', description: 'Placement Cell · Examination Cell · College & Company Cell — three cells, one career path' },
     { id: 'marketing', title: 'Marketing Department', status: 'ACTIVE', description: 'Digital, outdoor & campaigns driving 100+ lead sources every month across all branches' },
-    { id: 'leadership', title: 'Leadership Hub', status: '2 ROLES', description: 'Operational Head and Founders Hub — run every branch and see the whole business from live department data.' },
+    { id: 'leadership', title: 'Leadership Hub', status: 'FOUNDERS', description: 'The founders’ view of the whole business — income, admissions, staff and placements from live department data.' },
+    { id: 'operations', title: 'Operational Head', status: 'LIVE', description: 'Run every branch and department — work allocation, approvals, escalations and daily operations.' },
+    { id: 'accounts', title: 'Accounts', status: 'LIVE', description: 'Student fees and receipts, expenses, refunds, salary payments and profit, for every branch.' },
     { id: 'student', title: 'Student Dashboard', status: '247 ONLINE', description: 'Students log in here to track attendance, syllabus, exam slot bookings, assignments & placement opportunities' },
     { id: 'admin', title: 'Admin & Management', status: '3 ALERTS', description: "Founders' command bridge · back-office operations · strategy, red-line alerts & administration" },
     { id: 'wiseapp', title: 'WiseApp Academy Hub', status: 'LMS LIVE', description: 'WiseApp-style LMS · tests, question bank, class schedules, allocations, videos, feedback & reports' },
@@ -129,6 +132,7 @@ export default function App() {
         let dept = u.department;
         if (isHeadOfTrainerUser(u)) dept = 'training';
         else if (!dept || dept === 'Medical Coding Faculty') dept = 'training';
+        else if (dept === 'leadership') dept = topDeskOf(u);
         const matched = DEPT_CARDS.find(c => c.id === dept);
         if (matched) return matched;
       }
@@ -215,10 +219,10 @@ export default function App() {
     // Already signed in: open only the dashboard this account belongs to.
     // Any other card asks for that card's own login.
     const ownDashboard = currentUser && (/business\s*lead/i.test(String(currentUser.role || '')) ? 'hr' : currentUser.department);
-    if (currentUser && (card.id === ownDashboard || card.id === 'training' || card.id === 'hr' || card.id === 'leadership')) {
+    if (currentUser && (isTopDesk(card.id) ? mayOpenTopDesk(card.id, currentUser) : card.id === ownDashboard || card.id === 'training' || card.id === 'hr')) {
       setIsDashboardOpen(true);
-    } else if (card.id === 'training' || card.id === 'hr' || card.id === 'leadership') {
-      // Training, HR & Leadership open straight into their role-desk hub;
+    } else if (card.id === 'training' || card.id === 'hr') {
+      // Training & HR open straight into their role-desk hub;
       // each role card there has its own login.
       setIsDashboardOpen(true);
     } else {
@@ -260,6 +264,13 @@ export default function App() {
       setHrRole('branch');
     } else if (isHeadOfTrainerUser(user)) targetDept = 'training';
     else if (!targetDept || targetDept === 'Medical Coding Faculty') targetDept = 'training';
+    else if (targetDept === 'leadership') targetDept = topDeskOf(user);
+    if (isTopDesk(targetDept)) {
+      // Drop any HR / Trainer desk session first, so a refresh returns to this dashboard
+      ['thoughtflows_hr_user', 'thoughtflows_hr_role', 'thoughtflows_trainer_user', 'thoughtflows_trainer_role', 'thoughtflows_trainer_leader_id']
+        .forEach((k) => sessionStorage.removeItem(k));
+      setHrRole(null);
+    }
     const matchedCard = DEPT_CARDS.find(c => c.id === targetDept) || DEPT_CARDS[0];
     preloadDashboard(matchedCard.id, user);
     // Warm the shared reference data (branches, departments, stats) that every
@@ -270,18 +281,8 @@ export default function App() {
     setIsDashboardOpen(true);
   };
 
-  // Signed in from a card inside the Leadership Hub (Operational Head / Founders Hub).
-  // Drop any HR / Trainer desk session first, so a refresh returns to the Leadership Hub.
-  const handleLeadershipLogin = (user) => {
-    ['thoughtflows_hr_user', 'thoughtflows_hr_role', 'thoughtflows_trainer_user', 'thoughtflows_trainer_role', 'thoughtflows_trainer_leader_id']
-      .forEach((k) => sessionStorage.removeItem(k));
-    setHrRole(null);
-    handleLoginSuccess(user);
-  };
-
   const handleSignOut = () => {
     recordTrainingLogout();
-    sessionStorage.removeItem('tf_leadership_view');
     sessionStorage.removeItem('thoughtflows_user');
     sessionStorage.removeItem('thoughtflows_dashboard');
     sessionStorage.removeItem('thoughtflows_trainer_user');
@@ -339,7 +340,7 @@ export default function App() {
     if (!view?.dept) return;
     try { sessionStorage.removeItem('tf_franchise_desk'); } catch (_) {}
     if (view.home !== 'founders' && adminView?.home === 'founders') {
-      // Moving on from a dashboard a founder has open: "Back" still leads to the Founders Hub.
+      // Moving on from a dashboard a founder has open: "Back" still leads to the Leadership Hub.
       // From Admin & Management it leads back to Admin first.
       view = { ...view, home: 'founders', prev: adminView.dept === 'admin' ? adminView : adminView.prev };
     } else if (view.home === 'founders') {
@@ -348,7 +349,6 @@ export default function App() {
     if (view.home === 'founders') {
       // Admin came here from their own dashboard: go back to it instead of opening a second one
       if (view.dept === 'admin' && String(currentUser?.department || '').toLowerCase() === 'admin') {
-        sessionStorage.removeItem('tf_leadership_view');
         setAdminView(null);
         setSelectedDashboard(adminCard());
         return;
@@ -376,7 +376,6 @@ export default function App() {
       setIsDashboardOpen(true);
       return;
     }
-    sessionStorage.removeItem('tf_leadership_view');
     setAdminView(null);
     const card = adminCard();
     setSelectedDashboard(card);
@@ -406,6 +405,7 @@ export default function App() {
       handleAdminView({ dept: targetDeptId, label: card?.title || targetDeptId });
       return;
     }
+    if (isTopDesk(targetDeptId) && !mayOpenTopDesk(targetDeptId, currentUser)) return;
     if (targetDeptId) {
       const matchedCard = DEPT_CARDS.find(c => c.id === targetDeptId) || { id: targetDeptId, title: targetDeptId };
       setSelectedDashboard(matchedCard);
@@ -573,7 +573,6 @@ export default function App() {
           setHrRole(role || null);
         }}
         onHrRoleChange={(role) => setHrRole(role || null)}
-        onLeadershipLogin={handleLeadershipLogin}
         theme={theme}
       />
 
@@ -600,7 +599,7 @@ export default function App() {
             onClick={handleExitAdminView}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-extrabold transition-all cursor-pointer whitespace-nowrap"
           >
-            <ArrowLeft className="w-3.5 h-3.5" /> {adminView.home === 'founders' && adminView.prev?.dept !== 'admin' ? 'Back to Founders Hub' : 'Back to Admin'}
+            <ArrowLeft className="w-3.5 h-3.5" /> {adminView.home === 'founders' && adminView.prev?.dept !== 'admin' ? 'Back to Leadership Hub' : 'Back to Admin'}
           </button>
         </div>
       )}

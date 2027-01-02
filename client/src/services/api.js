@@ -1593,6 +1593,12 @@ export const correctStudentPaid = async (id, data) => {
   notifyDataUpdate('students');
   return res.data;
 };
+// Correct the dates payments were made on: dates = [{ i, no, date }]
+export const saveReceiptDates = async (id, dates) => {
+  const res = await api.post(`/students/${encodeURIComponent(id)}/receipt-dates`, { dates });
+  notifyDataUpdate('students');
+  return res.data;
+};
 export const recordStudentPayment = async (id, data) => {
   const res = await api.post(`/students/${encodeURIComponent(id)}/payments`, data);
   notifyDataUpdate('students');
@@ -1865,6 +1871,60 @@ export const getFoundersHub = async (onSaved) => {
   onSaved?.(data);
   return (await api.get('/leadership/founders', { params: { fresh: 1 }, timeout: 120000, skipCache: true })).data;
 };
+
+// Founders Desk (server: routes/foundersDesk.js). params = the filters. A section is answered with
+// its last count at once (old: true) while the server makes a newer one: it is shown through onSaved,
+// and asked for again until the new one is ready. wanted() = false stops asking (the page moved on).
+const FD = { skipCache: true, timeout: 120000 };
+const askUntilNew = async (path, params, onSaved, wanted) => {
+  let pause = 700;
+  for (let tries = 0; ; tries += 1) {
+    const { data } = await api.get(path, { params, ...FD });
+    if (!data?.old || !wanted() || (tries >= 30 && !data.preparing) || tries >= 90) return data;
+    if (!data.preparing) onSaved?.(data);
+    await new Promise((r) => setTimeout(r, pause));
+    if (!wanted()) return data;
+    pause = Math.min(4000, pause * 1.5);
+  }
+};
+export const getFoundersOptions = (onSaved, wanted = () => true) => askUntilNew('/founders-desk/options', undefined, onSaved, wanted);
+export const getFoundersSection = (name, params, onSaved, wanted = () => true) => askUntilNew(`/founders-desk/section/${name}`, params, onSaved, wanted);
+export const getFoundersList = async (kind, params) => (await api.get(`/founders-desk/list/${kind}`, { params, ...FD })).data;
+export const saveFoundersMou = async (type, id, body) => {
+  const { data } = await api.patch(`/founders-desk/mou/${type}/${id}`, body);
+  notifyDataUpdate('mou');
+  return data;
+};
+// Excel or PDF of a report (section + table) or of the records behind a figure (list)
+const downloadReport = async (path, params, fileName) => {
+  try {
+    const { data } = await api.get(path, { params, responseType: 'blob', timeout: 180000 });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(data);
+    a.download = `${fileName.replace(/[^\w .-]+/g, ' ').replace(/\s+/g, ' ').trim()}.${params.format}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  } catch (e) {
+    const text = e?.response?.data instanceof Blob ? await e.response.data.text() : '';
+    let message = '';
+    try { message = JSON.parse(text).error; } catch (_) { /* not our own message */ }
+    throw new Error(message || 'The file could not be made. Try again.');
+  }
+};
+export const downloadFoundersReport = (params, fileName) => downloadReport('/founders-desk/export', params, fileName);
+
+// Accounts dashboard (server: routes/accounts.js). Changes are announced, so every open page counts again.
+export const getAccounts = (path, params, onSaved, wanted = () => true) => askUntilNew(`/accounts/${path}`, params, onSaved, wanted);
+export const sendAccounts = async (method, path, body) => {
+  try {
+    const { data } = await api.request({ method, url: `/accounts/${path}`, data: body, timeout: 60000 });
+    notifyDataUpdate(path.startsWith('entries') ? 'accounts' : 'students');
+    return data;
+  } catch (e) { throw new Error(e?.response?.data?.error || 'Could not reach the server. Check your connection and try again.'); }
+};
+export const downloadAccountsReport = (params, fileName) => downloadReport('/accounts/export', params, fileName);
 
 export const getLeadershipSummary = async () => {
   const res = await api.get('/leadership/summary');

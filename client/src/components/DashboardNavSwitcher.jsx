@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { 
   Crown, 
+  Landmark,
   Users, 
   GraduationCap, 
   Briefcase, 
@@ -11,13 +12,24 @@ import {
   Sparkles,
   ArrowRight
 } from 'lucide-react';
+import { isTopDesk, mayOpenTopDesk } from '../utils/leadershipAccess';
 
 export const ALL_DASHBOARDS = [
   {
     id: 'leadership',
     label: 'Leadership Hub',
+    badge: 'FOUNDERS',
+    role: 'The whole business for the founders',
+    icon: Landmark,
+    accent: 'bg-blue-900',
+    hoverBorder: 'hover:border-blue-400',
+    badgeColor: 'bg-blue-100 text-blue-800'
+  },
+  {
+    id: 'operations',
+    label: 'Operational Head',
     badge: 'CONTROL',
-    role: 'Operational & Department Heads',
+    role: 'Branches, Departments & Approvals',
     icon: Crown,
     accent: 'bg-indigo-600',
     hoverBorder: 'hover:border-indigo-400',
@@ -96,7 +108,8 @@ export const ALL_DASHBOARDS = [
 ];
 
 export default function DashboardNavSwitcher({
-  currentDepartment = 'leadership',
+  currentDepartment = 'operations',
+  currentUser,
   onSwitchDepartment,
   lightTheme = false
 }) {
@@ -150,7 +163,7 @@ export default function DashboardNavSwitcher({
           </div>
 
           <div className="max-h-[360px] overflow-y-auto p-1.5 space-y-1">
-            {ALL_DASHBOARDS.map((d) => {
+            {ALL_DASHBOARDS.filter((d) => !isTopDesk(d.id) || mayOpenTopDesk(d.id, currentUser)).map((d) => {
               const Icon = d.icon;
               const isCurrent = d.id === currentDepartment;
               return (

@@ -18,6 +18,7 @@ import SalaryStructure from '../models/SalaryStructure.js';
 import { loadAttendanceEdits, applyEditToRecord, editStatus, isActiveEdit, isOffStatus } from '../utils/attendanceEdits.js';
 import { registerPayrollRoutes, payrollAccess, isPayrollAdmin, isMedicalLeave } from './payroll.js';
 import { registerHrPortalRoutes } from './hrportal.js';
+import { isAccountsStaff } from '../middleware/auth.js';
 
 // ============================================================================
 // ATTENDANCE & LEAVE — one desk for every employee (Trainers, HR, Marketing,
@@ -59,11 +60,12 @@ const branchKey = (b) => norm(b).replace(/[^a-z0-9]/g, '');
 // login; a staff record ("Admissions & Counseling", "Medical Coding Faculty" …) follows
 // the same order as login (mapRoleOrDeptToDashboard in api.js). Whole words for MIS:
 // "Admission" contains "mis" and must never count as Admin.
-const DEPT_KEYS = ['student', 'admin', 'leadership', 'hr', 'training', 'cccp', 'marketing', 'wiseapp'];
+const DEPT_KEYS = ['student', 'admin', 'leadership', 'hr', 'training', 'cccp', 'marketing', 'wiseapp', 'accounts'];
 export function deptOf(u = {}) {
   const d = norm(u.department), r = norm(u.role);
   if (DEPT_KEYS.includes(d)) return d;
   if (/student|scholar/.test(d)) return 'student';
+  if (isAccountsStaff(d, r)) return 'accounts';
   if (/business\s*lead/.test(r)) return 'hr';
   if (/trainer|training|faculty/.test(r) || /training|trainer|faculty/.test(d)) return 'training';
   if (/admin|\bmis\b|^management$/.test(r) || /admin|\bmanagement\b|\bmis\b/.test(d)) return 'admin';
@@ -74,7 +76,7 @@ export function deptOf(u = {}) {
   if (/wiseapp/.test(d) || /wiseapp/.test(r)) return 'wiseapp';
   return d || 'other';
 }
-export const DEPT_LABEL = { hr: 'HR & Admissions', training: 'Training', cccp: 'CCCP', marketing: 'Marketing', admin: 'Admin', leadership: 'Leadership', wiseapp: 'WiseApp', other: 'Other' };
+export const DEPT_LABEL = { hr: 'HR & Admissions', training: 'Training', cccp: 'CCCP', marketing: 'Marketing', admin: 'Admin', leadership: 'Leadership', wiseapp: 'WiseApp', accounts: 'Accounts', other: 'Other' };
 
 const isOrg = (u = {}) => ['admin', 'leadership'].includes(deptOf(u)) || ORG_RX.test(u.role || '');
 const isHead = (u = {}) => HEAD_RX.test(u.role || '');

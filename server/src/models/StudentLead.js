@@ -273,6 +273,8 @@ const studentLeadSchema = new mongoose.Schema({
 });
 
 studentLeadSchema.index({ createdAt: -1 });
+// Founders Desk lead counts: answered from this index alone (routes/foundersDesk.js)
+studentLeadSchema.index({ createdAt: 1, branch: 1, counselorAssigned: 1, allocatedTo: 1, stage: 1, followUpDate: 1, sourceName: 1 }, { name: 'founders_leads' });
 studentLeadSchema.index({ branch: 1, stage: 1, createdAt: -1 });
 studentLeadSchema.index({ stage: 1, createdAt: -1 });
 studentLeadSchema.index({ counselorAssigned: 1, createdAt: -1 });

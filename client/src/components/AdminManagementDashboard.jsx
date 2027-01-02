@@ -83,6 +83,7 @@ const ACADEMY_ROLES = [
   'DEPARTMENT HEAD',
   'OPERATIONAL HEAD',
   'FOUNDER',
+  'ACCOUNTS MANAGER',
   'DEPARTMENT HEAD OF TRAINING',
   'TRAINING TEAM MANAGER',
   'TRAINING TEAM LEAD',
@@ -110,6 +111,7 @@ const ROLE_TO_DEPARTMENT = {
   'DEPARTMENT HEAD': 'Leadership & Operations',
   'OPERATIONAL HEAD': 'Leadership & Operations',
   'FOUNDER': 'Leadership & Operations',
+  'ACCOUNTS MANAGER': 'Accounts & Finance',
   'TRAINER HEAD': 'Medical Coding Faculty',
   'HEAD OF TRAINER': 'Medical Coding Faculty',
   'Trainer Head': 'Medical Coding Faculty',
@@ -168,6 +170,7 @@ const DIRECTORY_GROUPS = [
   { key: 'cccp', label: 'CCCP — Placement', borderAccent: 'border-l-4 border-l-teal-500', avatarBg: 'bg-[#0d9488]' },
   { key: 'marketing', label: 'Marketing', borderAccent: 'border-l-4 border-l-amber-500', avatarBg: 'bg-[#ea580c]' },
   { key: 'franchise', label: 'Franchise Partners', borderAccent: 'border-l-4 border-l-amber-700', avatarBg: 'bg-[#b45309]' },
+  { key: 'accounts', label: 'Accounts & Finance', borderAccent: 'border-l-4 border-l-sky-800', avatarBg: 'bg-[#0f4f6b]' },
   { key: 'wiseapp', label: 'WiseApp LMS Hub', borderAccent: 'border-l-4 border-l-emerald-600', avatarBg: 'bg-[#00a65a]' }
 ];
 // Same role/department → dashboard mapping the server uses at login
@@ -175,6 +178,7 @@ const dashboardOfUser = (u) => {
   const r = String(u?.role || '').toLowerCase();
   const d = String(u?.department || '').toLowerCase();
   if (r.includes('franchise') || d === 'franchise') return 'franchise';
+  if (/^accounts\b/.test(d) || /^account(s|ant|ing)?\b/.test(r)) return 'accounts';
   if (r.includes('wiseapp') || d.includes('wiseapp')) return 'wiseapp';
   if (r.includes('trainer') || r.includes('faculty') || d.includes('faculty') || d.includes('training')) return 'training';
   if (r.includes('admin') || d.includes('admin')) return 'leadership';

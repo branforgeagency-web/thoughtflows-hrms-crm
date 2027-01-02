@@ -1,10 +1,21 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { X, Save, IndianRupee, BookOpen, Calendar, User, Sparkles, CheckCircle2, AlertCircle, Clock } from 'lucide-react';
-import { updateStudent } from '../services/api';
+import { saveReceiptDates, updateStudent } from '../services/api';
 import { COURSE_CATEGORIES } from '../constants/courses';
 import FeeBalancePayment from './FeeBalancePayment';
 import NewYearOfferToggle from './NewYearOfferToggle';
 import { NEW_YEAR_2027_OFFER, isOfferActive } from '../constants/feeOffers';
+
+const TODAY = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10); // India
+const dayOf = (v) => {
+  if (!v || /^\d{4}-\d{2}-\d{2}$/.test(v)) return v || '';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? '' : new Date(d.getTime() + 330 * 60000).toISOString().slice(0, 10);
+};
+// The payments whose date can be corrected (not corrections, refunds or cancelled receipts)
+const paymentsOf = (st) => (Array.isArray(st?.receipts) ? st.receipts : [])
+  .map((r, i) => ({ i, no: r.receiptNo || '', label: r.label || `Payment ${i + 1}`, amount: Number(r.amount) || 0, mode: r.mode || '', day: dayOf(r.date || r.at), skip: Boolean(r.refund || r.correction || r.cancelledBy) }))
+  .filter((r) => !r.skip);
 
 export default function EditStudentFeeModal(props) {
   if (!props.isOpen || !props.student) return null;
@@ -79,6 +90,12 @@ function EditStudentFeeModalContent({ isOpen, onClose, student, courseRates = []
   };
 
   // Financial calculations — course fee, paid and balance only (exam fee is CCCP's, not shown here)
+  // Paid dates: what is saved now, and the dates typed here (by position in the receipts)
+  const [payments, setPayments] = useState(() => paymentsOf(student));
+  const [paidDates, setPaidDates] = useState({});
+  useEffect(() => { setPayments(paymentsOf(student)); setPaidDates({}); }, [student]);
+  const changedDates = payments.filter((p) => paidDates[p.i] !== undefined && paidDates[p.i] !== p.day);
+
   const [livePaid, setLivePaid] = useState(Number(student.paidAmount) || 0);
   useEffect(() => { setLivePaid(Number(student.paidAmount) || 0); }, [student]);
   const paidAmount = livePaid;
@@ -103,8 +120,19 @@ function EditStudentFeeModalContent({ isOpen, onClose, student, courseRates = []
       return;
     }
 
+    if (changedDates.some((p) => !paidDates[p.i])) {
+      setErrorMsg('Please enter the paid date');
+      return;
+    }
+
     setSaving(true);
     try {
+      if (changedDates.length) {
+        const moved = await saveReceiptDates(studentIdentifier, changedDates.map((p) => ({ i: p.i, no: p.no, date: paidDates[p.i] })));
+        setPayments(paymentsOf(moved));
+        setPaidDates({});
+        if (onSave) onSave(moved);
+      }
       const payload = {
         name: name.trim().toUpperCase(),
         course,
@@ -295,6 +323,7 @@ function EditStudentFeeModalContent({ isOpen, onClose, student, courseRates = []
               if (updated) {
                 if (updated.courseFee !== undefined) setSavedFee(Number(updated.courseFee) || 0);
                 setLivePaid(Number(updated.paidAmount) || 0);
+                if (Array.isArray(updated.receipts)) setPayments(paymentsOf(updated));
                 if (updated.nextDueDate !== undefined) setNextDueDate(updated.nextDueDate || '');
                 if (onSave) onSave(updated);
               }
@@ -303,6 +332,34 @@ function EditStudentFeeModalContent({ isOpen, onClose, student, courseRates = []
           {feeEdited && (
             <p className="text-[10px] text-amber-700 font-semibold -mt-2">Course fee changed — it is saved with “Update Fee Record”, or straight away when you save a balance payment above.</p>
           )}
+
+          {/* Paid date of each payment */}
+          <div>
+            <div className="text-[10.5px] font-mono font-bold text-slate-500 uppercase mb-1">Paid Date</div>
+            {payments.length ? (
+              <div className="border border-slate-200 rounded-2xl divide-y divide-slate-100">
+                {payments.map((p) => (
+                  <label key={p.i} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+                    <span className="min-w-0 flex-1 basis-40">
+                      <span className="block font-bold text-slate-900">₹{p.amount.toLocaleString('en-IN')}{p.mode && <span className="font-semibold text-slate-500"> · {p.mode}</span>}</span>
+                      <span className="block text-[11px] text-slate-500 truncate">{p.label}</span>
+                    </span>
+                    <input
+                      type="date"
+                      max={TODAY()}
+                      aria-label={`Paid date of ₹${p.amount.toLocaleString('en-IN')}`}
+                      value={paidDates[p.i] ?? p.day}
+                      onChange={(e) => setPaidDates((d) => ({ ...d, [p.i]: e.target.value }))}
+                      className={`bg-slate-50 border rounded-xl px-3 py-2 text-slate-900 font-mono outline-none focus:border-[#0e6977] focus:bg-white text-xs ${paidDates[p.i] !== undefined && paidDates[p.i] !== p.day ? 'border-amber-400' : 'border-slate-200'}`}
+                    />
+                  </label>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-500">{paidAmount > 0 ? 'This student has a paid amount but no payment receipt, so there is no paid date to change.' : 'No payment recorded yet.'}</p>
+            )}
+            {changedDates.length > 0 && <p className="text-[10px] text-amber-700 font-semibold mt-1">Saved with “Update Fee Record”. Fee collection reports will count the payment on the new date.</p>}
+          </div>
 
           {/* Payment Plan & Next Due Date */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

@@ -23,6 +23,10 @@ const collegePartnerSchema = new mongoose.Schema({
     type: String,
     default: 'Not Signed'
   },
+  // MOU period and terms (YYYY-MM-DD), entered on the Founders Desk
+  mouStart: { type: String, default: '' },
+  mouEnd: { type: String, default: '' },
+  mouDetails: { type: String, default: '' },
   studentStrength: { type: Number, default: null },
   workshopCount: {
     type: Number,

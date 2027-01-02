@@ -30,6 +30,12 @@ const corporatePartnerSchema = new mongoose.Schema({
     type: String,
     default: 'Identified'
   },
+  // 'Not Signed' | 'Draft' | 'Signed'
+  mouStatus: { type: String, default: 'Not Signed' },
+  // MOU period and terms (YYYY-MM-DD), entered on the Founders Desk
+  mouStart: { type: String, default: '' },
+  mouEnd: { type: String, default: '' },
+  mouDetails: { type: String, default: '' },
   activeVacancies: {
     type: Number,
     default: 0

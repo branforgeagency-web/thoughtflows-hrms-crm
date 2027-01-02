@@ -177,7 +177,7 @@ const STAFF_RULES = [
   ['PUT', /^\/students\/[^/]+\/batch-progress$/, ['training']],
   ['POST', /^\/training\/bulk-handover$/, ['training']], // leader check is in the route
   ['*', /^\/batches(\/|$)/, ['training']],
-  ['POST', /^\/students\/[^/]+\/payments$/, ['hr']],
+  ['POST', /^\/students\/[^/]+\/(payments|receipt-dates)$/, ['hr']],
   ['POST', /^\/fees\/rates$/, ['hr']],
   ['POST', /^\/closures$/, ['hr']],
   ['*', /^\/calls\/(dial|log|[^/]+\/hangup)$/, ['hr', 'admin', 'leadership']],
@@ -265,6 +265,9 @@ const READ_RULES = [
   [/^\/students\/login-emails$/, ['hr']]
 ];
 
+// Accounts Manager / Accountant (the department is saved as "Accounts & Finance", and is 'accounts' after login)
+export const isAccountsStaff = (dept = '', role = '') => /^accounts\b/i.test(String(dept || '').trim()) || /^account(s|ant|ing)?\b/i.test(String(role || '').trim());
+
 export function normalizeDept(dept = '', role = '') {
   const d = String(dept || '').toLowerCase().trim();
   const r = String(role || '').toLowerCase().trim();
@@ -272,6 +275,9 @@ export function normalizeDept(dept = '', role = '') {
   // Franchise Partner: the dashboard they have open, never the full Leadership access that
   // "head" gives below. What they may open is listed in routes/franchise.js.
   if (FRANCHISE_RX.test(r) || d === 'franchise') return FRANCHISE_DESKS.includes(d) ? d : 'franchise';
+
+  // Without this, "manager" below would give the Accounts Manager the full Leadership access
+  if (isAccountsStaff(d, r)) return 'accounts';
 
   // CCCP Head / CCCP Executive work in CCCP only. Without this, the word "head" below would
   // give the CCCP Head the full Leadership access (user accounts, deleting students …).

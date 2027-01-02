@@ -7,12 +7,15 @@ import {
   MapPin, 
   BookOpen, 
   Crown, 
+  Landmark,
+  Calculator,
   ArrowRight,
   Lock,
   CheckCircle2,
   Store
 } from 'lucide-react';
 import { getStats, onDataUpdateSoon } from '../services/api';
+import { isTopDesk, mayOpenTopDesk } from '../utils/leadershipAccess';
 
 const DASHBOARD_CARDS = [
   {
@@ -82,18 +85,50 @@ const DASHBOARD_CARDS = [
   {
     id: 'leadership',
     title: 'Leadership Hub',
-    status: '2 ROLES',
+    status: 'FOUNDERS',
+    statusColor: 'text-[#21409a]',
+    statusDotBg: 'bg-[#c9a45c]',
+    description: 'The founders’ view of the whole business — income, admissions, staff and placements from live department data.',
+    tag: 'INCOME · LEADS · PAYROLL · PLACEMENTS',
+    tagStyle: 'bg-[#eef1f8] text-[#12265f] border-[#d6ddec]',
+    ctaText: 'ENTER LEADERSHIP HUB',
+    ctaColor: 'text-[#21409a] hover:text-[#12265f]',
+    iconGradient: 'from-[#21409a] to-[#0b1a45]',
+    iconShadow: 'shadow-blue-900/20',
+    cornerGlow: 'from-blue-50/40',
+    icon: Landmark,
+  },
+  {
+    id: 'operations',
+    title: 'Operational Head',
+    status: 'LIVE',
     statusColor: 'text-[#f59e0b]',
     statusDotBg: 'bg-[#f59e0b]',
-    description: 'Operational Head and Founders Hub — run every branch and see the whole business from live department data.',
-    tag: 'OPERATIONAL · DEPARTMENT · REGIONAL · BRANCH',
+    description: 'Run every branch and department — work allocation, approvals, escalations and daily operations.',
+    tag: 'BRANCHES · DEPARTMENTS · APPROVALS',
     tagStyle: 'bg-[#ffedd5]/70 text-[#ea580c] border-[#fed7aa]',
-    ctaText: 'ENTER LEADERSHIP HUB',
+    ctaText: 'ENTER DASHBOARD',
     ctaColor: 'text-[#ea580c] hover:text-[#c2410c]',
     iconGradient: 'from-[#fb923c] to-[#ea580c]',
     iconShadow: 'shadow-orange-500/20',
     cornerGlow: 'from-amber-50/40',
     icon: MapPin,
+  },
+  {
+    id: 'accounts',
+    title: 'Accounts',
+    status: 'LIVE',
+    statusColor: 'text-[#0f4f6b]',
+    statusDotBg: 'bg-[#e5a02b]',
+    description: 'Student fees and receipts, expenses, refunds, salary payments and profit, for every branch.',
+    tag: 'FEES · EXPENSES · SALARIES · PROFIT',
+    tagStyle: 'bg-[#e6f0f4] text-[#0f4f6b] border-[#c4d9e2]',
+    ctaText: 'ENTER DASHBOARD',
+    ctaColor: 'text-[#0f4f6b] hover:text-[#0a3749]',
+    iconGradient: 'from-[#1c7596] to-[#0f4f6b]',
+    iconShadow: 'shadow-sky-900/20',
+    cornerGlow: 'from-sky-50/40',
+    icon: Calculator,
   },
   {
     id: 'student',
@@ -151,14 +186,13 @@ const CLAY_CARD_CLASSES = {
   cccp: 'clay-card-cccp',
   marketing: 'clay-card-marketing',
   leadership: 'clay-card-leadership',
+  operations: 'clay-card-leadership',
   student: 'clay-card-student',
   admin: 'clay-card-admin',
 };
 
 export default function SevenDashboardsSection({ onSelectDashboard, currentUser, theme = 'classic', paused = false }) {
   const isClay = theme === 'clay';
-  const rowOneCards = DASHBOARD_CARDS.slice(0, 4);
-  const rowTwoCards = DASHBOARD_CARDS.slice(4);
   const [stats, setStats] = useState(null);
 
   useEffect(() => {
@@ -177,8 +211,6 @@ export default function SevenDashboardsSection({ onSelectDashboard, currentUser,
         return `${stats.trainerRolesCount ?? 5} ROLES`;
       case 'cccp':
         return stats.cccpToday == null ? c.status : `${stats.cccpToday.toLocaleString()} TODAY`;
-      case 'leadership':
-        return `${stats.leadershipRolesCount ?? 4} ROLES`;
       case 'student':
         return stats.onlineStudents == null ? c.status : `${stats.onlineStudents.toLocaleString()} ONLINE`;
       case 'admin': {
@@ -231,7 +263,7 @@ export default function SevenDashboardsSection({ onSelectDashboard, currentUser,
 
   const renderCard = (card) => {
     const IconComponent = card.icon;
-    const isAuthedForThisDept = currentUser && (currentUser.department === card.id || currentUser.department === 'admin');
+    const isAuthedForThisDept = currentUser && (isTopDesk(card.id) ? mayOpenTopDesk(card.id, currentUser) : currentUser.department === card.id || currentUser.department === 'admin');
     const clayDeptClass = CLAY_CARD_CLASSES[card.id] || 'clay-card-student';
     const dynamicStatus = getCardStatus(card);
     const dynamicDescription = getCardDescription(card);
@@ -337,29 +369,24 @@ export default function SevenDashboardsSection({ onSelectDashboard, currentUser,
               : 'bg-[#dcfce7]/60 border border-[#86efac]/70 backdrop-blur-sm'
           }`}>
             <span className="text-[10.5px] font-extrabold tracking-[0.22em] text-[#065f46] uppercase">
-              EIGHT DASHBOARDS &nbsp;•&nbsp; ONE MISSION
+              TEN DASHBOARDS &nbsp;•&nbsp; ONE MISSION
             </span>
           </div>
 
           {/* Headline */}
           <h2 className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-[#073734] tracking-tight leading-[1.15]">
-            Eight dashboards. <span className="text-[#009688]">One mission.</span>
+            Ten dashboards. <span className="text-[#009688]">One mission.</span>
           </h2>
 
           {/* Subtitle */}
           <p className="mt-4 text-xs sm:text-sm md:text-[15px] text-[#426a66] leading-relaxed">
-            From the first lead to the first paycheck — eight dashboards for everyone who makes Thoughtflows run. Including the students themselves.
+            From the first lead to the first paycheck — ten dashboards for everyone who makes Thoughtflows run. Including the students themselves.
           </p>
         </div>
 
-        {/* Row 1: 4 Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 lg:gap-6">
-          {rowOneCards.map(renderCard)}
-        </div>
-
-        {/* Row 2: 4 Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 lg:gap-6 mt-5 lg:mt-6">
-          {rowTwoCards.map(renderCard)}
+        {/* Ten cards: 4, 3 and 3 in a row */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-5 lg:gap-6 [&>*]:lg:col-span-4 [&>*:nth-child(-n+4)]:lg:col-span-3">
+          {DASHBOARD_CARDS.map(renderCard)}
         </div>
       </div>
     </section>

@@ -137,6 +137,11 @@ const callRecordingSchema = new mongoose.Schema({
 });
 
 callRecordingSchema.index({ isDeleted: 1, createdAt: -1 });
+// Founders Desk call counts: answered from this index alone, without reading the transcripts (routes/foundersDesk.js)
+callRecordingSchema.index({
+  createdAt: 1, isDeleted: 1, counselorName: 1, recordedAt: 1, durationSeconds: 1, leadId: 1, leadPhone: 1,
+  'ai.candidate.phone': 1, 'ai.status': 1, 'ai.connection': 1, 'ai.detectedCategory': 1, 'ai.category': 1
+}, { name: 'founders_calls' });
 callRecordingSchema.index({ counselorName: 1, isDeleted: 1, createdAt: -1 });
 callRecordingSchema.index({ leadId: 1, createdAt: -1 });
 callRecordingSchema.index({ 'ai.status': 1, createdAt: -1 });

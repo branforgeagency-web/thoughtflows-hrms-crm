@@ -26,6 +26,7 @@ import {
 import axios from 'axios';
 
 import DashboardSkeleton from './DashboardSkeleton';
+import { isTopDesk, mayOpenTopDesk, topDeskOf } from '../utils/leadershipAccess';
 
 // ---------------------------------------------------------------------------
 // Dashboards are code-split: a user who opens the HR dashboard no longer
@@ -69,8 +70,10 @@ const TrainingDepartmentDashboard = lazyDashboard(() => import('./TrainingDepart
 const TrainersDepartmentHub = lazyDashboard(() => import('./TrainersDepartmentHub'), 'Trainers Department');
 const CccpDashboard = lazyDashboard(() => import('./CccpDashboard'), 'CCCP');
 const MarketingDepartmentDashboard = lazyDashboard(() => import('./MarketingDepartmentDashboard'), 'Marketing');
-const LeadershipHubDashboard = lazyDashboard(() => import('./LeadershipHubDashboard'), 'Leadership Hub');
+const FoundersHubView = lazyDashboard(() => import('./FoundersHubView'), 'Leadership Hub');
+const OperationalHeadDashboard = lazyDashboard(() => import('./LeadershipHubDashboard'), 'Operational Head');
 const FranchiseDashboard = lazyDashboard(() => import('./FranchiseDashboard'), 'Franchise Dashboard');
+const AccountsDashboard = lazyDashboard(() => import('./AccountsDashboard'), 'Accounts');
 const WiseAppDashboard = lazyDashboard(() => import('./WiseAppDashboard'), 'WiseApp');
 // Single role desks, used when Admin opens one directly from "View Dashboards"
 const HrDeskDashboard = lazyDashboard(() => import('./HrDepartmentDashboard'), 'HR Desk');
@@ -84,7 +87,7 @@ const FRANCHISE_DESKS = { hr: HrDeskDashboard, training: TrainerHeadDeskDashboar
 // Admin dashboard, so "View Dashboards" opens without waiting for downloads.
 export const preloadAdminViewDesks = () => {
   [HrDeskDashboard, TrainerHeadDeskDashboard, TrainerDeskDashboard, HrDepartmentHub, StudentPortalDashboard,
-    CccpDashboard, MarketingDepartmentDashboard, LeadershipHubDashboard, WiseAppDashboard]
+    CccpDashboard, MarketingDepartmentDashboard, FoundersHubView, OperationalHeadDashboard, AccountsDashboard, WiseAppDashboard]
     .forEach((c) => { try { c.preload(); } catch (_) {} });
 };
 
@@ -95,25 +98,25 @@ export const DASHBOARD_CHUNKS = {
   admin: AdminManagementDashboard,
   cccp: CccpDashboard,
   marketing: MarketingDepartmentDashboard,
-  leadership: LeadershipHubDashboard,
+  leadership: FoundersHubView,
+  operations: OperationalHeadDashboard,
+  accounts: AccountsDashboard,
   wiseapp: WiseAppDashboard,
   franchise: FranchiseDashboard
 };
 
 // Start fetching a dashboard's chunk before the user finishes signing in,
 // so the code is already in cache by the time the modal opens.
-// The HR, Trainer and Leadership hubs open a role's own desk: with a signed-in user that desk is
+// The HR and Trainer hubs open a role's own desk: with a signed-in user that desk is
 // fetched at the same time, instead of only after the hub has arrived.
 export const preloadDashboard = (deptId, user = null) => {
   const load = (c) => { try { c?.preload?.()?.catch?.(() => {}); } catch (_) {} };
+  if (user && isTopDesk(deptId)) deptId = mayOpenTopDesk(deptId, user) ? deptId : topDeskOf(user) || deptId;
   load(DASHBOARD_CHUNKS[deptId]);
   if (!user) return;
   if (deptId === 'hr') load(HrDeskDashboard);
   if (deptId === 'training') load(['head', 'manager', 'tl'].includes(user.trainerRole) ? TrainerHeadDeskDashboard : TrainerDeskDashboard);
-  if (deptId === 'leadership') {
-    if (user.role === 'Branch Manager') import('./BranchManagerDashboard').catch(() => {});
-    else if (/^\s*founder\s*$/i.test(String(user.role || ''))) import('./FoundersHubView').catch(() => {});
-  }
+  if (deptId === 'operations' && user.role === 'Branch Manager') import('./BranchManagerDashboard').catch(() => {});
 };
 
 // Admin & Management stays mounted (just hidden) while Admin views another
@@ -159,7 +162,6 @@ function DashboardModalInner({
   onTrainerLogout,
   onHrAuth,
   onHrRoleChange,
-  onLeadershipLogin,
   adminView = null,
   onExitAdminView,
   onAdminView,
@@ -174,8 +176,10 @@ function DashboardModalInner({
   let userDept = currentUser?.department;
   if (!userDept || userDept === 'Medical Coding Faculty') userDept = 'training';
 
-  const deptId = selectedDashboard?.id || userDept || 'hr';
-  const usesLegacyFallbackView = !['training', 'hr', 'student', 'admin', 'cccp', 'marketing', 'leadership', 'wiseapp', 'franchise'].includes(deptId);
+  // Leadership Hub and Operational Head are separate: an account only ever gets its own one
+  const chosen = selectedDashboard?.id || userDept || 'hr';
+  const deptId = isTopDesk(chosen) && !mayOpenTopDesk(chosen, currentUser) ? (topDeskOf(currentUser) || (isTopDesk(userDept) ? 'hr' : userDept)) : chosen;
+  const usesLegacyFallbackView = !['training', 'hr', 'student', 'admin', 'cccp', 'marketing', 'leadership', 'operations', 'accounts', 'wiseapp', 'franchise'].includes(deptId);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -353,15 +357,17 @@ function DashboardModalInner({
     );
   }
 
-  if (deptId === 'leadership') {
+  if (deptId === 'leadership') return withDesk(<FoundersHubView currentUser={currentUser} onLogout={handleSignOutAction} />);
+
+  if (deptId === 'accounts') return withDesk(<AccountsDashboard currentUser={currentUser} onLogout={handleSignOutAction} />);
+
+  if (deptId === 'operations') {
     return withDesk(
-      <LeadershipHubDashboard
+      <OperationalHeadDashboard
         onClose={onClose}
         currentUser={currentUser}
         onLogout={handleSignOutAction}
         onSwitchDepartment={onSwitchDepartment}
-        onLeadershipLogin={onLeadershipLogin}
-        onOpenDesk={onAdminView}
       />
     );
   }

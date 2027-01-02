@@ -25,8 +25,6 @@ import {
   Zap,
   Flame,
   Monitor,
-  Trophy,
-  Radio,
   Video,
   FileText,
   Filter,
@@ -41,7 +39,6 @@ import {
   Repeat,
   ChevronLeft,
   Megaphone,
-  Crown,
   Target,
   LayoutDashboard,
   Calendar,
@@ -57,7 +54,6 @@ import {
 } from 'lucide-react';
 import TrainerQualityBoard from './TrainerQualityBoard';
 import LmsCertificationBoard from './LmsCertificationBoard';
-import LeadershipRoleLoginModal from './LeadershipRoleLoginModal';
 import DashboardNavSwitcher from './DashboardNavSwitcher';
 import {
   getBranches,
@@ -96,7 +92,6 @@ import {
 import { useMoreRows } from '../utils/moreRows';
 
 // Downloaded when first opened (and in the background once the page is idle)
-const FoundersHubView = lazyPart(() => import('./FoundersHubView'));
 const TeamPerformanceBoard = lazyPart(() => import('./TeamPerformanceBoard'));
 const EscalationDeskBoard = lazyPart(() => import('./EscalationDeskBoard'));
 const ReportsExportBoard = lazyPart(() => import('./ReportsExportBoard'));
@@ -120,11 +115,10 @@ const ACCENTS = {
   operational: { grad: 'linear-gradient(135deg,#A78BFA,#6D28D9)', text: 'text-violet-700', soft: 'bg-violet-50', border: 'border-violet-200', ring: 'hover:border-violet-300' },
   department: { grad: 'linear-gradient(135deg,#34D399,#059669)', text: 'text-emerald-700', soft: 'bg-emerald-50', border: 'border-emerald-200', ring: 'hover:border-emerald-300' },
   regional: { grad: 'linear-gradient(135deg,#60A5FA,#2563EB)', text: 'text-blue-700', soft: 'bg-blue-50', border: 'border-blue-200', ring: 'hover:border-blue-300' },
-  branch: { grad: 'linear-gradient(135deg,#FBBF24,#D97706)', text: 'text-orange-700', soft: 'bg-orange-50', border: 'border-orange-200', ring: 'hover:border-orange-300' },
-  founders: { grad: 'linear-gradient(135deg,#1F2937,#0B1220)', text: 'text-amber-700', soft: 'bg-amber-50', border: 'border-amber-200', ring: 'hover:border-amber-400' }
+  branch: { grad: 'linear-gradient(135deg,#FBBF24,#D97706)', text: 'text-orange-700', soft: 'bg-orange-50', border: 'border-orange-200', ring: 'hover:border-orange-300' }
 };
 
-const ALL_TIERS = [
+const TIERS = [
   {
     key: 'operational',
     tier: 'TIER 1',
@@ -158,27 +152,6 @@ const ALL_TIERS = [
     icon: Building2
   }
 ];
-
-// The Leadership Hub landing shows only these two (2026-12-10). Department, Regional and
-// Branch desks still open for Branch Managers / Head of Trainer logins (auto-open below).
-const FOUNDERS_TIER = {
-  key: 'founders',
-  tier: 'FOUNDERS',
-  name: 'Founders Hub',
-  desc: 'The business at a glance — revenue, admissions, conversion, placements and branch ranking from every department.',
-  scope: 'FOUNDERS · ADMIN · LEADERSHIP',
-  icon: Crown
-};
-const TIERS = [ALL_TIERS[0], FOUNDERS_TIER];
-const TIER_NAMES = [...ALL_TIERS, FOUNDERS_TIER];
-// Same rule as the server (GET /leadership/founders)
-const canSeeFounders = (u) => Boolean(u) && (/\badmin\b|director|founder|\bceo\b|owner/i.test(String(u.role || ''))
-  || (['admin', 'leadership'].includes(String(u.department || '').toLowerCase()) && !/branch|business\s*lead/i.test(String(u.role || ''))));
-// The hub itself opens without a login; each card asks for one unless the signed-in
-// account is already a leadership / admin account that may open it.
-const canOpenOperational = (u) => Boolean(u)
-  && (canSeeFounders(u) || ['admin', 'leadership'].includes(String(u.department || '').toLowerCase()));
-const canOpenTier = (key, u) => (key === 'founders' ? canSeeFounders(u) : canOpenOperational(u));
 
 const OP_TABS = [
   { key: 'command', label: 'Command Desk', icon: Flame, iconColor: 'text-rose-500' },
@@ -253,26 +226,18 @@ function useDeskCounts(filter) {
   };
 }
 
+const isBranchManagerLogin = (u) => Boolean(u && (u.role === 'Branch Manager' || u.isBranchManager === true)
+  && !/operational|regional|admin|founder|ceo|director|head of|dept head|department head/i.test(u.role || ''));
+
 /**
- * Leadership Hub — full-page dashboard (mirrors the original prototype's
- * landing design: gradient hero, four-tier role picker, live snapshot
- * strip) wired to real data. Each tier is its own tabbed "desk" — Command
- * Desk / Department Head Desk / Regional view / Branch Manager Desk — all
- * drawing on live collections (branches, departments, students, leads,
- * demos, approvals, escalations, team, attendance). Nothing shown here is
- * fabricated: every figure traces back to a real MongoDB collection.
+ * Operational Head — full-page dashboard: the command desk over every branch and
+ * department, with the department, regional and branch desks opened from it. All figures
+ * are live. (The founders' figures are the Leadership Hub: FoundersHubView.jsx.)
  */
-export default function LeadershipHubDashboard({ onClose, currentUser, onLogout, onSwitchDepartment, onLeadershipLogin, onOpenDesk }) {
-  useEffect(() => preloadParts([FoundersHubView, TeamPerformanceBoard, EscalationDeskBoard, ReportsExportBoard, TeamRosterBoard, CourseSyllabusBoard, DepartmentTargetsBoard, SopHubBoard, DailyTrackerBoard, RegionalManagerDashboard, BranchManagerDashboard, BranchLoginModal, ManagementSummaryBoard, DepartmentCoordinationBoard, ChatReportsDesk]), []);
-  // Founders Hub stays open after a refresh, and when coming back from a dashboard opened there
-  const [view, setView] = useState(() => {
-    try { return sessionStorage.getItem('tf_leadership_view') === 'founders' && canSeeFounders(currentUser) ? 'founders' : 'landing'; } catch (_) { return 'landing'; }
-  });
-  useEffect(() => {
-    try { if (view === 'founders') sessionStorage.setItem('tf_leadership_view', 'founders'); else sessionStorage.removeItem('tf_leadership_view'); } catch (_) {}
-  }, [view]);
-  const [cameFromFounders, setCameFromFounders] = useState(false); // Operational Head opened from the Founders Hub
-  const [loginTier, setLoginTier] = useState(null); // card waiting for sign-in
+export default function LeadershipHubDashboard({ onClose, currentUser, onLogout, onSwitchDepartment }) {
+  useEffect(() => preloadParts([TeamPerformanceBoard, EscalationDeskBoard, ReportsExportBoard, TeamRosterBoard, CourseSyllabusBoard, DepartmentTargetsBoard, SopHubBoard, DailyTrackerBoard, RegionalManagerDashboard, BranchManagerDashboard, BranchLoginModal, ManagementSummaryBoard, DepartmentCoordinationBoard, ChatReportsDesk]), []);
+  // A Branch Manager gets only their own branch, a Head of Trainer the training desk (auto-opened below)
+  const [view, setView] = useState(() => (isBranchManagerLogin(currentUser) ? 'branch' : 'operational'));
   const signedIn = Boolean(currentUser);
   const [branches, setBranches] = useState([]);
   const [departments, setDepartments] = useState([]);
@@ -284,7 +249,6 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
   const [isBranchLoginOpen, setIsBranchLoginOpen] = useState(false);
   const [branchManagerUser, setBranchManagerUser] = useState(null);
   const [summary, setSummary] = useState({ pendingApprovals: 0, openEscalations: 0 });
-  const [orgAttendance, setOrgAttendance] = useState(null);
   const [dashboardsMenuOpen, setDashboardsMenuOpen] = useState(false);
 
   const fetchLiveLeadershipData = useCallback(() => {
@@ -296,7 +260,6 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
       .catch(() => {})
       .finally(() => setLoading(false));
     getLeadershipSummary().then(setSummary).catch(() => {});
-    getOrgAttendanceSummary().then(setOrgAttendance).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -307,11 +270,7 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
     return () => unsub();
   }, [fetchLiveLeadershipData, signedIn, currentUser?.token]);
 
-  const isBranchManager = Boolean(
-    currentUser &&
-    (currentUser.role === 'Branch Manager' || currentUser.isBranchManager === true) &&
-    !/operational|regional|admin|founder|ceo|director|head of|dept head|department head/i.test(currentUser.role || '')
-  );
+  const isBranchManager = isBranchManagerLogin(currentUser);
 
   const isHeadOfTrainer = Boolean(
     currentUser &&
@@ -391,34 +350,17 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
   };
 
   function goBack() {
-    if (!cameFromFounders) { backToLanding(); return; }
     backToLanding();
-    setView('founders');
   }
   function backToLanding() {
     if (isBranchManager) return;
-    setView('landing');
-    setCameFromFounders(false);
+    setView('operational');
     setSelectedDept(null);
     setSelectedRegion(null);
     setSelectedBranch(null);
     setBranchManagerUser(null);
     setIsBranchLoginOpen(false);
     setTargetBranchForLogin(null);
-  }
-  function handleTierClick(t) {
-    if (canOpenTier(t.key, currentUser)) setView(t.key);
-    else setLoginTier(t);
-  }
-  function handleTierLogin(user) {
-    const key = loginTier?.key;
-    setLoginTier(null);
-    if (onLeadershipLogin) onLeadershipLogin(user);
-    // Branch Managers are taken to their own branch by the auto-open effect above
-    if (key && user.role !== 'Branch Manager') setView(key);
-  }
-  function openOperational() {
-    setView('operational');
   }
   function openDept(d) {
     setSelectedDept(d);
@@ -447,27 +389,6 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
     [branches, departments]
   );
 
-  const topBranch = useMemo(
-    () => (branches.length ? [...branches].sort((a, b) => (b.activeStudents || 0) - (a.activeStudents || 0))[0] : null),
-    [branches]
-  );
-  const weakBranch = useMemo(
-    () => (branches.length ? [...branches].sort((a, b) => (a.activeStudents || 0) - (b.activeStudents || 0))[0] : null),
-    [branches]
-  );
-
-  if (view === 'founders' && canSeeFounders(currentUser)) {
-    return (
-      <FoundersHubView
-        currentUser={currentUser}
-        onOpenDesk={onOpenDesk}
-        onOpenOperations={() => { setCameFromFounders(true); setView('operational'); }}
-        onBack={backToLanding}
-        onLogout={onLogout || onClose}
-      />
-    );
-  }
-
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-[#F5F5FA] font-sans text-slate-800">
       {/* Top navbar */}
@@ -486,14 +407,15 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
             <img src="/thoughtflows-logo.png" alt="Thoughtflows" className="h-6 w-auto object-contain" />
           </div>
           <div>
-            <h1 className="text-base font-extrabold text-white leading-tight">Leadership Hub</h1>
+            <h1 className="text-base font-extrabold text-white leading-tight">{isBranchManager ? 'Branch Manager' : 'Operational Head'}</h1>
             <p className="text-[10px] font-bold tracking-[0.2em] text-indigo-200/70 uppercase">Allocate · Monitor · Approve</p>
           </div>
         </div>
         <div className="flex items-center gap-2 relative">
           {signedIn && (
           <DashboardNavSwitcher
-            currentDepartment="leadership"
+            currentDepartment="operations"
+            currentUser={currentUser}
             onSwitchDepartment={onSwitchDepartment}
           />
           )}
@@ -510,7 +432,7 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
               <div className="text-[9px] font-bold tracking-[0.15em] text-indigo-200/70 uppercase">
                 {isBranchManager
                   ? `Branch Manager · ${selectedBranch?.name || currentUser?.branch || 'My Branch'}`
-                  : (view === 'landing' ? 'Select a role' : TIER_NAMES.find((t) => t.key === view)?.name || 'Browsing')}
+                  : (TIERS.find((t) => t.key === view)?.name || 'Browsing')}
               </div>
             </div>
           </div>
@@ -529,104 +451,13 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
       </header>
 
       <main className="max-w-[1720px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-        {view !== 'landing' && view !== 'department' && !isBranchManager && (
+        {view !== 'operational' && view !== 'department' && !isBranchManager && (
           <button
             onClick={goBack}
             className="flex items-center gap-1.5 text-xs font-bold text-indigo-600 hover:text-indigo-800 transition-colors"
           >
-            <ArrowLeft className="w-3.5 h-3.5" /> {cameFromFounders ? 'Back to Founders Hub' : 'Back to Leadership Hub'}
+            <ArrowLeft className="w-3.5 h-3.5" /> Back to Operational Head
           </button>
-        )}
-
-        {view === 'landing' && (
-          <>
-            {/* Hero */}
-            <div
-              className="rounded-3xl p-8 sm:p-10 grid grid-cols-1 lg:grid-cols-[1.4fr_1fr] gap-8 items-center relative overflow-hidden"
-              style={{ background: 'linear-gradient(120deg,#1E1B4B,#312E81 60%,#4338CA)' }}
-            >
-              <div
-                className="absolute -right-16 -top-16 w-80 h-80 rounded-full pointer-events-none"
-                style={{ background: 'radial-gradient(circle, rgba(167,139,250,0.35), transparent 70%)' }}
-              />
-              <div className="relative z-10">
-                <div className="text-[11px] font-bold tracking-[0.25em] text-violet-300 uppercase mb-3">Leadership Control Centre</div>
-                <h2 className="text-3xl sm:text-4xl font-extrabold text-white leading-[1.05] tracking-tight">
-                  Run every branch
-                  <br />
-                  <span className="text-violet-300">from one place.</span>
-                </h2>
-                <p className="text-indigo-100/80 text-sm mt-4 max-w-md">
-                  Allocate work, monitor every branch &amp; department live, clear approvals and escalations — all from one console.
-                </p>
-              </div>
-              {signedIn && <div className="relative z-10 grid grid-cols-2 gap-3.5">
-                <HeroStat value={loading ? '…' : totals.branches} label="Branches" />
-                <HeroStat value={loading ? '…' : totals.departments} label="Departments" />
-                <HeroStat value={loading ? '…' : totals.students.toLocaleString()} label="Active Students" />
-                <HeroStat value={loading ? '…' : totals.staff} label="Total Staff" />
-              </div>}
-            </div>
-
-            {/* Role picker */}
-            <div>
-              <div className="text-[11px] font-bold tracking-[0.2em] text-slate-400 uppercase mb-3">Select Your Role</div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {TIERS.filter((t) => t.key !== 'founders' || !canOpenOperational(currentUser) || canSeeFounders(currentUser)).map((t) => {
-                  const Icon = t.icon;
-                  const accent = ACCENTS[t.key];
-                  return (
-                    <button
-                      key={t.key}
-                      onClick={() => handleTierClick(t)}
-                      className={`text-left bg-white border-2 border-slate-200 ${accent.ring} rounded-[20px] p-6 min-h-[210px] flex flex-col transition-all hover:-translate-y-1 hover:shadow-xl group`}
-                    >
-                      <div className="flex items-center justify-between mb-4">
-                        <span className="w-[54px] h-[54px] rounded-2xl grid place-items-center shadow-md" style={{ background: accent.grad }}>
-                          <Icon className="w-[27px] h-[27px] text-white" />
-                        </span>
-                        <span className="text-[10px] font-bold text-slate-400 bg-slate-100 px-2.5 py-1 rounded-md">{t.tier}</span>
-                      </div>
-                      <div className="text-lg font-extrabold text-slate-900 tracking-tight">{t.name}</div>
-                      <p className="text-[13px] text-slate-500 mt-1.5 flex-1">{t.desc}</p>
-                      <div className="flex items-center justify-between mt-4 pt-3.5 border-t border-slate-100">
-                        <span className={`text-[10px] font-bold tracking-wide ${accent.text}`}>{t.scope}</span>
-                        <span className="text-[13px] font-extrabold text-slate-400 group-hover:text-slate-700 group-hover:translate-x-0.5 transition-all">{canOpenTier(t.key, currentUser) ? 'Open →' : 'Sign In →'}</span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Live snapshot strip (needs a login) */}
-            {signedIn && <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <LiveCard
-                icon={<Radio className="w-3.5 h-3.5 text-emerald-500" />}
-                label="Live Now"
-                value={orgAttendance ? `${orgAttendance.present} on duty` : '…'}
-                sub={orgAttendance ? `across all branches · ${orgAttendance.absent} not logged in` : 'loading…'}
-              />
-              <LiveCard
-                icon={<Trophy className="w-3.5 h-3.5 text-amber-500" />}
-                label="Top Branch"
-                value={topBranch ? topBranch.name : '—'}
-                sub={topBranch ? `${topBranch.activeStudents} students · ${topBranch.staffCount} staff` : 'loading…'}
-              />
-              <LiveCard
-                icon={<Zap className="w-3.5 h-3.5 text-orange-500" />}
-                label="Needs Attention"
-                value={weakBranch ? weakBranch.name : '—'}
-                sub={weakBranch ? `${weakBranch.activeStudents} students · ${weakBranch.staffCount} staff` : 'loading…'}
-              />
-              <LiveCard
-                icon={<CheckCircle2 className="w-3.5 h-3.5 text-blue-500" />}
-                label="Pending Approvals"
-                value={summary.pendingApprovals + summary.openEscalations}
-                sub="approvals & escalations waiting"
-              />
-            </div>}
-          </>
         )}
 
         {view === 'operational' && (
@@ -765,6 +596,9 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
         {view === 'branch' && !selectedBranch && !isBranchManager && (
           <BranchPicker branches={branches} onSelect={handleRequestBranchAccess} />
         )}
+        {view === 'branch' && !selectedBranch && isBranchManager && (
+          <p className="rounded-2xl border border-slate-200 bg-white p-6 text-sm font-semibold text-slate-600">This login has no branch set. Ask Admin to set the branch on your account.</p>
+        )}
         {view === 'branch' && selectedBranch && (
           <BranchManagerDashboard
             branch={selectedBranch}
@@ -779,14 +613,6 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
         )}
       </main>
 
-      <LeadershipRoleLoginModal
-        tier={loginTier}
-        gradient={loginTier ? ACCENTS[loginTier.key].grad : undefined}
-        isAllowed={(u) => canOpenTier(loginTier?.key, u)}
-        onClose={() => setLoginTier(null)}
-        onLoginSuccess={handleTierLogin}
-      />
-
       <BranchLoginModal
         isOpen={isBranchLoginOpen}
         branch={targetBranchForLogin}
@@ -794,27 +620,6 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
         onSuccess={handleBranchLoginSuccess}
         currentUser={currentUser}
       />
-    </div>
-  );
-}
-
-function HeroStat({ value, label }) {
-  return (
-    <div className="bg-white/10 backdrop-blur-md border border-white/15 rounded-2xl px-4 py-3.5">
-      <div className="text-3xl font-extrabold text-white leading-none">{value}</div>
-      <div className="text-[10px] font-bold text-indigo-200/80 tracking-wide uppercase mt-1.5">{label}</div>
-    </div>
-  );
-}
-
-function LiveCard({ icon, label, value, sub }) {
-  return (
-    <div className="bg-white border border-slate-200 rounded-[18px] px-5 py-4">
-      <div className="flex items-center gap-1.5 text-[10.5px] font-bold text-slate-500 tracking-wide uppercase">
-        {icon} {label}
-      </div>
-      <div className="text-xl font-extrabold text-slate-900 mt-2.5 tracking-tight">{value}</div>
-      <div className="text-xs text-slate-500 mt-1">{sub}</div>
     </div>
   );
 }

@@ -20,7 +20,7 @@ const subOf = (p) => [p.role, p.department, p.branch].filter(Boolean).join(' · 
 
 function Avatar({ p, size = 40 }) {
   return (
-    <span className={`rounded-full font-black text-xs flex items-center justify-center flex-shrink-0 ${p?.founder ? 'bg-amber-100 text-amber-800' : 'bg-teal-50 text-teal-700'}`} style={{ width: size, height: size }}>
+    <span className={`rounded-full font-black text-xs flex items-center justify-center flex-shrink-0 ${p?.founder ? 'bg-amber-100 text-amber-800' : 'bg-[var(--chat-soft,#f0fdfa)] text-[var(--chat-ink,#0f766e)]'}`} style={{ width: size, height: size }}>
       {initials(p?.name)}
     </span>
   );
@@ -117,10 +117,10 @@ export default function StaffChatPanel({ height = 560, onUnreadChange, initialPe
           <div className="relative">
             <Search className="w-3.5 h-3.5 absolute left-3 top-3 text-slate-400" />
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={picking ? (founder || others ? 'Search by name, role or branch' : 'Search founders') : 'Search chats'}
-              className="w-full pl-8 p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:outline-none focus:border-teal-500" />
+              className="w-full pl-8 p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:outline-none focus:border-[var(--chat-bubble,#14b8a6)]" />
           </div>
           <button type="button" onClick={() => { setPicking((v) => !v); setQ(''); }}
-            className="w-full text-xs font-bold py-2 rounded-xl bg-[#0f766e] hover:bg-teal-800 text-white cursor-pointer inline-flex items-center justify-center gap-1.5">
+            className="w-full text-xs font-bold py-2 rounded-xl bg-[var(--chat,#0f766e)] hover:bg-[var(--chat-hover,#115e59)] text-white cursor-pointer inline-flex items-center justify-center gap-1.5">
             {picking ? 'Back to chats' : <><Plus className="w-3.5 h-3.5" />{founder ? 'New chat with an employee' : others ? `Message ${others} or a founder` : 'Message a founder'}</>}
           </button>
         </div>
@@ -128,13 +128,13 @@ export default function StaffChatPanel({ height = 560, onUnreadChange, initialPe
           {error && <p className="m-3 p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-[11px] font-semibold text-rose-700">{error}</p>}
           {rows.map((t) => (
             <button key={t.peer.id} type="button" onClick={() => { if (t.peer.id !== peerId && !(picking && startWith)) setAbout(''); setPeerId(t.peer.id); setPicking(false); setError(''); }}
-              className={`w-full flex items-center gap-3 px-3 py-3 border-b border-slate-50 text-left cursor-pointer ${t.peer.id === peerId ? 'bg-teal-50' : 'hover:bg-slate-50'}`}>
+              className={`w-full flex items-center gap-3 px-3 py-3 border-b border-slate-50 text-left cursor-pointer ${t.peer.id === peerId ? 'bg-[var(--chat-soft,#f0fdfa)]' : 'hover:bg-slate-50'}`}>
               <Avatar p={t.peer} />
               <span className="flex-1 min-w-0">
                 <span className="flex justify-between gap-2"><b className="text-sm truncate inline-flex items-center gap-1">{t.peer.name}{t.peer.founder && <Crown className="w-3 h-3 text-amber-500" />}</b>{t.last && <span className="text-[10px] text-slate-400 shrink-0">{when(t.last.at)}</span>}</span>
                 <span className="block text-[11px] text-slate-500 truncate">{t.last ? `${t.last.mine ? 'You: ' : ''}${t.last.text}` : subOf(t.peer)}</span>
               </span>
-              {t.unread > 0 && <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#0f766e] text-white text-[10px] font-black flex items-center justify-center">{t.unread}</span>}
+              {t.unread > 0 && <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[var(--chat,#0f766e)] text-white text-[10px] font-black flex items-center justify-center">{t.unread}</span>}
             </button>
           ))}
           {!picking && rows.length === 0 && <p className="text-xs text-slate-500 p-6 text-center">{founder ? 'No chats yet. Start one with any employee.' : others ? `No chats yet. Use the button above to message ${others}.` : 'No messages yet. Founders’ messages to you appear here.'}</p>}
@@ -163,7 +163,7 @@ export default function StaffChatPanel({ height = 560, onUnreadChange, initialPe
             <div className="flex-1 overflow-y-auto p-4 space-y-2 bg-[#f4f7f8]">
               {chat.messages.length === 0 && <p className="text-xs text-slate-500 text-center mt-8">Say hello 👋</p>}
               {chat.messages.map((m, i) => (
-                <div key={m.id} className={`max-w-[78%] px-3 py-2 rounded-2xl text-sm ${m.mine ? 'ml-auto bg-teal-600 text-white rounded-tr-sm' : 'bg-white border border-slate-200 rounded-tl-sm'}`}>
+                <div key={m.id} className={`max-w-[78%] px-3 py-2 rounded-2xl text-sm ${m.mine ? 'ml-auto bg-[var(--chat-bubble,#0d9488)] text-white rounded-tr-sm' : 'bg-white border border-slate-200 rounded-tl-sm'}`}>
                   {m.about && m.about !== chat.messages[i - 1]?.about && <div className={`text-[11px] font-bold mb-1 pb-1 border-b break-words ${m.mine ? 'border-teal-500 text-teal-50' : 'border-slate-200 text-teal-800'}`}>About: {m.about}</div>}
                   <div className="whitespace-pre-wrap break-words">{m.text}</div>
                   <div className={`text-[10px] text-right mt-1 ${m.mine ? 'text-teal-100' : 'text-slate-400'}`}>{when(m.at)}{m.mine ? (m.read ? ' · Seen' : ' · Sent') : ''}</div>
@@ -175,13 +175,13 @@ export default function StaffChatPanel({ height = 560, onUnreadChange, initialPe
               <form onSubmit={send} className="border-t border-slate-100 p-3 space-y-2">
                 <label className="flex items-center gap-2 text-[11px] font-bold text-slate-600">About
                   <input value={about} onChange={(e) => setAbout(e.target.value)} maxLength={160} placeholder="Demo, student or topic (optional)"
-                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-normal text-slate-800 focus:outline-none focus:border-teal-500" />
+                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-normal text-slate-800 focus:outline-none focus:border-[var(--chat-bubble,#14b8a6)]" />
                 </label>
                 <div className="flex gap-2">
                 <textarea value={text} onChange={(e) => setText(e.target.value)} rows={1} maxLength={4000} placeholder="Type a message"
                   onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(e); } }}
-                  className="flex-1 p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm resize-none focus:outline-none focus:border-teal-500" />
-                <button type="submit" disabled={sending || !text.trim()} aria-label="Send" className="px-4 rounded-xl bg-[#0f766e] text-white disabled:opacity-50 cursor-pointer"><Send className="w-4 h-4" /></button>
+                  className="flex-1 p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm resize-none focus:outline-none focus:border-[var(--chat-bubble,#14b8a6)]" />
+                <button type="submit" disabled={sending || !text.trim()} aria-label="Send" className="px-4 rounded-xl bg-[var(--chat,#0f766e)] text-white disabled:opacity-50 cursor-pointer"><Send className="w-4 h-4" /></button>
                 </div>
               </form>
             ) : <p className="text-xs text-slate-500 text-center p-3 border-t border-slate-100">{chat.reason || 'You can’t reply to this chat.'}</p>}
