@@ -77,6 +77,9 @@ import { registerTrainerAcademicsRoutes } from './trainerAcademics.js';
 import { registerBrandforgeShareRoutes } from './brandforgeShare.js';
 import { startSourceStatsSync } from '../utils/sourceStats.js';
 import ClassCover from '../models/ClassCover.js';
+import ScheduledClass from '../models/ScheduledClass.js';
+import { scheduledToday, sessionOpenTo } from '../utils/classSchedule.js';
+import { registerClassScheduleRoutes } from './classSchedule.js';
 import { courseDaysFor, batchEndFor, withDeadlines, clearCourseDurationCache, istDate as cdIstDate } from '../utils/courseDeadline.js';
 import { startCourseDeadlineAlerts } from '../utils/courseDeadlineAlerts.js';
 import { storeRegistrationForm, storeRegistrationFormSoon, startRegistrationFormSweeper, registrationFormUrl, registrationFormStats, formIsCurrent, FORM_SELECT } from '../utils/registrationFormStore.js';
@@ -11555,6 +11558,7 @@ async function findEligibleTrainers({ language, location, preferredDate, timeSlo
   // - Fresher demo experts should be available throughout the day.
   // - Specialty course demos may be scheduled according to trainer availability.
   const slot = parseSlotToRange(timeSlot);
+  const onCalendar = slot ? await ScheduledClass.find({ date: preferredDate, status: 'scheduled', startMin: { $lt: slot.endMin }, endMin: { $gt: slot.startMin } }).select('trainerId').lean() : [];
   const freeBySchedule = pool.filter((t) => {
     if (trainerOnLeave(t, preferredDate)) return false; // on leave that day
 
@@ -11571,6 +11575,7 @@ async function findEligibleTrainers({ language, location, preferredDate, timeSlo
       ? slot.startMin >= shiftStart && slot.endMin <= shiftEnd
       : slot.startMin >= shiftStart || slot.endMin <= shiftEnd; // overnight shift
     if (!inShift) return false;
+    if (onCalendar.some((c) => c.trainerId === t.trainerId)) return false; // a class on the Trainer Calendar
 
     const inClass = (t.scheduledClasses || []).some((c) => {
       if (!classRunsOn(c.days, preferredDate)) return false; // class not held that weekday
@@ -21735,7 +21740,8 @@ router.get('/student-portal/me', async (req, res) => {
     }
 
     // Prefer the allocated trainer's live session, else any live one for the batch
-    const live = liveSessions.find((s) => s.trainerId === st.trainerId && isSessionLive(s)) || liveSessions.find(isSessionLive) || null;
+    const openSessions = liveSessions.filter((s) => sessionOpenTo(s, st.studentId));
+    const live = openSessions.find((s) => s.trainerId === st.trainerId && isSessionLive(s)) || openSessions.find(isSessionLive) || null;
 
     const attendance = attendanceDocs.map((a) => {
       const rec = a.records;
@@ -23144,6 +23150,8 @@ const trainerSessionView = (sess) => sess && ({
   zoomMeetingId: sess.zoomMeetingId,
   roomName: sess.roomName || '',
   classroomMode: Boolean(sess.classroomMode),
+  scheduledClassId: sess.scheduledClassId || '',
+  onlyStudents: sess.onlyStudents || [],
   joins: (sess.joins || []).map((j) => {
     const dur = typeof j.durationMinutes === 'number' && j.durationMinutes > 0
       ? j.durationMinutes
@@ -23172,7 +23180,26 @@ const istNowMinutes = () => { const d = new Date(Date.now() + IST_OFFSET_MIN * 6
 const istTodayStart = () => { const d = new Date(Date.now() + IST_OFFSET_MIN * 60000); d.setUTCHours(0, 0, 0, 0); return new Date(d.getTime() - IST_OFFSET_MIN * 60000); };
 const fmtSlotMin = (m) => { const h = Math.floor(m / 60) % 24; const mm = String(m % 60).padStart(2, '0'); return `${((h + 11) % 12) + 1}:${mm} ${h < 12 ? 'AM' : 'PM'}`; };
 
+// A class scheduled for the batch on the Trainer Calendar today comes first: its own timing and topic.
 async function batchClassWindow(batch, trainerId) {
+  const own = await batchOwnWindow(batch, trainerId);
+  const hasSlot = own.state !== 'unknown';
+  const key = batchMatchKey(batch);
+  const { now, next, last, replaced } = await scheduledToday(key, (await coversBatchToday(trainerId, batch)) ? '' : trainerId, hasSlot ? own : null);
+  const pick = next || last;
+  if (!pick) return own;
+  const ownAhead = hasSlot && !replaced && own.endMin > now.min;
+  if (ownAhead && (!next || own.startMin <= next.startMin)) return own;
+  if (!next && hasSlot && !replaced && own.endMin > pick.endMin) return own;
+  const taken = Boolean(pick.liveSessionId);
+  return {
+    slot: `${fmtSlotMin(pick.startMin)} - ${fmtSlotMin(pick.endMin)}`, startMin: pick.startMin, endMin: pick.endMin, start: fmtSlotMin(pick.startMin), end: fmtSlotMin(pick.endMin),
+    state: !next ? (taken ? 'completed' : 'not_taken') : now.min < pick.startMin ? 'upcoming' : 'open',
+    takenToday: taken, scheduledClassId: String(pick._id), topic: pick.topic
+  };
+}
+
+async function batchOwnWindow(batch, trainerId) {
   const key = batchMatchKey(batch);
   let slot = '';
   const exact = await Batch.findOne({ batchName: batch }).select('scheduledTime').lean();
@@ -23192,7 +23219,7 @@ async function batchClassWindow(batch, trainerId) {
   // Online batches are "taken" when a live class was started; classroom (offline)
   // batches when the trainer saved today's attendance from the projector view.
   const istToday = new Date(Date.now() + IST_OFFSET_MIN * 60000).toISOString().slice(0, 10);
-  const takenToday = (await LiveClassSession.exists({ batch, startedAt: { $gte: istTodayStart() } }))
+  const takenToday = (await LiveClassSession.exists({ batch, startedAt: { $gte: istTodayStart() }, scheduledClassId: { $in: ['', null] } }))
     || (await ClassAttendance.exists({ batch, date: istToday }));
   const state = now >= endMin ? (takenToday ? 'completed' : 'not_taken') : now < startMin ? 'upcoming' : 'open';
   return { slot, startMin, endMin, start: fmtSlotMin(startMin), end: fmtSlotMin(endMin), state, takenToday: Boolean(takenToday) };
@@ -23396,9 +23423,21 @@ router.post('/trainer/live-class/start', async (req, res) => {
     // A franchise partner may take any batch of their own branch (checked in routes/franchise.js)
     const partner = Boolean(req.user?.franchise);
     const trainerId = partner ? String(req.user.sub) : sessionTrainerId(req);
-    const batch = String(req.body?.batch || req.body?.batchName || req.query?.batch || '').trim();
-    const topic = String(req.body?.topic || '').trim();
-    const classroomMode = req.body?.classroomMode === true || req.body?.classroomMode === 'true';
+    // Started from the Trainer Calendar: that scheduled class, with its batch, topic and students
+    const scheduledId = String(req.body?.scheduledClassId || '');
+    let planned = null;
+    if (scheduledId) {
+      planned = mongoose.isValidObjectId(scheduledId) ? await ScheduledClass.findById(scheduledId).lean() : null;
+      const now = istNowMinutes();
+      if (!planned || planned.status !== 'scheduled') return res.status(409).json({ error: 'This class is no longer on the calendar. Refresh the page.' });
+      if (!trainerOwnsRecord(req, { trainerId })) return res.status(403).json(NOT_YOUR_RECORD);
+      if (planned.trainerId !== trainerId && !(await coversBatchToday(trainerId, planned.batch))) return res.status(403).json({ error: `${planned.trainerName} takes this class.` });
+      if (planned.date !== new Date(Date.now() + IST_OFFSET_MIN * 60000).toISOString().slice(0, 10)) return res.status(409).json({ error: `This class is on ${planned.date}. Reschedule it to take it today.` });
+      if (now >= planned.endMin) return res.status(409).json({ error: 'This class time is over. Reschedule it to take the class.' });
+      if (now < planned.startMin - 30) return res.status(409).json({ error: `You can start this class from ${fmtSlotMin(planned.startMin - 30)}.` });
+    }
+    const batch = planned?.batch || String(req.body?.batch || req.body?.batchName || req.query?.batch || '').trim();
+    const classroomMode = planned ? planned.provider === 'classroom' : req.body?.classroomMode === true || req.body?.classroomMode === 'true';
     if (!trainerId || !batch) return res.status(400).json({ error: 'trainerId and batch are required' });
     if (!livekitConfigured()) return res.status(503).json({ error: LIVEKIT_NOT_CONFIGURED });
     const trainer = await Trainer.findOne({ trainerId });
@@ -23411,14 +23450,14 @@ router.post('/trainer/live-class/start', async (req, res) => {
       const running = await LiveClassSession.findOne({ batch, isLive: true, trainerId: { $ne: trainerId } }).sort({ startedAt: -1 });
       if (running && isSessionLive(running)) return res.status(409).json({ error: `${running.trainerName || 'The trainer'} is already taking ${batch}. Join it from Today's Classes.` });
     }
-    if (!partner && owner?.trainerId && owner.trainerId !== trainerId && !(await guestModulesFor(trainerId, batch)).length && !(await coversBatchToday(trainerId, batch))) {
+    if (!partner && !planned && owner?.trainerId && owner.trainerId !== trainerId && !(await takesScheduledClass(trainerId, batch)) && !(await guestModulesFor(trainerId, batch)).length && !(await coversBatchToday(trainerId, batch))) {
       return res.status(403).json({ error: `${batch} belongs to ${owner.trainerName || 'another trainer'}. Only they can start it — you can join it as an observer from Today's Classes once it is live.` });
     }
 
     // Batch combined into a topic class today → its own trainer does not start it
     {
       const todayIst = new Date(Date.now() + IST_OFFSET_MIN * 60000).toISOString().slice(0, 10);
-      const plan = await topicPlanForBatch(batchMatchKey(batch), todayIst);
+      const plan = planned ? null : await topicPlanForBatch(batchMatchKey(batch), todayIst);
       if (plan && plan.trainerId !== trainerId) {
         return res.status(409).json({ code: 'TOPIC_CLASS', error: `${batch} is combined into a topic class today — "${plan.topic}" with ${plan.trainerName} at ${topicFmtClock(plan.startMin)}. Students join that class, so you don't need to start this batch.` });
       }
@@ -23427,10 +23466,13 @@ router.post('/trainer/live-class/start', async (req, res) => {
     // Already live for this batch → resume it (page reload / second device).
     // Old Zoom sessions are not resumed — they are closed below and replaced.
     const existing = await LiveClassSession.findOne({ trainerId, batch, isLive: true }).sort({ startedAt: -1 });
-    if (existing && isSessionLive(existing) && existing.meetingSource === 'livekit') return res.json(trainerSessionView(existing));
+    if (existing && isSessionLive(existing) && existing.meetingSource === 'livekit' && (!planned || existing.scheduledClassId === scheduledId)) return res.json(trainerSessionView(existing));
 
     // Class time is over → no new class for this batch today
-    const win = await batchClassWindow(batch, trainerId);
+    const win = planned ? { state: 'open' } : await batchClassWindow(batch, trainerId);
+    // The batch's class at this time is one from the Trainer Calendar (up to 1 hour early)
+    if (!planned && win.scheduledClassId && istNowMinutes() >= win.startMin - 60) planned = await ScheduledClass.findById(win.scheduledClassId).lean();
+    const topic = String(req.body?.topic || planned?.topic || '').trim();
     if (win.state === 'not_taken' || win.state === 'completed') {
       return res.status(403).json({ error: classWindowError(win), code: win.state === 'not_taken' ? 'BATCH_NOT_TAKEN' : 'CLASS_TIME_OVER', window: win });
     }
@@ -23451,6 +23493,8 @@ router.post('/trainer/live-class/start', async (req, res) => {
       batch,
       course: sample?.course || (await BatchSyllabus.findOne({ batchKey: batchMatchKey(batch) }).select('course').lean())?.course || owner?.course || '',
       topic: String(topic).trim(),
+      scheduledClassId: planned ? String(planned._id) : '',
+      onlyStudents: planned?.audience === 'students' ? planned.students.map((x) => x.studentId) : [],
       classroomMode,
       isLive: true,
       startedAt: new Date()
@@ -23460,22 +23504,28 @@ router.post('/trainer/live-class/start', async (req, res) => {
     sess.meetingSource = 'livekit';
     sess.roomName = classRoomName(sess);
     await sess.save();
+    if (planned) await ScheduledClass.updateOne({ _id: planned._id }, { $set: { liveSessionId: String(sess._id) } });
+    // Everyone this class is for: the batch, or the chosen students
+    const tellClass = async (payload) => {
+      if (!sess.onlyStudents.length) return notifyBatch(batch, payload);
+      for (const id of sess.onlyStudents) await notifyStudent(id, payload);
+    };
     // Classroom session: students are in the room, so no join links, only their attendance
     if (classroomMode) {
-      await notifyBatch(batch, {
+      await tellClass({
         type: 'live', title: 'Your class has started. Mark your attendance',
         message: `${sess.topic || batch} with ${trainerName || 'your trainer'} has started in the classroom. Open Classes and press "Mark my attendance".`, createdBy: trainerName
       });
       return res.json(trainerSessionView(sess));
     }
-    await notifyBatch(batch, {
+    await tellClass({
       type: 'live', title: `${trainerName || 'Your trainer'} is live now`,
       message: `${sess.topic || 'Class'} has started — open Live Classes to join and mark your attendance.`, createdBy: trainerName
     });
     // Students from other batches whose join request for today was approved
     try {
       const todayIst = new Date(Date.now() + IST_OFFSET_MIN * 60000).toISOString().slice(0, 10);
-      const approved = await ClassJoinRequest.find({ batchKey: batchMatchKey(batch), date: todayIst, status: 'accepted' }).select('studentId').lean();
+      const approved = sess.onlyStudents.length ? [] : await ClassJoinRequest.find({ batchKey: batchMatchKey(batch), date: todayIst, status: 'accepted' }).select('studentId').lean();
       for (const r of approved) {
         await notifyStudent(r.studentId, {
           type: 'class_request', title: `${batch} is live now`,
@@ -23732,7 +23782,7 @@ router.post('/student-portal/live-class/join', async (req, res) => {
       if (!guestRequest) return res.status(403).json({ error: 'You need the trainer\'s approval to join this class. Send a request from Course Calendar.' });
     }
     const batch = guestRequest ? guestRequest.batch : ownBatch;
-    const sessions = batch ? await LiveClassSession.find({ isLive: true, $or: [{ batch }, { combinedBatches: batch }] }).sort({ startedAt: -1 }) : [];
+    const sessions = (batch ? await LiveClassSession.find({ isLive: true, $or: [{ batch }, { combinedBatches: batch }] }).sort({ startedAt: -1 }) : []).filter((s) => sessionOpenTo(s, st.studentId));
     const sess = guestRequest
       ? sessions.find(isSessionLive)
       : (sessions.find((s) => s.trainerId === st.trainerId && isSessionLive(s)) || sessions.find(isSessionLive));
@@ -23991,7 +24041,14 @@ async function coversBatchToday(trainerId, batch) {
   const today = new Date(Date.now() + IST_OFFSET_MIN * 60000).toISOString().slice(0, 10);
   return Boolean(await ClassCover.exists({ coverTrainerId: trainerId, date: today, batchKey: String(batch).toLowerCase().replace(/[^a-z0-9]/g, '') }));
 }
+// Trainer of a class scheduled for this batch on the Trainer Calendar (today, or yesterday to finish its attendance)
+async function takesScheduledClass(trainerId, batch, days = 0) {
+  if (!trainerId || !batch) return false;
+  const day = (ms) => new Date(Date.now() + IST_OFFSET_MIN * 60000 - ms).toISOString().slice(0, 10);
+  return Boolean(await ScheduledClass.exists({ trainerId, batchKey: batchMatchKey(batch), status: { $ne: 'cancelled' }, date: { $gte: day(days * 864e5), $lte: day(0) } }));
+}
 async function isGuestTrainerFor(req, batch, trainerId = myTrainerId(req)) {
+  if (await takesScheduledClass(trainerId, batch, 1)) return true;
   if ((await guestModulesFor(trainerId, batch)).length > 0 || await coversBatchToday(trainerId, batch)) return true;
   // Trainer of a combined topic class (today / yesterday) for this batch
   if (!trainerId || !batch) return false;
@@ -27139,6 +27196,9 @@ registerSchedulingRoutes(router, {
   sessionTrainerId, trainerOwnsRecord, isTrainerLeader, NOT_YOUR_RECORD,
   findPortalStudent, studentBatchOf
 });
+
+// Trainer Calendar: schedule, reschedule and cancel classes, with clash checks, notifications and reminders
+registerClassScheduleRoutes(router, { trainerScope, runsBatch, batchRoster, pushNotification, notifyStudent, notifyBatch });
 
 // Trainer 360: Student Syllabus Map, TF Connect, Revision & Recovery, Trainer EOD, My Learning, PPT approval queue
 async function notifyTrainingLeaders(payload) {

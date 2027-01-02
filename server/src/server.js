@@ -12,6 +12,7 @@ import { startCallAnalysisWorker } from './utils/callAnalysis.js';
 import { startFeeReminderWorker } from './utils/feeReminders.js';
 import { startEmailBlockWorker } from './utils/emailBlocks.js';
 import { startLogoutReminderWorker } from './utils/partTimeLogoutReminder.js';
+import { startClassReminderWorker } from './routes/classSchedule.js';
 import { requireStaffToken } from './middleware/auth.js';
 import { compressResponses } from './middleware/compress.js';
 import { requestTiming } from './middleware/timing.js';
@@ -48,6 +49,8 @@ startFeeReminderWorker();
 startEmailBlockWorker();
 // Part-time trainers: reminder 10 minutes before their hours for the day are over
 startLogoutReminderWorker();
+// Classes on the Trainer Calendar: reminder before each class to its trainer and students
+startClassReminderWorker();
 
 // Middleware
 // Enable CORS for all frontends (Vercel, Render, Thoughtflows domains, local dev, or specified via CLIENT_URL)

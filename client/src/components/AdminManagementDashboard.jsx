@@ -73,6 +73,8 @@ import ChatReportsDesk from './ChatReportsDesk';
 const PayrollDesk = React.lazy(() => import('./staffdesk/PayrollDesk'));
 // Course → Subject → Topic → PDFs, videos and test of every course, and who has it
 const CourseBuilder = React.lazy(() => import('./courses/CourseBuilder'));
+// Trainer Calendar: every trainer's classes, to view and manage
+const SchedulingCalendar = React.lazy(() => import('./scheduling/SchedulingCalendar'));
 // Month roster of every department in one sheet
 const AdminRosters = React.lazy(() => import('./AdminRosters'));
 const AdminAttendanceSheet = React.lazy(() => import('./staffdesk/AdminAttendanceSheet'));
@@ -255,6 +257,7 @@ export default function AdminManagementDashboard({
   // Active module view: 'overview' | 'users' | 'slabs' | 'directory' | 'branches' | 'catalog' | 'founders' | 'audit'
   const [activeModule, setActiveModule] = useState('overview');
   const side = useSideMenu(); // ☰: full menu or only icons
+  const [scheduleView, setScheduleView] = useState('calendar'); // Trainer Schedules: calendar | timetable
   const adminMenu = [
     { key: 'overview', label: 'Overview Hub', icon: Settings },
     ...(onAdminView ? [{ key: 'view-dashboards', label: 'View Dashboards', icon: Eye, iconColor: 'text-indigo-600' }] : []),
@@ -2530,7 +2533,18 @@ export default function AdminManagementDashboard({
         {/* ========================================================================= */}
         {/* 6. COURSE CATALOG & FEE STRUCTURE */}
         {/* ========================================================================= */}
-        {activeModule === 'schedules' && <TrainerScheduleEditor />}
+        {activeModule === 'schedules' && (
+          <div className="space-y-4">
+            <div className="flex gap-1.5">
+              {[['calendar', 'Class calendar'], ['timetable', 'Weekly timetable']].map(([k, l]) => (
+                <button key={k} type="button" aria-pressed={scheduleView === k} onClick={() => setScheduleView(k)} className={`px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer ${scheduleView === k ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'}`}>{l}</button>
+              ))}
+            </div>
+            {scheduleView === 'calendar'
+              ? <React.Suspense fallback={<div className="p-8 text-center text-sm text-slate-500">Opening calendar…</div>}><SchedulingCalendar heading="All trainers" /></React.Suspense>
+              : <TrainerScheduleEditor />}
+          </div>
+        )}
         {activeModule === 'rosters' && (
           <React.Suspense fallback={<div className="p-8 text-center text-sm text-slate-500">Opening rosters…</div>}><AdminRosters /></React.Suspense>
         )}

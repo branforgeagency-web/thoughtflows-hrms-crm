@@ -229,6 +229,8 @@ const STAFF_RULES = [
   // Head of Trainer scheduling (Head-only checks are in the routes)
   ['*', /^\/(booking-links|one-on-one)(\/|$)/, ['training']],
   ['POST', /^\/scheduling\/availability$/, ['training', 'hr']],
+  // Classes on the Trainer Calendar — own-calendar / own-team checks are in the routes
+  ['*', /^\/scheduling\/classes(\/|$)/, ['training']],
   ['*', /^\/trainer\/one-on-one(\/|$)/, ['training']],
   ['POST', /^\/trainer\/live-class\/remind$/, ['training']],
   // Trainer 360 (Syllabus Map, TF Connect, Revision & Recovery, EOD, My Learning) — own-data checks are in the routes

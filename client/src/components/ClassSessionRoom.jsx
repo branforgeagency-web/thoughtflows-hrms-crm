@@ -59,6 +59,8 @@ function SelfMarkedList({ session, roster, onRefresh }) {
   );
 }
 
+const onlyChosen = (students, ids) => (ids?.length ? students.filter((s) => ids.includes(String(s.studentId))) : students);
+
 export default function ClassSessionRoom({ trainerId, trainerName, batches: givenBatches = [], materials = [], canDownload = false, onAttendanceSaved }) {
   useFileToken(); // keeps file links (downloads / audio) signed with a fresh short-lived token
   const [viewerMaterial, setViewerMaterial] = useState(null);
@@ -99,10 +101,14 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches: give
   const liveBatch = useMemo(() => {
     if (!live) return null;
     const hit = batches.find((b) => b.name === live.batch) || batches.find((b) => sameName(b.name, live.batch));
-    const students = rosters[live.batch] || hit?.students || [];
+    // A class for chosen students only: the others of the batch are not listed, or marked absent
+    const students = onlyChosen(rosters[live.batch] || hit?.students || [], live.onlyStudents);
     return hit ? { ...hit, students } : { id: live.batch, name: live.batch, course: live.course || '', students };
   }, [live?.sessionId, live?.batch, batches, rosters]); // eslint-disable-line react-hooks/exhaustive-deps
-  const roomBatch = liveBatch || batch;
+  // After End Class the attendance list still shows the students of the class that just ended
+  const [lastClass, setLastClass] = useState(null);
+  useEffect(() => { if (live) setLastClass({ batch: live.batch, onlyStudents: live.onlyStudents || [] }); }, [live?.sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const roomBatch = useMemo(() => liveBatch || (batch && lastClass && sameName(lastClass.batch, batch.name) ? { ...batch, students: onlyChosen(batch.students || [], lastClass.onlyStudents) } : batch), [liveBatch, batch, lastClass]); // eslint-disable-line react-hooks/exhaustive-deps
   const batchMaterials = useMemo(
     () => (roomBatch ? materials.filter((m) => (m.assignments || []).some((a) => a.batch === roomBatch.name)) : []),
     [materials, roomBatch]
@@ -157,12 +163,15 @@ export default function ClassSessionRoom({ trainerId, trainerName, batches: give
     const t = setInterval(check, 60000);
     return () => { alive = false; clearInterval(t); };
   }, [batchNameForWindow, live?.sessionId]);
+  // Topic of the class scheduled on the calendar
+  useEffect(() => { if (classWindow?.topic && !live) setTopic(classWindow.topic); }, [classWindow?.scheduledClassId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A class started from the calendar opens here
+  useEffect(() => onDataUpdate((e) => { if (e === 'live_class') refreshLive(); }), [refreshLive]);
   const classTimeOver = classWindow?.state === 'not_taken' || classWindow?.state === 'completed';
   useEffect(() => {
     if (!live) return undefined;
     const poll = setInterval(refreshLive, 15000); // picks up students joining
-    const unsub = onDataUpdate((e) => { if (e === 'live_class') refreshLive(); });
-    return () => { clearInterval(poll); unsub(); };
+    return () => clearInterval(poll);
   }, [live?.sessionId, refreshLive]);
 
   // Keep the single classroom container sized to the Full View slot

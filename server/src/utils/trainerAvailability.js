@@ -4,6 +4,7 @@
 //   • outside their shift / on a week-off day / on leave (not rejected)
 //   • an active batch's class time (Batch.scheduledTime on its days)
 //   • a class in their weekly timetable (Trainer.scheduledClasses)
+//   • a class scheduled on the Trainer Calendar (ScheduledClass)
 //   • a booked/confirmed demo (same slot can take up to DEMO_GROUP_CAPACITY)
 //   • a scheduled/live 1:1 session
 
@@ -142,8 +143,15 @@ export function matchesTags(t, tags = {}) {
   return true;
 }
 
+// Does a scheduled class (Trainer Calendar) take the place of this batch's own class that day?
+// Also where a scheduled class was cancelled, or moved away to another time.
+export function regularReplaced(scheduled, key, date, r) {
+  const hits = (x) => x.date === date && x.startMin < r.endMin && r.startMin < x.endMin;
+  return (scheduled || []).some((s) => s.audience !== 'students' && s.batchKey === key && (hits(s) || (s.releasedSlots || []).some(hits)));
+}
+
 // Everything that keeps a trainer busy on one date.
-// ctx: { batches: Batch[], demos: Demo[], sessions: OneOnOneSession[] } (any trainers / dates; filtered here)
+// ctx: { batches: Batch[], demos: Demo[], sessions: OneOnOneSession[], scheduled: ScheduledClass[] } (any trainers / dates; filtered here)
 export function trainerDayBusy(t, date, ctx = {}) {
   const wd = weekdayOf(date);
   const busy = [];
@@ -157,7 +165,7 @@ export function trainerDayBusy(t, date, ctx = {}) {
     if (b.endDate && String(b.endDate).slice(0, 10) < date) continue;
     if (!daysInclude(b.days, wd)) continue;
     const r = parseRange(b.scheduledTime);
-    if (r) busy.push({ ...r, type: 'class', label: b.batchName || 'Batch class', batch: b.batchName, course: b.course || '' });
+    if (r && !regularReplaced(ctx.scheduled, batchKey(b.batchName), date, r)) busy.push({ ...r, type: 'class', label: b.batchName || 'Batch class', batch: b.batchName, course: b.course || '' });
   }
   for (const c of t.scheduledClasses || []) {
     if (c.batch && batchNames.has(norm(c.batch))) continue; // already counted from the batch itself
@@ -167,7 +175,11 @@ export function trainerDayBusy(t, date, ctx = {}) {
     const r = Number.isFinite(c.startMin) && Number.isFinite(c.endMin) && c.endMin > c.startMin
       ? { startMin: c.startMin, endMin: c.endMin }
       : parseRange(c.timeSlot);
-    if (r) busy.push({ ...r, type: 'class', label: c.batch || c.name || 'Class', batch: c.batch || c.name || '' });
+    if (r && !(c.batch && regularReplaced(ctx.scheduled, batchKey(c.batch), date, r))) busy.push({ ...r, type: 'class', label: c.batch || c.name || 'Class', batch: c.batch || c.name || '' });
+  }
+  for (const s of ctx.scheduled || []) {
+    if (s.trainerId !== t.trainerId || s.date !== date || s.status !== 'scheduled') continue;
+    busy.push({ startMin: s.startMin, endMin: s.endMin, type: 'class', label: `${s.batch} · ${s.topic}`, batch: s.batch, course: s.course || '', scheduledId: String(s._id) });
   }
   const slots = {};
   for (const d of ctx.demos || []) {

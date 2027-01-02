@@ -46,7 +46,7 @@ export default function LiveClassMonitor({ trainerIds = null, scopeLabel = 'all 
   const load = useCallback(async () => {
     try {
       const r = await getSchedulingCalendar({ from: today, to: today, types: 'class' });
-      setEvents(r.events || []);
+      setEvents((r.events || []).filter((e) => e.status !== 'cancelled'));
       setError('');
     } catch (e) { setError(errMsg(e)); }
     finally { setLoading(false); setNow(nowMin()); }

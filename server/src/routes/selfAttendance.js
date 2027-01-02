@@ -1,5 +1,6 @@
 import LiveClassSession from '../models/LiveClassSession.js';
 import ClassAttendance from '../models/ClassAttendance.js';
+import { sessionOpenTo } from '../utils/classSchedule.js';
 
 // Students enter their own attendance, only while their class is running.
 //   Online class   join first, then "Mark my attendance". It counts as Late until the student
@@ -29,7 +30,7 @@ export function registerSelfAttendanceRoutes(router, d) {
   async function runningClass(st) {
     const batch = d.studentBatchOf(st);
     if (!batch) return null;
-    const list = (await LiveClassSession.find({ isLive: true, $or: [{ batch }, { combinedBatches: batch }] }).sort({ startedAt: -1 }).lean()).filter(d.isSessionLive);
+    const list = (await LiveClassSession.find({ isLive: true, $or: [{ batch }, { combinedBatches: batch }] }).sort({ startedAt: -1 }).lean()).filter((s) => d.isSessionLive(s) && sessionOpenTo(s, st.studentId));
     return list.find((s) => s.trainerId === st.trainerId) || list[0] || null;
   }
   const savedStatus = async (sess, st) => {

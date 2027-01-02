@@ -1,14 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, RefreshCw, Video, Clock, CheckCircle2, XCircle, User, CreditCard, CalendarDays } from 'lucide-react';
-import { getMySchedule } from '../../services/api';
-import { fmtMin, fmtSlot, addDays, startOfWeek, todayKey, parseDateKey, prettyDate, colorFor, errMsg } from './schedUtils';
+import { getMySchedule, onDataUpdate } from '../../services/api';
+import { fmtMin, fmtSlot, addDays, startOfWeek, todayKey, parseDateKey, prettyDate, colorFor, errMsg, SESSION_TYPES } from './schedUtils';
 
 // Student Portal → My Schedule (Wise-style): batch classes, 1:1 sessions and
 // demos in one calendar, a "next class" countdown and one-click Join.
 const STATUS = {
-  live: { label: 'Live now', cls: 'bg-emerald-600 text-white' },
+  live: { label: 'Ongoing', cls: 'bg-emerald-600 text-white' },
   scheduled: { label: 'Upcoming', cls: 'bg-sky-100 text-sky-800' },
-  done: { label: 'Held', cls: 'bg-slate-100 text-slate-700' },
+  done: { label: 'Completed', cls: 'bg-slate-100 text-slate-700' },
   missed: { label: 'Not held', cls: 'bg-rose-100 text-rose-700' },
   cancelled: { label: 'Cancelled', cls: 'bg-slate-100 text-slate-500 line-through' },
   leave: { label: 'Trainer on leave', cls: 'bg-amber-100 text-amber-800' }
@@ -40,6 +40,7 @@ export default function StudentSchedule({ onJoinBatchClass }) {
     finally { setLoading(false); }
   }, [range.from, range.to]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => onDataUpdate((e) => { if (e === 'class_schedule' || e === 'live_class') load(); }), [load]);
   useEffect(() => { const t = setInterval(() => { load(); setTick((x) => x + 1); }, 60000); return () => clearInterval(t); }, [load]);
 
   const events = data?.events || [];
@@ -58,8 +59,8 @@ export default function StudentSchedule({ onJoinBatchClass }) {
   }, [events, today, nowMin]);
 
   const join = (e) => {
-    if (e.type === 'class') onJoinBatchClass?.();
-    else if (e.joinLink) window.open(e.joinLink, '_blank', 'noopener');
+    if (e.joinLink) window.open(e.joinLink, '_blank', 'noopener');
+    else if (e.type === 'class') onJoinBatchClass?.();
   };
 
   const shift = (dir) => {
@@ -150,7 +151,7 @@ function NextCard({ e, today, nowMin, onJoin }) {
       when = mins > 0 ? `Starts in ${mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins} min`}` : 'Starting now — waiting for your trainer';
     } else when = `${prettyDate(e.date, { weekday: 'long', day: 'numeric', month: 'short' })}`;
   }
-  const canJoin = live && (e.type === 'class' || e.joinLink);
+  const canJoin = live && e.provider !== 'classroom' && (e.type === 'class' || e.joinLink);
   return (
     <div className={`rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${live ? 'bg-emerald-600 text-white' : 'bg-[#0f212d] text-white'}`}>
       <div>
@@ -162,7 +163,7 @@ function NextCard({ e, today, nowMin, onJoin }) {
       {canJoin ? (
         <button onClick={onJoin} className="px-5 py-3 rounded-xl bg-white text-emerald-700 font-extrabold flex items-center justify-center gap-2 cursor-pointer"><Video className="w-5 h-5" />Join now</button>
       ) : (
-        <div className="text-xs opacity-80 max-w-[220px]">The Join button turns on here when your trainer starts the class.</div>
+        <div className="text-xs opacity-80 max-w-[220px]">{e.provider === 'classroom' ? 'This is an offline class.' : 'The Join button turns on here when your trainer starts the class.'}</div>
       )}
     </div>
   );
@@ -176,13 +177,16 @@ function DayBlock({ date, list, isToday, onJoin }) {
         <div className="space-y-1.5">
           {list.map((e) => {
             const st = STATUS[e.status] || STATUS.scheduled;
-            const canJoin = e.status === 'live' && (e.type === 'class' || e.joinLink);
+            const canJoin = e.status === 'live' && e.provider !== 'classroom' && (e.type === 'class' || e.joinLink);
             return (
               <div key={e.id} className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border ${colorFor(e)}`}>
                 <div className="min-w-0">
-                  <div className="text-[11px] font-bold opacity-80 flex items-center gap-1"><Clock className="w-3 h-3" />{fmtSlot(e.startMin, e.endMin)} · {TYPE[e.type]}</div>
-                  <div className="text-sm font-bold truncate">{e.title}</div>
+                  <div className="text-[11px] font-bold opacity-80 flex items-center gap-1"><Clock className="w-3 h-3" />{fmtSlot(e.startMin, e.endMin)} · {SESSION_TYPES[e.sessionType] || TYPE[e.type]}</div>
+                  <div className={`text-sm font-bold truncate ${e.status === 'cancelled' ? 'line-through' : ''}`}>{e.title}</div>
                   <div className="text-[11px] opacity-80 truncate flex items-center gap-1"><User className="w-3 h-3" />{e.trainerName}{e.topic ? ` · ${e.topic}` : ''}</div>
+                  {e.description && <div className="text-[11px] opacity-90 mt-0.5 whitespace-pre-line line-clamp-3">{e.description}</div>}
+                  {e.cancelReason && <div className="text-[11px] font-semibold text-rose-700 mt-0.5">Cancelled: {e.cancelReason}</div>}
+                  {e.provider && <div className="text-[11px] opacity-80 mt-0.5">{e.provider === 'classroom' ? 'Offline' : 'Online'}</div>}
                 </div>
                 <div className="flex flex-col items-end gap-1 shrink-0">
                   <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${st.cls}`}>{st.label}</span>

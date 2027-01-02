@@ -9,6 +9,8 @@ import RevisionSession from '../models/RevisionSession.js';
 import MockInterviewSession from '../models/MockInterviewSession.js';
 import TopicClassPlan from '../models/TopicClassPlan.js';
 import { parseSlot, runsOn } from './topicAllocation.js';
+import { loadScheduled, scheduledStatus, sessionOf, SESSION_TYPES } from '../utils/classSchedule.js';
+import { regularReplaced } from '../utils/trainerAvailability.js';
 
 // ============================================================================
 // NATIONAL ACADEMIC CALENDAR — three levels of allocation
@@ -85,15 +87,16 @@ export function registerNationalCalendarRoutes(router, { trainerScope, batchMatc
     const regionOf = await regionResolver();
     const dates = [];
     for (let d = from; d <= to; d = shiftYmd(d, 1)) dates.push(d);
-    const [trainers, batches, covers, plans, revisions, mocks, live, attendance] = await Promise.all([
+    const [trainers, batches, covers, plans, revisions, mocks, live, attendance, scheduled] = await Promise.all([
       Trainer.find({ active: { $ne: false } }).select('trainerId trainerName branchName zone zoneLabel languages expertCourse specialization courseKey leaves').lean(),
       Batch.find({ status: 'Active' }).select('batchName batchKey course mode branch trainerId trainerName scheduledTime days startDate endDate').lean(),
       ClassCover.find({ date: { $gte: from, $lte: to } }).lean(),
       TopicClassPlan.find({ date: { $gte: from, $lte: to }, status: { $ne: 'cancelled' } }).lean(),
       RevisionSession.find({ date: { $gte: from, $lte: to }, status: { $ne: 'cancelled' } }).lean(),
       MockInterviewSession.find({ date: { $gte: from, $lte: to }, status: { $nin: ['cancelled'] } }).select('studentName course batch interviewerId interviewerName interviewerBranch date startMin durationMin mode status').lean(),
-      LiveClassSession.find({ startedAt: { $gte: new Date(`${from}T00:00:00+05:30`), $lt: new Date(new Date(`${to}T00:00:00+05:30`).getTime() + 864e5) } }).select('batch combinedBatches startedAt endedAt isLive trainerId').lean(),
-      ClassAttendance.find({ date: { $gte: from, $lte: to } }).select('batch date').lean()
+      LiveClassSession.find({ startedAt: { $gte: new Date(`${from}T00:00:00+05:30`), $lt: new Date(new Date(`${to}T00:00:00+05:30`).getTime() + 864e5) } }).select('batch combinedBatches startedAt endedAt isLive trainerId scheduledClassId').lean(),
+      ClassAttendance.find({ date: { $gte: from, $lte: to } }).select('batch date').lean(),
+      loadScheduled(from, to)
     ]);
     const tById = new Map(trainers.map((t) => [t.trainerId, t]));
     const regionOfTrainer = (id) => { const t = tById.get(id); return t ? (regionOf(t.branchName) || regionOf(t.zone) || regionOf(t.zoneLabel)) : ''; };
@@ -117,12 +120,13 @@ export function registerNationalCalendarRoutes(router, { trainerScope, batchMatc
         if (!slot) continue;
         const key = b.batchKey || batchMatchKey(b.batchName);
         if (planned.has(key)) continue; // shown as its combined topic class
+        if (regularReplaced(scheduled, key, date, slot)) continue; // a class on the Trainer Calendar takes its place
         const cover = covers.find((c) => c.date === date && c.batchKey === key);
         const trainerId = cover?.coverTrainerId || b.trainerId || '';
         const trainerName = cover?.coverTrainerName || b.trainerName || '';
         const branch = b.branch || tById.get(b.trainerId)?.branchName || '';
         const region = regionOf(b.mode === 'Online' ? '' : branch) || regionOfTrainer(b.trainerId) || regionOf(branch);
-        const sess = live.find((s) => istYmd(s.startedAt) === date && (batchMatchKey(s.batch) === key || (s.combinedBatches || []).some((x) => batchMatchKey(x) === key)));
+        const sess = live.find((s) => !s.scheduledClassId && istYmd(s.startedAt) === date && (batchMatchKey(s.batch) === key || (s.combinedBatches || []).some((x) => batchMatchKey(x) === key)));
         const marked = attendance.some((a) => a.date === date && batchMatchKey(a.batch) === key);
         const needsTrainer = !cover && (!b.trainerId || onLeave(b.trainerId, date));
         const status = sess?.isLive ? 'live' : (sess?.endedAt || marked) ? 'done' : needsTrainer ? 'needs_trainer'
@@ -133,6 +137,23 @@ export function registerNationalCalendarRoutes(router, { trainerScope, batchMatc
           title: b.batchName, batch: b.batchName, course: b.course || '', branch, region,
           trainerId, trainerName, originalTrainerId: b.trainerId || '', originalTrainerName: b.trainerName || '',
           covered: Boolean(cover), coveredBy: cover?.assignedBy || '', students: counts.get(key) || 0, status, needsTrainer: status === 'needs_trainer'
+        });
+      }
+      // Classes scheduled on the Trainer Calendar
+      for (const s of scheduled.filter((x) => x.date === date && x.status !== 'cancelled')) {
+        const b = batches.find((x) => (x.batchKey || batchMatchKey(x.batchName)) === s.batchKey);
+        const branch = b?.branch || tById.get(s.trainerId)?.branchName || '';
+        const cover = covers.find((c) => c.date === date && c.batchKey === s.batchKey && c.originalTrainerId === s.trainerId && (c.startMin ?? 0) < s.endMin && s.startMin < (c.endMin ?? 1440));
+        const st = scheduledStatus(s, sessionOf(s, live));
+        const needs = st === 'scheduled' && !cover && onLeave(s.trainerId, date);
+        items.push({
+          id: `s|${s._id}`, kind: 'scheduled', type: s.provider === 'classroom' ? 'offline' : 'online', subtype: s.sessionType === 'regular' ? '' : SESSION_TYPES[s.sessionType], date,
+          startMin: s.startMin, endMin: s.endMin, time: `${fmtClock(s.startMin)} – ${fmtClock(s.endMin)}`,
+          title: `${s.batch} · ${s.topic}`, batch: s.batch, course: s.course || '', branch,
+          region: regionOf(s.provider === 'classroom' ? branch : '') || regionOfTrainer(s.trainerId) || regionOf(branch),
+          trainerId: cover?.coverTrainerId || s.trainerId, trainerName: cover?.coverTrainerName || s.trainerName, covered: Boolean(cover), originalTrainerId: s.trainerId, originalTrainerName: s.trainerName,
+          students: s.audience === 'students' ? s.students.length : counts.get(s.batchKey) || 0,
+          status: needs ? 'needs_trainer' : st === 'missed' ? 'not_held' : st, needsTrainer: needs
         });
       }
       for (const p of plans.filter((x) => x.date === date)) {

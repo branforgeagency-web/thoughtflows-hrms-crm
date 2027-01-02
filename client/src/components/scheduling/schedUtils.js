@@ -62,8 +62,10 @@ export function colorFor(event) {
   return PALETTE[h % PALETTE.length];
 }
 
+export const SESSION_TYPES = { regular: 'Regular Class', revision: 'Revision', assessment: 'Assessment', mock_test: 'Mock Test' };
+
 export const STATUS_LABEL = {
-  scheduled: 'Scheduled', live: 'Live now', done: 'Held', missed: 'Not held', leave: 'Trainer on leave',
+  scheduled: 'Upcoming', live: 'Ongoing', done: 'Completed', missed: 'Not held', leave: 'Trainer on leave',
   booked: 'Booked', confirmed: 'Confirmed', cancelled: 'Cancelled',
   completed: 'Completed', no_show: 'Student no-show'
 };

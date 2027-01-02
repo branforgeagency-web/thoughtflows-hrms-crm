@@ -1346,6 +1346,13 @@ export const joinPublicDemo = async (code) => {
 // HEAD OF TRAINER — SCHEDULING (Calendar · Availability · Consultations · 1:1)
 // ============================================
 export const getSchedulingCalendar = async (params) => (await api.get('/scheduling/calendar', { params, skipCache: true })).data;
+// Classes on the Trainer Calendar
+export const getScheduleOptions = async (trainerId) => (await api.get('/scheduling/classes/options', { params: { trainerId }, skipCache: true })).data;
+export const getScheduleStudents = async (params) => (await api.get('/scheduling/classes/students', { params, skipCache: true })).data;
+export const scheduleClass = async (body) => { const r = await api.post('/scheduling/classes', body); notifyDataUpdate('class_schedule'); return r.data; };
+export const updateScheduledClass = async (id, body) => { const r = await api.put(`/scheduling/classes/${id}`, body); notifyDataUpdate('class_schedule'); return r.data; };
+export const cancelScheduledClass = async (id, body) => { const r = await api.post(`/scheduling/classes/${id}/cancel`, body); notifyDataUpdate('class_schedule'); return r.data; };
+export const completeScheduledClass = async (id) => { const r = await api.post(`/scheduling/classes/${id}/complete`); notifyDataUpdate('class_schedule'); return r.data; };
 export const getSchedulingTags = async () => (await api.get('/scheduling/tags')).data;
 // Student Portal → My Schedule (pinned to the signed-in student on the server)
 export const getMySchedule = async (params) => (await api.get('/student-portal/schedule', { params, skipCache: true })).data;

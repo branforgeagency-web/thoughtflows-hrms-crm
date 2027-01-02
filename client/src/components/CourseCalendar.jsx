@@ -17,6 +17,7 @@ const STATUS = {
   live: { label: 'LIVE', cls: 'bg-rose-600 text-white' },
   scheduled: { label: 'Scheduled', cls: 'bg-indigo-50 text-indigo-700 border border-indigo-200' },
   done: { label: 'Held', cls: 'bg-slate-100 text-slate-500' },
+  cancelled: { label: 'Cancelled', cls: 'bg-slate-100 text-slate-500 line-through' },
   over: { label: 'Over', cls: 'bg-slate-100 text-slate-400' },
   leave: { label: 'Trainer on leave', cls: 'bg-amber-50 text-amber-700 border border-amber-200' }
 };

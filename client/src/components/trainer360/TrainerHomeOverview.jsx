@@ -297,12 +297,13 @@ export default function TrainerHomeOverview({ trainerId: ownTrainerId, trainerNa
                             👤 {e.trainerName}{e.coverFor ? ` (covering ${e.coverFor})` : ''}
                           </span>
                         )}
-                        <span className="block text-[11px] text-slate-500 truncate">{demo ? 'Demo' : e.type === 'one_on_one' ? '1:1 session' : e.coverFor ? `Substitute for ${e.coverFor}` : 'Regular class'}{e.course ? ` · ${e.course}` : ''}</span>
+                        <span className="block text-[11px] text-slate-500 truncate">{demo ? 'Demo' : e.type === 'one_on_one' ? '1:1 session' : e.coverFor ? `Substitute for ${e.coverFor}` : e.scheduledClassId ? e.topic : 'Regular class'}{e.course ? ` · ${e.course}` : ''}</span>
                       </span>
                       {e.status === 'done' ? <span className="text-[10px] font-black px-2 py-1 rounded-lg bg-emerald-100 text-emerald-700">Done</span>
                         : e.status === 'missed' ? <span className="text-[10px] font-black px-2 py-1 rounded-lg bg-amber-100 text-amber-800">Missed</span>
+                          : e.status === 'cancelled' ? <span className="text-[10px] font-black px-2 py-1 rounded-lg bg-slate-100 text-slate-500">Cancelled</span>
                           : (
-                            <button type="button" onClick={() => open(demo ? 'demos' : 'session_room')}
+                            <button type="button" onClick={() => open(demo ? 'demos' : e.scheduledClassId ? 'my_calendar' : 'session_room')}
                               className={`px-3 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${e.status === 'live' ? 'bg-rose-600 text-white' : 'bg-sky-700 hover:bg-sky-800 text-white'}`}>
                               <Icon className="w-3.5 h-3.5" />{e.status === 'live' ? 'Live' : demo ? 'Open' : 'Start'}
                             </button>

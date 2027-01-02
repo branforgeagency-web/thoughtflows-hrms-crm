@@ -2056,7 +2056,7 @@ export default function TrainerHeadDashboard({
     { key: 'classes', label: 'Classes', icon: NAV_ICONS.classes, items: [
       { id: 'session_room', label: 'Live classes', icon: NAV_ICONS.myClasses, tabs: [['session_room', 'Live Classes'], ['class_requests', 'Class Requests'], ['topic_allocation', 'Topic Allocation'], ['repeat_classes', 'Repeated Classes'], ['class_recordings', 'Recordings']] },
       { id: 'batches', label: 'Batches and allocation', icon: NAV_ICONS.allocation, alert: canMapTrainers ? pendingAllocationStudents.length : 0, tabs: [['batches', 'Batches'], ['allocation', 'Student Handover', !canMapTrainers]] },
-      { id: 'national_calendar', label: 'Calendar', icon: NAV_ICONS.calendar, tabs: [['national_calendar', currentUser?.franchise ? 'Classes' : 'All India'], ['sched_calendar', 'Scheduling Calendar', !isHeadRole]] },
+      { id: 'national_calendar', label: 'Calendar', icon: NAV_ICONS.calendar, tabs: [['national_calendar', currentUser?.franchise ? 'Classes' : 'All India'], ['sched_calendar', isHeadRole ? 'Scheduling Calendar' : 'My Calendar', !isHeadRole && !(currentUser?.trainerId && !currentUser?.franchise)]] },
       { id: 'trainer_attendance', label: 'Attendance', icon: NAV_ICONS.attendance, tabs: [['trainer_attendance', 'Trainer Attendance'], ['batch_attendance', 'Batch-wise Student Attendance'], ['shift_availability', 'Shifts & Week-offs']] },
       { id: 'demos', label: 'Demos', icon: NAV_ICONS.demos, alert: unassignedDemos.length }
     ] },
@@ -2100,7 +2100,7 @@ export default function TrainerHeadDashboard({
     switch (activeTab) {
       case 'overview': return 'Home';
       case 'session_room': return 'Live Classes';
-      case 'sched_calendar': return 'Scheduling Calendar';
+      case 'sched_calendar': return isHeadRole ? 'Scheduling Calendar' : 'My Calendar';
       case 'shift_availability': return 'Shifts & Week-offs';
       case 'brandforge_share': return 'Share with BrandForge';
       case 'managers_tls': return 'Managers & Team Leads';
@@ -4689,6 +4689,10 @@ export default function TrainerHeadDashboard({
           {/* ================= SECTION: SHIFT & AVAILABILITY (HEAD, MANAGER, TL) ================= */}
           {/* Head of Trainer scheduling (Wise-style) */}
           {isHeadRole && activeTab === 'sched_calendar' && <SchedulingCalendar />}
+          {!isHeadRole && currentUser?.trainerId && !currentUser?.franchise && activeTab === 'sched_calendar' && (
+            <SchedulingCalendar fixedTrainerId={currentUser.trainerId} heading="My Calendar"
+              onEventAction={(ev) => { roomShown.current = true; setActiveTab(ev.type === 'demo' ? 'demos' : 'session_room'); }} />
+          )}
           <div className={activeTab === 'meetings' ? '' : 'hidden'}>
             <MeetingsPanel roster={trainers} myKey={currentLeaderTrainerId} />
           </div>

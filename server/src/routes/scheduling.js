@@ -12,6 +12,8 @@ import OneOnOneSession from '../models/OneOnOneSession.js';
 import ClassJoinRequest from '../models/ClassJoinRequest.js';
 import ClassCover from '../models/ClassCover.js';
 import * as A from '../utils/trainerAvailability.js';
+import { loadScheduled, scheduledStatus, sessionOf, sessionOpenTo, isForStudent, overlaps } from '../utils/classSchedule.js';
+import { schedulingRights } from './classSchedule.js';
 import { livekitConfigured, livekitUrl, livekitToken, endLivekitRoom, LIVEKIT_NOT_CONFIGURED } from '../utils/livekit.js';
 
 // ============================================================================
@@ -82,13 +84,15 @@ export function registerSchedulingRoutes(router, deps) {
   }
 
   async function loadCtx({ trainerIds, dates, trainers }) {
-    const [batches, demos, sessions, staleBatchKeys] = await Promise.all([
+    const days = [...dates].sort();
+    const [batches, demos, sessions, staleBatchKeys, scheduled] = await Promise.all([
       Batch.find({ trainerId: { $in: trainerIds } }).select('batchName course trainerId scheduledTime days startDate endDate createdAt status').lean(),
       Demo.find({ preferredDate: { $in: dates }, status: { $in: ['booked', 'confirmed'] } }).select('trainerId preferredDate timeSlot time status').lean(),
       OneOnOneSession.find({ date: { $in: dates }, status: { $in: ['scheduled', 'live'] } }).select('trainerId date startMin endMin status studentName').lean(),
-      trainers ? staleBatchKeysFor(trainers) : Promise.resolve(new Set())
+      trainers ? staleBatchKeysFor(trainers) : Promise.resolve(new Set()),
+      days.length ? loadScheduled(days[0], days[days.length - 1]) : []
     ]);
-    return { batches, demos, sessions, staleBatchKeys };
+    return { batches, demos, sessions, staleBatchKeys, scheduled };
   }
   const activeTrainers = () => Trainer.find({ active: { $ne: false } }).select(TRAINER_FIELDS).lean();
 
@@ -269,8 +273,10 @@ export function registerSchedulingRoutes(router, deps) {
       const byId = new Map(trainers.map((t) => [t.trainerId, t]));
 
       // Everything that does not depend on another answer is asked for at the same time
-      const [staleBatchKeys, covers, batches, demos, sessions] = await Promise.all([
+      const [staleBatchKeys, scheduled, rights, covers, batches, demos, sessions] = await Promise.all([
         staleBatchKeysFor(trainers),
+        loadScheduled(from, to),
+        schedulingRights(req),
         // Classes of trainers on leave that another trainer takes (substitute)
         ClassCover.find({ date: { $gte: from, $lte: to }, $or: [{ originalTrainerId: { $in: ids } }, { coverTrainerId: { $in: ids } }] }).lean(),
         Batch.find({ trainerId: { $in: ids } }).select('batchName course trainerId scheduledTime days startDate endDate createdAt status').lean(),
@@ -279,11 +285,13 @@ export function registerSchedulingRoutes(router, deps) {
       ]);
       if (isTrainerLeader(req)) pruneStaleTimetables(trainers, staleBatchKeys);
       const coverOf = new Map(covers.map((c) => [`${c.date}|${c.originalTrainerId}|${c.batchKey}`, c]));
+      const coverFor = (s) => { const c = coverOf.get(`${s.date}|${s.trainerId}|${s.batchKey}`); return c && (!Number.isFinite(c.startMin) || overlaps({ startMin: c.startMin, endMin: c.endMin ?? 1440 }, s)) ? c : null; };
+      const mayManage = (id) => rights.all || rights.ids.has(id);
       const liveIds = [...new Set([...ids, ...covers.map((c) => c.coverTrainerId)])];
       const live = await LiveClassSession.find({
         trainerId: { $in: liveIds },
         startedAt: { $gte: new Date(`${A.addDays(from, -1)}T00:00:00Z`), $lte: new Date(`${A.addDays(to, 1)}T23:59:59Z`) }
-      }).select('trainerId trainerName batch course topic startedAt endedAt isLive meetingSource').lean();
+      }).select('trainerId trainerName batch course topic startedAt endedAt isLive meetingSource scheduledClassId').lean();
 
       const events = [];
       if (types.includes('class')) {
@@ -291,10 +299,35 @@ export function registerSchedulingRoutes(router, deps) {
           .map((l) => ({ ...l, z: A.zonedParts(new Date(l.startedAt)) }))
           .filter((l) => l.z.date >= from && l.z.date <= to);
         const used = new Set();
+        // Classes scheduled on the calendar (topic, link, chosen students …)
+        for (const s of scheduled) {
+          if (s.date < from || s.date > to) continue;
+          const cover = coverFor(s);
+          if (!byId.has(s.trainerId) && !(cover && byId.has(cover.coverTrainerId))) continue;
+          const match = sessionOf(s, held);
+          if (match) used.add(String(match._id));
+          const onLeave = s.status === 'scheduled' && !match && A.trainerOnLeave(byId.get(s.trainerId) || {}, s.date);
+          const status = onLeave && !cover ? 'leave' : scheduledStatus(s, match, today);
+          const canManage = mayManage(s.trainerId);
+          events.push({
+            id: `s-${s._id}`, type: 'class', date: s.date, startMin: match ? match.z.min : s.startMin, endMin: s.endMin,
+            title: s.batch, course: s.course || '', topic: s.topic, status,
+            trainerId: cover ? cover.coverTrainerId : s.trainerId, trainerName: cover ? cover.coverTrainerName : s.trainerName,
+            ...(cover ? { coverId: String(cover._id), coverFor: s.trainerName, coverForId: s.trainerId } : {}),
+            ...(onLeave && !cover ? { needsCover: true, leaveTrainerId: s.trainerId } : {}),
+            sessionId: match ? String(match._id) : '', canObserve: Boolean(match && status === 'live' && match.meetingSource === 'livekit'),
+            scheduledStartMin: s.startMin, scheduledClassId: String(s._id), scheduledTrainerId: s.trainerId, canManage,
+            sessionType: s.sessionType, description: s.description, provider: s.provider, audience: s.audience, students: s.students,
+            reminderMin: s.reminderMin, seriesId: s.seriesId, repeatLabel: s.repeatLabel, cancelReason: s.cancelReason,
+            ...(canManage ? { history: s.history } : {})
+          });
+        }
+        // Sessions of scheduled classes are never the batch's own class
+        held.filter((l) => l.scheduledClassId && scheduled.some((s) => String(s._id) === l.scheduledClassId)).forEach((l) => used.add(String(l._id)));
         for (const t of trainers) {
           for (const d of dates) {
             const onLeave = A.trainerOnLeave(t, d);
-            for (const o of A.trainerDayBusy(t, d, { batches, staleBatchKeys }).filter((b) => b.type === 'class')) {
+            for (const o of A.trainerDayBusy(t, d, { batches, staleBatchKeys, scheduled }).filter((b) => b.type === 'class' && !b.scheduledId)) {
               const cover = coverOf.get(`${d}|${t.trainerId}|${A.batchKey(o.batch)}`);
               const match = held.find((l) => !used.has(String(l._id)) && (l.trainerId === t.trainerId || (cover && l.trainerId === cover.coverTrainerId)) && l.z.date === d && looseEq(l.batch, o.batch));
               if (match) used.add(String(match._id));
@@ -317,6 +350,7 @@ export function registerSchedulingRoutes(router, deps) {
         }
         for (const c of covers) {
           if (byId.has(c.originalTrainerId) || !byId.has(c.coverTrainerId) || !dates.includes(c.date)) continue;
+          if (scheduled.some((s) => coverFor(s) === c)) continue; // shown above
           const match = held.find((l) => !used.has(String(l._id)) && l.trainerId === c.coverTrainerId && l.z.date === c.date && looseEq(l.batch, c.batch));
           if (match) used.add(String(match._id));
           const endMin = Number.isFinite(c.endMin) ? c.endMin : (Number.isFinite(c.startMin) ? c.startMin + 120 : 0);
@@ -381,7 +415,10 @@ export function registerSchedulingRoutes(router, deps) {
       const filtered = course ? events.filter((e) => looseEq(e.course, course) || looseEq(e.title, course)) : events;
       filtered.sort((a, b) => (a.date === b.date ? a.startMin - b.startMin : a.date < b.date ? -1 : 1));
       res.json({
-        from, to, today: today.date, events: filtered,
+        from, to, today: today.date, nowMin: today.min, events: filtered,
+        // May this person schedule on the calendar shown, and for which trainers
+        canSchedule: trainers.some((t) => mayManage(t.trainerId)),
+        scheduleFor: rights.team ? trainers.filter((t) => mayManage(t.trainerId)).map((t) => t.trainerId) : [...rights.ids],
         trainers: trainers.map((t) => ({ trainerId: t.trainerId, trainerName: t.trainerName, branchName: t.branchName || '' }))
       });
     } catch (e) { fail(res, e); }
@@ -409,8 +446,12 @@ export function registerSchedulingRoutes(router, deps) {
   const studentNotify = (st, payload) => notify({ audience: 'student', recipientId: String(st.studentId), studentId: String(st.studentId), ...payload });
 
   // Class occurrences of one batch on each date (batch timing / days / start-end dates)
-  function batchClassesOn(b, dates) {
-    const out = [];
+  // scheduled: classes on the Trainer Calendar. Those for the whole batch are added (as `sc`) and
+  // take the place of the batch's own class at that time
+  function batchClassesOn(b, dates, scheduled = []) {
+    const key = A.batchKey(b.batchName);
+    const out = scheduled.filter((s) => s.audience === 'batch' && s.batchKey === key && dates.includes(s.date))
+      .map((s) => ({ date: s.date, startMin: s.startMin, endMin: s.endMin, sc: s }));
     const r = A.parseRange(b.scheduledTime);
     if (!r) return out;
     const start = String(b.startDate || '').slice(0, 10) || (b.createdAt ? A.zonedParts(new Date(b.createdAt)).date : '');
@@ -418,6 +459,7 @@ export function registerSchedulingRoutes(router, deps) {
       if (start && start > d) continue;
       if (b.endDate && String(b.endDate).slice(0, 10) < d) continue;
       if (!A.daysInclude(b.days, A.weekdayOf(d))) continue;
+      if (A.regularReplaced(scheduled, key, d, r)) continue;
       out.push({ date: d, startMin: r.startMin, endMin: r.endMin });
     }
     return out;
@@ -452,15 +494,16 @@ export function registerSchedulingRoutes(router, deps) {
       const trainers = trainerIds.length ? await Trainer.find({ trainerId: { $in: trainerIds } }).select('trainerId trainerName branchName leaves languages').lean() : [];
       const tById = new Map(trainers.map((t) => [t.trainerId, t]));
       const names = batches.map((b) => b.batchName);
-      const [held, myReqs] = await Promise.all([
+      const [scheduled, held, myReqs] = await Promise.all([
+        loadScheduled(from, to),
         names.length ? LiveClassSession.find({
           batch: { $in: names },
           startedAt: { $gte: new Date(`${A.addDays(from, -1)}T00:00:00Z`), $lte: new Date(`${A.addDays(to, 1)}T23:59:59Z`) }
-        }).select('batch topic trainerName startedAt endedAt isLive').lean() : [],
+        }).select('batch topic trainerName startedAt endedAt isLive scheduledClassId onlyStudents').lean() : [],
         ClassJoinRequest.find({ studentId: st.studentId, date: { $gte: A.addDays(today.date, -30) } }).sort({ date: -1, createdAt: -1 }).lean()
       ]);
       const heldBy = new Map();
-      held.forEach((l) => {
+      held.filter((l) => !(l.onlyStudents || []).length).forEach((l) => {
         const z = A.zonedParts(new Date(l.startedAt));
         const k = `${A.batchKey(l.batch)}|${z.date}`;
         if (!heldBy.has(k)) heldBy.set(k, []);
@@ -472,26 +515,28 @@ export function registerSchedulingRoutes(router, deps) {
       for (const b of batches) {
         const t = tById.get(b.trainerId) || {};
         const mine = Boolean(myBatch) && A.batchKey(b.batchName) === A.batchKey(myBatch);
-        for (const o of batchClassesOn(b, dates)) {
+        for (const o of batchClassesOn(b, dates, scheduled)) {
           const k = `${A.batchKey(b.batchName)}|${o.date}`;
-          const sessions = heldBy.get(k) || [];
+          const sessions = (heldBy.get(k) || []).filter((l) => (o.sc ? l.scheduledClassId === String(o.sc._id) : !l.scheduledClassId));
           const liveSess = sessions.find((l) => l.isLive && !l.endedAt && Date.now() - new Date(l.startedAt).getTime() < LIVE_WINDOW_MS);
           const doneSess = sessions.find((l) => l.endedAt || !l.isLive);
           let status = 'scheduled';
           if (liveSess) status = 'live';
           else if (doneSess) status = 'done';
+          else if (o.sc) { const s = scheduledStatus(o.sc, null, today); status = s === 'missed' ? 'over' : s; }
           else if (A.trainerOnLeave(t, o.date)) status = 'leave';
           else if (o.date < today.date || (o.date === today.date && today.min > o.endMin)) status = 'over';
           const r = reqBy.get(k);
           events.push({
-            id: `${A.batchKey(b.batchName)}-${o.date}`,
-            batch: b.batchName, course: b.course, trainerId: b.trainerId, trainerName: b.trainerName || t.trainerName || '',
+            id: `${A.batchKey(b.batchName)}-${o.date}${o.sc ? `-${o.sc._id}` : ''}`,
+            batch: b.batchName, course: b.course, trainerId: o.sc?.trainerId || b.trainerId, trainerName: o.sc?.trainerName || b.trainerName || t.trainerName || '',
             branch: b.branch || t.branchName || '', mode: b.mode || '',
             // Teaching language: the batch's own, else the languages its trainer teaches in
             languages: b.language ? [String(b.language)] : (Array.isArray(t.languages) ? t.languages.map(String) : []),
             date: o.date, startMin: o.startMin, endMin: o.endMin,
-            slot: A.fmtSlot(o.startMin, o.endMin), status, topic: (liveSess || doneSess)?.topic || '',
+            slot: A.fmtSlot(o.startMin, o.endMin), status, topic: (liveSess || doneSess)?.topic || o.sc?.topic || '',
             isMine: mine,
+            ...(o.sc ? { provider: o.sc.provider, sessionType: o.sc.sessionType } : {}),
             request: r ? { id: String(r._id), status: r.status, reply: r.reply || '', message: r.message || '' } : null,
             canRequest: !mine && !r && ['scheduled', 'live'].includes(status)
           });
@@ -527,7 +572,9 @@ export function registerSchedulingRoutes(router, deps) {
       if (!sameCourse(b.course, st.course)) throw httpErr(403, 'You can only join classes of your own course');
       const myBatch = allocatedBatchOf(st);
       if (myBatch && A.batchKey(myBatch) === A.batchKey(b.batchName)) throw httpErr(400, 'This is your own batch — just join from Classes');
-      const occ = batchClassesOn(b, [date])[0];
+      const occ = batchClassesOn(b, [date], await loadScheduled(date))
+        .filter((o) => !o.sc || o.sc.status === 'scheduled')
+        .sort((x, y) => (date === today.date ? (today.min > x.endMin) - (today.min > y.endMin) : 0) || x.startMin - y.startMin)[0];
       if (!occ) throw httpErr(400, 'This batch has no class on that day');
       if (date === today.date && today.min > occ.endMin) throw httpErr(400, 'That class is already over');
       const dup = await ClassJoinRequest.findOne({ studentId: st.studentId, batchKey: A.batchKey(b.batchName), date, status: { $in: ['pending', 'accepted'] } });
@@ -653,7 +700,24 @@ export function registerSchedulingRoutes(router, deps) {
       to = dates[dates.length - 1];
       const base = publicAppBase(req);
       const batch = classBatchOf(st);
+      const myKey = A.batchKey(batch);
+      const scheduled = await loadScheduled(from, to);
       const events = [];
+
+      // Classes from the Trainer Calendar: for the whole batch, or for this student by name
+      const forMe = scheduled.filter((s) => s.date >= from && s.date <= to && isForStudent(s, st.studentId, myKey));
+      const mySessions = forMe.length
+        ? await LiveClassSession.find({ scheduledClassId: { $in: forMe.map((s) => String(s._id)) } }).select('scheduledClassId startedAt endedAt isLive topic joins').lean() : [];
+      for (const s of forMe) {
+        const sess = sessionOf(s, mySessions);
+        const status = scheduledStatus(s, sess, today);
+        events.push({
+          id: `s-${s._id}`, type: 'class', date: s.date, startMin: s.startMin, endMin: s.endMin, title: s.batch, course: s.course || st.course || '',
+          trainerName: s.trainerName, topic: sess?.topic || s.topic, status, scheduled: true,
+          sessionType: s.sessionType, description: s.description, provider: s.provider, cancelReason: s.cancelReason, repeatLabel: s.repeatLabel,
+          attended: sess ? (sess.joins || []).some((j) => j.studentId === st.studentId) : null
+        });
+      }
 
       // Batch classes (from the batch's trainer timetable) + whether this student joined
       if (batch) {
@@ -662,15 +726,16 @@ export function registerSchedulingRoutes(router, deps) {
         const t = tid ? await Trainer.findOne({ trainerId: tid }).select(TRAINER_FIELDS).lean() : null;
         const held = (await LiveClassSession.find({
           batch, startedAt: { $gte: new Date(`${A.addDays(from, -1)}T00:00:00Z`), $lte: new Date(`${A.addDays(to, 1)}T23:59:59Z`) }
-        }).select('batch topic trainerName startedAt endedAt isLive joins').lean())
+        }).select('batch topic trainerName startedAt endedAt isLive joins scheduledClassId onlyStudents').lean())
+          .filter((l) => sessionOpenTo(l, st.studentId) && !forMe.some((s) => String(s._id) === l.scheduledClassId))
           .map((l) => ({ ...l, z: A.zonedParts(new Date(l.startedAt)) })).filter((l) => l.z.date >= from && l.z.date <= to);
         const used = new Set();
         const joinedBy = (l) => (l.joins || []).some((j) => j.studentId === st.studentId);
         if (t) {
-          const ctx = { batches: batchDoc ? [batchDoc] : [], staleBatchKeys: await staleBatchKeysFor([t]) };
+          const ctx = { batches: batchDoc ? [batchDoc] : [], staleBatchKeys: await staleBatchKeysFor([t]), scheduled };
           for (const d of dates) {
             const onLeave = A.trainerOnLeave(t, d);
-            for (const o of A.trainerDayBusy(t, d, ctx).filter((b) => b.type === 'class' && looseEq(b.batch, batch))) {
+            for (const o of A.trainerDayBusy(t, d, ctx).filter((b) => b.type === 'class' && !b.scheduledId && looseEq(b.batch, batch))) {
               const m = held.find((l) => !used.has(String(l._id)) && l.z.date === d);
               if (m) used.add(String(m._id));
               let status = 'scheduled';

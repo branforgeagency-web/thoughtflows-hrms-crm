@@ -21,6 +21,8 @@ import AppSetting from '../models/AppSetting.js';
 import { loadPortalSettings } from './studentExplore.js';
 import { parseSlot, runsOn } from './topicAllocation.js';
 import { studentPackageTests } from '../utils/testPackages.js';
+import { loadScheduled, scheduledStatus, sessionOpenTo, isForStudent, SESSION_TYPES } from '../utils/classSchedule.js';
+import { regularReplaced } from '../utils/trainerAvailability.js';
 
 // ============================================================================
 // STUDENT PORTAL — items that were missing from the 8 student sections
@@ -97,16 +99,19 @@ export function registerStudentHubRoutes(router, { findPortalStudent, studentBat
       const until = shiftYmd(today, 6);
       const batchName = classBatchOf(st);
       const key = batchMatchKey(batchName);
-      const [batch, syl, plans, joins, revisions, mocks, liveNow, anns] = await Promise.all([
+      const [batch, scheduled, syl, plans, joins, revisions, mocks, running, anns] = await Promise.all([
         ownBatch(st),
+        loadScheduled(today, until),
         key ? BatchSyllabus.findOne({ batchKey: key }).select('modules course').lean() : null,
         key ? TopicClassPlan.find({ date: { $gte: today, $lte: until }, status: { $in: ['planned', 'live'] }, 'batches.batchKey': key }).lean() : [],
         ClassJoinRequest.find({ studentId: st.studentId, date: { $gte: today, $lte: until }, status: 'accepted' }).lean(),
         RevisionSession.find({ date: { $gte: today, $lte: until }, status: 'scheduled', 'students.studentId': st.studentId }).lean(),
         MockInterviewSession.find({ studentId: st.studentId, date: { $gte: today, $lte: shiftYmd(today, 30) }, status: { $in: ['scheduled', 'live'] } }).lean(),
-        batchName ? LiveClassSession.find({ isLive: true, classroomMode: { $ne: true }, $or: [{ batch: batchName }, { combinedBatches: batchName }] }).select('trainerName topic startedAt').lean() : [],
+        batchName ? LiveClassSession.find({ isLive: true, classroomMode: { $ne: true }, $or: [{ batch: batchName }, { combinedBatches: batchName }] }).select('trainerName topic startedAt scheduledClassId onlyStudents').lean() : [],
         key ? BatchAnnouncement.find({ batchKey: key }).sort({ createdAt: -1 }).limit(6).lean() : []
       ]);
+      const liveNow = running.filter((l) => sessionOpenTo(l, st.studentId));
+      const forMe = scheduled.filter((s) => s.status !== 'cancelled' && isForStudent(s, st.studentId, key));
       const slot = parseSlot(batch?.scheduledTime || st.batchTiming || '');
       const nextModules = (await batchModules(syl, await batchCourse({ batch: batchName, saved: [batch?.course, syl?.course], students: [st.course] }))).filter((m) => !m.done).map((m) => m.name);
       const items = [];
@@ -115,10 +120,15 @@ export function registerStudentHubRoutes(router, { findPortalStudent, studentBat
         const plan = plans.find((p) => p.date === d);
         if (plan) {
           items.push({ date: d, startMin: plan.startMin, time: `${fmtClock(plan.startMin)} – ${fmtClock(plan.endMin)}`, kind: 'Combined topic class', title: plan.topic, with: plan.trainerName, live: plan.status === 'live' });
-        } else if (batch && slot && runsOn(batch.days, d) && (!batch.endDate || batch.endDate >= d)) {
-          items.push({ date: d, startMin: slot.startMin, time: `${fmtClock(slot.startMin)} – ${fmtClock(slot.endMin)}`, kind: batch.mode === 'Classroom' ? 'Classroom class' : 'Online class', title: nextModules[moduleIdx] || batchName, with: batch.trainerName || st.trainerName || '', live: d === today && liveNow.length > 0 });
+        } else if (batch && slot && runsOn(batch.days, d) && (!batch.endDate || batch.endDate >= d) && !regularReplaced(scheduled, key, d, slot)) {
+          items.push({ date: d, startMin: slot.startMin, time: `${fmtClock(slot.startMin)} – ${fmtClock(slot.endMin)}`, kind: batch.mode === 'Classroom' ? 'Classroom class' : 'Online class', title: nextModules[moduleIdx] || batchName, with: batch.trainerName || st.trainerName || '', live: d === today && liveNow.some((l) => !l.scheduledClassId) });
           moduleIdx += 1;
         }
+        // Classes scheduled on the Trainer Calendar
+        forMe.filter((s) => s.date === d).forEach((s) => {
+          const state = scheduledStatus(s, liveNow.find((l) => l.scheduledClassId === String(s._id)) || (s.liveSessionId ? { isLive: false } : null));
+          items.push({ date: d, startMin: s.startMin, endMin: s.endMin, time: `${fmtClock(s.startMin)} – ${fmtClock(s.endMin)}`, kind: SESSION_TYPES[s.sessionType] + (s.provider === 'classroom' ? ' · Offline' : ' · Online'), title: s.topic, with: s.trainerName, live: state === 'live' });
+        });
         joins.filter((j) => j.date === d).forEach((j) => items.push({ date: d, startMin: j.startMin ?? 0, time: Number.isFinite(j.startMin) ? `${fmtClock(j.startMin)} – ${fmtClock(j.endMin ?? j.startMin + 120)}` : '', kind: 'Extra class (approved)', title: j.batch, with: j.trainerName }));
         revisions.filter((r) => r.date === d).forEach((r) => items.push({ date: d, startMin: r.startMin ?? 0, time: Number.isFinite(r.startMin) ? `${fmtClock(r.startMin)} – ${fmtClock(r.startMin + (r.durationMin || 60))}` : '', kind: 'Revision session', title: r.title || r.topic, with: r.trainerName || r.expertName || '' }));
         mocks.filter((m) => m.date === d).forEach((m) => items.push({ date: d, startMin: m.startMin ?? 0, time: Number.isFinite(m.startMin) ? fmtClock(m.startMin) : '', kind: 'Mock interview', title: m.focus || 'Mock interview', with: m.interviewerName }));
@@ -142,7 +152,7 @@ export function registerStudentHubRoutes(router, { findPortalStudent, studentBat
       res.json({
         today,
         liveNow: liveNow.map((l) => ({ trainerName: l.trainerName, topic: l.topic })),
-        todayClasses: items.filter((i) => i.date === today).map((i) => ({ ...i, over: Boolean(slot) && i.startMin + 120 < nowMin && !i.live })),
+        todayClasses: items.filter((i) => i.date === today).map((i) => ({ ...i, over: (i.endMin ? i.endMin <= nowMin : Boolean(slot) && i.startMin + 120 < nowMin) && !i.live })),
         upcoming: items.filter((i) => i.date > today).slice(0, 12),
         tasks,
         announcements: anns.map((a) => ({ title: a.title, message: a.message, by: a.trainerName, at: a.createdAt })),
