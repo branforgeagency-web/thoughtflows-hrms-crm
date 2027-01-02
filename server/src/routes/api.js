@@ -5527,6 +5527,43 @@ async function rosterEditDenied(req, target, editorRole) {
 // Long break on the roster (e.g. 10 Dec to 20 Feb), every department's Team Roster board.
 //   action 'set'    → marks from..to as Long Break. `replace` { from, to } = the break being changed.
 //   action 'remove' → takes the break from..to off; the shifts and week offs from before come back.
+// Admin → Rosters: every department's roster of one month, already worked out per day
+// (k: W work · O week off · L leave; t: the shift, or the kind of leave). Read only.
+router.get('/admin/rosters', async (req, res) => {
+  try {
+    const leads = isOrgWideViewer(req) && normalizeDept(req.user?.department, '') === 'leadership'; // Operational Head, who can open this dashboard too
+    if (!isFounderViewer(req.user) && !leads) return res.status(403).json({ error: 'Only Admin can see the rosters of every department.' });
+    const today = todayStr();
+    const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(req.query.month || '')) ? req.query.month : today.slice(0, 7);
+    await syncTeamFromUsers();
+    const team = await TeamMember.find({})
+      .select(`name role departmentCode branchName available shift workMode weeklySchedule monthlySchedule.${month}`).sort({ name: 1 }).lean();
+    const [y, m] = month.split('-').map(Number);
+    const days = Array.from({ length: new Date(Date.UTC(y, m, 0)).getUTCDate() }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`);
+    const DEPT = { 'DEP-HR-001': 'hr', HR: 'hr', '': 'hr', ACAD: 'training', CCCP: 'cccp', MKT: 'marketing', LEAD: 'leadership' };
+    const people = team.map((x) => {
+      let set = false;
+      const row = days.map((day) => {
+        const r = rosterDay(x, day);
+        if (r.explicit) set = true;
+        // "On Leave" switched on by hand counts for today only, as on the roster board
+        if (day === today && x.available === false && r.kind === 'work') return { k: 'L', t: 'Leave' };
+        return r.kind === 'Week Off' ? { k: 'O' } : r.kind === 'On Leave' ? { k: 'L', t: r.leaveType || 'Leave' } : { k: 'W', t: r.timing || '10–7' };
+      });
+      const code = String(x.departmentCode || '').toUpperCase();
+      return {
+        id: String(x._id), name: x.name, role: x.role || 'Staff', branch: x.branchName === 'Unassigned' ? '' : x.branchName || '',
+        dept: isAccountsStaff('', x.role) ? 'accounts' : DEPT[code] || 'admin',
+        mode: code === 'ACAD' ? x.workMode || '' : '', hours: /part.?time/i.test(x.role || '') && !/^general/i.test(x.shift || 'general') ? x.shift : '',
+        set, days: row
+      };
+    });
+    res.json({ month, days, people });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 router.post('/leadership/team/:id/long-break', async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Choose a team member' });
@@ -12334,24 +12371,36 @@ async function assertTrainerFreeToConfirm({ trainerId, preferredDate, timeSlot, 
   }
 }
 
-// Tell the HR who booked the demo what the trainer did with it
+// The candidate took the demo (a Head's form also offers Completed and Enrolled)
+const DEMO_TAKEN = ['attended', 'completed', 'enrolled'];
+
+// Tell the HR who booked the demo what happened with it. Their open dashboard reloads when a new
+// notification comes, so this is also what brings the new status to their screen.
+// what: confirmed | attended | completed | enrolled | missed (marked absent) | not_held (nobody marked it in time) | rescheduled
 async function notifyHrOfDemo(demo, what) {
-  // HR is told only when a candidate actually attended (after the trainer marks
-  // them Present at the end of the meeting) — and only once per demo, however
-  // many times End / Save is clicked. Slot acceptance is a separate one-off.
+  const attended = 'completed the demo. The candidate was present and the lead moved to Demo Attended';
   const labels = {
-    confirmed: 'accepted the demo slot',
-    attended: 'completed the demo — candidate was present, lead moved to Demo Attended'
+    confirmed: ['confirmed', 'accepted the demo slot'],
+    attended: ['attended', attended], completed: ['attended', attended], enrolled: ['attended', `${attended}. Ready for admission`],
+    missed: ['missed', 'marked the candidate absent. Please call the candidate and book a new date'],
+    not_held: ['missed', 'has not marked this demo, so it now shows as Missed. Please check with the trainer, and book a new date if it did not happen'],
+    rescheduled: ['needs a new date', 'asked for a new date. Please call the candidate and reschedule']
   };
   if (!labels[what]) return;
+  const [word, did] = labels[what];
   const hrRecipient = String(demo.bookedBy || demo.counselor || '').trim();
   if (!hrRecipient || /^booking link/i.test(hrRecipient)) return;
-  const already = await Notification.exists({ audience: 'hr', demoId: String(demo._id), title: `Demo ${what}: ${demo.candidateName}` }).catch(() => null);
-  if (already) return;
+  const title = `Demo ${word}: ${demo.candidateName}`;
+  // Accepted and attended are told once per demo, however many times End / Save is clicked. A demo can be
+  // missed again on its new date, so those are told each time the status really changes (the callers check).
+  if (['confirmed', 'attended'].includes(word)) {
+    const already = await Notification.exists({ audience: 'hr', demoId: String(demo._id), title }).catch(() => null);
+    if (already) return;
+  }
+  const note = ['confirmed', 'not_held'].includes(what) ? '' : String(demo.trainerNotes || '').trim().slice(0, 200);
   await pushNotification({
-    audience: 'hr', recipientName: hrRecipient, type: 'demo',
-    title: `Demo ${what}: ${demo.candidateName}`,
-    message: `${demo.trainer || 'Trainer'} ${labels[what]} (${demo.course} · ${demo.preferredDate} ${demo.timeSlot}).`,
+    audience: 'hr', recipientName: hrRecipient, type: 'demo', title,
+    message: `${demo.trainer || 'The trainer'} ${did} (${demo.course} · ${demo.preferredDate} ${demo.timeSlot}).${note ? ` Note: ${note}` : ''}`,
     demoId: String(demo._id), createdBy: demo.trainer || ''
   });
 }
@@ -12406,12 +12455,13 @@ router.put('/demos/:id', async (req, res) => {
     );
     if (!updated) return res.status(404).json({ error: 'Demo not found' });
     const statusChanged = Boolean(req.body.status) && req.body.status !== prevStatus;
-    if (statusChanged && String(updated.status || '').toLowerCase() === 'attended') {
+    if (statusChanged && DEMO_TAKEN.includes(String(updated.status || '').toLowerCase())) {
       try { await advanceLeadAfterDemo(updated); } catch (e) { console.warn('advanceLeadAfterDemo failed:', e.message); }
     }
-    // Only outcomes set from the trainer desk notify HR (HR's own clicks don't notify themselves),
-    // and only when the status really changed (repeat clicks don't re-notify)
-    if (updatedBy === 'trainer' && statusChanged) await notifyHrOfDemo(updated, req.body.status);
+    // Outcomes set by the Training department (trainer, Team Lead, Manager, Head) notify HR (HR's own
+    // clicks don't notify themselves), and only when the status really changed
+    const byTraining = updatedBy === 'trainer' || normalizeDept(req.user?.department, req.user?.role) === 'training';
+    if (byTraining && statusChanged) await notifyHrOfDemo(updated, req.body.status);
     if (updated.trainerId && updated.trainerId !== existing.trainerId) emailDemo(updated, req, existing.trainerId ? 'trainer' : 'booked');
     res.json(updated);
   } catch (err) {
@@ -14384,6 +14434,7 @@ async function checkMissedDemos() {
       demo.missedReason = 'Scheduled time passed without the demo being started or conducted.';
       demo.disabledForStart = true;
       await demo.save();
+      await notifyHrOfDemo(demo, 'not_held').catch((e) => console.warn('Missed-demo HR notify failed:', e.message));
 
       const heads = headsForDemo(demo);
       for (const head of heads) {
@@ -21095,7 +21146,7 @@ router.post('/demos/bulk-outcome', async (req, res) => {
         : await Demo.findById(id);
       if (updated) {
         // Repeat End / Save clicks on an already-marked candidate do nothing
-        if (changed && s === 'attended') {
+        if (changed && DEMO_TAKEN.includes(s)) {
           try { await advanceLeadAfterDemo(updated); } catch (e) { console.warn(e.message); }
         }
         if (changed && updatedBy === 'trainer') {

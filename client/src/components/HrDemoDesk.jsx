@@ -52,18 +52,19 @@ export function getDemoStage(demo) {
   const hasTrainer = Boolean(demo?.trainer && demo.trainer !== 'Unassigned' && String(demo.trainer).trim() !== '');
   const hasLink = Boolean(demoLinkOf(demo));
 
-  if (['missed', 'cancelled', 'no_show'].includes(status)) {
+  if (['missed', 'cancelled', 'no_show', 'rescheduled'].includes(status)) {
+    const newDate = status === 'rescheduled'; // the trainer asked for another date
     return {
       step: 0,
       isMissed: true,
       key: 'missed',
       stageNumber: null,
-      label: 'Missed / No-Show',
-      stageTag: 'No-Show',
+      label: newDate ? 'Needs a New Date' : 'Missed / No-Show',
+      stageTag: newDate ? 'New Date Needed' : 'No-Show',
       badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
       stepClass: 'bg-rose-500 text-white',
       cardBorder: 'border-l-rose-500',
-      description: demo?.missedReason || 'Candidate did not attend scheduled demo — click Re-Schedule below.',
+      description: newDate ? (demo?.trainerNotes ? `Faculty Note: "${demo.trainerNotes}"` : 'The trainer asked for a new date — click Re-Schedule below.') : demo?.missedReason || 'Candidate did not attend scheduled demo — click Re-Schedule below.',
       nextAction: 'Re-Schedule Demo'
     };
   }

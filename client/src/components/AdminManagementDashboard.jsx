@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import SideMenuLayout, { useSideMenu, MenuButton } from './SideMenu';
-import { CalendarDays, FileSignature, Flag, Landmark, ListChecks, Timer } from 'lucide-react';
+import { CalendarDays, CalendarRange, FileSignature, Flag, Landmark, ListChecks, Timer } from 'lucide-react';
 import { 
   Settings, 
   UserPlus, 
@@ -72,6 +72,8 @@ import ChatReportsDesk from './ChatReportsDesk';
 const PayrollDesk = React.lazy(() => import('./staffdesk/PayrollDesk'));
 // Course → Subject → Topic → PDFs, videos and test of every course, and who has it
 const CourseBuilder = React.lazy(() => import('./courses/CourseBuilder'));
+// Month roster of every department in one sheet
+const AdminRosters = React.lazy(() => import('./AdminRosters'));
 const AdminAttendanceSheet = React.lazy(() => import('./staffdesk/AdminAttendanceSheet'));
 const ACADEMY_ROLES = [
   'HR',
@@ -257,6 +259,7 @@ export default function AdminManagementDashboard({
     { key: 'users', label: 'User Accounts', icon: UserPlus, iconColor: 'text-purple-600' },
     { key: 'slabs', label: 'Incentive Slabs', icon: Award, iconColor: 'text-amber-500' },
     { key: 'directory', label: 'Employee Directory', icon: Users, iconColor: 'text-indigo-600' },
+    { key: 'rosters', label: 'Rosters', icon: CalendarRange, iconColor: 'text-sky-600' },
     { key: 'payroll', label: 'Payroll', icon: IndianRupee, iconColor: 'text-emerald-600' },
     { key: 'team-performance', label: 'Team Performance', icon: BarChart3, iconColor: 'text-purple-600' },
     { key: 'branches', label: 'Branch Setup', icon: Building2, iconColor: 'text-sky-600' },
@@ -2524,6 +2527,9 @@ export default function AdminManagementDashboard({
         {/* 6. COURSE CATALOG & FEE STRUCTURE */}
         {/* ========================================================================= */}
         {activeModule === 'schedules' && <TrainerScheduleEditor />}
+        {activeModule === 'rosters' && (
+          <React.Suspense fallback={<div className="p-8 text-center text-sm text-slate-500">Opening rosters…</div>}><AdminRosters /></React.Suspense>
+        )}
 
         {activeModule === 'view-dashboards' && onAdminView && (
           <AdminDashboardViewer users={users} branches={branchesList} onOpenView={onAdminView} />

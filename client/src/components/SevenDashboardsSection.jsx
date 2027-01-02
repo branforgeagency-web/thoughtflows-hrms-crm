@@ -7,7 +7,6 @@ import {
   MapPin, 
   BookOpen, 
   Crown, 
-  Landmark,
   Calculator,
   ArrowRight,
   Lock,
@@ -17,7 +16,86 @@ import {
 import { getStats, onDataUpdateSoon } from '../services/api';
 import { isTopDesk, mayOpenTopDesk } from '../utils/leadershipAccess';
 
+// The founders' dashboard stands apart from the department cards, in its own royal navy and gold
+const LEADERSHIP_CARD = {
+  id: 'leadership',
+  title: 'Leadership Hub',
+  description: 'The founders’ view of the whole business, from live department data.',
+  shows: ['Income', 'Admissions', 'Payroll', 'Placements']
+};
+const ROSETTE = Array.from({ length: 30 }, (_, i) => i * 6);
+
+function LeadershipCard({ allowed, onOpen }) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="group relative isolate mb-8 block w-full cursor-pointer overflow-hidden rounded-[28px] bg-gradient-to-br from-[#1a3580] via-[#12265f] to-[#070f2b] text-left text-white shadow-[0_24px_60px_rgba(7,15,43,0.28)] transition-shadow duration-300 hover:shadow-[0_30px_70px_rgba(7,15,43,0.42)] focus:outline-none focus-visible:ring-4 focus-visible:ring-[#c9a45c] focus-visible:ring-offset-4 lg:mb-10"
+    >
+      {/* Fine gold line inside the edge, and the engraved rosette of the dashboard itself */}
+      <span aria-hidden="true" className="pointer-events-none absolute inset-2 rounded-[21px] border border-[#c9a45c]/55 transition-colors duration-300 group-hover:border-[#ecd6a4]" />
+      <svg aria-hidden="true" viewBox="0 0 400 400" fill="none" stroke="#c9a45c" strokeWidth="0.7" className="pointer-events-none absolute -right-36 -top-36 -z-10 h-[300px] w-[300px] opacity-40 lg:-right-24 lg:top-1/2 lg:h-[520px] lg:w-[520px] lg:-translate-y-1/2 lg:opacity-30">
+        {ROSETTE.map((a) => <ellipse key={a} cx="200" cy="200" rx="196" ry="92" transform={`rotate(${a} 200 200)`} />)}
+      </svg>
+
+      <span className="flex flex-col gap-7 p-8 sm:p-10 lg:flex-row lg:items-center lg:gap-10 lg:px-12">
+        <span className="grid h-20 w-20 shrink-0 place-items-center rounded-full border border-[#c9a45c] bg-[#070f2b] text-[#ecd6a4] outline outline-1 outline-offset-[-7px] outline-[#c9a45c]/50">
+          <Crown className="h-8 w-8" strokeWidth={1.6} aria-hidden="true" />
+        </span>
+        <span className="block min-w-0 flex-1">
+          <span className="block text-3xl font-extrabold tracking-tight text-[#f3e2b8] sm:text-4xl">{LEADERSHIP_CARD.title}</span>
+          <span className="mt-2 block text-sm leading-relaxed text-[#d5ddf2] sm:text-base">{LEADERSHIP_CARD.description}</span>
+          <span className="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-sm sm:gap-x-4 font-semibold text-white">
+            {LEADERSHIP_CARD.shows.map((x, i) => <span key={x} className={i ? 'sm:border-l sm:border-[#c9a45c]/60 sm:pl-4' : ''}>{x}</span>)}
+          </span>
+        </span>
+        <span className="flex shrink-0 flex-col items-start gap-3 lg:items-center">
+          <span className="inline-flex items-center gap-2.5 rounded-full bg-gradient-to-b from-[#f3e2b8] to-[#cfa858] px-7 py-3.5 text-sm font-extrabold text-[#0b1a45]">
+            {allowed ? 'Enter Leadership Hub' : 'Founder login'}
+            <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-1" strokeWidth={2.5} aria-hidden="true" />
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#d5ddf2]">
+            {allowed ? <><CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />Logged in</> : <><Lock className="h-3.5 w-3.5" aria-hidden="true" />Founders only</>}
+          </span>
+        </span>
+      </span>
+    </button>
+  );
+}
+
 const DASHBOARD_CARDS = [
+  {
+    id: 'franchise',
+    title: 'Franchise Dashboard',
+    status: 'PARTNERS',
+    statusColor: 'text-[#b45309]',
+    statusDotBg: 'bg-[#b45309]',
+    description: 'Franchise partners see their own branch in one place · overall counts, HR, Trainer & CCCP dashboards',
+    tag: 'HR · TRAINER · CCCP',
+    tagStyle: 'bg-[#fef3c7]/70 text-[#b45309] border-[#fde68a]',
+    ctaText: 'ENTER DASHBOARD',
+    ctaColor: 'text-[#b45309] hover:text-[#92400e]',
+    iconGradient: 'from-[#f59e0b] to-[#b45309]',
+    iconShadow: 'shadow-amber-500/20',
+    cornerGlow: 'from-amber-50/40',
+    icon: Store,
+  },
+  {
+    id: 'operations',
+    title: 'Operational Head',
+    status: 'LIVE',
+    statusColor: 'text-[#f59e0b]',
+    statusDotBg: 'bg-[#f59e0b]',
+    description: 'Run every branch and department — work allocation, approvals, escalations and daily operations.',
+    tag: 'BRANCHES · DEPARTMENTS · APPROVALS',
+    tagStyle: 'bg-[#ffedd5]/70 text-[#ea580c] border-[#fed7aa]',
+    ctaText: 'ENTER DASHBOARD',
+    ctaColor: 'text-[#ea580c] hover:text-[#c2410c]',
+    iconGradient: 'from-[#fb923c] to-[#ea580c]',
+    iconShadow: 'shadow-orange-500/20',
+    cornerGlow: 'from-amber-50/40',
+    icon: MapPin,
+  },
   {
     id: 'hr',
     title: 'HR Department',
@@ -49,6 +127,22 @@ const DASHBOARD_CARDS = [
     iconShadow: 'shadow-blue-500/20',
     cornerGlow: 'from-sky-50/40',
     icon: GraduationCap,
+  },
+  {
+    id: 'student',
+    title: 'Student Dashboard',
+    status: '— ONLINE',
+    statusColor: 'text-[#0d9488]',
+    statusDotBg: 'bg-[#0d9488]',
+    description: 'Students log in here to track attendance, syllabus, exam slot bookings, assignments & placement opportunities',
+    tag: '— ENROLLED · — READY',
+    tagStyle: 'bg-[#ccfbf1]/70 text-[#0d9488] border-[#99f6e4]',
+    ctaText: 'ENTER STUDENT PORTAL',
+    ctaColor: 'text-[#0d9488] hover:text-[#0f766e]',
+    iconGradient: 'from-[#22d3ee] to-[#0d9488]',
+    iconShadow: 'shadow-teal-500/20',
+    cornerGlow: 'from-teal-50/40',
+    icon: BookOpen,
   },
   {
     id: 'cccp',
@@ -83,38 +177,6 @@ const DASHBOARD_CARDS = [
     icon: Volume2,
   },
   {
-    id: 'leadership',
-    title: 'Leadership Hub',
-    status: 'FOUNDERS',
-    statusColor: 'text-[#21409a]',
-    statusDotBg: 'bg-[#c9a45c]',
-    description: 'The founders’ view of the whole business — income, admissions, staff and placements from live department data.',
-    tag: 'INCOME · LEADS · PAYROLL · PLACEMENTS',
-    tagStyle: 'bg-[#eef1f8] text-[#12265f] border-[#d6ddec]',
-    ctaText: 'ENTER LEADERSHIP HUB',
-    ctaColor: 'text-[#21409a] hover:text-[#12265f]',
-    iconGradient: 'from-[#21409a] to-[#0b1a45]',
-    iconShadow: 'shadow-blue-900/20',
-    cornerGlow: 'from-blue-50/40',
-    icon: Landmark,
-  },
-  {
-    id: 'operations',
-    title: 'Operational Head',
-    status: 'LIVE',
-    statusColor: 'text-[#f59e0b]',
-    statusDotBg: 'bg-[#f59e0b]',
-    description: 'Run every branch and department — work allocation, approvals, escalations and daily operations.',
-    tag: 'BRANCHES · DEPARTMENTS · APPROVALS',
-    tagStyle: 'bg-[#ffedd5]/70 text-[#ea580c] border-[#fed7aa]',
-    ctaText: 'ENTER DASHBOARD',
-    ctaColor: 'text-[#ea580c] hover:text-[#c2410c]',
-    iconGradient: 'from-[#fb923c] to-[#ea580c]',
-    iconShadow: 'shadow-orange-500/20',
-    cornerGlow: 'from-amber-50/40',
-    icon: MapPin,
-  },
-  {
     id: 'accounts',
     title: 'Accounts',
     status: 'LIVE',
@@ -129,22 +191,6 @@ const DASHBOARD_CARDS = [
     iconShadow: 'shadow-sky-900/20',
     cornerGlow: 'from-sky-50/40',
     icon: Calculator,
-  },
-  {
-    id: 'student',
-    title: 'Student Dashboard',
-    status: '— ONLINE',
-    statusColor: 'text-[#0d9488]',
-    statusDotBg: 'bg-[#0d9488]',
-    description: 'Students log in here to track attendance, syllabus, exam slot bookings, assignments & placement opportunities',
-    tag: '— ENROLLED · — READY',
-    tagStyle: 'bg-[#ccfbf1]/70 text-[#0d9488] border-[#99f6e4]',
-    ctaText: 'ENTER STUDENT PORTAL',
-    ctaColor: 'text-[#0d9488] hover:text-[#0f766e]',
-    iconGradient: 'from-[#22d3ee] to-[#0d9488]',
-    iconShadow: 'shadow-teal-500/20',
-    cornerGlow: 'from-teal-50/40',
-    icon: BookOpen,
   },
   {
     id: 'admin',
@@ -162,22 +208,6 @@ const DASHBOARD_CARDS = [
     cornerGlow: 'from-indigo-50/40',
     icon: Crown,
   },
-  {
-    id: 'franchise',
-    title: 'Franchise Dashboard',
-    status: 'PARTNERS',
-    statusColor: 'text-[#b45309]',
-    statusDotBg: 'bg-[#b45309]',
-    description: 'Franchise partners see their own branch in one place · overall counts, HR, Trainer & CCCP dashboards',
-    tag: 'HR · TRAINER · CCCP',
-    tagStyle: 'bg-[#fef3c7]/70 text-[#b45309] border-[#fde68a]',
-    ctaText: 'ENTER DASHBOARD',
-    ctaColor: 'text-[#b45309] hover:text-[#92400e]',
-    iconGradient: 'from-[#f59e0b] to-[#b45309]',
-    iconShadow: 'shadow-amber-500/20',
-    cornerGlow: 'from-amber-50/40',
-    icon: Store,
-  },
 ];
 
 const CLAY_CARD_CLASSES = {
@@ -185,7 +215,6 @@ const CLAY_CARD_CLASSES = {
   training: 'clay-card-training',
   cccp: 'clay-card-cccp',
   marketing: 'clay-card-marketing',
-  leadership: 'clay-card-leadership',
   operations: 'clay-card-leadership',
   student: 'clay-card-student',
   admin: 'clay-card-admin',
@@ -384,8 +413,9 @@ export default function SevenDashboardsSection({ onSelectDashboard, currentUser,
           </p>
         </div>
 
-        {/* Ten cards: 4, 3 and 3 in a row */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-5 lg:gap-6 [&>*]:lg:col-span-4 [&>*:nth-child(-n+4)]:lg:col-span-3">
+        <LeadershipCard allowed={mayOpenTopDesk('leadership', currentUser)} onOpen={() => onSelectDashboard && onSelectDashboard(LEADERSHIP_CARD)} />
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 lg:gap-6">
           {DASHBOARD_CARDS.map(renderCard)}
         </div>
       </div>

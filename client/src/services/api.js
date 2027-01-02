@@ -2039,6 +2039,9 @@ export const getTeamRoster = async (params) => {
   return res.data;
 };
 
+// Admin: the month roster of every department → { month, days, people }
+export const getAllRosters = async (month) => (await api.get('/admin/rosters', { params: { month }, skipCache: true })).data;
+
 // `update` is a shift name, or { shift, weeklySchedule, available, name }
 export const setTeamMemberShift = async (id, update) => {
   const body = update && typeof update === 'object' ? update : { shift: update };

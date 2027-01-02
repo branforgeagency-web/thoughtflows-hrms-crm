@@ -1690,6 +1690,7 @@ export default function TrainerHeadDashboard({
       await updateDemo(demoOutcomeTarget._id || demoOutcomeTarget.id, {
         status: demoOutcomeForm.status,
         trainerNotes: demoOutcomeForm.notes,
+        updatedBy: 'trainer', // the HR who booked it is told
         outcomeUpdatedBy: currentLeaderTrainerName
       });
       flashToast(`✓ Demo status marked as "${demoOutcomeForm.status}"`);

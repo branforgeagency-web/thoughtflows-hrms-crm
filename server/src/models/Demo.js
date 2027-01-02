@@ -186,6 +186,16 @@ const demoSchema = new mongoose.Schema({
     type: String,
     default: 'booked'
   },
+  // Written with the outcome; the HR sees the notes on their Demo Desk
+  trainerNotes: {
+    type: String,
+    default: '',
+    maxlength: 2000
+  },
+  outcomeUpdatedBy: {
+    type: String,
+    default: ''
+  },
   link: {
     type: String,
     default: ''
