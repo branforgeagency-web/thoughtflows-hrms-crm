@@ -1242,6 +1242,9 @@ export const setStaffPhoto = async (photo, name) => (await api.put('/staff/photo
 // My Profile (navbar): own personal details
 export const getMyProfile = async () => (await api.get('/staff/profile', { skipCache: true })).data;
 export const saveMyProfile = async (body) => (await api.put('/staff/profile', body)).data;
+// Admin: every employee's My Profile details (list without photos; one employee with photo)
+export const getEmployeeProfiles = async () => (await api.get('/admin/employee-profiles', { skipCache: true })).data;
+export const getEmployeeProfile = async (id) => (await api.get(`/admin/employee-profiles/${encodeURIComponent(id)}`, { skipCache: true })).data;
 
 // Role-based daily target: one combined achievement % (server routes/dailyTargets.js)
 export const getMyDailyTarget = async (params) => (await api.get('/hr/daily-target/me', { params })).data;

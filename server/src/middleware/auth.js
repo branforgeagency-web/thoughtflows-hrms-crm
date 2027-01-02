@@ -125,10 +125,10 @@ const PUBLIC_ROUTES = [
   ['POST', /^\/live\/room\/[a-z-]{3,20}$/]
 ];
 
-// Login accounts (names, roles and passwords of everyone): Admin and the org-wide Leadership desk only.
+// Login accounts (names, roles and passwords of everyone) and employees' personal details: Admin and the org-wide Leadership desk only.
 // A Branch Head / Business Lead or a department head has "head" in the role, which counts as Leadership
 // below, so without this they could read every password and make themselves an Admin.
-const ACCOUNT_ROUTES = /^\/admin\/users(\/|$)/;
+const ACCOUNT_ROUTES = /^\/admin\/(users|employee-profiles)(\/|$)/;
 // Set-up that counts for the whole academy (branches, incentive slabs and policy): the same people
 const ACADEMY_SETUP = [
   ['POST', /^\/branches$/], ['PUT', /^\/branches\/[^/]+$/], ['DELETE', /^\/branches\/[^/]+$/],
@@ -554,7 +554,7 @@ export async function requireAuth(req, res, next) {
     return next();
   }
   if (ACCOUNT_ROUTES.test(req.path) && !mayManageAccounts(user)) {
-    return res.status(403).json({ error: 'Only Admin can open login accounts.' });
+    return res.status(403).json({ error: req.path.startsWith('/admin/employee-profiles') ? 'Only Admin can open employee profiles.' : 'Only Admin can open login accounts.' });
   }
   if (matches(ACADEMY_SETUP, req.method, req.path) && !mayManageAccounts(user)) {
     return res.status(403).json({ error: 'Only Admin can change this. It counts for every branch.' });

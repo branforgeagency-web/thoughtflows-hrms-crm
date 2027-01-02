@@ -4912,6 +4912,50 @@ router.put('/staff/profile', async (req, res) => {
   }
 });
 
+// Admin → Employee Directory → Employee Profiles: what each employee saved in My Profile.
+// Admin / org-wide Leadership only (ACCOUNT_ROUTES in middleware/auth.js). No passwords; photos only one at a time.
+const PROFILE_LABELS = {
+  fullName: 'Full name', dateOfJoining: 'Date of joining', dob: 'Date of birth', gender: 'Gender', bloodGroup: 'Blood group', maritalStatus: 'Marital status',
+  fatherName: "Father's name", nativePlace: 'Native place', currentAddress: 'Current address', permanentAddress: 'Permanent address',
+  personalEmail: 'Personal email', qualification: 'Qualification', languages: 'Languages known',
+  emergencyContactName: 'Emergency contact name', emergencyContactRelation: 'Emergency contact relation', emergencyContactPhone: 'Emergency contact phone'
+}; // (alternate number and previous experience are optional)
+const isStudentLogin = (u) => /^\s*student\s*$/i.test(u?.role || '') || dashboardOf(u) === 'student';
+router.get('/admin/employee-profiles', async (req, res) => {
+  try {
+    const [users, salaries] = await Promise.all([
+      User.find({ role: { $not: /^\s*student\s*$/i } }).select('name email phone role department branch managerName status active createdAt profile').sort({ name: 1 }).lean(),
+      SalaryStructure.find().select('email joiningDate').lean()
+    ]);
+    const joined = new Map(salaries.map((s) => [String(s.email || '').toLowerCase(), s.joiningDate || '']));
+    res.json(users.filter((u) => !isStudentLogin(u) && u.active !== false && !/inactive|disabled|suspended|relieved/i.test(u.status || '')).map((u) => {
+      const { photo, joinedOn, ...view } = profileView(u);
+      const payrollJoiningDate = joined.get(String(u.email || '').toLowerCase()) || '';
+      const have = { ...view.profile, dateOfJoining: view.profile.dateOfJoining || payrollJoiningDate };
+      const missing = Object.keys(PROFILE_LABELS).filter((k) => !have[k]).map((k) => PROFILE_LABELS[k]);
+      if (!view.phone) missing.push('Mobile number');
+      const total = Object.keys(PROFILE_LABELS).length + 1;
+      return { id: String(u._id), ...view, payrollJoiningDate, status: u.status || 'Active', missing, total, filled: total - missing.length };
+    }));
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+router.get('/admin/employee-profiles/:id', async (req, res) => {
+  try {
+    const u = mongoose.isValidObjectId(req.params.id) ? await User.findById(req.params.id).select('+photo') : null;
+    if (!u || isStudentLogin(u)) return res.status(404).json({ error: 'This employee was not found.' });
+    const nobody = { user: {} }; // looked up by the employee's own email and name, never the viewer's
+    const [sal, trainer] = await Promise.all([
+      SalaryStructure.findOne({ email: u.email }).select('joiningDate designation').lean(),
+      isTrainerLogin(nobody, u) ? ownTrainerDoc(nobody, u).then(trainerProfileView) : null
+    ]);
+    res.json({ id: String(u._id), ...profileView(u), status: u.status || 'Active', payrollJoiningDate: sal?.joiningDate || '', designation: sal?.designation || '', trainer });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // Employee photo — anyone may set their own; Admin / HR heads / Branch Head (own branch HRs)
 // may set another employee's (pass { name }). Body: { photo: "data:image/jpeg;base64,…" } ('' removes it).
 router.put('/staff/photo', async (req, res) => {

@@ -75,6 +75,7 @@ const CourseBuilder = React.lazy(() => import('./courses/CourseBuilder'));
 // Month roster of every department in one sheet
 const AdminRosters = React.lazy(() => import('./AdminRosters'));
 const AdminAttendanceSheet = React.lazy(() => import('./staffdesk/AdminAttendanceSheet'));
+const AdminEmployeeProfiles = React.lazy(() => import('./staffdesk/AdminEmployeeProfiles'));
 const ACADEMY_ROLES = [
   'HR',
   'HR TL',
@@ -466,7 +467,7 @@ export default function AdminManagementDashboard({
   // Selected Department Filter for Employee Directory
   const [selectedDeptFilter, setSelectedDeptFilter] = useState('All');
   const [directorySearchQuery, setDirectorySearchQuery] = useState('');
-  const [directoryView, setDirectoryView] = useState('people'); // 'people' | 'attendance'
+  const [directoryView, setDirectoryView] = useState('people'); // 'people' | 'profiles' | 'attendance'
   const [expandedDirectoryGroup, setExpandedDirectoryGroup] = useState(null); // which department card is opened (e.g. 'training')
   const [expandedTrainerTier, setExpandedTrainerTier] = useState(null); // which of the 4 role-tier cards is opened
 
@@ -2000,10 +2001,15 @@ export default function AdminManagementDashboard({
         {/* ========================================================================= */}
         {activeModule === 'directory' && (
           <div className={`flex gap-1 p-1 mb-4 w-fit bg-white rounded-xl border border-slate-200 ${directoryView === 'people' ? 'mx-auto' : ''}`}>
-            {[['people', 'Employees'], ['attendance', 'Attendance Sheet']].map(([k, label]) => (
+            {[['people', 'Employees'], ['profiles', 'Employee Profiles'], ['attendance', 'Attendance Sheet']].map(([k, label]) => (
               <button key={k} type="button" aria-pressed={directoryView === k} onClick={() => setDirectoryView(k)} className={`px-4 py-2 rounded-lg text-xs font-extrabold cursor-pointer ${directoryView === k ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>{label}</button>
             ))}
           </div>
+        )}
+        {activeModule === 'directory' && directoryView === 'profiles' && (
+          <React.Suspense fallback={<div className="p-8 text-center text-sm text-slate-500">Opening profiles…</div>}>
+            <AdminEmployeeProfiles />
+          </React.Suspense>
         )}
         {activeModule === 'directory' && directoryView === 'attendance' && (
           <React.Suspense fallback={<div className="p-8 text-center text-sm text-slate-500">Opening attendance…</div>}>
