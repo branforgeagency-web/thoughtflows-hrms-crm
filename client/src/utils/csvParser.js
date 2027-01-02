@@ -360,19 +360,43 @@ function inferHeadersFromContent(rows) {
   return headers;
 }
 
+/**
+ * Split raw CSV/TSV text into logical rows while preserving newlines inside
+ * quoted cells and keeping leading tabs on rows whose first column is blank.
+ */
+function splitLogicalRows(rawText) {
+  const rows = [];
+  let cur = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < rawText.length; i++) {
+    const ch = rawText[i];
+    if (ch === '"') {
+      if (inQuotes && rawText[i + 1] === '"') {
+        cur += '""';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+        cur += ch;
+      }
+    } else if ((ch === '\n' || ch === '\r') && !inQuotes) {
+      if (ch === '\r' && rawText[i + 1] === '\n') i++;
+      if (cur.trim() !== '') rows.push(cur);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.trim() !== '') rows.push(cur);
+  return rows;
+}
+
 export function parseGoogleSheetOrCsv(rawText) {
   if (!rawText || !rawText.trim()) return [];
 
-  // Split into raw lines. Deliberately NOT trimming each whole line here (only
-  // dropping lines that are blank once trimmed) — a row whose first column is
-  // blank (e.g. a tab-separated sheet's DATE cell left empty on a continuation
-  // row) starts with a tab character, and String.trim() treats a tab as
-  // whitespace too, so trimming the line would eat that leading empty column
-  // and shift every value in the row one column to the left. Individual cells
-  // are still trimmed per-cell below in parseLine().
-  const rawLines = rawText
-    .split(/\r?\n/)
-    .filter(line => line.trim() !== '');
+  // Split into logical rows respecting quoted multiline cells, and only drop
+  // rows that are completely blank once trimmed (preserving leading tabs).
+  const rawLines = splitLogicalRows(rawText);
 
   if (!rawLines.length) return [];
 
@@ -574,7 +598,15 @@ export function parseGoogleSheetOrCsv(rawText) {
 
     const hasName = Boolean(rawName && rawName.length >= 2);
     const hasContact = Boolean(cleanPhone && cleanPhone.length >= 10) || Boolean(email && email.includes('@'));
-    // Every parsed row is imported — a missing name or a missing/invalid
+
+    // Drop completely empty / broken continuation rows that have no name,
+    // no phone/WhatsApp, and no email.
+    const hasAnyPhone = Boolean(cleanPhone || rawPhone || cleanWa || rawWa);
+    if (!rawName && !hasAnyPhone && !email) {
+      return null;
+    }
+
+    // Every non-empty row is imported — a missing name or a missing/invalid
     // mobile number is surfaced as a warning only, never a reason to skip
     // the row.
     const isValid = true;
@@ -609,7 +641,7 @@ export function parseGoogleSheetOrCsv(rawText) {
       isValid,
       errorReason
     };
-  });
+  }).filter(Boolean);
 }
 
 export function downloadSampleGoogleSheetTemplate() {

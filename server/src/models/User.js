@@ -104,7 +104,8 @@ const userSchema = new mongoose.Schema({
     emergencyContactName: { type: String, default: '' },
     emergencyContactRelation: { type: String, default: '' },
     emergencyContactPhone: { type: String, default: '' },
-    updatedAt: { type: Date, default: null }
+    updatedAt: { type: Date, default: null },
+    updatedBy: { type: String, default: '' } // Admin's name when Admin made the last change, '' = the employee
   },
   avatarBg: {
     type: String,

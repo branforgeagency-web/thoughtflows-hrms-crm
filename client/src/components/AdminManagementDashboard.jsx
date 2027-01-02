@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import SideMenuLayout, { useSideMenu, MenuButton } from './SideMenu';
+import MyProfileButton from './staffdesk/MyProfileButton';
 import { CalendarDays, CalendarRange, FileSignature, Flag, Landmark, ListChecks, Timer } from 'lucide-react';
 import { 
   Settings, 
@@ -978,19 +979,16 @@ export default function AdminManagementDashboard({
         {/* Right: Quick Controls & Session Actions */}
         <div className="flex items-center gap-2.5 relative">
 
-          {/* User Profile Pill */}
-          <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200">
-            <div className="w-6 h-6 rounded-full bg-indigo-600 text-white flex items-center justify-center text-[10px] font-bold">
-              TF
-            </div>
-            <div className="text-left">
-              <div className="text-xs font-bold text-slate-900 leading-tight">Executive Admin</div>
+          {/* Opens My Profile */}
+          <MyProfileButton currentUser={currentUser} className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-indigo-600">
+            <div className="text-left hidden sm:block">
+              <div className="text-xs font-bold text-slate-900 leading-tight">{currentUser?.name || 'Executive Admin'}</div>
               <div className="text-[10px] text-emerald-600 font-bold flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                Master Access
+                Master Access · My Profile
               </div>
             </div>
-          </div>
+          </MyProfileButton>
 
           {/* Logout */}
           <button

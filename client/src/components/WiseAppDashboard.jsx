@@ -35,6 +35,7 @@ import {
   Layers
 } from 'lucide-react';
 import DashboardNavSwitcher from './DashboardNavSwitcher';
+import MyProfileButton from './staffdesk/MyProfileButton';
 import { getWiseAppOverview } from '../services/api';
 import { WiseAppQuestionsSection, WiseAppTestsSection } from './wiseapp/WiseAppQuestionsAndTests';
 import {
@@ -320,7 +321,7 @@ export default function WiseAppDashboard({
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-[#ecf0f5] text-slate-800 font-sans overflow-hidden">
       {/* Top Navbar */}
-      <header className="h-12 bg-white border-b border-slate-200 flex items-center justify-between px-3 sm:px-4 shrink-0 z-30">
+      <header className="min-h-12 py-1 bg-white border-b border-slate-200 flex flex-wrap gap-y-1 items-center justify-between px-3 sm:px-4 shrink-0 z-30">
         <div className="flex items-center gap-3">
           <MenuButton menu={side} />
           <div className="flex items-center gap-2">
@@ -354,6 +355,9 @@ export default function WiseAppDashboard({
             </span>
             <span className="text-xs font-semibold text-slate-700 max-w-[130px] truncate">{userDisplayName}</span>
           </div>
+          <MyProfileButton currentUser={currentUser} className="inline-flex items-center gap-1.5 rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-bold text-slate-700 hover:bg-slate-50">
+            <span className="hidden whitespace-nowrap sm:inline">My Profile</span>
+          </MyProfileButton>
           <button
             type="button"
             onClick={onLogout || onClose}

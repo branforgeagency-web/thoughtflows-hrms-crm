@@ -74,6 +74,7 @@ import usePagedRows from './cccp/usePagedRows';
 import { CertificationPool, ReadyFromTraining, FromTrainingTable, ExamStageList, StudentPicker, StudentNameOptions } from './cccp/CccpStudents';
 import { COURSE_CATEGORIES } from '../constants/courses';
 import NotificationBell from './NotificationBell';
+import MyProfileButton from './staffdesk/MyProfileButton';
 import BreakControl from './BreakControl';
 import WorkSessionCard, { WorkSessionStatusPill } from './WorkSessionCard';
 import { StartWorkConfirmationModal, CloseWorkConfirmationModal } from './WorkSessionModals';
@@ -895,6 +896,7 @@ export default function CccpDashboard({
                   />
                 </>
               )}
+              <MyProfileButton currentUser={currentUser} className="inline-flex h-9 items-center gap-2 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50" />
               <NotificationBell audience="cccp" onOpenItem={(n) => setActiveNav(n?.type === 'exam' ? 'certification' : 'placement')} />
             </div>
           </div>

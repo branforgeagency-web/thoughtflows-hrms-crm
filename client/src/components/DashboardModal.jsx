@@ -26,6 +26,7 @@ import {
 import axios from 'axios';
 
 import DashboardSkeleton from './DashboardSkeleton';
+import { ViewingDashboard } from '../utils/viewingDashboard';
 import { isTopDesk, mayOpenTopDesk, topDeskOf } from '../utils/leadershipAccess';
 
 // ---------------------------------------------------------------------------
@@ -140,14 +141,14 @@ export default function DashboardModal(props) {
   if (!adminView && deptId !== 'admin') return <DashboardModalInner {...props} />;
   // Opened from the Founders Hub: there is no Admin dashboard behind it to keep
   if (adminView?.home === 'founders' && String(userDept).toLowerCase() !== 'admin') {
-    return <DashboardModalInner key={`founder-${adminView.dept}`} {...props} currentUser={{ ...currentUser, visiting: true }} />;
+    return <ViewingDashboard.Provider value><DashboardModalInner key={`founder-${adminView.dept}`} {...props} currentUser={{ ...currentUser, visiting: true }} /></ViewingDashboard.Provider>;
   }
   return (
     <>
       <div key="admin-keep-alive" style={{ display: adminView ? 'none' : 'contents' }} aria-hidden={adminView ? 'true' : undefined}>
         <DashboardModalInner {...props} adminView={null} selectedDashboard={ADMIN_SELECTION} />
       </div>
-      {adminView && <DashboardModalInner key="admin-viewing" {...props} />}
+      {adminView && <ViewingDashboard.Provider value><DashboardModalInner key="admin-viewing" {...props} /></ViewingDashboard.Provider>}
     </>
   );
 }

@@ -3,6 +3,7 @@ import MenuSearch from './MenuSearch';
 import { useSideMenu, MenuButton } from './SideMenu';
 import { AlertTriangle, Award, GraduationCap, Home, IndianRupee, LogOut, Megaphone, MessageCircle, PhoneCall, RefreshCw, UserPlus, Wallet } from 'lucide-react';
 import { getAuthToken, getFoundersHub, onDataUpdateSoon } from '../services/api';
+import MyProfileButton from './staffdesk/MyProfileButton';
 import StaffChatPanel from './staffchat/StaffChatPanel';
 import FoundersDesk, { EMPTY_FILTERS } from './founders/FoundersDesk';
 
@@ -187,6 +188,7 @@ export default function FoundersHubView({ currentUser, onLogout }) {
           </MenuSearch>
 
           <div className="flex flex-wrap items-center gap-2 xl:mt-auto">
+            <MyProfileButton currentUser={currentUser} className={`tf-center inline-flex h-11 w-full items-center justify-center gap-2 rounded-2xl border border-[#c9a45c] px-4 text-sm font-bold text-[#ecd6a4] hover:bg-white/10 ${amberFocus}`} />
             <button type="button" onClick={() => setReload((n) => n + 1)} disabled={state.loading || tab === 'chat'} title="Refresh" className={`inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-2xl tf-center bg-white/10 px-4 text-sm font-bold hover:bg-white/20 disabled:opacity-60 cursor-pointer ${amberFocus}`}><RefreshCw className={`h-4 w-4 ${state.loading ? 'motion-safe:animate-spin' : ''}`} /> <span className="tf-label">Refresh</span></button>
             <button type="button" onClick={onLogout} title="Logout" className={`inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-2xl tf-center bg-white px-4 text-sm font-bold text-[#12265f] hover:bg-[#f7ecd0] cursor-pointer ${amberFocus}`}><LogOut className="h-4 w-4" /> <span className="tf-label">Logout</span></button>
             {state.at && <p className="tf-label w-full text-xs text-[#c3cde8]">Figures updated at {new Date(state.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</p>}

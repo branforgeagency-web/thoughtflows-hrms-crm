@@ -23,6 +23,7 @@ import ContentCalendarBoard from './ContentCalendarBoard';
 import CreativeApprovalDesk from './CreativeApprovalDesk';
 import RoiReportsBoard from './RoiReportsBoard';
 import NotificationBell from './NotificationBell';
+import MyProfileButton from './staffdesk/MyProfileButton';
 import {
   getLeads, createLead, onDataUpdate, getCampaigns, createCampaign, updateCampaign, getMarketingSources,
   getLeadDemands, getCreatives, updateCreative, getContentPieces, getBranches
@@ -302,7 +303,7 @@ export default function MarketingDepartmentDashboard({
           <MenuButton menu={side} className="text-white hover:bg-white/10" />
           {/* Thoughtflows Brand Logo in Header / Navbar */}
           <div className="flex items-center gap-3">
-            <div className="bg-white px-2.5 py-1 rounded-xl shadow-xs border border-white/20 flex items-center shrink-0">
+            <div className="bg-white px-2.5 py-1 rounded-xl shadow-xs border border-white/20 hidden sm:flex items-center shrink-0">
               <img 
                 src={logoImg} 
                 alt="Thoughtflows" 
@@ -331,13 +332,16 @@ export default function MarketingDepartmentDashboard({
           tone="dark"
           onOpenItem={(n) => setActiveTab(n?.type === 'demand' ? 'branch-demand' : n?.type === 'creative' ? 'creative-approval' : n?.type === 'approval' ? 'roi-reports' : 'command-center')}
         />
+        <MyProfileButton currentUser={currentUser} className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-2.5 py-1 text-xs font-bold text-white hover:bg-white/20">
+          <span className="hidden whitespace-nowrap sm:inline">My Profile</span>
+        </MyProfileButton>
         <button
           onClick={() => (onLogout || onClose)?.()}
           className="flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm border border-rose-400/30 transition-all active:scale-95 cursor-pointer"
           title="Logout"
         >
           <LogOut className="w-3.5 h-3.5 text-rose-100" />
-          <span>Logout</span>
+          <span className="hidden sm:inline">Logout</span>
         </button>
         </div>
       </header>

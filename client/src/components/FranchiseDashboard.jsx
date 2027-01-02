@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useSideMenu, MenuButton } from './SideMenu';
 import { AlertTriangle, ArrowLeft, ArrowRight, Award, Briefcase, Building2, Clock, GraduationCap, Layers, LogOut, Mail, MapPin, Phone, PhoneCall, RefreshCw, UserPlus, Users } from 'lucide-react';
 import BranchSwitcher from './BranchSwitcher';
+import MyProfileButton from './staffdesk/MyProfileButton';
 import { getFranchiseHome, getFranchiseTotals, getFranchiseDesk, setFranchiseDesk, onDataUpdateSoon } from '../services/api';
 
 // ---------------------------------------------------------------------------
@@ -176,6 +177,7 @@ export default function FranchiseDashboard({ currentUser, desks, onSignOut, them
 
           <div className="flex flex-wrap items-center gap-2 xl:mt-auto">
             {!adminView && <div className="tf-label w-full"><BranchSwitcher dark className="w-full" /></div>}
+            <MyProfileButton currentUser={currentUser} onSaved={load} className={`tf-center inline-flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-white/10 px-4 text-sm font-bold hover:bg-white/20 ${focus}`} />
             <button type="button" onClick={load} disabled={loading} title="Refresh" className={`inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-2xl tf-center bg-white/10 px-4 text-sm font-bold hover:bg-white/20 disabled:opacity-60 ${focus}`}><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> <span className="tf-label">Refresh</span></button>
             <button type="button" onClick={signOut} title={adminView ? 'Close' : 'Logout'} className={`inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-2xl tf-center bg-white px-4 text-sm font-bold text-[#4b1d63] hover:bg-[#ffe9c4] ${focus}`}><LogOut className="h-4 w-4" /> <span className="tf-label">{adminView ? 'Close' : 'Logout'}</span></button>
           </div>

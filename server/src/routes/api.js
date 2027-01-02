@@ -4804,19 +4804,26 @@ const profileView = (u) => ({
   name: u.name, email: u.email, phone: u.phone || '', role: u.role || '', department: u.department || '', branch: u.branch || '',
   managerName: u.managerName || '', photo: u.photo || '', joinedOn: u.createdAt || null,
   profile: Object.fromEntries(Object.keys(PROFILE_FIELDS).map((k) => [k, u.profile?.[k] || ''])),
-  profileUpdatedAt: u.profile?.updatedAt || null
+  profileUpdatedAt: u.profile?.updatedAt || null,
+  profileUpdatedBy: u.profile?.updatedBy || ''
 });
 // ---- Trainer details in My Profile (trainers only) ----
 // Full name & mobile live on the login account; the rest on the trainer's own record.
 const TRAINER_SHIFTS = { '8–5': [480, 1020], '8:30–5:30': [510, 1050], '9–6': [540, 1080], '9:30–6:30': [570, 1110], '10–7': [600, 1140] };
 const WEEK_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 async function ownTrainerDoc(req, u) {
-  const or = [];
-  if (req.user?.trainerId) or.push({ trainerId: String(req.user.trainerId) });
+  if (req.user?.trainerId) {
+    const t = await Trainer.findOne({ trainerId: String(req.user.trainerId) });
+    if (t) return t;
+  }
   const email = String(u?.email || req.user?.email || '').trim().toLowerCase();
-  if (email) or.push({ email }, { zoomEmail: email });
-  if (u?.name) or.push({ trainerName: exactNameRx(u.name) });
-  return or.length ? Trainer.findOne({ $or: or }) : null;
+  const byEmail = email ? await Trainer.findOne({ $or: [{ email }, { zoomEmail: email }] }) : null;
+  if (byEmail || !u?.name) return byEmail;
+  // By name only when no record has this login's email. Two trainers can share a name: then the branch decides
+  const named = await Trainer.find({ trainerName: exactNameRx(u.name) }).limit(5);
+  if (named.length < 2) return named[0] || null;
+  const sameBranch = named.filter((t) => u.branch && normName(t.branchName) === normName(u.branch));
+  return sameBranch.length === 1 ? sameBranch[0] : null;
 }
 const isTrainerLogin = (req, u) => Boolean(req.user?.trainerId || req.user?.trainerRole)
   || normalizeDept(String(u?.department || req.user?.department || ''), String(u?.role || req.user?.role || '')) === 'training';
@@ -4852,67 +4859,73 @@ router.get('/staff/profile', async (req, res) => {
     res.status(500).json({ error: e.message });
   }
 });
+// Puts the sent details on the login account / trainer record (not saved yet). Returns what is wrong, or ''.
+function applyProfile(u, b, by = '') {
+  const p = b.profile || {};
+  const next = { ...(u.profile?.toObject ? u.profile.toObject() : u.profile || {}) };
+  for (const [k, max] of Object.entries(PROFILE_FIELDS)) {
+    if (p[k] === undefined) continue;
+    next[k] = String(p[k] ?? '').trim().slice(0, max);
+  }
+  for (const k of ['dob', 'dateOfJoining']) {
+    if (next[k] && !/^\d{4}-\d{2}-\d{2}$/.test(next[k])) return `Enter a valid ${k === 'dob' ? 'date of birth' : 'date of joining'}.`;
+  }
+  const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+  if (next.dob && next.dob >= today) return 'Date of birth must be in the past.';
+  if (next.dateOfJoining && next.dateOfJoining > today) return 'Date of joining cannot be in the future.';
+  for (const k of ['alternatePhone', 'emergencyContactPhone']) {
+    if (next[k] && !normalizeMobile(next[k])) return `Enter a valid ${k === 'alternatePhone' ? 'alternate' : 'emergency contact'} number.`;
+    if (next[k]) next[k] = normalizeMobile(next[k]);
+  }
+  if (next.personalEmail && !EMAIL_RX.test(next.personalEmail)) return 'Enter a valid personal email.';
+  if (b.phone !== undefined) {
+    const ph = String(b.phone || '').trim();
+    if (ph && !normalizeMobile(ph)) return 'Enter a valid mobile number.';
+    u.phone = ph ? normalizeMobile(ph) : '';
+  }
+  next.updatedAt = new Date();
+  next.updatedBy = by;
+  u.profile = next;
+  return '';
+}
+// Trainer details: branch, course, languages, shift, working days, demo availability
+function applyTrainerDetails(t, tb) {
+  if (tb.branchName !== undefined) t.branchName = String(tb.branchName || '').slice(0, 80);
+  if (tb.course !== undefined) t.expertCourse = String(tb.course || '').slice(0, 120);
+  if (tb.specialization !== undefined) t.specialization = String(tb.specialization || '').slice(0, 200);
+  if (Array.isArray(tb.languages)) t.languages = [...new Set(tb.languages.map((x) => String(x).trim()).filter(Boolean))].slice(0, 10);
+  if (tb.shift !== undefined) {
+    const sh = TRAINER_SHIFTS[tb.shift];
+    if (tb.shift && !sh) return 'Pick one of the shift timings.';
+    if (sh) { t.shift = tb.shift; t.shiftStartMin = sh[0]; t.shiftEndMin = sh[1]; }
+  }
+  if (Array.isArray(tb.workingDays)) {
+    const days = WEEK_DAYS.filter((d) => tb.workingDays.includes(d));
+    if (!days.length) return 'Pick at least one working day.';
+    t.workingDays = days.join(',');
+  }
+  if (tb.demoAvailable !== undefined) t.demoAvailable = tb.demoAvailable === null ? null : Boolean(tb.demoAvailable);
+  return '';
+}
 router.put('/staff/profile', async (req, res) => {
   try {
     const u = await ownUserDoc(req, true);
     if (!u) return res.status(404).json({ error: 'Your login account was not found.' });
     const b = req.body || {};
-    const p = b.profile || {};
-    const next = { ...(u.profile?.toObject ? u.profile.toObject() : u.profile || {}) };
-    for (const [k, max] of Object.entries(PROFILE_FIELDS)) {
-      if (p[k] === undefined) continue;
-      next[k] = String(p[k] ?? '').trim().slice(0, max);
-    }
-    for (const k of ['dob', 'dateOfJoining']) {
-      if (next[k] && !/^\d{4}-\d{2}-\d{2}$/.test(next[k])) return res.status(400).json({ error: `Enter a valid ${k === 'dob' ? 'date of birth' : 'date of joining'}.` });
-    }
-    const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
-    if (next.dob && next.dob >= today) return res.status(400).json({ error: 'Date of birth must be in the past.' });
-    if (next.dateOfJoining && next.dateOfJoining > today) return res.status(400).json({ error: 'Date of joining cannot be in the future.' });
-    for (const k of ['alternatePhone', 'emergencyContactPhone']) {
-      if (next[k] && !normalizeMobile(next[k])) return res.status(400).json({ error: `Enter a valid ${k === 'alternatePhone' ? 'alternate' : 'emergency contact'} number.` });
-      if (next[k]) next[k] = normalizeMobile(next[k]);
-    }
-    if (next.personalEmail && !EMAIL_RX.test(next.personalEmail)) return res.status(400).json({ error: 'Enter a valid personal email.' });
-    if (b.phone !== undefined) {
-      const ph = String(b.phone || '').trim();
-      if (ph && !normalizeMobile(ph)) return res.status(400).json({ error: 'Enter a valid mobile number.' });
-      u.phone = ph ? normalizeMobile(ph) : '';
-    }
-    next.updatedAt = new Date();
-    u.profile = next;
+    const t = b.trainer && isTrainerLogin(req, u) ? await ownTrainerDoc(req, u) : null;
+    if (b.trainer && !t && isTrainerLogin(req, u)) return res.status(404).json({ error: 'Your trainer record was not found — ask the Training Head to add you.' });
+    // Everything is checked before anything is saved
+    const wrong = applyProfile(u, b) || (t && applyTrainerDetails(t, b.trainer));
+    if (wrong) return res.status(400).json({ error: wrong });
     await u.save();
-    // Trainer details (trainers only): branch, course, languages, shift, working days, demo availability
-    let trainer = null;
-    if (b.trainer && isTrainerLogin(req, u)) {
-      const t = await ownTrainerDoc(req, u);
-      if (!t) return res.status(404).json({ error: 'Your trainer record was not found — ask the Training Head to add you.' });
-      const tb = b.trainer;
-      if (tb.branchName !== undefined) t.branchName = String(tb.branchName || '').slice(0, 80);
-      if (tb.course !== undefined) t.expertCourse = String(tb.course || '').slice(0, 120);
-      if (tb.specialization !== undefined) t.specialization = String(tb.specialization || '').slice(0, 200);
-      if (Array.isArray(tb.languages)) t.languages = [...new Set(tb.languages.map((x) => String(x).trim()).filter(Boolean))].slice(0, 10);
-      if (tb.shift !== undefined) {
-        const sh = TRAINER_SHIFTS[tb.shift];
-        if (tb.shift && !sh) return res.status(400).json({ error: 'Pick one of the shift timings.' });
-        if (sh) { t.shift = tb.shift; t.shiftStartMin = sh[0]; t.shiftEndMin = sh[1]; }
-      }
-      if (Array.isArray(tb.workingDays)) {
-        const days = WEEK_DAYS.filter((d) => tb.workingDays.includes(d));
-        if (!days.length) return res.status(400).json({ error: 'Pick at least one working day.' });
-        t.workingDays = days.join(',');
-      }
-      if (tb.demoAvailable !== undefined) t.demoAvailable = tb.demoAvailable === null ? null : Boolean(tb.demoAvailable);
-      await t.save();
-      trainer = await trainerProfileView(t);
-    }
-    res.json({ ...profileView(u), ...(trainer ? { trainer, isTrainer: true } : {}) });
+    if (t) await t.save();
+    res.json({ ...profileView(u), ...(t ? { trainer: await trainerProfileView(t), isTrainer: true } : {}) });
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
 });
 
-// Admin → Employee Directory → Employee Profiles: what each employee saved in My Profile.
+// Admin → Employee Directory → Employee Profiles: what each employee saved in My Profile, which Admin can correct.
 // Admin / org-wide Leadership only (ACCOUNT_ROUTES in middleware/auth.js). No passwords; photos only one at a time.
 const PROFILE_LABELS = {
   fullName: 'Full name', dateOfJoining: 'Date of joining', dob: 'Date of birth', gender: 'Gender', bloodGroup: 'Blood group', maritalStatus: 'Marital status',
@@ -4950,9 +4963,43 @@ router.get('/admin/employee-profiles/:id', async (req, res) => {
       SalaryStructure.findOne({ email: u.email }).select('joiningDate designation').lean(),
       isTrainerLogin(nobody, u) ? ownTrainerDoc(nobody, u).then(trainerProfileView) : null
     ]);
-    res.json({ id: String(u._id), ...profileView(u), status: u.status || 'Active', payrollJoiningDate: sal?.joiningDate || '', designation: sal?.designation || '', trainer });
+    res.json({ id: String(u._id), ...profileView(u), status: u.status || 'Active', payrollJoiningDate: sal?.joiningDate || '', designation: sal?.designation || '', trainer, isTrainer: isTrainerLogin(nobody, u) });
   } catch (e) {
     res.status(500).json({ error: e.message });
+  }
+});
+// Admin corrects an employee's profile. Only the details sent are changed. The employee is found by
+// account id, never by name (two people can share a name). Body: { profile, phone, trainer, photo }
+const ADMIN_LOG_LABELS = { ...PROFILE_LABELS, alternatePhone: 'Alternate number', previousExperience: 'Previous experience' };
+router.put('/admin/employee-profiles/:id', async (req, res) => {
+  try {
+    const u = mongoose.isValidObjectId(req.params.id) ? await User.findById(req.params.id).select('+photo') : null;
+    if (!u || isStudentLogin(u)) return res.status(404).json({ error: 'This employee was not found.' });
+    const b = req.body || {};
+    const nobody = { user: {} };
+    const t = b.trainer && isTrainerLogin(nobody, u) ? await ownTrainerDoc(nobody, u) : null;
+    if (b.trainer && !t) return res.status(404).json({ error: 'This employee has no trainer record yet. The Training Head can add it.' });
+    if (b.photo !== undefined) {
+      const photo = String(b.photo || '');
+      if (photo && !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(photo)) return res.status(400).json({ error: 'Upload a JPG, PNG or WEBP photo.' });
+      if (photo.length > 400000) return res.status(413).json({ error: 'This photo is too large — please choose a smaller one.' });
+      u.photo = photo;
+    }
+    // A new photo alone does not count as updated details
+    const details = Boolean(b.profile || b.phone !== undefined || b.trainer);
+    const wrong = (details && applyProfile(u, b, req.user?.name || 'Admin')) || (t && applyTrainerDetails(t, b.trainer));
+    if (wrong) return res.status(400).json({ error: wrong });
+    await u.save();
+    if (t) await t.save();
+    if (b.photo !== undefined) toppersCache.at = 0;
+    const changed = [
+      ...Object.keys(b.profile || {}).map((k) => ADMIN_LOG_LABELS[k]), b.phone !== undefined && 'Mobile number', b.photo !== undefined && 'Photo', t && 'Trainer details'
+    ].filter(Boolean);
+    // Which details, not their values: personal details stay out of the log
+    AuditLog.create({ user: req.user?.name || 'Admin', action: 'Employee profile edited', category: 'Staff', details: `${u.name} (${u.email}): ${changed.join(', ')}`.slice(0, 500) }).catch(() => {});
+    res.json({ id: String(u._id), ...profileView(u), ...(t ? { trainer: await trainerProfileView(t), isTrainer: true } : {}) });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
   }
 });
 
@@ -11084,11 +11131,26 @@ router.post('/leads/bulk', async (req, res) => {
         payload.phone = cleanPhone;
       }
 
-      // Every row gets imported — a missing/blank name or an invalid mobile
-      // number is no longer a reason to skip the row. We only need a
-      // non-empty placeholder here because the StudentLead schema requires
-      // both fields; the real (even malformed) value the sheet had is kept
-      // whenever one was supplied.
+      // Skip completely empty / broken continuation rows that have no name,
+      // no phone/WhatsApp, and no email — otherwise they bypass duplicate
+      // checks as "Unnamed Enquiry (Row N)" with "Not Provided".
+      const hasAnyName = Boolean(String(payload.fullName || '').trim());
+      const rawPhoneCheck = String(payload.phone || payload.whatsappNumber || '').trim();
+      const hasAnyPhone = Boolean(rawPhoneCheck) && rawPhoneCheck.toLowerCase() !== 'not provided';
+      const hasAnyEmail = isRealEmail(payload.email);
+      if (!hasAnyName && !hasAnyPhone && !hasAnyEmail) {
+        invalidRows.push({
+          row: i + 1,
+          name: '',
+          phone: '',
+          email: '',
+          error: 'Skipped empty row (missing name, phone, and email)'
+        });
+        continue;
+      }
+
+      // Every row with at least a name or contact gets imported — a missing
+      // name or an invalid mobile number is not a reason to skip a real row.
       if (!payload.fullName || !String(payload.fullName).trim()) {
         payload.fullName = `Unnamed Enquiry (Row ${i + 1})`;
       }

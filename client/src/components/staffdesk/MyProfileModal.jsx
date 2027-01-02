@@ -1,14 +1,16 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Camera, Trash2, User, Phone, MapPin, HeartPulse, GraduationCap, RefreshCw, Save, Presentation } from 'lucide-react';
-import { getMyProfile, saveMyProfile, setStaffPhoto } from '../../services/api';
+import { getMyProfile, saveMyProfile, setStaffPhoto, getEmployeeProfile, saveEmployeeProfile } from '../../services/api';
+import { ViewingDashboard } from '../../utils/viewingDashboard';
 import { HR_BRANCH_FILTERS } from '../../constants/branches';
 import { SHIFT_OPTIONS } from '../../utils/dateUtils';
 
 const TEACH_LANGUAGES = ['English', 'Tamil', 'Telugu', 'Malayalam', 'Hindi', 'Kannada'];
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-// "My Profile" — opened from the navbar on every HR desk. The employee keeps their
+// "My Profile" — opened from every staff dashboard. Admin opens the same form for an
+// employee (employeeId) from Employee Directory → Employee Profiles. The employee keeps their
 // own personal details and photo up to date. The login name is not changed here
 // (leads, admissions and targets are matched on it); "Full name" is the name as
 // on their documents.
@@ -51,7 +53,13 @@ const Section = ({ icon: Icon, title, children }) => (
   </div>
 );
 
-export default function MyProfileModal({ onClose, onSaved }) {
+const TRAINER_KEYS = ['branchName', 'course', 'specialization', 'languages', 'shift', 'workingDays', 'demoAvailable'];
+// Only what was changed on the form, so details the employee saved meanwhile are not overwritten
+const changesOf = (now, before, keys) => Object.fromEntries(keys.filter((k) => JSON.stringify(now?.[k] ?? '') !== JSON.stringify(before?.[k] ?? '')).map((k) => [k, now[k]]));
+
+export default function MyProfileModal({ onClose, onSaved, employeeId = '' }) {
+  // Admin looking at someone's dashboard: saving would change Admin's own profile, so it is view only
+  const viewOnly = useContext(ViewingDashboard) && !employeeId;
   const [data, setData] = useState(null);
   const [f, setF] = useState({});
   const [phone, setPhone] = useState('');
@@ -65,19 +73,20 @@ export default function MyProfileModal({ onClose, onSaved }) {
   const fileRef = useRef(null);
 
   useEffect(() => {
-    getMyProfile()
+    (employeeId ? getEmployeeProfile(employeeId) : getMyProfile())
       .then((r) => {
         setData(r);
-        setF({ ...r.profile, fullName: r.profile.fullName || r.name, dateOfJoining: r.profile.dateOfJoining || r.payrollJoiningDate || '' });
+        setF(employeeId ? { ...r.profile } : { ...r.profile, fullName: r.profile.fullName || r.name, dateOfJoining: r.profile.dateOfJoining || r.payrollJoiningDate || '' });
         setPhone(r.phone || '');
         setTr(r.trainer || null);
         setPhoto(r.photo || '');
       })
       .catch((e) => setErr(errMsg(e)));
-  }, []);
+  }, [employeeId]);
 
   const set = (k) => (e) => { setF({ ...f, [k]: e.target.value }); setOk(''); };
 
+  const savePhoto = (url) => (employeeId ? saveEmployeeProfile(employeeId, { photo: url }) : setStaffPhoto(url));
   const pickPhoto = async (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -85,19 +94,37 @@ export default function MyProfileModal({ onClose, onSaved }) {
     setPhotoBusy(true); setErr('');
     try {
       const url = await resizeImage(file);
-      await setStaffPhoto(url);
+      await savePhoto(url);
       setPhoto(url);
       onSaved?.({ photo: url });
     } catch (ex) { setErr(errMsg(ex)); } finally { setPhotoBusy(false); }
   };
   const removePhoto = async () => {
     setPhotoBusy(true); setErr('');
-    try { await setStaffPhoto(''); setPhoto(''); onSaved?.({ photo: '' }); } catch (ex) { setErr(errMsg(ex)); } finally { setPhotoBusy(false); }
+    try { await savePhoto(''); setPhoto(''); onSaved?.({ photo: '' }); } catch (ex) { setErr(errMsg(ex)); } finally { setPhotoBusy(false); }
   };
 
   const save = async () => {
     setBusy(true); setErr(''); setOk('');
     try {
+      if (employeeId) {
+        const profile = changesOf(f, data.profile, Object.keys(data.profile));
+        const trainer = tr ? changesOf(tr, data.trainer, TRAINER_KEYS) : {};
+        const body = {
+          ...(Object.keys(profile).length ? { profile } : {}),
+          ...(phone !== (data.phone || '') ? { phone } : {}),
+          ...(Object.keys(trainer).length ? { trainer } : {})
+        };
+        if (!Object.keys(body).length) { setOk('Nothing to save: no details were changed'); return; }
+        const r = await saveEmployeeProfile(employeeId, body);
+        setData((d) => ({ ...d, ...r }));
+        setF({ ...r.profile });
+        setPhone(r.phone || '');
+        if (r.trainer) setTr(r.trainer);
+        setOk('Profile saved');
+        onSaved?.(r);
+        return;
+      }
       const trainer = tr ? {
         branchName: tr.branchName, course: tr.course, specialization: tr.specialization, languages: tr.languages,
         shift: tr.shift, workingDays: tr.workingDays, demoAvailable: tr.demoAvailable
@@ -116,8 +143,8 @@ export default function MyProfileModal({ onClose, onSaved }) {
     <div className="fixed inset-0 z-[300] bg-black/50 flex items-center justify-center p-3 sm:p-4" onClick={onClose}>
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[92vh] flex flex-col text-left text-slate-900" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100">
-          <div className="text-base font-extrabold">My Profile</div>
-          <button type="button" onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"><X className="w-4 h-4" /></button>
+          <div className="text-base font-extrabold">{employeeId ? 'Edit employee profile' : 'My Profile'}</div>
+          <button type="button" aria-label="Close" onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"><X className="w-4 h-4" /></button>
         </div>
 
         {!data && !err && <div className="p-10 text-center text-sm text-slate-500 flex items-center justify-center gap-2"><RefreshCw className="w-4 h-4 animate-spin" />Loading…</div>}
@@ -138,17 +165,17 @@ export default function MyProfileModal({ onClose, onSaved }) {
                   <div className="text-lg font-extrabold truncate">{data.name}</div>
                   <div className="text-xs text-slate-500">{[data.designation || data.role, data.branch, data.email].filter(Boolean).join(' · ')}</div>
                   {data.managerName && <div className="text-xs text-slate-500">Reports to {data.managerName}</div>}
-                  <div className="flex flex-wrap gap-2 mt-2">
+                  {!viewOnly && <div className="flex flex-wrap gap-2 mt-2">
                     <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={pickPhoto} />
                     <button type="button" disabled={photoBusy} onClick={() => fileRef.current?.click()} className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"><Camera className="w-3.5 h-3.5" />{photo ? 'Change photo' : 'Upload photo'}</button>
                     {photo && <button type="button" disabled={photoBusy} onClick={removePhoto} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 flex items-center gap-1.5 cursor-pointer"><Trash2 className="w-3.5 h-3.5" />Remove</button>}
-                  </div>
+                  </div>}
                 </div>
               </div>
 
               <Section icon={User} title="Personal details">
-                <Field label="Full name (as on documents)" hint={`Login name stays "${data.name}" — ask Admin to change it`}><input className={inputCls} value={f.fullName || ''} onChange={set('fullName')} /></Field>
-                <Field label="Date of joining (DOJ)" hint="Used to count your months with ThoughtFlows for IJP promotion"><input type="date" className={inputCls} value={f.dateOfJoining || ''} onChange={set('dateOfJoining')} /></Field>
+                <Field label="Full name (as on documents)" hint={employeeId ? `The login name "${data.name}" is changed in User Accounts` : `Login name stays "${data.name}" — ask Admin to change it`}><input className={inputCls} value={f.fullName || ''} onChange={set('fullName')} /></Field>
+                <Field label="Date of joining (DOJ)" hint={employeeId ? (!f.dateOfJoining && data.payrollJoiningDate ? `Payroll has ${data.payrollJoiningDate}` : 'Used to count months with ThoughtFlows for IJP promotion') : 'Used to count your months with ThoughtFlows for IJP promotion'}><input type="date" className={inputCls} value={f.dateOfJoining || ''} onChange={set('dateOfJoining')} /></Field>
                 <Field label="Date of birth"><input type="date" className={inputCls} value={f.dob || ''} onChange={set('dob')} /></Field>
                 <Field label="Native place"><input className={inputCls} value={f.nativePlace || ''} onChange={set('nativePlace')} placeholder="e.g. Madurai" /></Field>
                 <Field label="Gender">
@@ -189,7 +216,7 @@ export default function MyProfileModal({ onClose, onSaved }) {
                     </Field>
                     <Field label="Course"><input className={inputCls} value={tr.course || ''} onChange={(e) => setT({ course: e.target.value })} placeholder="e.g. CPC, CCS, CPB" /></Field>
                     <Field label="Specialization" wide><input className={inputCls} value={tr.specialization || ''} onChange={(e) => setT({ specialization: e.target.value })} placeholder="e.g. Surgery coding, E/M, Radiology" /></Field>
-                    <Field label="Languages you can teach in" wide>
+                    <Field label={employeeId ? 'Languages for teaching' : 'Languages you can teach in'} wide>
                       <div className="flex flex-wrap gap-1.5">
                         {[...new Set([...TEACH_LANGUAGES, ...(tr.languages || [])])].map((l) => {
                           const on = (tr.languages || []).includes(l);
@@ -238,7 +265,7 @@ export default function MyProfileModal({ onClose, onSaved }) {
                   </Section>
                 ) : (
                   <div className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
-                    Your trainer record isn&apos;t set up yet — ask the Training Head to add you, then your trainer details appear here.
+                    {employeeId ? 'This employee has no trainer record yet. Once the Training Head adds it, the trainer details appear here.' : "Your trainer record isn't set up yet — ask the Training Head to add you, then your trainer details appear here."}
                   </div>
                 )
               )}
@@ -264,12 +291,13 @@ export default function MyProfileModal({ onClose, onSaved }) {
             <div className="px-5 py-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] text-slate-500">
                 {err ? <span className="text-rose-600 font-semibold">{err}</span>
+                  : viewOnly ? 'View only. To edit this person, open Admin → Employee Directory → Employee Profiles.'
                   : ok ? <span className="text-emerald-700 font-semibold">✓ {ok}</span>
                     : data.profileUpdatedAt ? `Last updated ${new Date(data.profileUpdatedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}` : 'Photo saves as soon as you pick it'}
               </span>
               <div className="flex gap-2">
                 <button type="button" onClick={onClose} className="px-4 py-2 rounded-xl border border-slate-200 text-sm font-bold text-slate-700 hover:bg-slate-50 cursor-pointer">Close</button>
-                <button type="button" disabled={busy} onClick={save} className="px-4 py-2 rounded-xl bg-[#0e6977] hover:bg-[#0a4f5a] text-white text-sm font-bold disabled:opacity-60 flex items-center gap-1.5 cursor-pointer"><Save className="w-4 h-4" />{busy ? 'Saving…' : 'Save profile'}</button>
+                {!viewOnly && <button type="button" disabled={busy} onClick={save} className="px-4 py-2 rounded-xl bg-[#0e6977] hover:bg-[#0a4f5a] text-white text-sm font-bold disabled:opacity-60 flex items-center gap-1.5 cursor-pointer"><Save className="w-4 h-4" />{busy ? 'Saving…' : 'Save profile'}</button>}
               </div>
             </div>
           </>

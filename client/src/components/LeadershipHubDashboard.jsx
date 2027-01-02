@@ -55,6 +55,7 @@ import {
 import TrainerQualityBoard from './TrainerQualityBoard';
 import LmsCertificationBoard from './LmsCertificationBoard';
 import DashboardNavSwitcher from './DashboardNavSwitcher';
+import MyProfileButton from './staffdesk/MyProfileButton';
 import {
   getBranches,
   getDepartments,
@@ -411,7 +412,7 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
             <p className="text-[10px] font-bold tracking-[0.2em] text-indigo-200/70 uppercase">Allocate · Monitor · Approve</p>
           </div>
         </div>
-        <div className="flex items-center gap-2 relative">
+        <div className="flex flex-wrap items-center gap-2 relative">
           {signedIn && (
           <DashboardNavSwitcher
             currentDepartment="operations"
@@ -437,6 +438,9 @@ export default function LeadershipHubDashboard({ onClose, currentUser, onLogout,
             </div>
           </div>
           )}
+          <MyProfileButton currentUser={currentUser} className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-2.5 py-1 text-xs font-bold text-white hover:bg-white/20">
+            <span className="hidden whitespace-nowrap sm:inline">My Profile</span>
+          </MyProfileButton>
           {signedIn && (onLogout || onClose) && (
             <button
               onClick={onLogout || onClose}

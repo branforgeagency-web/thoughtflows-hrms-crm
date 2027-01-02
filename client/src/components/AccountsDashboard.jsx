@@ -1,5 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import { BarChart3, CheckCheck, Home, IndianRupee, LogOut, ReceiptText, RefreshCw, ShoppingBag, Wallet } from 'lucide-react';
+import MyProfileButton from './staffdesk/MyProfileButton';
 import { MenuButton, useSideMenu } from './SideMenu';
 import { ApprovalsPage, ExpensesPage, FeesPage, HomePage, PayrollPage, ReceiptsPage, ReportsPage, START } from './accounts/Pages';
 import { Loading, RING, Trouble, useAccounts } from './accounts/ui';
@@ -44,6 +45,7 @@ export default function AccountsDashboard({ currentUser, onLogout }) {
             ))}
           </nav>
           <div className="flex gap-1 lg:mt-auto lg:flex-col">
+            <MyProfileButton currentUser={currentUser} faceClass="h-5 w-5" className={`${button} text-[#234551] hover:bg-[#e6eef2]`} />
             <button type="button" title="Refresh" onClick={() => setReload((n) => n + 1)} className={`${button} text-[#234551] hover:bg-[#e6eef2]`}><RefreshCw className="h-5 w-5" /><span className="tf-label">Refresh</span></button>
             <button type="button" title="Logout" onClick={onLogout} className={`${button} text-[#862514] hover:bg-[#fbe2dc]`}><LogOut className="h-5 w-5" /><span className="tf-label">Logout</span></button>
           </div>

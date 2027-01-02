@@ -1,16 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { RefreshCw, Search, X } from 'lucide-react';
+import { Pencil, RefreshCw, Search, X } from 'lucide-react';
 import { getEmployeeProfiles, getEmployeeProfile } from '../../services/api';
+import MyProfileModal from './MyProfileModal';
 
 // Admin & Management → Employee Directory → Employee Profiles: what every employee has
-// saved in My Profile. View only; the employee changes it from their own My Profile.
+// saved in My Profile. Admin can correct it here (same form as My Profile).
 const day = (v) => {
   const d = /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? new Date(`${v}T00:00:00`) : new Date(v || NaN);
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 };
 const errMsg = (e) => e?.response?.data?.error || e?.message || 'Something went wrong';
 const PAGE = 25;
+// Part-timers of every branch, listed in the Branch filter as one group. Known by the login's role,
+// as in attendance and payroll (server/src/utils/partTime.js).
+const PART_TIME = '__part_time__';
+const PART_TIME_RX = /part.?time/i;
+const isPartTimer = (r) => PART_TIME_RX.test(r.role || '') || PART_TIME_RX.test(r.branch || '');
 const STATES = [['all', 'All employees'], ['complete', 'Complete'], ['partial', 'Some details missing'], ['none', 'Not updated yet']];
 const stateOf = (r) => (!r.profileUpdatedAt ? 'none' : r.missing.length ? 'partial' : 'complete');
 const STATE_STYLE = { complete: 'bg-emerald-50 text-emerald-800 border-emerald-200', partial: 'bg-amber-50 text-amber-800 border-amber-200', none: 'bg-slate-100 text-slate-600 border-slate-200' };
@@ -35,7 +41,7 @@ const Section = ({ title, rows }) => (
   </section>
 );
 
-function ProfileWindow({ row, onClose }) {
+function ProfileWindow({ row, onClose, onEdit }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState('');
   useEffect(() => {
@@ -55,7 +61,10 @@ function ProfileWindow({ row, onClose }) {
       <div role="dialog" aria-modal="true" aria-label={`Profile of ${row.name}`} className="bg-white rounded-2xl w-full max-w-3xl max-h-[92vh] flex flex-col text-left text-slate-900" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200">
           <h3 className="text-base font-bold">Employee profile</h3>
-          <button type="button" aria-label="Close" onClick={onClose} className="p-2 rounded-lg hover:bg-slate-100 cursor-pointer"><X className="w-4 h-4" /></button>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={onEdit} className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"><Pencil className="w-3.5 h-3.5" />Edit profile</button>
+            <button type="button" aria-label="Close" onClick={onClose} className="p-2 rounded-lg hover:bg-slate-100 cursor-pointer"><X className="w-4 h-4" /></button>
+          </div>
         </div>
         {err && <div role="alert" className="m-5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm">{err}</div>}
         {!data && !err && <div className="p-10 text-center text-sm text-slate-500">Loading…</div>}
@@ -69,7 +78,7 @@ function ProfileWindow({ row, onClose }) {
                 <div className="text-lg font-bold break-words">{data.name}</div>
                 <div className="text-sm text-slate-600 break-words">{[data.designation || data.role, data.branch].filter(Boolean).join(' · ')}</div>
                 <div className="text-sm text-slate-600 break-all">{data.email}</div>
-                <div className="text-xs text-slate-500 mt-1">{data.profileUpdatedAt ? `Last updated by the employee on ${day(data.profileUpdatedAt)}` : 'This employee has not saved My Profile yet'}</div>
+                <div className="text-xs text-slate-500 mt-1">{data.profileUpdatedAt ? `Last updated by ${data.profileUpdatedBy ? `${data.profileUpdatedBy} (Admin)` : 'the employee'} on ${day(data.profileUpdatedAt)}` : 'This employee has not saved My Profile yet'}</div>
               </div>
             </div>
             <Section title="Personal details" rows={[
@@ -104,6 +113,7 @@ export default function AdminEmployeeProfiles() {
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState(null);
   const close = useCallback(() => setOpen(null), []);
+  const [edit, setEdit] = useState(null); // the employee whose profile is being edited
 
   const load = useCallback(async () => {
     setBusy(true); setErr('');
@@ -111,11 +121,12 @@ export default function AdminEmployeeProfiles() {
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  const branches = useMemo(() => [...new Set((rows || []).map((r) => r.branch).filter(Boolean))].sort(), [rows]);
+  const branches = useMemo(() => [...new Set((rows || []).map((r) => r.branch).filter((b) => b && !PART_TIME_RX.test(b)))].sort(), [rows]);
+  const partTimers = useMemo(() => (rows || []).filter(isPartTimer).length, [rows]);
   const counts = useMemo(() => (rows || []).reduce((c, r) => { c[stateOf(r)] += 1; c.all += 1; return c; }, { all: 0, complete: 0, partial: 0, none: 0 }), [rows]);
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return (rows || []).filter((r) => (state === 'all' || stateOf(r) === state) && (!branch || r.branch === branch)
+    return (rows || []).filter((r) => (state === 'all' || stateOf(r) === state) && (!branch || (branch === PART_TIME ? isPartTimer(r) : r.branch === branch))
       && (!s || [r.name, r.profile.fullName, r.role, r.branch, r.email, r.phone].some((v) => String(v || '').toLowerCase().includes(s))));
   }, [rows, q, state, branch]);
   const pages = Math.max(1, Math.ceil(shown.length / PAGE));
@@ -127,7 +138,7 @@ export default function AdminEmployeeProfiles() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold text-slate-900">Employee Profiles</h2>
-          <p className="text-sm text-slate-500 mt-1">Details each employee saved in My Profile. Open a profile to see everything.</p>
+          <p className="text-sm text-slate-500 mt-1">Details each employee saved in My Profile. View a profile to see everything, or edit it to correct or complete the details.</p>
         </div>
         <button type="button" onClick={load} disabled={busy} className="px-3 py-2 rounded-lg border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer disabled:opacity-60"><RefreshCw className={`w-4 h-4 ${busy ? 'animate-spin' : ''}`} />Refresh</button>
       </div>
@@ -141,7 +152,7 @@ export default function AdminEmployeeProfiles() {
               <input aria-label="Search employees" value={q} onChange={(e) => pick(setQ)(e.target.value)} placeholder="Search name, role, mobile or email" className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-300 text-sm text-slate-900" />
             </div>
             <select aria-label="Branch" className={selectCls} value={branch} onChange={(e) => pick(setBranch)(e.target.value)}>
-              <option value="">All branches</option>{branches.map((b) => <option key={b}>{b}</option>)}
+              <option value="">All branches</option><option value={PART_TIME}>{`Part-timers (${partTimers})`}</option>{branches.map((b) => <option key={b}>{b}</option>)}
             </select>
             <select aria-label="Profile status" className={selectCls} value={state} onChange={(e) => pick(setState)(e.target.value)}>
               {STATES.map(([k, l]) => <option key={k} value={k}>{`${l} (${counts[k]})`}</option>)}
@@ -163,7 +174,8 @@ export default function AdminEmployeeProfiles() {
                     <td className="px-3 py-2.5">{r.profile.bloodGroup || '—'}</td>
                     <td className="px-3 py-2.5">{r.profile.qualification || '—'}</td>
                     <td className="px-3 py-2.5" title={r.missing.length ? `Missing: ${r.missing.join(', ')}` : ''}><StateBadge row={r} /></td>
-                    <td className="px-3 py-2.5"><button type="button" onClick={() => setOpen(r)} aria-label={`View profile of ${r.name}`} className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold whitespace-nowrap cursor-pointer">View profile</button></td>
+                    <td className="px-3 py-2.5"><div className="flex gap-2"><button type="button" onClick={() => setOpen(r)} aria-label={`View profile of ${r.name}`} className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold whitespace-nowrap cursor-pointer">View profile</button>
+                      <button type="button" onClick={() => setEdit(r)} aria-label={`Edit profile of ${r.name}`} className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"><Pencil className="w-3.5 h-3.5" />Edit</button></div></td>
                   </tr>
                 ))}
                 {!shown.length && <tr><td colSpan={9} className="px-3 py-10 text-center text-slate-500">No employees match.</td></tr>}
@@ -180,7 +192,8 @@ export default function AdminEmployeeProfiles() {
           </div>
         </>
       )}
-      {open && <ProfileWindow row={open} onClose={close} />}
+      {open && <ProfileWindow row={open} onClose={close} onEdit={() => { setEdit(open); setOpen(null); }} />}
+      {edit && <MyProfileModal key={edit.id} employeeId={edit.id} onClose={() => setEdit(null)} onSaved={load} />}
     </div>
   );
 }
