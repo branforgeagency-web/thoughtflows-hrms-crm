@@ -38,7 +38,7 @@ export const SOURCES = new Set([
   'LinkedIn Direct Call', 'Facebook Chatting', 'Email Enquiry', 'Instagram Direct Call', 'Facebook Direct Call', 'YouTube DM',
   'Corporate Referrals', 'College Bulk Demo', 'Facebook Job Post', 'FB Messenger', 'FB Comments', 'Instagram Comments',
   'LinkedIn Comments', 'YouTube Comments', 'Google My Business', 'Telegram', 'Webinars', 'Job Portals (Naukri)',
-  'Consulting Firms', 'Pre-COVID Old Follow-up', NO_SOURCE
+  'Consulting Firms', 'Ads', 'Pre-COVID Old Follow-up', NO_SOURCE
 ]);
 // Misspellings found in the branch MIS sheets
 const SPELLING = [

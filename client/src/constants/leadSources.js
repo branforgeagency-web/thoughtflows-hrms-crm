@@ -17,7 +17,8 @@ export const TIER_B_SOURCES = [
 export const TIER_C_SOURCES = [
   { id: 's10', num: '#10', name: 'Website Enquiry Form', badge: 'DM TEAM' },
   { id: 's11', num: '#11', name: 'Workshop', badge: 'COLLEGE VISIT' },
-  { id: 's12', num: '#12', name: 'Old Student (Repeat)', badge: 'REPEAT' }
+  { id: 's12', num: '#12', name: 'Old Student (Repeat)', badge: 'REPEAT' },
+  { id: 's34', num: '#34', name: 'Ads', badge: 'ADS' }
 ];
 
 export const TIER_D_SOURCES = [

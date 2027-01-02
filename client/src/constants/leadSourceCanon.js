@@ -49,7 +49,8 @@ const RULES = [
   [/pre\s*-?\s*covid/, () => 'Pre-COVID Old Follow-up'],
   [/old\s*smo|smo\s*follow/, () => 'Old SMO Follow-up'],
   [/old\s*student|repeat/, () => 'Old Student (Repeat)'],
-  [/consult/, () => 'Consulting Firms']
+  [/consult/, () => 'Consulting Firms'],
+  [/^(ads?|advertisements?)$/, () => 'Ads']
 ];
 
 export function canonicalLeadSource(raw) {
