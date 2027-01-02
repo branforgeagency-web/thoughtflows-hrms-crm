@@ -75,6 +75,7 @@ import { registerLiveRoomRoutes, liveRoomGate, openHostRoom, engagementReport } 
 import { registerTrainerHomeRoutes } from './trainerHome.js';
 import { registerTrainerAcademicsRoutes } from './trainerAcademics.js';
 import { registerBrandforgeShareRoutes } from './brandforgeShare.js';
+import { startSourceStatsSync } from '../utils/sourceStats.js';
 import ClassCover from '../models/ClassCover.js';
 import { courseDaysFor, batchEndFor, withDeadlines, clearCourseDurationCache, istDate as cdIstDate } from '../utils/courseDeadline.js';
 import { startCourseDeadlineAlerts } from '../utils/courseDeadlineAlerts.js';
@@ -27141,6 +27142,8 @@ registerStudentExploreRoutes(router, {
 });
 // Share CPC cleared / placed students (with photos) with the BrandForge HRMS — routes/brandforgeShare.js
 registerBrandforgeShareRoutes(router, { trainerOwnsStudent, isTrainerLeader });
+// Enquiry / admission counts by source → BrandForge HRMS, every 5 minutes (no student details)
+startSourceStatsSync({ todayStr, dayKeyIst, branchList, matchBranch, studentBranchText });
 // Student ⇄ student private messages (Student Portal → Messages)
 registerStudentMessageRoutes(router, { findPortalStudent, pushNotification });
 registerStudentSocialRoutes(router, { findPortalStudent, pushNotification });

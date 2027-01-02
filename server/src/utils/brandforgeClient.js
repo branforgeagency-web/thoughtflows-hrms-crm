@@ -56,3 +56,8 @@ export function pushStory(share, { photo = '', thumb = '' } = {}) {
 
 export const withdrawStory = (id) => call('DELETE', `/integrations/thoughtflows/stories/${encodeURIComponent(String(id))}`);
 export const pingBrandforge = () => call('GET', '/integrations/thoughtflows/ping');
+
+// Enquiries & admissions by source, counts only (utils/sourceStats.js)
+export const getSourceStatsState = () => call('GET', '/integrations/thoughtflows/source-stats');
+export const pushSourceStatsMonth = (month, body) => call('PUT', `/integrations/thoughtflows/source-stats/${month}`, body);
+export const finishSourceStats = (months) => call('POST', '/integrations/thoughtflows/source-stats/done', { months });
