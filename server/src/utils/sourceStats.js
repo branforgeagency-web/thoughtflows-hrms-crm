@@ -10,8 +10,9 @@ import { brandforgeConfigured, getSourceStatsState, pushSourceStatsMonth, finish
 // ENQUIRIES & ADMISSIONS BY SOURCE → BrandForge HRMS ("TF Enquiry Sources" page).
 //
 // COUNTS ONLY leave this server: day, source, branch, course, enquiries, admissions. No name,
-// phone, email or record id is sent. Free text that is not a known source / branch / course is
-// sent as "Other", because people type names into those boxes ("Priya friend").
+// phone, email or record id is sent. The source is always one of the 33 on the Add Enquiry form:
+// misspellings are put right, and a text that fits none of them is "Not Mentioned". A course text
+// used by REPEATED or more records is sent as written, a rarer one as "Course typed by hand (rare)".
 //
 // Every 5 minutes the counts are worked out again if anything changed, and only the months that
 // differ from BrandForge's copy are sent, so a failed send or an emptied copy repairs itself.
@@ -25,22 +26,63 @@ const IST = 'Asia/Kolkata';
 const EVERY_MS = 5 * 60000;
 const FULL_MS = 60 * 60000;
 export const NOT_MENTIONED = 'Not mentioned';
-export const OTHER = 'Other';
-const CAMPUS = 'Campus / College Visit';
+export const NO_SOURCE = 'Not Mentioned'; // #33 on the form
+export const OTHER_COURSE = 'Course typed by hand (rare)';
+export const OTHER_BRANCH = 'Branch not recognised';
+const REPEATED = 5;
 
-const SOURCES = new Set([
+// KEEP IN SYNC with client/src/constants/leadSources.js (ALL_LEAD_SOURCES)
+export const SOURCES = new Set([
   'Google Calls / GMB', 'Direct Call', 'Referral', 'Justdial', 'WhatsApp — Direct from Student', 'Direct Walk-in',
   'Instagram Chatting', 'Old SMO Follow-up', 'LinkedIn Chatting', 'Website Enquiry Form', 'Workshop', 'Old Student (Repeat)',
   'LinkedIn Direct Call', 'Facebook Chatting', 'Email Enquiry', 'Instagram Direct Call', 'Facebook Direct Call', 'YouTube DM',
   'Corporate Referrals', 'College Bulk Demo', 'Facebook Job Post', 'FB Messenger', 'FB Comments', 'Instagram Comments',
   'LinkedIn Comments', 'YouTube Comments', 'Google My Business', 'Telegram', 'Webinars', 'Job Portals (Naukri)',
-  'Consulting Firms', 'Pre-COVID Old Follow-up', 'Google Sheet Bulk Import', 'Demo', 'E/M Demo'
+  'Consulting Firms', 'Pre-COVID Old Follow-up', NO_SOURCE
 ]);
+// Misspellings found in the branch MIS sheets
+const SPELLING = [
+  [/\bref+[aeiou]*r+[aeiou]*l+\w*/g, 'referral'],
+  [/\bw(h)?ats?\s*[au]p+s?\b/g, 'whatsapp'],
+  [/\bjust?\s*da?i+a?l\b|\bjustail\b/g, 'justdial'],
+  [/\bin[sa]{2}t?[ag]*ram\b/g, 'instagram'],
+  [/\bg[o0]{2,}gle\b/g, 'google'],
+  [/\bwebside\b/g, 'website'],
+  [/\bwa[il]k\s*-?\s*i[mn]\b/g, 'walkin'],
+  [/\bwork\s+shop\b/g, 'workshop']
+];
+// Other wordings of a source on the form
+const ALSO = [
+  [/^campus\s*[—-]|\b(college|colleges|clg)\b/, 'College Bulk Demo'],
+  [/direct call.*smo/, 'Direct Call'],
+  [/existing\s*stu|word of mouth/, 'Referral'], // the form marks Referral as "Existing student"
+  [/^old\s*stu|^course store/, 'Old Student (Repeat)'],
+  [/^old\s*(candidate|enquir|fol+ow?\s*-?\s*up)/, 'Old SMO Follow-up'],
+  [/^mail$/, 'Email Enquiry']
+];
+// A record with only the form's tag and no source name
+const BADGES = { 'SMO TEAM': 'Direct Call', BRANCH: 'Direct Walk-in', RECYCLE: 'Old SMO Follow-up', 'DM TEAM': 'Website Enquiry Form', 'COLLEGE VISIT': 'Workshop', REPEAT: 'Old Student (Repeat)', 'JOB BOARD': 'Job Portals (Naukri)', DORMANT: 'Pre-COVID Old Follow-up', EVENT: 'Webinars' };
+// "Call Allocate", "Self Registration", "Direct Admission", sheet imports and campaign names do not
+// say where the person came from, so they are Not Mentioned like any other unknown text.
 export function sourceLabel(raw) {
-  if (/^\s*campus\s*[—-]/i.test(String(raw || ''))) return CAMPUS;
-  const name = canonicalLeadSource(raw);
-  if (!name) return NOT_MENTIONED;
-  return SOURCES.has(name) ? name : OTHER;
+  let v = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (BADGES[v]) return BADGES[v];
+  v = v.toLowerCase();
+  SPELLING.forEach(([rx, to]) => { v = v.replace(rx, to); });
+  const campus = ALSO[0][0].test(v) && !/workshop|work shop/.test(v);
+  const known = campus ? ALSO[0][1] : canonicalLeadSource(v);
+  if (SOURCES.has(known)) return known;
+  return ALSO.find(([rx]) => rx.test(v))?.[1] || NO_SOURCE;
+}
+// Sent as written only when many records share it and it holds no phone number or email
+const keepTyped = (typed, n) => n >= REPEATED && typed.length <= 60 && !/@|(\d[\s-]*){6}/.test(typed);
+// rows → value → label, for a field that people can type anything into
+function labelsFor(rows, field, read, rare) {
+  const seen = new Map();
+  rows.forEach((r) => { const k = String(r[field] || ''); if (!seen.has(k)) seen.set(k, { ...read(k), n: 0 }); seen.get(k).n += r.n || 1; });
+  const uses = new Map();
+  seen.forEach((x) => { if (x.typed) uses.set(x.typed, (uses.get(x.typed) || 0) + x.n); });
+  return (v) => { const x = seen.get(String(v || '')); return x.name || (keepTyped(x.typed, uses.get(x.typed)) ? x.typed : rare); };
 }
 
 // Course families; the one written first wins ("AMCT / CPC" → AMCT). Any other course on the
@@ -49,11 +91,12 @@ const COURSES = ['AMCT', 'CPC', 'CIC', 'CCS', 'COC', 'CPMA', 'CIRCC', 'CRC', 'CP
 const COURSE_RX = COURSES.map((c) => [c, new RegExp(`(^|[^a-z])${c.toLowerCase().replace('-', '[\\s-]*')}([^a-z]|$)`)]);
 const compact = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const RATE_CARD = new Map(DEFAULT_COURSE_FEE_RATES.flatMap((c) => [[compact(c.name), c.code], [compact(c.code), c.code]]));
-export function courseLabel(raw) {
+function readCourse(raw) {
   const v = String(raw || '').toLowerCase();
-  if (!/[a-z]/.test(v) || /^\s*(not\s*(mentioned|set|decided)|n\/?a|none|nil)\s*$/.test(v)) return NOT_MENTIONED;
+  if (!/[a-z]/.test(v) || /^\s*(not\s*(mentioned|set|decided)|n\/?a|none|nil)\s*$/.test(v)) return { name: NOT_MENTIONED };
   const hits = COURSE_RX.map(([name, rx]) => [name, v.search(rx)]).filter(([, at]) => at >= 0).sort((a, b) => a[1] - b[1]);
-  return hits[0]?.[0] || RATE_CARD.get(compact(raw)) || OTHER;
+  const name = hits[0]?.[0] || RATE_CARD.get(compact(raw));
+  return name ? { name } : { typed: String(raw).replace(/\s+/g, ' ').trim().toUpperCase() };
 }
 
 const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v;
@@ -73,13 +116,15 @@ export function buildMonths({ enquiries, admissions, branchName, today }) {
   const memo = new Map();
   const branchOf = (v) => {
     const k = String(v || '').trim();
-    if (!memo.has(k)) memo.set(k, branchName(k) || (!/[a-z]/i.test(k) || /^(not\s*mentioned|n\/?a|none|nil)$/i.test(k) ? NOT_MENTIONED : OTHER));
+    if (!memo.has(k)) memo.set(k, branchName(k) || (!/[a-z]/i.test(k) || /^(not\s*mentioned|n\/?a|none|nil)$/i.test(k) ? NOT_MENTIONED : OTHER_BRANCH));
     return memo.get(k);
   };
+  const every = [...enquiries, ...admissions];
+  const courseOf = labelsFor(every, 'course', readCourse, OTHER_COURSE);
   const cells = new Map();
   const add = (day, r, field, n) => {
     if (!day) return;
-    const row = { day, source: sourceLabel(r.source), branch: branchOf(r.branch), course: courseLabel(r.course) };
+    const row = { day, source: sourceLabel(r.source), branch: branchOf(r.branch), course: courseOf(r.course) };
     const key = Object.values(row).join('|');
     if (!cells.has(key)) cells.set(key, { ...row, enquiries: 0, admissions: 0 });
     cells.get(key)[field] += n;
